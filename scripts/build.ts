@@ -1,0 +1,77 @@
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Schema } from "effect";
+
+const ROOT = join(import.meta.dir, "..");
+const DIST = join(ROOT, "dist");
+const ASSETS: ReadonlyArray<string> = ["skills", "templates", "schemas", "tsconfig", "docs"];
+const CODE = /\.(?:ts|mjs)$/;
+
+const Targets = Schema.Record(Schema.String, Schema.String);
+const ExportTarget = Schema.Union([Schema.String, Targets]);
+type ExportTarget = typeof ExportTarget.Type;
+const SourceManifest = Schema.Struct({ exports: Targets, bin: Targets });
+const BuiltManifest = Schema.Struct({
+  exports: Schema.Record(Schema.String, ExportTarget),
+  files: Schema.Array(Schema.String),
+});
+const Manifest = Schema.Record(Schema.String, Schema.Json);
+
+const source = Schema.decodeSync(Schema.fromJsonString(SourceManifest))(
+  readFileSync(join(ROOT, "package.json"), "utf8"),
+);
+const entries = [
+  ...new Set([...Object.values(source.exports), ...Object.values(source.bin)]),
+].flatMap((target) => (CODE.test(target) ? [join(ROOT, target)] : []));
+
+rmSync(DIST, { recursive: true, force: true });
+const build = Bun.spawnSync(
+  [
+    process.execPath,
+    "build",
+    "--library",
+    "--splitting",
+    "--target=bun",
+    "--chunk-naming=chunks/[name]-[hash].[ext]",
+    `--outdir=${DIST}`,
+    ...entries,
+  ],
+  { cwd: ROOT, stdout: "ignore", stderr: "inherit" },
+);
+if (build.exitCode !== 0) {
+  process.stderr.write(`✗ build: bun build --library exited ${build.exitCode}\n`);
+  process.exit(1);
+}
+
+for (const asset of ASSETS) {
+  cpSync(join(ROOT, asset), join(DIST, asset), { recursive: true });
+}
+
+const generated = readFileSync(join(DIST, "package.json"), "utf8");
+const built = Schema.decodeSync(Schema.fromJsonString(BuiltManifest))(generated);
+const exports: Record<string, ExportTarget> = {};
+const missing: Array<string> = [];
+for (const [subpath, target] of Object.entries(source.exports)) {
+  const published = CODE.test(target) ? built.exports[subpath] : target;
+  if (
+    published === undefined ||
+    (typeof published === "string" && !existsSync(join(DIST, published)))
+  ) {
+    missing.push(subpath);
+  } else {
+    exports[subpath] = published;
+  }
+}
+if (missing.length > 0) {
+  process.stderr.write(`✗ build: dist/ has no target for export(s) ${missing.join(", ")}\n`);
+  process.exit(1);
+}
+
+const manifest = Schema.decodeSync(Schema.fromJsonString(Manifest))(generated);
+writeFileSync(
+  join(DIST, "package.json"),
+  `${JSON.stringify({ ...manifest, exports, files: [...built.files, ...ASSETS] }, null, 2)}\n`,
+);
+process.stdout.write(
+  `✓ build: dist/ with ${Object.keys(exports).length} export(s) and ${Object.keys(source.bin).length} bin(s)\n`,
+);

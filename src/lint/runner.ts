@@ -1,12 +1,9 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isTestFile } from "./test-files.ts";
 
-const BUILDS = {
-  "darwin-arm64": "bun-lint-darwin-arm64",
-  "linux-x64": "bun-lint-linux-x64",
-} as const;
+export const MIN_BUN_VERSION = "1.5.0";
 
 export const LINT_FLAGS: ReadonlyArray<string> = [
   "--no-script",
@@ -24,27 +21,14 @@ const CONFIG_FILENAMES = [
   ".oxlintrc.jsonc",
 ] as const;
 
-const DEFAULT_CONFIG_PATH = join(import.meta.dir, "oxlint.config.ts");
+const DEFAULT_CONFIG_PATH = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/lint/default-config"),
+);
 
-function lookupBuildAlias(platform: string): string | undefined {
-  for (const [key, value] of Object.entries(BUILDS)) {
-    if (key === platform) {
-      return value;
-    }
-  }
-  return undefined;
-}
-
-export function pinnedBun(): string {
-  const platform = `${process.platform}-${process.arch}`;
-  const alias = lookupBuildAlias(platform);
-  if (alias === undefined) {
-    throw new Error(
-      `starship-lint: no pinned bun lint build for ${platform}; add its @oven/bun-* package to @stacbuild/starship optionalDependencies and BUILDS`,
-    );
-  }
-  const manifest = createRequire(import.meta.url).resolve(`${alias}/package.json`);
-  return join(dirname(manifest), "bin", "bun");
+export function bunVersionProblem(version: string): string | undefined {
+  return Bun.semver.order(version, MIN_BUN_VERSION) < 0
+    ? `bun lint is built into Bun ${MIN_BUN_VERSION} and later, and this is Bun ${version}; run \`bun upgrade\``
+    : undefined;
 }
 
 type DoctorReport = {
@@ -368,8 +352,13 @@ function tail(text: string): string {
 export async function runStarshipLint(
   args: ReadonlyArray<string>,
   cwd = process.cwd(),
-  bun = pinnedBun(),
+  bun = process.execPath,
 ): Promise<number> {
+  const unsupported = bunVersionProblem(Bun.version);
+  if (unsupported !== undefined) {
+    process.stderr.write(`starship lint: ${unsupported}\n`);
+    return 2;
+  }
   const effectiveArgs = withResolvedConfig(args, cwd);
   const targets = lintTargetsOf(effectiveArgs);
   const lint = Bun.spawn([bun, "lint", ...LINT_FLAGS, "--all", ...effectiveArgs], {

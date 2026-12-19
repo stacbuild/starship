@@ -14,7 +14,7 @@ into zones, one per module under `src/`.
 | :--- | :--- | :--- |
 | [`src/core`](src/core/) | nothing | `starship.config.ts` schema and builders, `compilePolicy`, every policy evaluator, rule metadata and formatters |
 | [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, manifest edge checks, cycle search, `starship dag` output |
-| [`src/lint`](src/lint/) | `core` | Oxlint preset, `toOxlintConfig`, the Starship JS plugin rules, the pinned `bun lint` runner |
+| [`src/lint`](src/lint/) | `core` | Oxlint preset, `toOxlintConfig`, the Starship JS plugin rules, the `bun lint` runner |
 | [`src/context`](src/context/) | `core` | context-plane file checks and the prose linter |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
 | [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, Vitest config, gap runner, law lock, oracle Oxlint rules |
@@ -35,6 +35,7 @@ so they stay free of `core`. `src/core` also has its own
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
 | [tsconfig/](tsconfig/) | the `@effect/tsgo` base tsconfig behind `@stacbuild/starship/effect/tsconfig.json` |
 | [docs/](docs/) | the manifesto and its influences |
+| `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts); gitignored |
 
 ## Verification
 

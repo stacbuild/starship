@@ -4,4 +4,14 @@
 # Delete an entry in the same PR that deletes its workaround (orphaned paths fail CI).
 # Field reference: templates/sunsets.yaml and the `sunsets` skill.
 
-[]
+- id: bun-diff-types
+  paths:
+    - src/oracle/bun-diff.d.ts
+  reason: "@types/bun 1.4.4 does not declare Bun.diff, and @types/bun 1.5.0 is younger than the 7-day minimumReleaseAge."
+  trigger:
+    kind: semver
+    package: "@types/bun"
+    condition: ">=1.5.0"
+  expires: "2027-01-09"
+  remove: Delete src/oracle/bun-diff.d.ts in the PR that pins @types/bun 1.5.0 or later.
+  owner: erik

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Result } from "effect";
-import { LINT_FLAGS, pinnedBun } from "../lint/index.ts";
+import { LINT_FLAGS } from "../lint/index.ts";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
 import type { OracleIo } from "../oracle/runner.ts";
@@ -44,7 +44,16 @@ function textField(entries: ReadonlyArray<readonly [string, unknown]>, field: st
 
 function lintJson(dir: string): ReadonlyArray<Diagnostic> {
   const proc = Bun.spawnSync(
-    [pinnedBun(), "lint", ...LINT_FLAGS, "-c", "oxlint.config.ts", "--format=json", "--all", "."],
+    [
+      process.execPath,
+      "lint",
+      ...LINT_FLAGS,
+      "-c",
+      "oxlint.config.ts",
+      "--format=json",
+      "--all",
+      ".",
+    ],
     {
       cwd: dir,
       stdout: "pipe",

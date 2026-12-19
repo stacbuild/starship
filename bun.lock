@@ -17,10 +17,6 @@
         "@effect/tsgo": "0.73.4",
         "@types/bun": "1.4.4",
       },
-      "optionalDependencies": {
-        "bun-lint-darwin-arm64": "npm:@oven/bun-darwin-aarch64@1.4.5-canary.20261120.1",
-        "bun-lint-linux-x64": "npm:@oven/bun-linux-x64@1.4.5-canary.20261120.1",
-      },
     },
   },
   "packages": {
@@ -203,10 +199,6 @@
     "@vitest/utils": ["@vitest/utils@4.1.12", "", { "dependencies": { "@vitest/pretty-format": "4.1.12", "convert-source-map": "^2.0.0", "tinyrainbow": "^3.1.0" } }, "sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA=="],
 
     "assertion-error": ["assertion-error@2.0.1", "", {}, "sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA=="],
-
-    "bun-lint-darwin-arm64": ["@oven/bun-darwin-aarch64@1.4.5-canary.20261120.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Hif4uT/VQH8H3s34XkP8BeZ11M3NYE0eIdHughcYRgoCxkojrDkY+Ecu7F4e7GyMzD/vBscwoF7ZASMHg7LkpQ=="],
-
-    "bun-lint-linux-x64": ["@oven/bun-linux-x64@1.4.5-canary.20261120.1", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-WeORe6WhB0QEhPu739WCWKFswaplOIoP21RgEk3NmHC5gNOOKmHMiQZuy29bnEwtGqQ8LuBZ+SI57RHxbOhfZQ=="],
 
     "bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
 

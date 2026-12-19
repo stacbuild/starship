@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, Result, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import type { AstNode } from "./ast.ts";
@@ -200,7 +200,7 @@ export const TOOLCHAIN_MODULES = "node_modules/.starship-oracle/modules";
 
 const DEFAULT_SEED = "1";
 
-const HOOK = join(import.meta.dir, "node-path-hook.mjs");
+const HOOK = fileURLToPath(import.meta.resolve("@stacbuild/starship/oracle/node-path-hook"));
 
 const SOURCE_ROOT = "src";
 
