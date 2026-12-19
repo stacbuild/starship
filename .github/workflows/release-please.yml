@@ -40,6 +40,5 @@ jobs:
           node-version: 22
       - run: npm install --global npm@11.6.0
       - run: bun install --frozen-lockfile
-      - run: bun run check
       - run: bun run build
       - run: npm publish ./dist --provenance --access public

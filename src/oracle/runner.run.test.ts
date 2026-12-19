@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ADULT,
@@ -115,4 +115,34 @@ describe("runOracle end to end", () => {
     expect(result.packages[0]?.problems[0]).toContain("cannot prepare the report directory");
     expect(JSON.parse(output.stdout())).toMatchObject({ exitCode: 3 });
   });
+
+  test(
+    "keeps the generated Vitest config untouched across unchanged runs so oracle-gaps reuses its evidence cache",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+        "src/adult.ts": ADULT,
+        "src/adult.oracle.test.ts": adultOracle(),
+      });
+
+      const first = await run(root, { cwd: pkg, io: capture().io });
+      expect(first.exitCode).toBe(0);
+      const generated = join(pkg, GENERATED_CONFIG);
+      const before = statSync(generated).mtimeMs;
+
+      const second = await run(root, { cwd: pkg, io: capture().io });
+      expect(second.exitCode).toBe(0);
+      expect(statSync(generated).mtimeMs).toBe(before);
+      const reportPath = second.packages[0]?.report;
+      expect(reportPath).toBeDefined();
+      const resultsPath = join(reportPath ?? "", "..", "results.json");
+      const results: unknown = JSON.parse(readFileSync(resultsPath, "utf8"));
+      expect(results).toMatchObject({
+        evidence: {
+          computed: 0,
+        },
+      });
+    },
+    E2E_TIMEOUT_MS,
+  );
 });

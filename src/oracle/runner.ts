@@ -1442,12 +1442,15 @@ function writeGeneratedConfig(
   oracleFiles: ReadonlyArray<string>,
 ): string | undefined {
   const generated = join(target.dir, GENERATED_CONFIG);
+  const content = renderOracleVitestConfig(
+    createOracleVitestConfig({ include: exactIncludes(oracleFiles) }),
+  );
   try {
+    if (existsSync(generated) && readFileSync(generated, "utf8") === content) {
+      return undefined;
+    }
     mkdirSync(dirname(generated), { recursive: true });
-    writeFileSync(
-      generated,
-      renderOracleVitestConfig(createOracleVitestConfig({ include: exactIncludes(oracleFiles) })),
-    );
+    writeFileSync(generated, content);
     return undefined;
   } catch (error) {
     return `cannot write the generated Vitest config ${generated}: ${describeError(error)}`;
