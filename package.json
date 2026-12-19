@@ -1,6 +1,6 @@
 {
   "name": "@stacbuild/starship",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Executable architecture guardrails, thin-shell lint, and oracle law governance for TypeScript repositories.",
   "license": "MIT",

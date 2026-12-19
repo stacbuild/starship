@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/stacbuild/starship/compare/starship-v0.1.0...starship-v0.1.1) (2026-12-19)
+
+
+### Features
+
+* preserve oracle evidence cache and parallelize CI ([#8](https://github.com/stacbuild/starship/issues/8)) ([7ae510c](https://github.com/stacbuild/starship/commit/7ae510cd293a39001996feeb4c18f37ad20d4221))
+
 ## 0.1.0 (2026-12-19)
 
 
