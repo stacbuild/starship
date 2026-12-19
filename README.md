@@ -15,7 +15,8 @@ ideas behind it.
 
 ## Install
 
-Starship runs on Bun 1.4.4 or later and ships TypeScript sources.
+Starship runs on Bun 1.5.0 or later, which has `bun lint` built in. The
+package ships bundled JavaScript with `.d.ts` types.
 
 ```sh
 bun add --dev --exact @stacbuild/starship
@@ -74,10 +75,11 @@ other module and receive the workspace table as plain JSON rule options. Only
 | [`/cli`](src/cli/) | [All pillars and loops](docs/manifesto.md#the-closed-loops-how-starship-keeps-itself-clean-over-time) | Fragmented scripts and manual setup across repositories | The `starship` binary: `init`, `check`, `dag`, `explain`, `lint`, `oracle`, `oracle lock`, `schemas`, and `papercut triage`. |
 
 Other exports: `/lint/config`, `/lint/plugin`, `/lint/runner`,
-`/lint/test-files`, `/lint/default-config`, `/effect/tsconfig.json`,
-`/effect/tsconfig.base.json`, `/oracle/route`, `/oracle/vitest`,
-`/oracle/runner`, `/oracle/lock`, `/oracle/lint`, `/oracle/plugin`, and
-`/oracle/files`. The `starship-lint` binary runs the lint runner alone.
+`/lint/test-files`, `/lint/default-config`, `/effect/plugin`,
+`/effect/tsconfig.json`, `/effect/tsconfig.base.json`, `/oracle/route`,
+`/oracle/vitest`, `/oracle/runner`, `/oracle/lock`, `/oracle/lint`,
+`/oracle/plugin`, `/oracle/files`, `/oracle/node-path-hook`, and
+`/package.json`. The `starship-lint` binary runs the lint runner alone.
 
 Every finding names its rule id, and `starship explain <rule-id>` prints the
 rule's reason, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an
@@ -119,7 +121,7 @@ Then run these in CI:
   and links, and the oracle lock. Run it uncached; pass `--warn-due` (or set
   `STARSHIP_WARN_DUE_SUNSETS=1`) on `main` deploys so expired sunsets warn
   instead of blocking hotfixes.
-- `starship lint`: Oxlint through the pinned `bun lint` build, failing when
+- `starship lint`: Oxlint through the built-in `bun lint`, failing when
   `--doctor` reports a rule or file the config cannot run.
 - `starship oracle`: every `*.oracle.test.ts` file through the gap check.
   Oracle files import `@stacbuild/starship/oracle`; the package pins

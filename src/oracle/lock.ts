@@ -451,58 +451,26 @@ export function diffOracleLock(
   };
 }
 
-function longestCommon(a: ReadonlyArray<string>, b: ReadonlyArray<string>): Int32Array {
-  const cols = b.length + 1;
-  const table = new Int32Array((a.length + 1) * cols);
-  const at = (i: number, j: number): number => table[i * cols + j] ?? 0;
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i * cols + j] =
-        a[i] === b[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
-    }
+function lockWords(text: string): ReadonlyArray<string> {
+  return text.length === 0 ? [] : text.split(" ");
+}
+
+type DiffRun = {
+  readonly value: ReadonlyArray<string>;
+  readonly added: boolean;
+  readonly removed: boolean;
+};
+
+function markedRun(change: DiffRun): string {
+  const text = change.value.join(" ");
+  if (change.removed) {
+    return `[-${text}-]`;
   }
-  return table;
+  return change.added ? `{+${text}+}` : text;
 }
 
 export function wordDiff(before: string, after: string): string {
-  const a = before.length === 0 ? [] : before.split(" ");
-  const b = after.length === 0 ? [] : after.split(" ");
-  const cols = b.length + 1;
-  const table = longestCommon(a, b);
-  const at = (i: number, j: number): number => table[i * cols + j] ?? 0;
-  const out: Array<string> = [];
-  let removed: Array<string> = [];
-  let added: Array<string> = [];
-  const flush = (): void => {
-    if (removed.length > 0) {
-      out.push(`[-${removed.join(" ")}-]`);
-    }
-    if (added.length > 0) {
-      out.push(`{+${added.join(" ")}+}`);
-    }
-    removed = [];
-    added = [];
-  };
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    const left = a[i];
-    const right = b[j];
-    if (left !== undefined && left === right) {
-      flush();
-      out.push(left);
-      i++;
-      j++;
-    } else if (right === undefined || (left !== undefined && at(i + 1, j) >= at(i, j + 1))) {
-      removed.push(left ?? "");
-      i++;
-    } else {
-      added.push(right);
-      j++;
-    }
-  }
-  flush();
-  return out.join(" ");
+  return Bun.diff.arrays(lockWords(before), lockWords(after)).map(markedRun).join(" ");
 }
 
 function lawLines(law: LockedLaw): ReadonlyArray<string> {

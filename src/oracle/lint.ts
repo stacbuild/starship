@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { OracleTestKind } from "./plugin.ts";
 
 export type { OracleFixSafety, OracleFixWay, OracleRuleId, OracleRuleMeta } from "./meta.ts";
@@ -48,7 +48,9 @@ export type OracleRuleEntry = "error" | "off" | readonly ["error", OracleRuleOpt
 
 export const ORACLE_PLUGIN_NAME = "oracle";
 
-export const ORACLE_PLUGIN_SPECIFIER = join(import.meta.dir, "plugin.ts");
+export const ORACLE_PLUGIN_SPECIFIER = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/oracle/plugin"),
+);
 
 export const ORACLE_RULES = {
   "oracle/no-direct-tanstack": "error",

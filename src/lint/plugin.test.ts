@@ -7,7 +7,7 @@ import { CORE_RULE_META } from "../core/index.ts";
 import { LINT_RULE_META } from "./meta.ts";
 import { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
 import { clearScopeCaches } from "./rules/scope.ts";
-import { LINT_FLAGS, pinnedBun } from "./runner.ts";
+import { LINT_FLAGS } from "./runner.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "config.ts");
 const CORE_MODULE = join(import.meta.dir, "../core/index.ts");
@@ -36,7 +36,7 @@ function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
 
 function lintJson(dir: string, target = "."): Array<DiagnosticSummary> {
   const proc = Bun.spawnSync(
-    [pinnedBun(), "lint", ...LINT_FLAGS, "--format=json", "--all", target],
+    [process.execPath, "lint", ...LINT_FLAGS, "--format=json", "--all", target],
     {
       cwd: dir,
       stdout: "pipe",

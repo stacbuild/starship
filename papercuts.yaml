@@ -4,4 +4,9 @@
 # Open entries warn when stale (>30 days) and never block feature PRs.
 # Field reference: templates/papercuts.yaml.
 
-[]
+- id: raw-bun-lint-nested-default-config
+  date: "2026-12-19"
+  area: lint
+  where: "bun lint --doctor (no -c) at the repo root"
+  hit: "Bun lint's nested config lookup loads src/lint/oxlint.config.ts, the package's default config, and fails because a nested config may not set options.reportUnusedDisableDirectives; starship lint passes -c and is unaffected."
+  suggested_fix: "Move the default config where nested lookup never reaches it, keeping the oxlint.config.ts file name bun lint needs to detect the config kind, or have the default config omit root-only options."

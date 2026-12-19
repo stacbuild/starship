@@ -1,3 +1,6 @@
-import { resolve } from "node:path";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const PACKAGE_ROOT = resolve(import.meta.dir, "../..");
+export const PACKAGE_ROOT = dirname(
+  fileURLToPath(import.meta.resolve("@stacbuild/starship/package.json")),
+);

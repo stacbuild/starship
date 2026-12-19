@@ -22,13 +22,14 @@ export type { StarshipLintPlugin } from "./plugin.ts";
 export { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
 export { clearScopeCaches } from "./rules/scope.ts";
 export {
+  bunVersionProblem,
   doctorArgsOf,
   doctorProblems,
   hasExplicitConfig,
   LINT_FLAGS,
   lintTargetsOf,
   listFilesArgsOf,
-  pinnedBun,
+  MIN_BUN_VERSION,
   resolveOxlintConfigPath,
   runnableTestFiles,
   runStarshipLint,

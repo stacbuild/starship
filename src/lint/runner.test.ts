@@ -3,12 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  bunVersionProblem,
   doctorArgsOf,
   doctorProblems,
   hasExplicitConfig,
   LINT_FLAGS,
   lintTargetsOf,
-  pinnedBun,
   runnableTestFiles,
   runStarshipLint,
   unlintedTestProblems,
@@ -120,11 +120,14 @@ describe("starship-lint runner", () => {
       "p_TEST.js": "setTimeout(() => undefined, 1);\n",
       "work.ts": "export const signal = AbortSignal.timeout(10);\n",
     });
-    const lint = Bun.spawn([pinnedBun(), "lint", ...LINT_FLAGS, "--format=json", "--all", "."], {
-      cwd: dir,
-      stdout: "pipe",
-      stderr: "ignore",
-    });
+    const lint = Bun.spawn(
+      [process.execPath, "lint", ...LINT_FLAGS, "--format=json", "--all", "."],
+      {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "ignore",
+      },
+    );
     const [report] = await Promise.all([new Response(lint.stdout).text(), lint.exited]);
     const timerFiles = new Set(
       parseDiagnostics(report)
@@ -202,6 +205,18 @@ describe("starship-lint runner", () => {
     );
     chmodSync(bun, 0o755);
     expect(await runStarshipLint(["."], dir, bun)).toBe(2);
+  });
+});
+
+describe("bunVersionProblem", () => {
+  test("refuses a Bun without the built-in bun lint, the old canary included, and accepts 1.5.0 and later", () => {
+    expect(bunVersionProblem("1.4.4")).toBe(
+      "bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4; run `bun upgrade`",
+    );
+    expect(bunVersionProblem("1.4.6")).toBeDefined();
+    expect(bunVersionProblem("1.5.0")).toBeUndefined();
+    expect(bunVersionProblem("1.5.1")).toBeUndefined();
+    expect(bunVersionProblem("2.0.0")).toBeUndefined();
   });
 });
 

@@ -2,9 +2,9 @@
 
 Starship is the single npm package `@stacbuild/starship`: executable
 architecture guardrails, thin-shell lint, and oracle law governance for
-TypeScript repositories. It runs on Bun 1.4.4, TypeScript, and Effect 4, ships
-TypeScript sources (no build step), and publishes to npm through Release
-Please and npm trusted publishing.
+TypeScript repositories. It runs on Bun 1.5.0, TypeScript, and Effect 4,
+builds bundled JavaScript and `.d.ts` files into `dist/`, and publishes `dist/`
+to npm through Release Please and npm trusted publishing.
 
 Start here for orientation:
 - [README.md](README.md): what each module does and how a repository adopts it.
@@ -23,8 +23,10 @@ code, and the `oracles-*` skills for oracle work.
 
 ## Commands
 
-- `bun run check`: typecheck, Effect diagnostics, lint, tests, oracles, format
-  check, and `starship check` (the CI gate). Run it before opening a PR.
+- `bun run check`: typecheck, Effect diagnostics, lint, tests, oracles, build,
+  format check, and `starship check` (the CI gate). Run it before opening a PR.
+- `bun run build`: writes the publishable package to `dist/` (see
+  [Dependencies and releases](#dependencies-and-releases)).
 - `bun run typecheck`, `bun run effect`, `bun run lint`, `bun run test`,
   `bun run oracle`, `bun run starship:check`: one step each.
 - `bun run starship <command>`: the CLI from source (`dag`, `explain <rule-id>`,
@@ -46,6 +48,12 @@ code, and the `oracles-*` skills for oracle work.
   Docs, skills, templates, and messages name `@stacbuild/starship` or
   `@stacbuild/starship/<subpath>`. Oracle files import
   `@stacbuild/starship/oracle`, so the lock and the oracle lint rules see them.
+- **Own files by export:** code that needs a file of this package (a lint
+  plugin, the default Oxlint config, the oracle Node hook, `package.json` for
+  skills, templates, and schemas) resolves it with
+  `import.meta.resolve("@stacbuild/starship/<subpath>")`, never
+  `import.meta.dir`. Bundling moves code into shared chunks, so only the
+  `exports` map finds the same file from `src/` and from `dist/`.
 - **Single-package repositories:** a root `package.json` without
   `"workspaces"` is one workspace at directory `.`. Keep that path working in
   workspace discovery, lint scopes, the oracle runner, and the lock.
@@ -79,5 +87,13 @@ code, and the `oracles-*` skills for oracle work.
 - PR titles follow Conventional Commits (`feat:`, `fix:`, `chore:`); the
   squash-merge title drives Release Please, which opens the release PR and
   publishes to npm with provenance on merge.
-- The `bun-lint-*` optional dependencies pin the Bun canary build behind
-  `starship lint`; `src/lint/runner.ts` maps each platform to one.
+- `starship lint` runs the `bun lint` built into the Bun that runs it
+  (`process.execPath`) and refuses Bun older than 1.5.0.
+- The root `package.json` is private and its `exports` point at `src/`, so
+  tests, lint, and oracles run on sources without a build.
+  [scripts/build.ts](scripts/build.ts) runs `bun build --library --splitting
+  --target=bun` over every `exports` and `bin` entry and writes `dist/` as the
+  published package: JavaScript, `.d.ts` files, a generated `package.json`,
+  and the skills, templates, schemas, tsconfig, and docs. CI publishes it with
+  `npm publish ./dist` and `pkg-pr-new publish ./dist`; pack it locally with
+  `npm pack ./dist`.

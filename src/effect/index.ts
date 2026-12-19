@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type { EffectFixSafety, EffectFixWay, EffectRuleId, EffectRuleMeta } from "./meta.ts";
 export { EFFECT_RULE_META, effectMessage, formatEffectMessage } from "./meta.ts";
@@ -13,7 +13,9 @@ export type EffectJsPluginDescriptor = {
 };
 
 export const EFFECT_PLUGIN_NAME = "starship-effect";
-export const EFFECT_PLUGIN_SPECIFIER = join(import.meta.dir, "plugin.ts");
+export const EFFECT_PLUGIN_SPECIFIER = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/effect/plugin"),
+);
 
 export const EFFECT_RULES = {
   "starship-effect/no-manual-effect-error-tag": "error",

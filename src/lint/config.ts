@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import cloudflarePreset from "@cloudflare/oxlint-config";
 import type {
   AmbientEnvPack,
@@ -60,7 +60,9 @@ export type ToOxlintOptions = {
 };
 
 export const STARSHIP_PLUGIN_NAME = "starship";
-export const STARSHIP_PLUGIN_SPECIFIER = join(import.meta.dir, "plugin.ts");
+export const STARSHIP_PLUGIN_SPECIFIER = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/lint/plugin"),
+);
 export const EFFECT_PLUGIN_NAME = "starship-effect";
 export const ORACLE_PLUGIN_NAME = "oracle";
 

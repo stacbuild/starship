@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { createEffectJsPlugin } from "../effect/index.ts";
-import { LINT_FLAGS, pinnedBun } from "../lint/index.ts";
+import { LINT_FLAGS } from "../lint/index.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "../lint/config.ts");
 const CORE_MODULE = join(import.meta.dir, "../core/index.ts");
@@ -33,11 +33,14 @@ function textField(entries: ReadonlyArray<readonly [string, unknown]>, field: st
 }
 
 function lintJson(dir: string): Array<Diagnostic> {
-  const proc = Bun.spawnSync([pinnedBun(), "lint", ...LINT_FLAGS, "--format=json", "--all", "."], {
-    cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const proc = Bun.spawnSync(
+    [process.execPath, "lint", ...LINT_FLAGS, "--format=json", "--all", "."],
+    {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   const parsed: unknown = JSON.parse(proc.stdout.toString());
   if (typeof parsed !== "object" || parsed === null) {
     return [];

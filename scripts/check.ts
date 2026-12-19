@@ -4,6 +4,7 @@ const STEPS: ReadonlyArray<string> = [
   "lint",
   "test",
   "oracle",
+  "build",
   "format:check",
   "starship:check",
 ];
