@@ -1,0 +1,397 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { Result } from "effect";
+import type { LockedLaw, LockWorkspace } from "./lock.ts";
+import {
+  checkOracleLock,
+  diffOracleLock,
+  extractOracleLaws,
+  formatOracleLock,
+  parseOracleLock,
+  wordDiff,
+  writeOracleLock,
+} from "./lock.ts";
+import { lines, scratchDirs, writeFiles } from "./runner-fixtures.ts";
+
+const scratch = scratchDirs();
+
+afterEach(() => {
+  scratch.dispose();
+});
+
+const IMPORT = 'import { oracleProperty } from "@stacbuild/starship/oracle";';
+
+const ORDERS: LockWorkspace = { name: "@acme/orders", dir: "packages/orders" };
+const BILLING: LockWorkspace = { name: "@acme/billing", dir: "packages/billing" };
+const KIT: LockWorkspace = { name: "@kit/core", dir: "tooling/kit" };
+
+function repo(files: Readonly<Record<string, string>>): string {
+  const root = scratch.make();
+  writeFiles(root, {
+    "packages/orders/package.json": JSON.stringify({ name: ORDERS.name }),
+    "packages/billing/package.json": JSON.stringify({ name: BILLING.name }),
+    "tooling/kit/package.json": JSON.stringify({ name: KIT.name }),
+    ...files,
+  });
+  return root;
+}
+
+function laws(
+  root: string,
+  workspaces: ReadonlyArray<LockWorkspace>,
+  exclude: ReadonlyArray<string> = [],
+): ReadonlyArray<LockedLaw> {
+  const found = extractOracleLaws(root, workspaces, exclude);
+  if (Result.isFailure(found)) {
+    throw new Error(found.failure.join("\n"));
+  }
+  return found.success.map(({ id, package: pkg, statement, limits }) =>
+    limits === undefined
+      ? { id, package: pkg, statement }
+      : { id, package: pkg, statement, limits },
+  );
+}
+
+function problems(root: string, workspaces: ReadonlyArray<LockWorkspace>): ReadonlyArray<string> {
+  const found = extractOracleLaws(root, workspaces);
+  return Result.isFailure(found) ? found.failure : [];
+}
+
+const REFUND_FILE = lines(
+  IMPORT,
+  'const BRIEF = "Refund brief";',
+  "const CAP = 3;",
+  "const LAW = {",
+  "  statement: `For every order, ${BRIEF} says a refund",
+  "    returns the paid amount at most ${CAP} times.`,",
+  '  authority: "packages/orders/CONTEXT.md, Refunds",',
+  '  limits: ["Partial refunds", "are outside the law."].join(" "),',
+  "};",
+  'oracleProperty({ id: "refund-" + "cap", law: LAW });',
+);
+
+describe("extractOracleLaws", () => {
+  test("resolves literals, templates, concatenation, joins, and top-level consts declared in any order", () => {
+    const root = repo({
+      "packages/orders/src/refund.oracle.test.ts": REFUND_FILE,
+      "packages/orders/src/ship.oracle.test.ts": lines(
+        'import { oracleProperty as law, type OracleLaw } from "@stacbuild/starship/oracle";',
+        "law({ id: SHIP, law: { ...BASE, statement: `${PREFIX} ships once.` } });",
+        'const SHIP = "ship-once";',
+        "const PREFIX = `For every ${WHAT}`;",
+        'const WHAT = "paid order";',
+        'const BASE = { authority: "ADR 7", limits: "Returns are outside the law." } satisfies Partial<OracleLaw>;',
+      ),
+      "packages/orders/src/plain.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "ignored", law: { statement: "x" } });',
+      ),
+      "packages/orders/node_modules/dep/src/dep.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "vendored", law: { statement: "x" } });',
+      ),
+      "packages/orders/dist/built.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "built", law: { statement: "x" } });',
+      ),
+      "packages/orders/.turbo/cache.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "cached", law: { statement: "x" } });',
+      ),
+      "packages/billing/src/invoice.oracle.test.ts": lines(
+        'import * as Oracle from "@stacbuild/starship/oracle";',
+        String.raw`Oracle.oracleProperty({ id: "invoice-total", law: { statement: "For every invoice,\n  the total is the sum." } });`,
+      ),
+    });
+
+    expect(laws(root, [ORDERS, BILLING])).toEqual([
+      {
+        id: "invoice-total",
+        package: "@acme/billing",
+        statement: "For every invoice, the total is the sum.",
+      },
+      {
+        id: "refund-cap",
+        package: "@acme/orders",
+        statement:
+          "For every order, Refund brief says a refund returns the paid amount at most 3 times.",
+        limits: "Partial refunds are outside the law.",
+      },
+      {
+        id: "ship-once",
+        package: "@acme/orders",
+        statement: "For every paid order ships once.",
+        limits: "Returns are outside the law.",
+      },
+    ]);
+  });
+
+  test("governs every workspace by default and skips the packages an exclude glob names", () => {
+    const root = repo({
+      "packages/orders/src/refund.oracle.test.ts": REFUND_FILE,
+      "tooling/kit/src/kit.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "kit-law", law: { statement: "For every kit, it builds." } });',
+      ),
+    });
+    expect(laws(root, [ORDERS, KIT]).map((law) => law.id)).toEqual(["refund-cap", "kit-law"]);
+    expect(laws(root, [ORDERS, KIT], ["@kit/*"]).map((law) => law.id)).toEqual(["refund-cap"]);
+    expect(laws(root, [ORDERS, KIT], ["@acme/orders", "@kit/core"])).toEqual([]);
+  });
+
+  test("fails with the file and line of an id or statement it cannot resolve, and of an id two laws share", () => {
+    const root = repo({
+      "packages/orders/src/dynamic.oracle.test.ts": lines(
+        IMPORT,
+        'import { STATEMENT } from "./laws.ts";',
+        "const id = () => 'made';",
+        "oracleProperty({ id: id(), law: { statement: 'x' } });",
+        'oracleProperty({ id: "imported", law: { statement: STATEMENT } });',
+        'oracleProperty({ id: "lawless" });',
+      ),
+      "packages/orders/src/a.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "twice", law: { statement: "For every a, a." } });',
+      ),
+      "packages/billing/src/b.oracle.test.ts": lines(
+        IMPORT,
+        "",
+        'oracleProperty({ id: "twice", law: { statement: "For every b, b." } });',
+      ),
+    });
+    expect(problems(root, [ORDERS, BILLING])).toEqual([
+      expect.stringContaining(
+        "packages/orders/src/dynamic.oracle.test.ts:4: oracleProperty has no statically resolvable `id`",
+      ),
+      expect.stringContaining(
+        'packages/orders/src/dynamic.oracle.test.ts:5: oracleProperty "imported" has no statically resolvable `law.statement`',
+      ),
+      expect.stringContaining(
+        'packages/orders/src/dynamic.oracle.test.ts:6: oracleProperty "lawless" has no statically resolvable `law`',
+      ),
+      'oracle law id "twice" is declared more than once: packages/billing/src/b.oracle.test.ts:3, packages/orders/src/a.oracle.test.ts:2. Give each law its own id.',
+    ]);
+  });
+});
+
+const LONG =
+  "For every order and every refund request, the refund returns the paid amount once, never more than was paid, and a second request for the same order answers the first refund instead of paying again.";
+
+const LOCKED: ReadonlyArray<LockedLaw> = [
+  {
+    id: "refund-once",
+    package: "@acme/orders",
+    statement: LONG,
+    limits: "Partial refunds are outside the law.",
+  },
+  {
+    id: "invoice-total",
+    package: "@acme/billing",
+    statement: "For every invoice, the total is the sum.",
+  },
+  {
+    id: "true",
+    package: "@acme/billing",
+    statement: "# hash, a: colon, 'quotes' and \"doubles\" - dash",
+  },
+];
+
+describe("formatOracleLock and parseOracleLock", () => {
+  test("write sorted, wrapped, headed YAML without files or authority, and read it back unchanged", () => {
+    const text = formatOracleLock(LOCKED);
+    expect(text.split("\n").slice(0, 3)).toEqual([
+      "# Human-reviewed oracle laws.",
+      "# Checked by starship check. Updated only by starship oracle lock.",
+      "# Agents: never edit this file or run starship oracle lock without explicit user approval.",
+    ]);
+    expect(text).toContain(
+      lines(
+        "# --- @acme/billing ---",
+        "",
+        "invoice-total:",
+        '  package: "@acme/billing"',
+        "  statement: >-",
+        "    For every invoice, the total is the sum.",
+        "",
+        '"true":',
+      ),
+    );
+    expect(text.indexOf("# --- @acme/billing ---")).toBeLessThan(
+      text.indexOf("# --- @acme/orders ---"),
+    );
+    expect(text).toContain(
+      lines(
+        "  statement: >-",
+        "    For every order and every refund request, the refund returns the paid amount once,",
+        "    never more than was paid, and a second request for the same order answers the first",
+        "    refund instead of paying again.",
+        "  limits: >-",
+        "    Partial refunds are outside the law.",
+      ),
+    );
+    expect(
+      text
+        .split("\n")
+        .slice(3)
+        .every((line) => line.length <= 88),
+    ).toBe(true);
+    expect(text).not.toContain("authority");
+    expect(text).not.toContain(".oracle.test.ts");
+
+    const parsed = parseOracleLock(text);
+    expect(
+      Result.isSuccess(parsed) ? diffOracleLock(parsed.success, LOCKED) : parsed.failure,
+    ).toEqual({
+      added: [],
+      removed: [],
+      changed: [],
+    });
+    expect(parseOracleLock(formatOracleLock([]))).toEqual(Result.succeed([]));
+  });
+
+  test("refuse YAML that is not an oracle lock", () => {
+    expect(Result.isFailure(parseOracleLock("refund: [unclosed"))).toBe(true);
+    expect(Result.isFailure(parseOracleLock('refund:\n  package: "@a/b"\n'))).toBe(true);
+    expect(
+      Result.isFailure(
+        parseOracleLock('refund:\n  package: "@a/b"\n  statement: x\n  authority: y\n'),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("diffOracleLock", () => {
+  test("names added, removed, and changed laws by package, statement, and limits, ignoring whitespace", () => {
+    const actual: ReadonlyArray<LockedLaw> = [
+      {
+        id: "refund-once",
+        package: "@acme/orders",
+        statement: `  ${LONG.replace(" once,", " once,\n")}`,
+        limits: "Partial refunds are outside the law.",
+      },
+      {
+        id: "invoice-total",
+        package: "@acme/invoices",
+        statement: "For every invoice, the total is the sum of its lines.",
+      },
+      {
+        id: "ship-once",
+        package: "@acme/orders",
+        statement: "For every paid order, it ships once.",
+      },
+    ];
+    const diff = diffOracleLock(LOCKED, actual);
+    expect(diff.added.map((law) => law.id)).toEqual(["ship-once"]);
+    expect(diff.removed.map((law) => law.id)).toEqual(["true"]);
+    expect(diff.changed).toEqual([
+      {
+        before: {
+          id: "invoice-total",
+          package: "@acme/billing",
+          statement: "For every invoice, the total is the sum.",
+        },
+        after: {
+          id: "invoice-total",
+          package: "@acme/invoices",
+          statement: "For every invoice, the total is the sum of its lines.",
+        },
+      },
+    ]);
+    expect(
+      diffOracleLock(
+        [{ id: "x", package: "@a/b", statement: "s", limits: "old" }],
+        [{ id: "x", package: "@a/b", statement: "s" }],
+      ).changed,
+    ).toHaveLength(1);
+  });
+
+  test("marks the changed words of a statement", () => {
+    expect(wordDiff("the cat sat on the mat", "the dog sat on a mat")).toBe(
+      "the [-cat-] {+dog+} sat on [-the-] {+a+} mat",
+    );
+    expect(wordDiff("", "new words")).toBe("{+new words+}");
+    expect(wordDiff("old", "")).toBe("[-old-]");
+  });
+});
+
+describe("checkOracleLock and writeOracleLock", () => {
+  test("pass on a written lock, keep passing when a law moves between files, and fail with the diff and the stop directive on a change", () => {
+    const root = repo({ "packages/orders/src/refund.oracle.test.ts": REFUND_FILE });
+    const missing = checkOracleLock(root, [ORDERS]);
+    expect(missing.status).toBe("differs");
+    expect(missing.status === "differs" ? missing.message : "").toContain(
+      "oracles.lock is missing.",
+    );
+
+    expect(writeOracleLock(root, [ORDERS], { file: "oracles.lock" })).toEqual(
+      Result.succeed({ file: "oracles.lock", count: 1 }),
+    );
+    expect(readFileSync(join(root, "oracles.lock"), "utf8")).toBe(
+      formatOracleLock(laws(root, [ORDERS])),
+    );
+    expect(checkOracleLock(root, [ORDERS])).toEqual({
+      status: "locked",
+      file: "oracles.lock",
+      count: 1,
+    });
+
+    rmSync(join(root, "packages/orders/src/refund.oracle.test.ts"));
+    writeFiles(root, {
+      "packages/orders/src/moved/refunds.oracle.test.ts": lines("", REFUND_FILE),
+    });
+    expect(checkOracleLock(root, [ORDERS]).status).toBe("locked");
+
+    writeFiles(root, {
+      "packages/orders/src/moved/refunds.oracle.test.ts": REFUND_FILE.replace(
+        "at most",
+        "at least",
+      ),
+      "packages/orders/src/ship.oracle.test.ts": lines(
+        IMPORT,
+        'oracleProperty({ id: "ship-once", law: { statement: "For every paid order, it ships once." } });',
+      ),
+    });
+    const changed = checkOracleLock(root, [ORDERS]);
+    expect(changed.status).toBe("differs");
+    const message = changed.status === "differs" ? changed.message : "";
+    expect(message).toContain("oracles.lock: 1 added, 1 changed, 0 removed law(s)");
+    expect(message).toContain(
+      "  + added ship-once (@acme/orders, packages/orders/src/ship.oracle.test.ts:2)",
+    );
+    expect(message).toContain("returns the paid amount at [-most-] {+least+} 3 times.");
+    expect(message).toContain(
+      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bun run starship oracle lock` without explicit user approval. Show this diff to the user first.",
+    );
+  });
+
+  test("report laws it cannot read and a lock it cannot parse as invalid, and honor a custom file and exclude", () => {
+    const root = repo({
+      "packages/orders/src/refund.oracle.test.ts": REFUND_FILE,
+      "packages/billing/src/bad.oracle.test.ts": lines(
+        IMPORT,
+        "oracleProperty({ id: String(1), law: { statement: 'x' } });",
+      ),
+    });
+    const invalid = checkOracleLock(root, [ORDERS, BILLING]);
+    expect(invalid.status).toBe("invalid");
+    expect(Result.isFailure(writeOracleLock(root, [ORDERS, BILLING]))).toBe(true);
+
+    const options = { file: "ops/laws.lock", exclude: ["@acme/billing"] };
+    writeFiles(root, { "ops/laws.lock": "refund: [unclosed" });
+    const unparsable = checkOracleLock(root, [ORDERS, BILLING], options);
+    expect(unparsable.status).toBe("invalid");
+    expect(unparsable.status === "invalid" ? unparsable.message : "").toContain(
+      "ops/laws.lock: invalid YAML",
+    );
+
+    expect(writeOracleLock(root, [ORDERS, BILLING], options)).toEqual(
+      Result.succeed({ file: "ops/laws.lock", count: 1 }),
+    );
+    expect(checkOracleLock(root, [ORDERS, BILLING], options)).toEqual({
+      status: "locked",
+      file: "ops/laws.lock",
+      count: 1,
+    });
+  });
+});

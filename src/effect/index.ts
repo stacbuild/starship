@@ -1,0 +1,37 @@
+import { join } from "node:path";
+
+export type { EffectFixSafety, EffectFixWay, EffectRuleId, EffectRuleMeta } from "./meta.ts";
+export { EFFECT_RULE_META, effectMessage, formatEffectMessage } from "./meta.ts";
+export type { EffectLintPlugin } from "./plugin.ts";
+export { effectPlugin } from "./plugin.ts";
+export type { EffectWorkspace, ScopeOptions } from "./scope.ts";
+export { clearScopeCache, DEFAULT_DETERMINISTIC_KINDS } from "./scope.ts";
+
+export type EffectJsPluginDescriptor = {
+  readonly name: string;
+  readonly specifier: string;
+};
+
+export const EFFECT_PLUGIN_NAME = "starship-effect";
+export const EFFECT_PLUGIN_SPECIFIER = join(import.meta.dir, "plugin.ts");
+
+export const EFFECT_RULES = {
+  "starship-effect/no-manual-effect-error-tag": "error",
+  "starship-effect/no-manual-tag-comparison": "error",
+  "starship-effect/no-manual-tagged-construction": "error",
+  "starship-effect/no-service-constructor-imports": "error",
+  "starship-effect/prefer-effect-match": "error",
+  "starship-effect/no-schema-class": "error",
+  "starship-effect/no-effect-run": "error",
+  "starship-effect/no-vendor-transport": "off",
+  "starship-effect/no-ambient-time-or-random": "error",
+  "starship-effect/prefer-inferred-service": "error",
+  "starship-effect/one-http-api-group": "error",
+} as const;
+
+export function createEffectJsPlugin(): EffectJsPluginDescriptor {
+  return {
+    name: EFFECT_PLUGIN_NAME,
+    specifier: EFFECT_PLUGIN_SPECIFIER,
+  };
+}

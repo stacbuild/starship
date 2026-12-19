@@ -1,0 +1,2650 @@
+import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
+import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
+import { Result, Schema } from "effect";
+import { CORE_RULE_META } from "./diagnostics.ts";
+import type { CoreRuleId, DependencyField, PolicyEdge } from "./diagnostics.ts";
+import { matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
+import {
+  compilePolicy,
+  evaluateAllowedPath,
+  evaluateDependency,
+  evaluateImport,
+  evaluateWorkspaces,
+  evaluateZoneImport,
+  strictOwnershipOf,
+  workspaceOf,
+} from "./policy.ts";
+import type { DiscoveredWorkspaceSummary, WaiverRecord } from "./policy.ts";
+import { CompiledPolicy, Starship } from "./schema.ts";
+import type {
+  CustomRule,
+  OracleStrictRule,
+  Pack,
+  RuleMeta,
+  RuleSelector,
+  StarshipConfig,
+  StarshipKind,
+  WorkspaceDecl,
+  ZoneRule,
+} from "./schema.ts";
+
+type Kind = StarshipKind;
+
+const attempt = <A>(run: () => A): A | "threw" => {
+  try {
+    return run();
+  } catch {
+    return "threw";
+  }
+};
+
+const observed = (
+  observations: ReadonlyArray<Observation>,
+  checkpoint: string,
+): Observation | undefined =>
+  observations.find((observation) => observation.checkpoint === checkpoint);
+
+const referenceSegments = (path: string): ReadonlyArray<string> =>
+  path.split(/[\\/]/).filter((segment) => segment !== "" && segment !== ".");
+
+const referenceGlob = (pattern: string, path: string): boolean => {
+  const source = referenceSegments(pattern)
+    .map((segment) =>
+      segment === "**"
+        ? "(?:/[^/]+)*"
+        : `/${segment
+            .replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`)
+            .replaceAll("*", "[^/]*")
+            .replaceAll("?", "[^/]")}`,
+    )
+    .join("");
+  const subject = referenceSegments(path)
+    .map((segment) => `/${segment}`)
+    .join("");
+  return new RegExp(`^${source}$`).test(subject);
+};
+
+const ObservedFinding = Schema.Struct({
+  rule: Schema.String,
+  detail: Schema.String,
+  file: Schema.optionalKey(Schema.String),
+  meta: Schema.Unknown,
+  edge: Schema.optionalKey(Schema.Unknown),
+});
+
+type OwedFinding = {
+  readonly rule: string;
+  readonly meta: RuleMeta;
+  readonly file?: string;
+  readonly edge?: PolicyEdge;
+};
+
+type ExpectedFinding = {
+  readonly finding: OwedFinding;
+  readonly mentions: ReadonlyArray<string>;
+};
+
+type SummarizedFinding = {
+  readonly rule: string;
+  readonly file?: string;
+  readonly meta: unknown;
+  readonly edge?: unknown;
+  readonly missing: ReadonlyArray<string>;
+  readonly clean: boolean;
+};
+
+type FindingSummary = SummarizedFinding | { readonly malformed: unknown } | "threw" | undefined;
+
+const summarize = (value: unknown, mentions: ReadonlyArray<string>): FindingSummary => {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === "threw") {
+    return "threw";
+  }
+  const decoded = Schema.decodeUnknownResult(ObservedFinding)(value);
+  if (Result.isFailure(decoded)) {
+    return { malformed: value };
+  }
+  const { detail, ...rest } = decoded.success;
+  return {
+    ...rest,
+    missing: mentions.filter((mention) => !detail.includes(mention)),
+    clean: !detail.includes("undefined") && !detail.includes("\n"),
+  };
+};
+
+const owed = (expected: ExpectedFinding | undefined): FindingSummary =>
+  expected === undefined ? undefined : { ...expected.finding, missing: [], clean: true };
+
+const UnknownList = Schema.Array(Schema.Unknown);
+
+const judged = (
+  value: unknown,
+  expected: ReadonlyArray<ExpectedFinding | undefined>,
+): ReadonlyArray<FindingSummary> | "malformed" => {
+  const decoded = Schema.decodeUnknownResult(UnknownList)(value);
+  return Result.isSuccess(decoded)
+    ? decoded.success.map((item, index) => summarize(item, expected[index]?.mentions ?? []))
+    : "malformed";
+};
+
+const coreFinding = (
+  rule: CoreRuleId,
+  mentions: ReadonlyArray<string>,
+  extra: { readonly file?: string; readonly edge?: PolicyEdge } = {},
+): ExpectedFinding => ({ finding: { rule, meta: CORE_RULE_META[rule], ...extra }, mentions });
+
+const roundTrip = (policy: CompiledPolicy): CompiledPolicy =>
+  Schema.decodeSync(Schema.fromJsonString(CompiledPolicy))(JSON.stringify(policy));
+
+const GLOB_LAW = {
+  statement:
+    "matchGlob(pattern, path) holds exactly when the pattern's segments match the path's segments, where both are split on / or \\ with empty and . segments dropped, * matches any run of characters within one segment, ? matches one character, ** matches zero or more whole segments, and every other character matches itself. matchGlobWithin(pattern, path) is matchGlob(pattern + '/**', path), and pathSegments returns the path's segments.",
+  authority:
+    "Starship v2 blueprint, section 1.1 (globs and ui.serverPaths), approved for SV1: a pure, dependency-free matcher.",
+  limits:
+    "Patterns and paths are built from a small vocabulary of segments with ., +, *, and ? characters; no brace or class syntax.",
+} satisfies OracleLaw;
+
+const PATTERN_TOKENS = ["a", "b", "ab", "a.ts", "a+b", "*", "?", "a*", "*b", "*.ts", "?b", "**"];
+
+const PATH_TOKENS = ["a", "b", "ab", "ba", "aab", "a.ts", "axts", "a+b", "aab"];
+
+type PathStyle = "plain" | "dot" | "trailing" | "backslash";
+
+type GlobHistory = {
+  readonly pattern: ReadonlyArray<string>;
+  readonly patternStyle: PathStyle;
+  readonly path: ReadonlyArray<string>;
+  readonly pathStyle: PathStyle;
+};
+
+const styled = (segments: ReadonlyArray<string>, style: PathStyle): string =>
+  style === "dot"
+    ? `./${segments.join("/")}`
+    : style === "trailing"
+      ? `${segments.join("/")}/`
+      : style === "backslash"
+        ? segments.join("\\")
+        : segments.join("/");
+
+const styleArbitrary: fc.Arbitrary<PathStyle> = fc.constantFrom(
+  "plain",
+  "dot",
+  "trailing",
+  "backslash",
+);
+
+const STATE_SPAN_ZERO = "double-star-spans-no-segment";
+const STATE_SPAN_MANY = "double-star-spans-several-segments";
+const STATE_STAR = "star-matches-within-a-segment";
+const STATE_QUESTION = "question-mark-matches-one-character";
+const STATE_LITERAL_DOT = "literal-dot-rejects-other-character";
+const STATE_NORMALIZED = "normalized-separators-and-dots";
+const STATE_EMPTY_PATH = "empty-path";
+
+oracleProperty({
+  id: "glob-matching",
+  owns: ["src/core/glob.ts"],
+  law: GLOB_LAW,
+  histories: {
+    arbitrary: fc.record({
+      pattern: fc.array(fc.constantFrom(...PATTERN_TOKENS), { maxLength: 4 }),
+      patternStyle: styleArbitrary,
+      path: fc.array(fc.constantFrom(...PATH_TOKENS), { maxLength: 4 }),
+      pathStyle: styleArbitrary,
+    }),
+    runs: 300,
+    fixedSeeds: [1],
+    states: [
+      STATE_SPAN_ZERO,
+      STATE_SPAN_MANY,
+      STATE_STAR,
+      STATE_QUESTION,
+      STATE_LITERAL_DOT,
+      STATE_NORMALIZED,
+      STATE_EMPTY_PATH,
+    ],
+    constructed: [
+      {
+        name: "a/**/b matches a/b",
+        enters: [STATE_SPAN_ZERO],
+        build: () => ({
+          pattern: ["a", "**", "b"],
+          patternStyle: "plain",
+          path: ["a", "b"],
+          pathStyle: "plain",
+        }),
+      },
+      {
+        name: "a/**/b matches a/ab/ba/b",
+        enters: [STATE_SPAN_MANY],
+        build: () => ({
+          pattern: ["a", "**", "b"],
+          patternStyle: "plain",
+          path: ["a", "ab", "ba", "b"],
+          pathStyle: "plain",
+        }),
+      },
+      {
+        name: "*.ts matches a.ts",
+        enters: [STATE_STAR],
+        build: () => ({
+          pattern: ["*.ts"],
+          patternStyle: "plain",
+          path: ["a.ts"],
+          pathStyle: "plain",
+        }),
+      },
+      {
+        name: "?b matches ab but not aab",
+        enters: [STATE_QUESTION],
+        build: () => ({ pattern: ["?b"], patternStyle: "plain", path: ["ab"], pathStyle: "plain" }),
+      },
+      {
+        name: "a.ts does not match axts",
+        enters: [STATE_LITERAL_DOT],
+        build: () => ({
+          pattern: ["a.ts"],
+          patternStyle: "plain",
+          path: ["axts"],
+          pathStyle: "plain",
+        }),
+      },
+      {
+        name: "./a/b/ matches a\\b",
+        enters: [STATE_NORMALIZED],
+        build: () => ({
+          pattern: ["a", "b"],
+          patternStyle: "dot",
+          path: ["a", "b"],
+          pathStyle: "backslash",
+        }),
+      },
+      {
+        name: "a/**/b does not match a/ab",
+        enters: [STATE_EMPTY_PATH],
+        build: () => ({
+          pattern: ["a", "**", "b"],
+          patternStyle: "trailing",
+          path: [],
+          pathStyle: "dot",
+        }),
+      },
+    ],
+  },
+  model: (history: GlobHistory) => {
+    const pattern = styled(history.pattern, history.patternStyle);
+    const path = styled(history.path, history.pathStyle);
+    return {
+      exact: referenceGlob(pattern, path),
+      within: referenceGlob(`${pattern}/**`, path),
+      segments: referenceSegments(path),
+    };
+  },
+  driver: (history, observe) => {
+    const pattern = styled(history.pattern, history.patternStyle);
+    const path = styled(history.path, history.pathStyle);
+    observe(
+      "exact",
+      attempt(() => matchGlob(pattern, path)),
+    );
+    observe(
+      "within",
+      attempt(() => matchGlobWithin(pattern, path)),
+    );
+    observe(
+      "segments",
+      attempt(() => pathSegments(path)),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs("exact", "matchGlob", observed(observations, "exact")?.value, expected.exact) ??
+    differs(
+      "within",
+      "matchGlobWithin",
+      observed(observations, "within")?.value,
+      expected.within,
+    ) ??
+    differs(
+      "segments",
+      "pathSegments",
+      observed(observations, "segments")?.value,
+      expected.segments,
+    ) ??
+    pass,
+  reached: (history, _observations, expected) => {
+    const hit: Array<string> = [];
+    const doubleStar = history.pattern.indexOf("**");
+    if (expected.exact && doubleStar !== -1) {
+      const span = history.path.length - (history.pattern.length - 1);
+      hit.push(...(span === 0 ? [STATE_SPAN_ZERO] : span > 1 ? [STATE_SPAN_MANY] : []));
+    }
+    if (expected.exact && history.pattern.some((token) => token.includes("*") && token !== "**")) {
+      hit.push(STATE_STAR);
+    }
+    if (expected.exact && history.pattern.some((token) => token.includes("?"))) {
+      hit.push(STATE_QUESTION);
+    }
+    if (!expected.exact && history.pattern.includes("a.ts") && history.path.includes("axts")) {
+      hit.push(STATE_LITERAL_DOT);
+    }
+    if (expected.exact && history.patternStyle !== "plain" && history.pathStyle !== "plain") {
+      hit.push(STATE_NORMALIZED);
+    }
+    if (history.path.length === 0) {
+      hit.push(STATE_EMPTY_PATH);
+    }
+    return hit;
+  },
+  calibrations: [
+    {
+      name: "letting a literal dot match any character fails",
+      law: "matchGlob",
+      history: { constructed: "a.ts does not match axts" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "exact" ? { ...observation, value: true } : observation,
+        ),
+    },
+  ],
+});
+
+const ZONE_LAW = {
+  statement:
+    "evaluateZoneImport finds each file's zone as the first zone with a path that holds it. An import from a file in no zone, or between files of the same zone, is allowed. An import from zone Z into a file in no zone is a starship/import-zone finding exactly when Z sets allowExternal to false. An import from zone Z into zone Y is a finding exactly when Z's denyZones lists Y or Z's allowZones exists and omits Y. A finding names both files and carries the import-zone metadata.",
+  authority:
+    "Starship v2 blueprint, section 1.1 (ui zones), approved for SV1 as intra-package import-zones.",
+  limits:
+    "Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone paths are literal directories.",
+} satisfies OracleLaw;
+
+type ZonePlan = {
+  readonly allowZones: ReadonlyArray<number> | null;
+  readonly denyZones: ReadonlyArray<number>;
+  readonly allowExternal: boolean | null;
+};
+
+type ZoneQuery = {
+  readonly from: number | null;
+  readonly to: number | null;
+  readonly fromStyle: PathStyle;
+  readonly deep: boolean;
+};
+
+type ZoneHistory = {
+  readonly zones: ReadonlyArray<ZonePlan>;
+  readonly queries: ReadonlyArray<ZoneQuery>;
+};
+
+const zoneName = (index: number): string => `z${index}`;
+
+const zoneFile = (zone: number | null, deep: boolean): ReadonlyArray<string> =>
+  zone === null ? ["lib", "f.ts"] : ["src", zoneName(zone), ...(deep ? ["deep"] : []), "f.ts"];
+
+const zonesOf = (history: ZoneHistory): ReadonlyArray<ZoneRule> =>
+  history.zones.map((zone, index) => {
+    const base: ZoneRule = {
+      name: zoneName(index),
+      paths: [`src/${zoneName(index)}`],
+      denyZones: zone.denyZones.map(zoneName),
+    };
+    const allow: ZoneRule =
+      zone.allowZones === null ? base : { ...base, allowZones: zone.allowZones.map(zoneName) };
+    return zone.allowExternal === null ? allow : { ...allow, allowExternal: zone.allowExternal };
+  });
+
+const zoneIndex = fc.nat({ max: 2 });
+
+type ZoneFiles = {
+  readonly from: string;
+  readonly to: string;
+};
+
+const zoneQueryFiles = (query: ZoneQuery): ZoneFiles => ({
+  from: styled(zoneFile(query.from, false), query.fromStyle),
+  to: zoneFile(query.to, query.deep).join("/"),
+});
+
+const STATE_ZONE_DENY = "zone-denies-zone";
+const STATE_ZONE_ALLOW_OMITS = "zone-allow-list-omits-zone";
+const STATE_ZONE_ALLOWED = "zone-allows-zone";
+const STATE_ZONE_EXTERNAL_BLOCKED = "zone-blocks-unzoned-file";
+const STATE_ZONE_EXTERNAL_ALLOWED = "zone-allows-unzoned-file";
+const STATE_ZONE_SAME = "same-zone-import";
+const STATE_ZONE_UNZONED_SOURCE = "unzoned-source";
+
+const zoneVerdict = (history: ZoneHistory, query: ZoneQuery): string => {
+  const from = query.from === null ? undefined : history.zones[query.from];
+  const target = query.to !== null && history.zones[query.to] !== undefined ? query.to : null;
+  if (from === undefined) {
+    return STATE_ZONE_UNZONED_SOURCE;
+  }
+  if (query.from === target) {
+    return STATE_ZONE_SAME;
+  }
+  if (target === null) {
+    return from.allowExternal === false ? STATE_ZONE_EXTERNAL_BLOCKED : STATE_ZONE_EXTERNAL_ALLOWED;
+  }
+  return from.denyZones.includes(target)
+    ? STATE_ZONE_DENY
+    : from.allowZones !== null && !from.allowZones.includes(target)
+      ? STATE_ZONE_ALLOW_OMITS
+      : STATE_ZONE_ALLOWED;
+};
+
+const ZONE_BLOCKED = new Set([
+  STATE_ZONE_DENY,
+  STATE_ZONE_ALLOW_OMITS,
+  STATE_ZONE_EXTERNAL_BLOCKED,
+]);
+
+const zoneHistory = (
+  zones: ReadonlyArray<ZonePlan>,
+  queries: ReadonlyArray<ZoneQuery>,
+): ZoneHistory => ({
+  zones,
+  queries,
+});
+
+const OPEN_ZONE: ZonePlan = { allowZones: null, denyZones: [], allowExternal: null };
+
+oracleProperty({
+  id: "zone-imports",
+  owns: ["src/core/policy.ts#evaluateZoneImport"],
+  law: ZONE_LAW,
+  histories: {
+    arbitrary: fc.record({
+      zones: fc.array(
+        fc.record({
+          allowZones: fc.option(fc.uniqueArray(zoneIndex, { maxLength: 2 }), { nil: null }),
+          denyZones: fc.uniqueArray(zoneIndex, { maxLength: 2 }),
+          allowExternal: fc.option(fc.boolean(), { nil: null }),
+        }),
+        { minLength: 1, maxLength: 3 },
+      ),
+      queries: fc.array(
+        fc.record({
+          from: fc.option(zoneIndex, { nil: null }),
+          to: fc.option(zoneIndex, { nil: null }),
+          fromStyle: styleArbitrary,
+          deep: fc.boolean(),
+        }),
+        { minLength: 1, maxLength: 8 },
+      ),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_ZONE_DENY,
+      STATE_ZONE_ALLOW_OMITS,
+      STATE_ZONE_ALLOWED,
+      STATE_ZONE_EXTERNAL_BLOCKED,
+      STATE_ZONE_EXTERNAL_ALLOWED,
+      STATE_ZONE_SAME,
+      STATE_ZONE_UNZONED_SOURCE,
+    ],
+    constructed: [
+      {
+        name: "every zone verdict in one package",
+        enters: [
+          STATE_ZONE_DENY,
+          STATE_ZONE_ALLOW_OMITS,
+          STATE_ZONE_ALLOWED,
+          STATE_ZONE_EXTERNAL_BLOCKED,
+          STATE_ZONE_EXTERNAL_ALLOWED,
+          STATE_ZONE_SAME,
+          STATE_ZONE_UNZONED_SOURCE,
+        ],
+        build: () =>
+          zoneHistory(
+            [
+              { allowZones: [0, 1], denyZones: [1], allowExternal: false },
+              { allowZones: [1], denyZones: [], allowExternal: true },
+              OPEN_ZONE,
+            ],
+            [
+              { from: 0, to: 1, fromStyle: "dot", deep: true },
+              { from: 0, to: 2, fromStyle: "plain", deep: false },
+              { from: 1, to: 1, fromStyle: "plain", deep: true },
+              { from: 0, to: null, fromStyle: "trailing", deep: false },
+              { from: 1, to: null, fromStyle: "plain", deep: false },
+              { from: null, to: 0, fromStyle: "plain", deep: false },
+              { from: 2, to: 0, fromStyle: "backslash", deep: true },
+            ],
+          ),
+      },
+    ],
+  },
+  model: (history: ZoneHistory): ReadonlyArray<ExpectedFinding | undefined> =>
+    history.queries.map((query) => {
+      const files = zoneQueryFiles(query);
+      return ZONE_BLOCKED.has(zoneVerdict(history, query))
+        ? coreFinding("starship/import-zone", [
+            files.from,
+            files.to,
+            `"${zoneName(query.from ?? 0)}"`,
+          ])
+        : undefined;
+    }),
+  driver: (history, observe) => {
+    const zones = zonesOf(history);
+    observe(
+      "zones",
+      history.queries.map((query) => {
+        const files = zoneQueryFiles(query);
+        return attempt(() => evaluateZoneImport(zones, files.from, files.to));
+      }),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs(
+      "zones",
+      "zone verdicts",
+      judged(observed(observations, "zones")?.value, expected),
+      expected.map(owed),
+    ) ?? pass,
+  reached: (history) => history.queries.map((query) => zoneVerdict(history, query)),
+  calibrations: [
+    {
+      name: "allowing an import into a denied zone fails",
+      law: "zone verdicts",
+      history: { constructed: "every zone verdict in one package" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "zones" ? { ...observation, value: [undefined] } : observation,
+        ),
+    },
+  ],
+});
+
+const ALLOWED_LAW = {
+  statement:
+    "evaluateAllowedPath allows every file of a workspace that declares no allowedPaths, and every test file. In a workspace that declares allowedPaths, a file is allowed exactly when one of those paths holds it as matchGlobWithin judges it, so a path names a file, a directory, or a glob of either; any other file is a starship/allowed-paths finding that names the file, the workspace, and the allowed paths joined by commas, and carries the allowed-paths metadata.",
+  authority:
+    "Track E F0 brief: allowedPaths on any workspace entry, enforced on every linted file by starship/allowed-paths.",
+  limits:
+    "One workspace with up to three allowed paths from a fixed pool of a file, a directory, and globs; files come from a fixed pool of package-relative paths.",
+} satisfies OracleLaw;
+
+const ALLOWED_WORKSPACE = "@acme/api";
+
+const ALLOWED_POOL = ["src/index.ts", "src/handlers/**", "src/runtime", "*.config.ts"];
+
+const ALLOWED_FILES: ReadonlyArray<ReadonlyArray<string>> = [
+  ["src", "index.ts"],
+  ["src", "handlers", "a.ts"],
+  ["src", "handlers", "deep", "b.ts"],
+  ["src", "runtime", "c.ts"],
+  ["src", "util.ts"],
+  ["vite.config.ts"],
+  ["lib", "index.ts"],
+];
+
+type AllowedQuery = {
+  readonly file: number;
+  readonly style: PathStyle;
+  readonly isTest: boolean;
+};
+
+type AllowedHistory = {
+  readonly declared: ReadonlyArray<number> | null;
+  readonly queries: ReadonlyArray<AllowedQuery>;
+};
+
+const STATE_ALLOWED_UNDECLARED = "workspace-without-allowed-paths";
+const STATE_ALLOWED_FILE = "allowed-by-file-path";
+const STATE_ALLOWED_GLOB = "allowed-by-glob";
+const STATE_ALLOWED_DIRECTORY = "allowed-by-directory";
+const STATE_ALLOWED_TEST = "test-file-outside-allowed-paths";
+const STATE_ALLOWED_OUTSIDE = "file-outside-allowed-paths";
+
+const allowedPathsOf = (history: AllowedHistory): ReadonlyArray<string> | undefined =>
+  history.declared === null
+    ? undefined
+    : history.declared.map((index) => ALLOWED_POOL[index] ?? "");
+
+const allowedFileOf = (query: AllowedQuery): string =>
+  styled(ALLOWED_FILES[query.file] ?? [], query.style);
+
+const allowedHolder = (paths: ReadonlyArray<string>, file: string): string | undefined =>
+  paths.find((path) => referenceGlob(`${path}/**`, file));
+
+const allowedVerdict = (history: AllowedHistory, query: AllowedQuery): string => {
+  const paths = allowedPathsOf(history);
+  if (paths === undefined) {
+    return STATE_ALLOWED_UNDECLARED;
+  }
+  const holder = allowedHolder(paths, allowedFileOf(query));
+  if (holder === undefined) {
+    return query.isTest ? STATE_ALLOWED_TEST : STATE_ALLOWED_OUTSIDE;
+  }
+  return holder.includes("*")
+    ? STATE_ALLOWED_GLOB
+    : holder.endsWith(".ts")
+      ? STATE_ALLOWED_FILE
+      : STATE_ALLOWED_DIRECTORY;
+};
+
+oracleProperty({
+  id: "allowed-paths",
+  owns: ["src/core/policy.ts#evaluateAllowedPath"],
+  law: ALLOWED_LAW,
+  histories: {
+    arbitrary: fc.record({
+      declared: fc.option(
+        fc.uniqueArray(fc.nat({ max: ALLOWED_POOL.length - 1 }), { minLength: 1, maxLength: 3 }),
+        { nil: null },
+      ),
+      queries: fc.array(
+        fc.record({
+          file: fc.nat({ max: ALLOWED_FILES.length - 1 }),
+          style: styleArbitrary,
+          isTest: fc.boolean(),
+        }),
+        { minLength: 1, maxLength: 8 },
+      ),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_ALLOWED_UNDECLARED,
+      STATE_ALLOWED_FILE,
+      STATE_ALLOWED_GLOB,
+      STATE_ALLOWED_DIRECTORY,
+      STATE_ALLOWED_TEST,
+      STATE_ALLOWED_OUTSIDE,
+    ],
+    constructed: [
+      {
+        name: "every allowed-path verdict in one workspace",
+        enters: [
+          STATE_ALLOWED_FILE,
+          STATE_ALLOWED_GLOB,
+          STATE_ALLOWED_DIRECTORY,
+          STATE_ALLOWED_TEST,
+          STATE_ALLOWED_OUTSIDE,
+        ],
+        build: (): AllowedHistory => ({
+          declared: [0, 1, 2],
+          queries: [
+            { file: 0, style: "dot", isTest: false },
+            { file: 2, style: "backslash", isTest: false },
+            { file: 3, style: "plain", isTest: true },
+            { file: 4, style: "plain", isTest: true },
+            { file: 4, style: "plain", isTest: false },
+            { file: 5, style: "trailing", isTest: false },
+          ],
+        }),
+      },
+      {
+        name: "a workspace without allowed paths allows every file",
+        enters: [STATE_ALLOWED_UNDECLARED],
+        build: (): AllowedHistory => ({
+          declared: null,
+          queries: [
+            { file: 4, style: "plain", isTest: false },
+            { file: 6, style: "plain", isTest: true },
+          ],
+        }),
+      },
+    ],
+  },
+  model: (history: AllowedHistory): ReadonlyArray<ExpectedFinding | undefined> =>
+    history.queries.map((query) =>
+      allowedVerdict(history, query) === STATE_ALLOWED_OUTSIDE
+        ? coreFinding("starship/allowed-paths", [
+            allowedFileOf(query),
+            ALLOWED_WORKSPACE,
+            (allowedPathsOf(history) ?? []).join(", "),
+          ])
+        : undefined,
+    ),
+  driver: (history, observe) => {
+    const paths = allowedPathsOf(history);
+    const workspace =
+      paths === undefined
+        ? { name: ALLOWED_WORKSPACE }
+        : { name: ALLOWED_WORKSPACE, allowedPaths: paths };
+    observe(
+      "paths",
+      history.queries.map((query) =>
+        attempt(() =>
+          evaluateAllowedPath(workspace, {
+            fileRelative: allowedFileOf(query),
+            isTest: query.isTest,
+          }),
+        ),
+      ),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs(
+      "paths",
+      "allowed-path verdicts",
+      judged(observed(observations, "paths")?.value, expected),
+      expected.map(owed),
+    ) ?? pass,
+  reached: (history) => history.queries.map((query) => allowedVerdict(history, query)),
+  calibrations: [
+    {
+      name: "allowing a file outside the allowed paths fails",
+      law: "allowed-path verdicts",
+      history: { constructed: "every allowed-path verdict in one workspace" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "paths"
+            ? { ...observation, value: [undefined, undefined, undefined, undefined, undefined] }
+            : observation,
+        ),
+    },
+  ],
+});
+
+const MEMBER_NAMES = ["@acme/p0", "@acme/p1", "@acme/p2", "@acme/p3", "@acme/p4", "@acme/p5"];
+
+const DB_PACKAGE = "@acme/db";
+
+const GHOST = "@acme/ghost";
+
+const EXTERNALS = ["left-pad", "@ext/kit", "orm-kit", "@orm/core"];
+
+const TARGET_NAMES = [...MEMBER_NAMES, DB_PACKAGE, GHOST, ...EXTERNALS];
+
+const KINDS: ReadonlyArray<Kind> = ["app", "domain", "vendor", "platform", "shared", "tooling"];
+
+const LAYER: Readonly<Record<Exclude<Kind, "tooling">, number>> = {
+  shared: 0,
+  platform: 1,
+  domain: 2,
+  vendor: 2,
+  app: 3,
+};
+
+const isolated = (kind: Kind): boolean => kind === "domain" || kind === "vendor";
+
+type MemberPlan = {
+  readonly kind: Kind;
+  readonly db: boolean;
+  readonly allowServer: ReadonlyArray<string> | null;
+};
+
+type SelectorPlan =
+  { readonly name: string } | { readonly first: Kind; readonly rest: ReadonlyArray<Kind> };
+
+type RulePlan = {
+  readonly from: SelectorPlan;
+  readonly deny: SelectorPlan;
+  readonly allowTests: boolean;
+  readonly example: boolean;
+};
+
+type WaiverPlan = {
+  readonly query: number;
+  readonly active: boolean;
+  readonly kind: WaiverRecord["kind"];
+  readonly variant: "exact" | "other-from" | "other-target";
+};
+
+type ModelWorkspace = {
+  readonly name: string;
+  readonly kind: Kind;
+  readonly db: string | null;
+  readonly allowServer: ReadonlyArray<string> | null;
+};
+
+const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
+  fc.record({
+    kind: fc.constant("app"),
+    db: fc.constant(false),
+    allowServer: fc.option(
+      fc.uniqueArray(fc.constantFrom(...MEMBER_NAMES, DB_PACKAGE), { maxLength: 3 }),
+      { nil: null },
+    ),
+  }),
+  fc.record({
+    kind: fc.constantFrom("domain", "vendor"),
+    db: fc.boolean(),
+    allowServer: fc.constant(null),
+  }),
+  fc.record({
+    kind: fc.constantFrom("platform", "shared", "tooling"),
+    db: fc.constant(false),
+    allowServer: fc.constant(null),
+  }),
+);
+
+const selectorArbitrary: fc.Arbitrary<SelectorPlan> = fc.oneof(
+  fc.record({ name: fc.constantFrom(...TARGET_NAMES) }),
+  fc.record({
+    first: fc.constantFrom(...KINDS),
+    rest: fc.uniqueArray(fc.constantFrom(...KINDS), { maxLength: 2 }),
+  }),
+);
+
+const ruleArbitrary: fc.Arbitrary<RulePlan> = fc.record({
+  from: selectorArbitrary,
+  deny: selectorArbitrary,
+  allowTests: fc.boolean(),
+  example: fc.boolean(),
+});
+
+const waiverArbitrary: fc.Arbitrary<WaiverPlan> = fc.record({
+  query: fc.nat({ max: 7 }),
+  active: fc.boolean(),
+  kind: fc.constantFrom("dag-edge", "import"),
+  variant: fc.constantFrom("exact", "other-from", "other-target"),
+});
+
+const RULE_WAYS: CustomRule["ways"] = [{ safety: "care", text: "Route it through an app." }];
+
+const ruleId = (index: number): string => `acme/rule-${index}`;
+
+const selectorOf = (plan: SelectorPlan): RuleSelector =>
+  "name" in plan ? plan.name : { kind: [plan.first, ...plan.rest] };
+
+const ruleOf = (plan: RulePlan, index: number): CustomRule => {
+  const base: CustomRule = {
+    id: ruleId(index),
+    from: selectorOf(plan.from),
+    deny: selectorOf(plan.deny),
+    why: "Keep these packages apart.",
+    ways: RULE_WAYS,
+    allowTests: plan.allowTests,
+  };
+  return plan.example ? { ...base, example: { finding: "a uses b", fixed: "a uses c" } } : base;
+};
+
+const ruleMetaOf = (plan: RulePlan, index: number): RuleMeta => {
+  const base: RuleMeta = { id: ruleId(index), why: "Keep these packages apart.", ways: RULE_WAYS };
+  return plan.example ? { ...base, example: { finding: "a uses b", fixed: "a uses c" } } : base;
+};
+
+const modelSelects = (plan: SelectorPlan, name: string, kind: Kind | undefined): boolean =>
+  "name" in plan
+    ? plan.name === name
+    : kind !== undefined && (plan.first === kind || plan.rest.includes(kind));
+
+const DB_WORKSPACE: ModelWorkspace = {
+  name: DB_PACKAGE,
+  kind: "platform",
+  db: null,
+  allowServer: null,
+};
+
+const modelWorkspaces = (
+  members: ReadonlyArray<MemberPlan>,
+  database: boolean,
+): ReadonlyArray<ModelWorkspace> => [
+  ...members.map((member, index) => ({
+    name: MEMBER_NAMES[index] ?? GHOST,
+    kind: member.kind,
+    db: member.db && database ? `slice${index}` : null,
+    allowServer: member.allowServer,
+  })),
+  ...(database ? [DB_WORKSPACE] : []),
+];
+
+const modelEdge = (
+  from: ModelWorkspace,
+  to: ModelWorkspace,
+  dev: boolean,
+  server: boolean,
+  database: boolean,
+): CoreRuleId | undefined => {
+  if (to.kind === "tooling") {
+    return dev || from.kind === "tooling" ? undefined : "starship/tooling-no-prod-import";
+  }
+  if (from.kind !== "tooling") {
+    const downward = LAYER[to.kind] < LAYER[from.kind];
+    const sibling = from.kind === to.kind && (from.kind === "platform" || from.kind === "shared");
+    if (!downward && !sibling) {
+      return isolated(from.kind) && isolated(to.kind)
+        ? "starship/domain-vendor-isolation"
+        : "starship/kind-matrix";
+    }
+  }
+  if (
+    from.allowServer !== null &&
+    to.kind !== "shared" &&
+    !(server && from.allowServer.includes(to.name))
+  ) {
+    return "starship/ui-browser-boundary";
+  }
+  return database && to.name === DB_PACKAGE && isolated(from.kind) && from.db === null
+    ? "starship/db-owner-required"
+    : undefined;
+};
+
+const firstRule = (
+  rules: ReadonlyArray<RulePlan>,
+  from: ModelWorkspace,
+  target: string,
+  targetKind: Kind | undefined,
+  dev: boolean,
+): number =>
+  rules.findIndex(
+    (rule) =>
+      !(dev && rule.allowTests) &&
+      modelSelects(rule.from, from.name, from.kind) &&
+      modelSelects(rule.deny, target, targetKind),
+  );
+
+type DatabasePlan = {
+  readonly prefix: boolean;
+  readonly runtime: boolean;
+  readonly allowed: boolean;
+  readonly orm: boolean;
+};
+
+const BARE_DATABASE: DatabasePlan = { prefix: false, runtime: false, allowed: false, orm: false };
+
+const databasePack = (plan: DatabasePlan): Pack => {
+  const base = plan.orm
+    ? { package: DB_PACKAGE, banOrmInApps: ["orm-kit", "@orm/core"] }
+    : { package: DB_PACKAGE };
+  const prefixed = plan.prefix ? { ...base, schemaPrefix: "tables/" } : base;
+  const runtime = plan.runtime ? { ...prefixed, runtimeSubpath: "connect" } : prefixed;
+  return Starship.database(plan.allowed ? { ...runtime, allowedSubpaths: ["migrate"] } : runtime);
+};
+
+const configOf = (
+  members: ReadonlyArray<MemberPlan>,
+  database: DatabasePlan | null,
+  hosts: ReadonlyArray<string>,
+  rules: ReadonlyArray<RulePlan>,
+): StarshipConfig => {
+  const entries: Array<[string, WorkspaceDecl]> = members.map((member, index) => {
+    const decl: WorkspaceDecl =
+      member.db && database !== null
+        ? { kind: member.kind, db: `slice${index}` }
+        : { kind: member.kind };
+    return [
+      MEMBER_NAMES[index] ?? GHOST,
+      member.allowServer === null
+        ? decl
+        : { ...decl, ui: { serverPaths: ["src/server"], allowServer: member.allowServer } },
+    ];
+  });
+  const dbEntry: [string, WorkspaceDecl] = [DB_PACKAGE, { kind: "platform" }];
+  const packages = Object.fromEntries(database === null ? entries : [...entries, dbEntry]);
+  const packs: Array<Pack> = [Starship.core(), Starship.effect({ hosts })];
+  const [first, ...rest] = rules.map(ruleOf);
+  return Starship.define({
+    workspaces: { packages },
+    packs: [
+      ...packs,
+      ...(database === null ? [] : [databasePack(database)]),
+      ...(first === undefined ? [] : [Starship.rules([first, ...rest])]),
+    ],
+  });
+};
+
+const discoveredOf = (
+  members: ReadonlyArray<MemberPlan>,
+  database: boolean,
+): ReadonlyArray<DiscoveredWorkspaceSummary> => [
+  ...members.map((_member, index) => ({
+    name: MEMBER_NAMES[index] ?? GHOST,
+    dir: `pkgs/p${index}`,
+  })),
+  ...(database ? [{ name: DB_PACKAGE, dir: "pkgs/db" }] : []),
+];
+
+const waiverRecords = (
+  waivers: ReadonlyArray<WaiverPlan>,
+  edges: ReadonlyArray<{ readonly from: string; readonly target: string }>,
+): ReadonlyArray<WaiverRecord> =>
+  waivers.flatMap((waiver) => {
+    const edge = edges[waiver.query % Math.max(edges.length, 1)];
+    if (edge === undefined) {
+      return [];
+    }
+    return [
+      {
+        status: waiver.active ? "active" : "inactive",
+        kind: waiver.kind,
+        from: waiver.variant === "other-from" ? GHOST : edge.from,
+        target: waiver.variant === "other-target" ? `${edge.target}-other` : edge.target,
+      },
+    ];
+  });
+
+const waivedBy = (
+  records: ReadonlyArray<WaiverRecord>,
+  kind: WaiverRecord["kind"],
+  from: string,
+  target: string,
+): boolean =>
+  records.some(
+    (record) =>
+      record.status === "active" &&
+      record.kind === kind &&
+      record.from === from &&
+      record.target === target,
+  );
+
+const DEPENDENCY_LAW = {
+  statement:
+    "For a declared source workspace, evaluateDependency reports the first violation among: tooling-no-prod-import (non-tooling prod dep on tooling), domain-vendor-isolation (domain or vendor on domain or vendor), kind-matrix (not strictly lower in app > domain = vendor > platform > shared, except platform/shared to own kind), ui-browser-boundary (UI app on non-shared/non-tooling outside ui.allowServer), db-owner-required (domain/vendor without db on db package), and matching custom rules (unless allowTests on devDependencies). Tooling and undeclared sources pass; only an exact active dag-edge waiver suppresses a finding. JSON-round-tripped policies evaluate identically.",
+  authority:
+    "Starship v2 blueprint, sections 1.1 (six kinds, downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1.",
+  limits:
+    "Up to six declared packages, one database package, two custom rules, and four waivers; dependency specs are names, not resolved paths.",
+} satisfies OracleLaw;
+
+type DependencyQuery = {
+  readonly from: string;
+  readonly to: string;
+  readonly field: DependencyField;
+};
+
+type DependencyHistory = {
+  readonly members: ReadonlyArray<MemberPlan>;
+  readonly database: boolean;
+  readonly rules: ReadonlyArray<RulePlan>;
+  readonly queries: ReadonlyArray<DependencyQuery>;
+  readonly waivers: ReadonlyArray<WaiverPlan>;
+};
+
+type DependencyOutcome = {
+  readonly base: ExpectedFinding | undefined;
+  readonly waived: ExpectedFinding | undefined;
+};
+
+const dependencyRecords = (history: DependencyHistory): ReadonlyArray<WaiverRecord> =>
+  waiverRecords(
+    history.waivers,
+    history.queries.map((query) => ({ from: query.from, target: query.to })),
+  );
+
+const expectedDependency = (
+  history: DependencyHistory,
+  query: DependencyQuery,
+): DependencyOutcome => {
+  const workspaces = modelWorkspaces(history.members, history.database);
+  const from = workspaces.find((workspace) => workspace.name === query.from);
+  const to = workspaces.find((workspace) => workspace.name === query.to);
+  if (from === undefined) {
+    return { base: undefined, waived: undefined };
+  }
+  const dev = query.field === "devDependencies";
+  const edge: PolicyEdge = { from: query.from, to: query.to, field: query.field };
+  const builtIn = to === undefined ? undefined : modelEdge(from, to, dev, true, history.database);
+  const custom = firstRule(history.rules, from, query.to, to?.kind, dev);
+  const customPlan = history.rules[custom];
+  const base: ExpectedFinding | undefined =
+    builtIn !== undefined
+      ? coreFinding(builtIn, [query.from, query.to], { edge })
+      : customPlan === undefined
+        ? undefined
+        : {
+            finding: { rule: ruleId(custom), meta: ruleMetaOf(customPlan, custom), edge },
+            mentions: [query.from, query.to],
+          };
+  return {
+    base,
+    waived: waivedBy(dependencyRecords(history), "dag-edge", query.from, query.to)
+      ? undefined
+      : base,
+  };
+};
+
+const STATE_DEP_TOOLING_PROD = "production-edge-to-tooling-rejected";
+const STATE_DEP_TOOLING_DEV = "dev-edge-to-tooling-accepted";
+const STATE_DEP_ISOLATION = "domain-vendor-edge-rejected";
+const STATE_DEP_UPWARD = "upward-edge-rejected";
+const STATE_DEP_DOWNWARD = "downward-edge-accepted";
+const STATE_DEP_UI_GATED = "ui-app-edge-outside-allow-server-rejected";
+const STATE_DEP_UI_ALLOWED = "ui-app-edge-in-allow-server-accepted";
+const STATE_DEP_DB_OWNER = "database-edge-without-db-rejected";
+const STATE_DEP_CUSTOM_KIND = "custom-kind-selector-hit";
+const STATE_DEP_CUSTOM_NAME = "custom-name-selector-hit";
+const STATE_DEP_ALLOW_TESTS = "custom-rule-exempts-dev-edge";
+const STATE_DEP_WAIVED = "active-waiver-suppresses-finding";
+const STATE_DEP_INACTIVE = "inactive-waiver-changes-nothing";
+const STATE_DEP_NEAR_MISS = "near-miss-waiver-changes-nothing";
+const STATE_DEP_GHOST = "undeclared-source-ignored";
+
+const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => {
+  const workspaces = modelWorkspaces(history.members, history.database);
+  const records = dependencyRecords(history);
+  return history.queries.flatMap((query) => {
+    const hit: Array<string> = [];
+    const from = workspaces.find((workspace) => workspace.name === query.from);
+    const to = workspaces.find((workspace) => workspace.name === query.to);
+    const outcome = expectedDependency(history, query);
+    const rule = outcome.base?.finding.rule;
+    if (from === undefined) {
+      return [STATE_DEP_GHOST];
+    }
+    const dev = query.field === "devDependencies";
+    hit.push(
+      ...(rule === "starship/tooling-no-prod-import" ? [STATE_DEP_TOOLING_PROD] : []),
+      ...(to?.kind === "tooling" && dev && from.kind !== "tooling" ? [STATE_DEP_TOOLING_DEV] : []),
+      ...(rule === "starship/domain-vendor-isolation" ? [STATE_DEP_ISOLATION] : []),
+      ...(rule === "starship/kind-matrix" ? [STATE_DEP_UPWARD] : []),
+      ...(rule === "starship/ui-browser-boundary" ? [STATE_DEP_UI_GATED] : []),
+      ...(rule === "starship/db-owner-required" ? [STATE_DEP_DB_OWNER] : []),
+    );
+    if (
+      to !== undefined &&
+      to.kind !== "tooling" &&
+      from.kind !== "tooling" &&
+      rule === undefined
+    ) {
+      hit.push(
+        LAYER[to.kind] < LAYER[from.kind] ? STATE_DEP_DOWNWARD : "",
+        from.allowServer?.includes(to.name) === true ? STATE_DEP_UI_ALLOWED : "",
+      );
+    }
+    const custom = history.rules.find((_rule, index) => ruleId(index) === rule);
+    if (custom !== undefined) {
+      hit.push("name" in custom.deny ? STATE_DEP_CUSTOM_NAME : STATE_DEP_CUSTOM_KIND);
+    }
+    if (
+      dev &&
+      rule === undefined &&
+      history.rules.some(
+        (candidate) =>
+          candidate.allowTests &&
+          modelSelects(candidate.from, from.name, from.kind) &&
+          modelSelects(candidate.deny, query.to, to?.kind),
+      )
+    ) {
+      hit.push(STATE_DEP_ALLOW_TESTS);
+    }
+    if (outcome.base !== undefined) {
+      const matching = records.filter(
+        (record) => record.from === query.from && record.target === query.to,
+      );
+      hit.push(
+        outcome.waived === undefined ? STATE_DEP_WAIVED : "",
+        matching.some((record) => record.status === "inactive") ? STATE_DEP_INACTIVE : "",
+        records.some(
+          (record) =>
+            record.status === "active" &&
+            record.kind === "dag-edge" &&
+            (record.from === query.from) !== (record.target === query.to),
+        ) && outcome.waived !== undefined
+          ? STATE_DEP_NEAR_MISS
+          : "",
+      );
+    }
+    return hit.filter((state) => state !== "");
+  });
+};
+
+const toolingReachable = (
+  history: DependencyHistory,
+  accepted: ReadonlyArray<boolean>,
+): ReadonlyArray<string> => {
+  const workspaces = modelWorkspaces(history.members, history.database);
+  const kindOf = (name: string): Kind | undefined =>
+    workspaces.find((workspace) => workspace.name === name)?.kind;
+  const edges = history.queries.filter(
+    (query, index) =>
+      query.field !== "devDependencies" &&
+      accepted[index] === true &&
+      kindOf(query.from) !== undefined &&
+      kindOf(query.to) !== undefined,
+  );
+  return workspaces
+    .filter((workspace) => workspace.kind !== "tooling")
+    .flatMap((workspace) => {
+      const seen = new Set([workspace.name]);
+      const queue = [workspace.name];
+      for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
+        for (const edge of edges) {
+          if (edge.from === node && !seen.has(edge.to)) {
+            seen.add(edge.to);
+            queue.push(edge.to);
+          }
+        }
+      }
+      return [...seen].flatMap((name) =>
+        kindOf(name) === "tooling" ? [`${workspace.name} -> ${name}`] : [],
+      );
+    });
+};
+
+const dependencyQueryArbitrary: fc.Arbitrary<DependencyQuery> = fc.record({
+  from: fc.constantFrom(...MEMBER_NAMES, GHOST),
+  to: fc.constantFrom(...TARGET_NAMES),
+  field: fc.constantFrom(
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ),
+});
+
+const p = (index: number): string => MEMBER_NAMES[index] ?? GHOST;
+
+const SHOWCASE_MEMBERS: ReadonlyArray<MemberPlan> = [
+  { kind: "app", db: false, allowServer: [p(1), DB_PACKAGE] },
+  { kind: "domain", db: true, allowServer: null },
+  { kind: "vendor", db: false, allowServer: null },
+  { kind: "platform", db: false, allowServer: null },
+  { kind: "shared", db: false, allowServer: null },
+  { kind: "tooling", db: false, allowServer: null },
+];
+
+oracleProperty({
+  id: "dependency-edges",
+  owns: [
+    "src/core/policy.ts#compilePolicy",
+    "src/core/policy.ts#evaluateDependency",
+    "src/core/policy.ts#workspaceOf",
+  ],
+  law: DEPENDENCY_LAW,
+  histories: {
+    arbitrary: fc.record({
+      members: fc.array(memberArbitrary, { minLength: 1, maxLength: 6 }),
+      database: fc.boolean(),
+      rules: fc.array(ruleArbitrary, { maxLength: 2 }),
+      queries: fc.array(dependencyQueryArbitrary, { minLength: 1, maxLength: 8 }),
+      waivers: fc.array(waiverArbitrary, { maxLength: 4 }),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_DEP_TOOLING_PROD,
+      STATE_DEP_TOOLING_DEV,
+      STATE_DEP_ISOLATION,
+      STATE_DEP_UPWARD,
+      STATE_DEP_DOWNWARD,
+      STATE_DEP_UI_GATED,
+      STATE_DEP_UI_ALLOWED,
+      STATE_DEP_DB_OWNER,
+      STATE_DEP_CUSTOM_KIND,
+      STATE_DEP_CUSTOM_NAME,
+      STATE_DEP_ALLOW_TESTS,
+      STATE_DEP_WAIVED,
+      STATE_DEP_INACTIVE,
+      STATE_DEP_NEAR_MISS,
+      STATE_DEP_GHOST,
+    ],
+    constructed: [
+      {
+        name: "every kind edge in one workspace",
+        enters: [
+          STATE_DEP_TOOLING_PROD,
+          STATE_DEP_TOOLING_DEV,
+          STATE_DEP_ISOLATION,
+          STATE_DEP_UPWARD,
+          STATE_DEP_DOWNWARD,
+          STATE_DEP_UI_GATED,
+          STATE_DEP_UI_ALLOWED,
+          STATE_DEP_DB_OWNER,
+        ],
+        build: () => ({
+          members: SHOWCASE_MEMBERS,
+          database: true,
+          rules: [],
+          queries: [
+            { from: p(1), to: p(5), field: "dependencies" },
+            { from: p(1), to: p(5), field: "devDependencies" },
+            { from: p(1), to: p(2), field: "dependencies" },
+            { from: p(4), to: p(3), field: "peerDependencies" },
+            { from: p(1), to: p(3), field: "dependencies" },
+            { from: p(0), to: p(3), field: "dependencies" },
+            { from: p(0), to: p(1), field: "optionalDependencies" },
+            { from: p(2), to: DB_PACKAGE, field: "dependencies" },
+          ],
+          waivers: [],
+        }),
+      },
+      {
+        name: "custom rules by kind and by name with a dev exemption",
+        enters: [STATE_DEP_CUSTOM_KIND, STATE_DEP_CUSTOM_NAME, STATE_DEP_ALLOW_TESTS],
+        build: () => ({
+          members: SHOWCASE_MEMBERS,
+          database: true,
+          rules: [
+            {
+              from: { first: "platform", rest: ["vendor"] },
+              deny: { first: "shared", rest: [] },
+              allowTests: true,
+              example: true,
+            },
+            { from: { name: p(1) }, deny: { name: "left-pad" }, allowTests: false, example: false },
+          ],
+          queries: [
+            { from: p(3), to: p(4), field: "dependencies" },
+            { from: p(1), to: "left-pad", field: "dependencies" },
+            { from: p(3), to: p(4), field: "devDependencies" },
+          ],
+          waivers: [],
+        }),
+      },
+      {
+        name: "waivers suppress only their exact active edge",
+        enters: [STATE_DEP_WAIVED, STATE_DEP_INACTIVE, STATE_DEP_NEAR_MISS, STATE_DEP_GHOST],
+        build: () => ({
+          members: SHOWCASE_MEMBERS,
+          database: false,
+          rules: [],
+          queries: [
+            { from: p(1), to: p(2), field: "dependencies" },
+            { from: p(4), to: p(3), field: "dependencies" },
+            { from: p(1), to: p(5), field: "dependencies" },
+            { from: GHOST, to: p(3), field: "dependencies" },
+          ],
+          waivers: [
+            { query: 0, active: true, kind: "dag-edge", variant: "exact" },
+            { query: 1, active: false, kind: "dag-edge", variant: "exact" },
+            { query: 2, active: true, kind: "dag-edge", variant: "other-target" },
+            { query: 2, active: true, kind: "import", variant: "exact" },
+          ],
+        }),
+      },
+    ],
+  },
+  model: (history: DependencyHistory) => {
+    const outcomes = history.queries.map((query) => expectedDependency(history, query));
+    return {
+      base: outcomes.map((outcome) => outcome.base),
+      waived: outcomes.map((outcome) => outcome.waived),
+    };
+  },
+  driver: (history, observe) => {
+    const compiled = attempt(() =>
+      compilePolicy(
+        configOf(history.members, history.database ? BARE_DATABASE : null, [], history.rules),
+        discoveredOf(history.members, history.database),
+      ),
+    );
+    const clone = compiled === "threw" ? "threw" : attempt(() => roundTrip(compiled));
+    const records = dependencyRecords(history);
+    const evaluate = (
+      target: CompiledPolicy | "threw",
+      query: DependencyQuery,
+      waivers: ReadonlyArray<WaiverRecord> | null,
+    ) =>
+      target === "threw"
+        ? "threw"
+        : attempt(() =>
+            evaluateDependency(
+              target,
+              waivers === null
+                ? { from: query.from, to: query.to, field: query.field }
+                : { from: query.from, to: query.to, field: query.field, waivers },
+            ),
+          );
+    observe(
+      "base",
+      history.queries.map((query) => evaluate(compiled, query, null)),
+    );
+    observe(
+      "clone",
+      history.queries.map((query) => evaluate(clone, query, null)),
+    );
+    observe(
+      "waived",
+      history.queries.map((query) => evaluate(compiled, query, records)),
+    );
+  },
+  check: (history, observations, expected) => {
+    const base = judged(observed(observations, "base")?.value, expected.base);
+    const accepted = base === "malformed" ? [] : base.map((verdict) => verdict === undefined);
+    return (
+      differs("base", "edge verdicts", base, expected.base.map(owed)) ??
+      differs(
+        "clone",
+        "json round trip",
+        judged(observed(observations, "clone")?.value, expected.base),
+        expected.base.map(owed),
+      ) ??
+      differs(
+        "waived",
+        "waiver strictness",
+        judged(observed(observations, "waived")?.value, expected.waived),
+        expected.waived.map(owed),
+      ) ??
+      differs(
+        "base",
+        "tooling unreachable from production",
+        toolingReachable(history, accepted),
+        [],
+      ) ??
+      pass
+    );
+  },
+  reached: (history) => dependencyStates(history),
+  calibrations: [
+    {
+      name: "accepting a domain that depends on a vendor fails",
+      law: "edge verdicts",
+      history: { constructed: "every kind edge in one workspace" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "base" ? { ...observation, value: [undefined] } : observation,
+        ),
+    },
+    {
+      name: "a waiver that suppresses a neighbouring edge fails",
+      law: "waiver strictness",
+      history: { constructed: "waivers suppress only their exact active edge" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "waived"
+            ? { ...observation, value: [undefined, undefined, undefined, undefined] }
+            : observation,
+        ),
+    },
+  ],
+});
+
+const IMPORT_LAW = {
+  statement:
+    "For a declared package importing another, evaluateImport reports the first violation among: shared-browser-safe (node:/bun: in shared non-test), db-no-orm-in-apps (banned ORM in app non-test), dependency rules (tests as devDependencies; UI ui.allowServer allowed only under ui.serverPaths), db-runtime-subpath (runtime subpath outside app/host/tooling/test), db-slice-isolation (db owner outside root, own slice, or allowedSubpaths), and matching custom rules (unless allowTests in tests). Same-package and undeclared imports pass; only an exact active import waiver suppresses a finding. JSON-round-tripped policies evaluate identically.",
+  authority:
+    "Starship v2 blueprint, sections 1.1 (UI apps, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInApps; effect hosts; rules; active sunset waivers only), approved for SV1.",
+  limits:
+    "Up to six declared packages, one database package with default or custom prefix and runtime subpath, and a fixed vocabulary of files, subpaths, and external specifiers; relative specifiers stand for cross-package paths.",
+} satisfies OracleLaw;
+
+type ImportTarget =
+  | { readonly workspace: string; readonly sub: string; readonly relative: boolean }
+  | { readonly external: string };
+
+type ImportQuery = {
+  readonly from: string;
+  readonly file: string;
+  readonly isTest: boolean;
+  readonly target: ImportTarget;
+};
+
+type ImportHistory = {
+  readonly members: ReadonlyArray<MemberPlan>;
+  readonly database: DatabasePlan | null;
+  readonly hosts: ReadonlyArray<string>;
+  readonly rules: ReadonlyArray<RulePlan>;
+  readonly queries: ReadonlyArray<ImportQuery>;
+  readonly waivers: ReadonlyArray<WaiverPlan>;
+};
+
+type ResolvedImport = {
+  readonly specifier: string;
+  readonly targetPackage: string | undefined;
+};
+
+const IMPORT_FILES = [
+  "src/index.ts",
+  "src/server/api.ts",
+  "./src/server/",
+  String.raw`src\server\deep\x.ts`,
+  "lib/server/x.ts",
+];
+
+const IMPORT_SUBPATHS = [
+  "",
+  "/x",
+  "/schema/slice0",
+  "/schema/slice1",
+  "/tables/slice0",
+  "/tables/slice1",
+  "/runtime",
+  "/runtime/pool",
+  "/connect",
+  "/migrate",
+  "/migrate/v1",
+];
+
+const EXTERNAL_SPECIFIERS = [
+  "orm-kit",
+  "orm-kit/sub",
+  "@orm/core",
+  "@orm/core/pg",
+  "left-pad",
+  "@ext/kit/x",
+  "node:fs",
+  "bun:sqlite",
+];
+
+const ORM_PACKAGES: ReadonlySet<string> = new Set(["orm-kit", "@orm/core"]);
+
+const resolvedImport = (target: ImportTarget): ResolvedImport =>
+  "external" in target
+    ? { specifier: target.external, targetPackage: undefined }
+    : {
+        specifier: target.relative ? "../other/src/x.ts" : `${target.workspace}${target.sub}`,
+        targetPackage: target.workspace,
+      };
+
+const modelPackageName = (specifier: string): string =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
+
+const within = (base: string, path: string): boolean =>
+  path === base || path.startsWith(`${base}/`);
+
+const modelDatabaseImport = (
+  history: ImportHistory,
+  database: DatabasePlan,
+  from: ModelWorkspace,
+  specifier: string,
+  dev: boolean,
+): CoreRuleId | undefined => {
+  const runtime = database.runtime ? "connect" : "runtime";
+  const prefix = database.prefix ? "tables/" : "schema/";
+  const sub =
+    specifier === DB_PACKAGE
+      ? ""
+      : specifier.startsWith(`${DB_PACKAGE}/`)
+        ? specifier.slice(DB_PACKAGE.length + 1)
+        : specifier;
+  if (within(runtime, sub)) {
+    return dev ||
+      from.kind === "app" ||
+      from.kind === "tooling" ||
+      history.hosts.includes(from.name)
+      ? undefined
+      : "starship/db-runtime-subpath";
+  }
+  return from.db === null ||
+    sub === "" ||
+    within(`${prefix}${from.db}`, sub) ||
+    (database.allowed && within("migrate", sub))
+    ? undefined
+    : "starship/db-slice-isolation";
+};
+
+const importRecords = (history: ImportHistory): ReadonlyArray<WaiverRecord> =>
+  waiverRecords(
+    history.waivers,
+    history.queries.map((query) => ({
+      from: query.from,
+      target: resolvedImport(query.target).specifier,
+    })),
+  );
+
+const expectedImport = (history: ImportHistory, query: ImportQuery): DependencyOutcome => {
+  const workspaces = modelWorkspaces(history.members, history.database !== null);
+  const from = workspaces.find((workspace) => workspace.name === query.from);
+  const { specifier, targetPackage } = resolvedImport(query.target);
+  if (from === undefined || targetPackage === query.from) {
+    return { base: undefined, waived: undefined };
+  }
+  const dev = query.isTest;
+  const to = workspaces.find((workspace) => workspace.name === targetPackage);
+  const server = from.allowServer !== null && referenceGlob("src/server/**", query.file);
+  const database = history.database;
+  const runtimeRule: CoreRuleId | undefined =
+    !dev && from.kind === "shared" && /^(?:node|bun):/.test(specifier)
+      ? "starship/shared-browser-safe"
+      : !dev &&
+          from.kind === "app" &&
+          database?.orm === true &&
+          ORM_PACKAGES.has(modelPackageName(specifier))
+        ? "starship/db-no-orm-in-apps"
+        : undefined;
+  const edgeRule =
+    to === undefined ? undefined : modelEdge(from, to, dev, server, database !== null);
+  const databaseRule =
+    to?.name === DB_PACKAGE && database !== null
+      ? modelDatabaseImport(history, database, from, specifier, dev)
+      : undefined;
+  const targetName = targetPackage ?? modelPackageName(specifier);
+  const custom = firstRule(history.rules, from, targetName, to?.kind, dev);
+  const customPlan = history.rules[custom];
+  const base: ExpectedFinding | undefined =
+    runtimeRule !== undefined
+      ? coreFinding(runtimeRule, [query.from, specifier])
+      : edgeRule !== undefined
+        ? coreFinding(edgeRule, [query.from, to?.name ?? ""])
+        : databaseRule !== undefined
+          ? coreFinding(databaseRule, [query.from, specifier])
+          : customPlan === undefined
+            ? undefined
+            : {
+                finding: { rule: ruleId(custom), meta: ruleMetaOf(customPlan, custom) },
+                mentions: [query.from, targetName],
+              };
+  return {
+    base,
+    waived: waivedBy(importRecords(history), "import", query.from, specifier) ? undefined : base,
+  };
+};
+
+const importQueryArbitrary: fc.Arbitrary<ImportQuery> = fc.record({
+  from: fc.constantFrom(...MEMBER_NAMES, GHOST),
+  file: fc.constantFrom(...IMPORT_FILES),
+  isTest: fc.boolean(),
+  target: fc.oneof(
+    fc.record({
+      workspace: fc.constantFrom(...MEMBER_NAMES, DB_PACKAGE, GHOST),
+      sub: fc.constantFrom(...IMPORT_SUBPATHS),
+      relative: fc.boolean(),
+    }),
+    fc.record({ external: fc.constantFrom(...EXTERNAL_SPECIFIERS) }),
+  ),
+});
+
+const databasePlanArbitrary: fc.Arbitrary<DatabasePlan> = fc.record({
+  prefix: fc.boolean(),
+  runtime: fc.boolean(),
+  allowed: fc.boolean(),
+  orm: fc.boolean(),
+});
+
+const STATE_IMPORT_SHARED_RUNTIME = "shared-runtime-module-rejected";
+const STATE_IMPORT_SHARED_TEST = "shared-runtime-module-in-test-accepted";
+const STATE_IMPORT_ORM = "app-orm-import-rejected";
+const STATE_IMPORT_BROWSER = "browser-file-import-rejected";
+const STATE_IMPORT_SERVER = "server-file-import-accepted";
+const STATE_IMPORT_OWN_SLICE = "owner-imports-own-slice";
+const STATE_IMPORT_OTHER_SLICE = "owner-imports-other-slice";
+const STATE_IMPORT_ALLOWED_SUBPATH = "owner-imports-allowed-subpath";
+const STATE_IMPORT_RUNTIME_REJECTED = "runtime-import-rejected";
+const STATE_IMPORT_RUNTIME_HOST = "runtime-import-from-host-accepted";
+const STATE_IMPORT_RUNTIME_TEST = "runtime-import-from-test-accepted";
+const STATE_IMPORT_SELF = "self-import-ignored";
+const STATE_IMPORT_CUSTOM = "custom-rule-on-external-package";
+const STATE_IMPORT_WAIVED = "active-import-waiver-suppresses-finding";
+
+const importStates = (history: ImportHistory): ReadonlyArray<string> => {
+  const workspaces = modelWorkspaces(history.members, history.database !== null);
+  return history.queries.flatMap((query) => {
+    const from = workspaces.find((workspace) => workspace.name === query.from);
+    const { specifier, targetPackage } = resolvedImport(query.target);
+    const outcome = expectedImport(history, query);
+    const rule = outcome.base?.finding.rule;
+    const runtimeModule = /^(?:node|bun):/.test(specifier);
+    const database = history.database;
+    const toDatabase = targetPackage === DB_PACKAGE && database !== null && from !== undefined;
+    const sub = toDatabase ? specifier.slice(DB_PACKAGE.length + 1) : "";
+    const runtime = database?.runtime === true ? "connect" : "runtime";
+    const states = [
+      rule === "starship/shared-browser-safe" ? STATE_IMPORT_SHARED_RUNTIME : "",
+      from?.kind === "shared" && runtimeModule && query.isTest ? STATE_IMPORT_SHARED_TEST : "",
+      rule === "starship/db-no-orm-in-apps" ? STATE_IMPORT_ORM : "",
+      rule === "starship/ui-browser-boundary" ? STATE_IMPORT_BROWSER : "",
+      from?.allowServer !== null &&
+      from?.allowServer !== undefined &&
+      targetPackage !== undefined &&
+      from.allowServer.includes(targetPackage) &&
+      rule === undefined &&
+      referenceGlob("src/server/**", query.file)
+        ? STATE_IMPORT_SERVER
+        : "",
+      toDatabase && from?.db !== null && rule === undefined && sub.endsWith(from?.db ?? "-")
+        ? STATE_IMPORT_OWN_SLICE
+        : "",
+      rule === "starship/db-slice-isolation" ? STATE_IMPORT_OTHER_SLICE : "",
+      toDatabase && from?.db !== null && rule === undefined && within("migrate", sub)
+        ? STATE_IMPORT_ALLOWED_SUBPATH
+        : "",
+      rule === "starship/db-runtime-subpath" ? STATE_IMPORT_RUNTIME_REJECTED : "",
+      toDatabase &&
+      within(runtime, sub) &&
+      rule === undefined &&
+      history.hosts.includes(query.from) &&
+      !query.isTest &&
+      from?.kind === "platform"
+        ? STATE_IMPORT_RUNTIME_HOST
+        : "",
+      toDatabase && within(runtime, sub) && rule === undefined && query.isTest && from?.db !== null
+        ? STATE_IMPORT_RUNTIME_TEST
+        : "",
+      from !== undefined && targetPackage === query.from ? STATE_IMPORT_SELF : "",
+      rule?.startsWith("acme/") === true && targetPackage === undefined ? STATE_IMPORT_CUSTOM : "",
+      outcome.base !== undefined && outcome.waived === undefined ? STATE_IMPORT_WAIVED : "",
+    ];
+    return states.filter((state) => state !== "");
+  });
+};
+
+const workspaceTarget = (workspace: string, sub: string): ImportTarget => ({
+  workspace,
+  sub,
+  relative: false,
+});
+
+const importQuery = (
+  from: string,
+  target: ImportTarget,
+  file = "src/index.ts",
+  isTest = false,
+): ImportQuery => ({ from, file, isTest, target });
+
+oracleProperty({
+  id: "import-boundaries",
+  owns: ["src/core/policy.ts#evaluateImport", "src/core/policy.ts#packageNameOf"],
+  law: IMPORT_LAW,
+  histories: {
+    arbitrary: fc.record({
+      members: fc.array(memberArbitrary, { minLength: 1, maxLength: 6 }),
+      database: fc.option(databasePlanArbitrary, { nil: null }),
+      hosts: fc.uniqueArray(fc.constantFrom(...MEMBER_NAMES), { maxLength: 2 }),
+      rules: fc.array(ruleArbitrary, { maxLength: 2 }),
+      queries: fc.array(importQueryArbitrary, { minLength: 1, maxLength: 16 }),
+      waivers: fc.array(waiverArbitrary, { maxLength: 4 }),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_IMPORT_SHARED_RUNTIME,
+      STATE_IMPORT_SHARED_TEST,
+      STATE_IMPORT_ORM,
+      STATE_IMPORT_BROWSER,
+      STATE_IMPORT_SERVER,
+      STATE_IMPORT_OWN_SLICE,
+      STATE_IMPORT_OTHER_SLICE,
+      STATE_IMPORT_ALLOWED_SUBPATH,
+      STATE_IMPORT_RUNTIME_REJECTED,
+      STATE_IMPORT_RUNTIME_HOST,
+      STATE_IMPORT_RUNTIME_TEST,
+      STATE_IMPORT_SELF,
+      STATE_IMPORT_CUSTOM,
+      STATE_IMPORT_WAIVED,
+    ],
+    constructed: [
+      {
+        name: "every import boundary in one workspace",
+        enters: [
+          STATE_IMPORT_SHARED_RUNTIME,
+          STATE_IMPORT_SHARED_TEST,
+          STATE_IMPORT_ORM,
+          STATE_IMPORT_BROWSER,
+          STATE_IMPORT_SERVER,
+          STATE_IMPORT_OWN_SLICE,
+          STATE_IMPORT_OTHER_SLICE,
+          STATE_IMPORT_ALLOWED_SUBPATH,
+          STATE_IMPORT_RUNTIME_REJECTED,
+          STATE_IMPORT_RUNTIME_HOST,
+          STATE_IMPORT_RUNTIME_TEST,
+          STATE_IMPORT_SELF,
+          STATE_IMPORT_CUSTOM,
+          STATE_IMPORT_WAIVED,
+        ],
+        build: () => ({
+          members: SHOWCASE_MEMBERS,
+          database: { prefix: false, runtime: false, allowed: true, orm: true },
+          hosts: [p(3)],
+          rules: [
+            {
+              from: { first: "domain", rest: [] },
+              deny: { name: "left-pad" },
+              allowTests: false,
+              example: true,
+            },
+          ],
+          queries: [
+            importQuery(p(4), { external: "node:fs" }),
+            importQuery(p(4), { external: "bun:sqlite" }, "src/index.ts", true),
+            importQuery(p(0), { external: "@orm/core/pg" }, "src/server/api.ts"),
+            importQuery(p(0), workspaceTarget(p(1), "")),
+            importQuery(p(0), workspaceTarget(p(1), "/x"), "src/server/api.ts"),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/schema/slice1")),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/schema/slice0")),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/migrate/v1")),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/runtime")),
+            importQuery(p(3), workspaceTarget(DB_PACKAGE, "/runtime/pool")),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/runtime"), "src/index.ts", true),
+            importQuery(p(2), workspaceTarget(p(2), "/x")),
+            importQuery(p(1), { external: "left-pad" }),
+          ],
+          waivers: [{ query: 0, active: true, kind: "import", variant: "exact" }],
+        }),
+      },
+    ],
+  },
+  model: (history: ImportHistory) => {
+    const outcomes = history.queries.map((query) => expectedImport(history, query));
+    return {
+      base: outcomes.map((outcome) => outcome.base),
+      waived: outcomes.map((outcome) => outcome.waived),
+    };
+  },
+  driver: (history, observe) => {
+    const compiled = attempt(() =>
+      compilePolicy(
+        configOf(history.members, history.database, history.hosts, history.rules),
+        discoveredOf(history.members, history.database !== null),
+      ),
+    );
+    const clone = compiled === "threw" ? "threw" : attempt(() => roundTrip(compiled));
+    const records = importRecords(history);
+    const evaluate = (
+      target: CompiledPolicy | "threw",
+      query: ImportQuery,
+      waivers: ReadonlyArray<WaiverRecord> | null,
+    ) => {
+      const { specifier, targetPackage } = resolvedImport(query.target);
+      const base = {
+        fromPackage: query.from,
+        fromFileRelative: query.file,
+        specifier,
+        isTest: query.isTest,
+      };
+      const input = targetPackage === undefined ? base : { ...base, targetPackage };
+      return target === "threw"
+        ? "threw"
+        : attempt(() => evaluateImport(target, waivers === null ? input : { ...input, waivers }));
+    };
+    observe(
+      "base",
+      history.queries.map((query) => evaluate(compiled, query, null)),
+    );
+    observe(
+      "clone",
+      history.queries.map((query) => evaluate(clone, query, null)),
+    );
+    observe(
+      "waived",
+      history.queries.map((query) => evaluate(compiled, query, records)),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs(
+      "base",
+      "import verdicts",
+      judged(observed(observations, "base")?.value, expected.base),
+      expected.base.map(owed),
+    ) ??
+    differs(
+      "clone",
+      "json round trip",
+      judged(observed(observations, "clone")?.value, expected.base),
+      expected.base.map(owed),
+    ) ??
+    differs(
+      "waived",
+      "waiver strictness",
+      judged(observed(observations, "waived")?.value, expected.waived),
+      expected.waived.map(owed),
+    ) ??
+    pass,
+  reached: (history) => importStates(history),
+  calibrations: [
+    {
+      name: "letting a db owner import another slice fails",
+      law: "import verdicts",
+      history: { constructed: "every import boundary in one workspace" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "base" ? { ...observation, value: [] } : observation,
+        ),
+    },
+  ],
+});
+
+const COVERAGE_LAW = {
+  statement:
+    "compilePolicy matches each workspace to its exact packages entry or single matching glob; workspaceOf returns that declaration (with zones and allowedPaths) or nothing. evaluateWorkspaces reports undeclared-workspace, ambiguous-glob, stale-workspace (unused packages entry or missing db package), unused-glob, db-unique-owner (repeated db slice), and db-missing-export (db slice absent from the db package's exports), each carrying its rule metadata and subjects. JSON-round-tripped policies evaluate identically.",
+  authority:
+    "Starship v2 blueprint, section 1.1 (packages and globs, fail-closed coverage, unique db slices verified against exports), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry).",
+  limits:
+    "Up to six workspaces in a fixed set of directories, two stale entries, globs from a fixed pool, and one database package.",
+} satisfies OracleLaw;
+
+const COVERAGE_DIRS = [
+  "apps/web",
+  "apps/api",
+  "packages/core",
+  "packages/util",
+  "tools/ci",
+  "misc/x",
+];
+
+const COVERAGE_GLOBS = ["apps/*", "packages/**", "packages/core", "tools/*", "libs/*", "misc/**"];
+
+const GLOB_DECLS: ReadonlyMap<string, WorkspaceDecl> = new Map([
+  ["apps/*", { kind: "app" }],
+  ["packages/**", { kind: "shared" }],
+  ["packages/core", { kind: "platform" }],
+  ["tools/*", { kind: "tooling" }],
+  ["libs/*", { kind: "shared" }],
+  ["misc/**", { kind: "tooling" }],
+]);
+
+const SLICES = ["orders", "billing"];
+
+type ExportsMode = "absent" | "exact" | "wildcard" | "partial";
+
+type CoverageMember = {
+  readonly dir: string;
+  readonly explicit: boolean;
+  readonly kind: Kind;
+  readonly db: string | null;
+  readonly layout: boolean;
+};
+
+type CoverageDatabase = {
+  readonly state: "workspace" | "missing" | "undeclared";
+  readonly exports: ExportsMode;
+  readonly prefix: boolean;
+};
+
+type CoverageHistory = {
+  readonly members: ReadonlyArray<CoverageMember>;
+  readonly stale: number;
+  readonly globs: ReadonlyArray<string>;
+  readonly database: CoverageDatabase | null;
+};
+
+type CoverageWorkspace = {
+  readonly name: string;
+  readonly dir: string;
+  readonly decl: WorkspaceDecl | null;
+  readonly globs: ReadonlyArray<string>;
+};
+
+const coverageName = (index: number): string => `@acme/w${index}`;
+
+const DB_DIRS: Readonly<Record<CoverageDatabase["state"], string>> = {
+  workspace: "packages/db",
+  missing: "",
+  undeclared: "data/db",
+};
+
+const COVERAGE_LAYOUT = {
+  zones: [
+    { name: "handlers", paths: ["src/handlers"], denyZones: ["runtime"] },
+    { name: "runtime", paths: ["src/runtime"] },
+  ],
+  allowedPaths: ["src/index.ts", "src/handlers/**", "src/runtime"],
+} satisfies Pick<WorkspaceDecl, "zones" | "allowedPaths">;
+
+const coverageDecl = (history: CoverageHistory, member: CoverageMember): WorkspaceDecl => {
+  const decl: WorkspaceDecl =
+    member.db !== null && history.database !== null && isolated(member.kind)
+      ? { kind: member.kind, db: member.db }
+      : { kind: member.kind };
+  return member.layout ? { ...decl, ...COVERAGE_LAYOUT } : decl;
+};
+
+const coverageExports = (database: CoverageDatabase): ReadonlyArray<string> | undefined => {
+  const prefix = database.prefix ? "tables/" : "schema/";
+  return database.exports === "absent"
+    ? undefined
+    : database.exports === "exact"
+      ? [".", "./runtime", ...SLICES.map((slice) => `./${prefix}${slice}`)]
+      : database.exports === "wildcard"
+        ? [".", `./${prefix}*`]
+        : [".", `./${prefix}orders`];
+};
+
+const coverageDiscovered = (
+  history: CoverageHistory,
+): ReadonlyArray<DiscoveredWorkspaceSummary> => {
+  const members = history.members.map((member, index) => ({
+    name: coverageName(index),
+    dir: member.dir,
+  }));
+  const database = history.database;
+  if (database === null || database.state === "missing") {
+    return members;
+  }
+  const exports = coverageExports(database);
+  const dir = DB_DIRS[database.state];
+  return [
+    ...members,
+    exports === undefined ? { name: DB_PACKAGE, dir } : { name: DB_PACKAGE, dir, exports },
+  ];
+};
+
+const coverageWorkspaces = (history: CoverageHistory): ReadonlyArray<CoverageWorkspace> =>
+  coverageDiscovered(history).map((workspace, index) => {
+    const member = history.members[index];
+    const explicit: WorkspaceDecl | null =
+      member === undefined
+        ? history.database?.state === "workspace"
+          ? { kind: "platform" }
+          : null
+        : member.explicit
+          ? coverageDecl(history, member)
+          : null;
+    const globs = history.globs.filter((glob) => referenceGlob(glob, workspace.dir));
+    const [only] = globs;
+    return {
+      name: workspace.name,
+      dir: workspace.dir,
+      decl:
+        explicit ??
+        (globs.length === 1 && only !== undefined ? (GLOB_DECLS.get(only) ?? null) : null),
+      globs,
+    };
+  });
+
+const coverageConfig = (history: CoverageHistory): StarshipConfig => {
+  const explicit: Array<[string, WorkspaceDecl]> = history.members.flatMap(
+    (member, index): Array<[string, WorkspaceDecl]> =>
+      member.explicit ? [[coverageName(index), coverageDecl(history, member)]] : [],
+  );
+  const stale: Array<[string, WorkspaceDecl]> = Array.from(
+    { length: history.stale },
+    (_unused, index): [string, WorkspaceDecl] => [`@acme/gone${index}`, { kind: "shared" }],
+  );
+  const dbEntry: Array<[string, WorkspaceDecl]> =
+    history.database?.state === "workspace" ? [[DB_PACKAGE, { kind: "platform" }]] : [];
+  const globs = Object.fromEntries(
+    history.globs.map((glob): [string, WorkspaceDecl] => [
+      glob,
+      GLOB_DECLS.get(glob) ?? { kind: "shared" },
+    ]),
+  );
+  const packs: ReadonlyArray<Pack> =
+    history.database === null
+      ? [Starship.core()]
+      : [
+          Starship.core(),
+          Starship.database(
+            history.database.prefix
+              ? { package: DB_PACKAGE, schemaPrefix: "tables/" }
+              : { package: DB_PACKAGE },
+          ),
+        ];
+  return Starship.define({
+    workspaces: {
+      packages: Object.fromEntries([...explicit, ...stale, ...dbEntry]),
+      globs,
+    },
+    packs,
+  });
+};
+
+const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFinding> => {
+  const workspaces = coverageWorkspaces(history);
+  const resolved = workspaces.filter((workspace) => workspace.decl !== null);
+  const discoveredDirs = workspaces.map((workspace) => workspace.dir);
+  const owners = new Map<string, string>();
+  const duplicates: Array<ExpectedFinding> = [];
+  for (const workspace of resolved) {
+    const db = workspace.decl?.db;
+    const owner = db === undefined ? undefined : owners.get(db);
+    if (db !== undefined && owner === undefined) {
+      owners.set(db, workspace.name);
+    } else if (db !== undefined && owner !== undefined) {
+      duplicates.push(
+        coreFinding("starship/db-unique-owner", [workspace.name, `"${db}"`, owner], {
+          file: `${workspace.dir}/package.json`,
+        }),
+      );
+    }
+  }
+  const database = history.database;
+  const dbWorkspace = resolved.find((workspace) => workspace.name === DB_PACKAGE);
+  const exports = database === null ? undefined : coverageExports(database);
+  const prefix = database?.prefix === true ? "tables/" : "schema/";
+  const databaseFindings: ReadonlyArray<ExpectedFinding> =
+    database === null
+      ? []
+      : dbWorkspace === undefined
+        ? [coreFinding("starship/stale-workspace", [DB_PACKAGE])]
+        : exports === undefined
+          ? []
+          : resolved.flatMap((workspace) => {
+              const db = workspace.decl?.db;
+              const subpath = `./${prefix}${db ?? ""}`;
+              return db === undefined || exports.some((key) => referenceGlob(key, subpath))
+                ? []
+                : [
+                    coreFinding("starship/db-missing-export", [workspace.name, subpath], {
+                      file: `${dbWorkspace.dir}/package.json`,
+                    }),
+                  ];
+            });
+  return [
+    ...workspaces.flatMap((workspace) =>
+      workspace.decl !== null
+        ? []
+        : workspace.globs.length === 0
+          ? [
+              coreFinding("starship/undeclared-workspace", [workspace.name, workspace.dir], {
+                file: `${workspace.dir}/package.json`,
+              }),
+            ]
+          : [
+              coreFinding("starship/ambiguous-glob", [workspace.name, ...workspace.globs], {
+                file: `${workspace.dir}/package.json`,
+              }),
+            ],
+    ),
+    ...Array.from({ length: history.stale }, (_unused, index) =>
+      coreFinding("starship/stale-workspace", [`@acme/gone${index}`]),
+    ),
+    ...history.globs.flatMap((glob) =>
+      discoveredDirs.some((dir) => referenceGlob(glob, dir))
+        ? []
+        : [coreFinding("starship/unused-glob", [`"${glob}"`])],
+    ),
+    ...duplicates,
+    ...databaseFindings,
+  ];
+};
+
+const ObservedFindings = Schema.Array(ObservedFinding);
+
+type CoverageMatch = {
+  readonly missing: ReadonlyArray<string>;
+  readonly unexpected: ReadonlyArray<string>;
+};
+
+const matchCoverage = (
+  value: unknown,
+  expected: ReadonlyArray<ExpectedFinding>,
+): CoverageMatch | "malformed" => {
+  const decoded = Schema.decodeUnknownResult(ObservedFindings)(value);
+  if (Result.isFailure(decoded)) {
+    return "malformed";
+  }
+  const remaining = [...decoded.success];
+  const missing: Array<string> = [];
+  for (const want of expected) {
+    const index = remaining.findIndex(
+      (seen) =>
+        seen.rule === want.finding.rule &&
+        seen.file === want.finding.file &&
+        seen.edge === undefined &&
+        differs("meta", "meta", seen.meta, want.finding.meta) === undefined &&
+        !seen.detail.includes("undefined") &&
+        want.mentions.every((mention) => seen.detail.includes(mention)),
+    );
+    if (index === -1) {
+      missing.push(`${want.finding.rule}: ${want.mentions.join(" ")}`);
+    } else {
+      remaining.splice(index, 1);
+    }
+  }
+  return { missing, unexpected: remaining.map((seen) => `${seen.rule}: ${seen.detail}`) };
+};
+
+const STATE_COVER_EXPLICIT = "packages-entry-wins-over-glob";
+const STATE_COVER_GLOB = "single-glob-resolves-workspace";
+const STATE_COVER_UNDECLARED = "undeclared-workspace";
+const STATE_COVER_AMBIGUOUS = "ambiguous-globs";
+const STATE_COVER_STALE = "stale-packages-entry";
+const STATE_COVER_UNUSED = "unused-glob";
+const STATE_COVER_DUPLICATE = "duplicate-db-owner";
+const STATE_COVER_MISSING_EXPORT = "missing-db-export";
+const STATE_COVER_WILDCARD = "wildcard-export-covers-slice";
+const STATE_COVER_DB_MISSING = "database-package-not-a-workspace";
+const STATE_COVER_LAYOUT = "packages-entry-keeps-zones-and-allowed-paths";
+
+const coverageStates = (history: CoverageHistory): ReadonlyArray<string> => {
+  const workspaces = coverageWorkspaces(history);
+  const rules: ReadonlySet<string> = new Set(
+    expectedCoverage(history).map((finding) => finding.finding.rule),
+  );
+  const states = [
+    workspaces.some(
+      (workspace, index) => history.members[index]?.explicit === true && workspace.globs.length > 0,
+    )
+      ? STATE_COVER_EXPLICIT
+      : "",
+    workspaces.some(
+      (workspace, index) =>
+        history.members[index]?.explicit === false && workspace.globs.length === 1,
+    )
+      ? STATE_COVER_GLOB
+      : "",
+    rules.has("starship/undeclared-workspace") ? STATE_COVER_UNDECLARED : "",
+    rules.has("starship/ambiguous-glob") ? STATE_COVER_AMBIGUOUS : "",
+    history.stale > 0 ? STATE_COVER_STALE : "",
+    rules.has("starship/unused-glob") ? STATE_COVER_UNUSED : "",
+    rules.has("starship/db-unique-owner") ? STATE_COVER_DUPLICATE : "",
+    rules.has("starship/db-missing-export") ? STATE_COVER_MISSING_EXPORT : "",
+    history.database?.exports === "wildcard" &&
+    history.database.state === "workspace" &&
+    workspaces.some((workspace) => workspace.decl?.db !== undefined)
+      ? STATE_COVER_WILDCARD
+      : "",
+    history.database !== null && history.database.state !== "workspace"
+      ? STATE_COVER_DB_MISSING
+      : "",
+    history.members.some((member) => member.explicit && member.layout) ? STATE_COVER_LAYOUT : "",
+  ];
+  return states.filter((state) => state !== "");
+};
+
+const coverageMember = (
+  dir: string,
+  explicit: boolean,
+  kind: Kind,
+  db: string | null,
+  layout = false,
+): CoverageMember => ({
+  dir,
+  explicit,
+  kind,
+  db,
+  layout,
+});
+
+oracleProperty({
+  id: "workspace-coverage",
+  owns: [
+    "src/core/policy.ts#evaluateWorkspaces",
+    "src/core/policy.ts#compilePolicy",
+    "src/core/policy.ts#workspaceOf",
+  ],
+  law: COVERAGE_LAW,
+  histories: {
+    arbitrary: fc.record({
+      members: fc.uniqueArray(
+        fc.record({
+          dir: fc.constantFrom(...COVERAGE_DIRS),
+          explicit: fc.boolean(),
+          kind: fc.constantFrom(...KINDS),
+          db: fc.option(fc.constantFrom(...SLICES), { nil: null }),
+          layout: fc.boolean(),
+        }),
+        { minLength: 1, maxLength: 6, selector: (member) => member.dir },
+      ),
+      stale: fc.nat({ max: 2 }),
+      globs: fc.uniqueArray(fc.constantFrom(...COVERAGE_GLOBS), { maxLength: 4 }),
+      database: fc.option(
+        fc.record({
+          state: fc.constantFrom("workspace", "missing", "undeclared"),
+          exports: fc.constantFrom("absent", "exact", "wildcard", "partial"),
+          prefix: fc.boolean(),
+        }),
+        { nil: null },
+      ),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_COVER_EXPLICIT,
+      STATE_COVER_GLOB,
+      STATE_COVER_UNDECLARED,
+      STATE_COVER_AMBIGUOUS,
+      STATE_COVER_STALE,
+      STATE_COVER_UNUSED,
+      STATE_COVER_DUPLICATE,
+      STATE_COVER_MISSING_EXPORT,
+      STATE_COVER_WILDCARD,
+      STATE_COVER_DB_MISSING,
+      STATE_COVER_LAYOUT,
+    ],
+    constructed: [
+      {
+        name: "every coverage finding in one workspace",
+        enters: [
+          STATE_COVER_LAYOUT,
+          STATE_COVER_EXPLICIT,
+          STATE_COVER_GLOB,
+          STATE_COVER_UNDECLARED,
+          STATE_COVER_AMBIGUOUS,
+          STATE_COVER_STALE,
+          STATE_COVER_UNUSED,
+          STATE_COVER_DUPLICATE,
+          STATE_COVER_MISSING_EXPORT,
+        ],
+        build: () => ({
+          members: [
+            coverageMember("packages/core", false, "shared", null),
+            coverageMember("packages/util", true, "domain", "orders"),
+            coverageMember("apps/web", false, "app", null),
+            coverageMember("misc/x", false, "shared", null),
+            coverageMember("tools/ci", true, "vendor", "billing", true),
+            coverageMember("apps/api", true, "domain", "orders"),
+          ],
+          stale: 2,
+          globs: ["apps/*", "packages/**", "packages/core", "libs/*"],
+          database: { state: "workspace", exports: "partial", prefix: true },
+        }),
+      },
+      {
+        name: "a wildcard export covers every slice",
+        enters: [STATE_COVER_WILDCARD, STATE_COVER_GLOB],
+        build: () => ({
+          members: [
+            coverageMember("packages/core", true, "domain", "orders"),
+            coverageMember("tools/ci", false, "tooling", null),
+          ],
+          stale: 0,
+          globs: ["tools/*"],
+          database: { state: "workspace", exports: "wildcard", prefix: false },
+        }),
+      },
+      {
+        name: "a database pack names a package that is not a workspace",
+        enters: [STATE_COVER_DB_MISSING, STATE_COVER_UNDECLARED],
+        build: () => ({
+          members: [coverageMember("packages/core", true, "domain", "orders")],
+          stale: 0,
+          globs: [],
+          database: { state: "undeclared", exports: "exact", prefix: false },
+        }),
+      },
+    ],
+  },
+  model: (history: CoverageHistory) => ({
+    findings: expectedCoverage(history),
+    resolved: coverageWorkspaces(history).map((workspace) =>
+      workspace.decl === null
+        ? undefined
+        : { ...workspace.decl, name: workspace.name, dir: workspace.dir },
+    ),
+  }),
+  driver: (history, observe) => {
+    const compiled = attempt(() =>
+      compilePolicy(coverageConfig(history), coverageDiscovered(history)),
+    );
+    const clone = compiled === "threw" ? "threw" : attempt(() => roundTrip(compiled));
+    observe(
+      "findings",
+      compiled === "threw" ? "threw" : attempt(() => evaluateWorkspaces(compiled)),
+    );
+    observe("clone", clone === "threw" ? "threw" : attempt(() => evaluateWorkspaces(clone)));
+    observe(
+      "resolved",
+      coverageDiscovered(history).map((workspace) =>
+        compiled === "threw" ? "threw" : attempt(() => workspaceOf(compiled, workspace.name)),
+      ),
+    );
+    observe(
+      "clone-resolved",
+      coverageDiscovered(history).map((workspace) =>
+        clone === "threw" ? "threw" : attempt(() => workspaceOf(clone, workspace.name)),
+      ),
+    );
+  },
+  check: (_history, observations, expected) => {
+    const clean: CoverageMatch = { missing: [], unexpected: [] };
+    return (
+      differs(
+        "findings",
+        "coverage findings",
+        matchCoverage(observed(observations, "findings")?.value, expected.findings),
+        clean,
+      ) ??
+      differs(
+        "clone",
+        "json round trip",
+        matchCoverage(observed(observations, "clone")?.value, expected.findings),
+        clean,
+      ) ??
+      differs(
+        "resolved",
+        "resolution",
+        observed(observations, "resolved")?.value,
+        expected.resolved,
+      ) ??
+      differs(
+        "clone-resolved",
+        "json round trip",
+        observed(observations, "clone-resolved")?.value,
+        expected.resolved,
+      ) ??
+      pass
+    );
+  },
+  reached: (history) => coverageStates(history),
+  calibrations: [
+    {
+      name: "dropping the undeclared workspace finding fails",
+      law: "coverage findings",
+      history: { constructed: "every coverage finding in one workspace" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "findings" ? { ...observation, value: [] } : observation,
+        ),
+    },
+  ],
+});
+
+const STRICT_LAW = {
+  statement:
+    "strictOwnershipOf returns undefined for a workspace when the config has no Starship.oracle pack, when that pack declares no strict rules, and when no strict rule selects the workspace. A rule selects a workspace when its packages list names the workspace or its kind list holds the workspace's kind. When at least one rule selects the workspace, it returns the exclude globs of every selecting rule, in rule order with each glob once, and an empty list when no selecting rule declares exclude.",
+  authority:
+    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle.",
+  limits:
+    "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names.",
+} satisfies OracleLaw;
+
+const STRICT_NAMES = ["@acme/p0", "@acme/p1", "@acme/p2"];
+
+const STRICT_UNNAMED = "@acme/unnamed";
+
+const STRICT_GLOBS = ["src/repo/**", "src/http", "src/legacy.ts", "lib/*.ts"];
+
+type ListPlan<A> = {
+  readonly first: A;
+  readonly rest: ReadonlyArray<A>;
+};
+
+type StrictRulePlan = {
+  readonly kind: ListPlan<Kind> | null;
+  readonly packages: ListPlan<string> | null;
+  readonly exclude: ListPlan<string> | null;
+};
+
+type StrictQuery = {
+  readonly name: string;
+  readonly kind: Kind;
+};
+
+type StrictHistory = {
+  readonly pack: "absent" | "bare" | "rules";
+  readonly rules: ReadonlyArray<StrictRulePlan>;
+  readonly queries: ReadonlyArray<StrictQuery>;
+};
+
+const listPlan = <A>(item: fc.Arbitrary<A>): fc.Arbitrary<ListPlan<A> | null> =>
+  fc.option(fc.record({ first: item, rest: fc.array(item, { maxLength: 2 }) }), { nil: null });
+
+const strictRuleArbitrary: fc.Arbitrary<StrictRulePlan> = fc
+  .record({
+    kind: listPlan(fc.constantFrom(...KINDS)),
+    packages: listPlan(fc.constantFrom(...STRICT_NAMES)),
+    exclude: listPlan(fc.constantFrom(...STRICT_GLOBS)),
+  })
+  .filter((rule) => rule.kind !== null || rule.packages !== null);
+
+const listOf = <A>(plan: ListPlan<A> | null): ReadonlyArray<A> =>
+  plan === null ? [] : [plan.first, ...plan.rest];
+
+const strictRuleOf = ({ kind, packages, exclude }: StrictRulePlan): OracleStrictRule => {
+  const selector: OracleStrictRule =
+    kind === null
+      ? packages === null
+        ? {}
+        : { packages: [packages.first, ...packages.rest] }
+      : packages === null
+        ? { kind: [kind.first, ...kind.rest] }
+        : { kind: [kind.first, ...kind.rest], packages: [packages.first, ...packages.rest] };
+  return exclude === null ? selector : { ...selector, exclude: [exclude.first, ...exclude.rest] };
+};
+
+const strictConfig = (history: StrictHistory): StarshipConfig => ({
+  workspaces: { packages: {} },
+  packs: [
+    Starship.core(),
+    Starship.effect(),
+    ...(history.pack === "absent"
+      ? []
+      : [
+          history.pack === "bare"
+            ? Starship.oracle({ testHarnesses: ["@acme/testing"] })
+            : Starship.oracle({ strict: history.rules.map(strictRuleOf) }),
+        ]),
+  ],
+});
+
+type Selection = "kind" | "package" | "both";
+
+type SelectingRule = {
+  readonly rule: StrictRulePlan;
+  readonly by: Selection;
+};
+
+const selectionOf = (rule: StrictRulePlan, query: StrictQuery): Selection | undefined => {
+  const byPackage = listOf(rule.packages).some((name) => name === query.name);
+  const byKind = listOf(rule.kind).some((kind) => kind === query.kind);
+  return byPackage && byKind ? "both" : byPackage ? "package" : byKind ? "kind" : undefined;
+};
+
+const selectingRules = (
+  history: StrictHistory,
+  query: StrictQuery,
+): ReadonlyArray<SelectingRule> =>
+  history.pack !== "rules"
+    ? []
+    : history.rules.flatMap((rule): ReadonlyArray<SelectingRule> => {
+        const by = selectionOf(rule, query);
+        return by === undefined ? [] : [{ rule, by }];
+      });
+
+const expectedStrictness = (
+  history: StrictHistory,
+  query: StrictQuery,
+): { readonly exclude: ReadonlyArray<string> } | undefined => {
+  const selecting = selectingRules(history, query);
+  if (selecting.length === 0) {
+    return undefined;
+  }
+  const exclude: Array<string> = [];
+  for (const { rule } of selecting) {
+    for (const glob of listOf(rule.exclude)) {
+      if (!exclude.includes(glob)) {
+        exclude.push(glob);
+      }
+    }
+  }
+  return { exclude };
+};
+
+const STATE_STRICT_NO_PACK = "no-oracle-pack";
+const STATE_STRICT_NO_RULES = "oracle-pack-without-strict-rules";
+const STATE_STRICT_UNSELECTED = "no-rule-selects-the-workspace";
+const STATE_STRICT_BY_KIND = "selected-by-kind-only";
+const STATE_STRICT_BY_PACKAGE = "selected-by-package-only";
+const STATE_STRICT_MERGED = "several-rules-share-an-exclude-glob";
+const STATE_STRICT_NO_EXCLUDE = "selected-without-exclude";
+
+const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
+  history.queries.flatMap((query) => {
+    if (history.pack === "absent") {
+      return [STATE_STRICT_NO_PACK];
+    }
+    if (history.pack === "bare") {
+      return [STATE_STRICT_NO_RULES];
+    }
+    const selecting = selectingRules(history, query);
+    if (selecting.length === 0) {
+      return [STATE_STRICT_UNSELECTED];
+    }
+    const globs = selecting.flatMap(({ rule }) => listOf(rule.exclude));
+    return [
+      ...(selecting.every(({ by }) => by === "kind") ? [STATE_STRICT_BY_KIND] : []),
+      ...(selecting.every(({ by }) => by === "package") ? [STATE_STRICT_BY_PACKAGE] : []),
+      ...(new Set(globs).size < globs.length ? [STATE_STRICT_MERGED] : []),
+      ...(globs.length === 0 ? [STATE_STRICT_NO_EXCLUDE] : []),
+    ];
+  });
+
+const STRICT_EVERY_SELECTION: StrictHistory = {
+  pack: "rules",
+  rules: [
+    {
+      kind: { first: "domain", rest: [] },
+      packages: null,
+      exclude: { first: "src/repo/**", rest: ["src/http"] },
+    },
+    {
+      kind: null,
+      packages: { first: "@acme/p0", rest: [] },
+      exclude: { first: "src/http", rest: ["src/legacy.ts"] },
+    },
+    { kind: null, packages: { first: "@acme/p1", rest: [] }, exclude: null },
+  ],
+  queries: [
+    { name: "@acme/p2", kind: "domain" },
+    { name: "@acme/p0", kind: "domain" },
+    { name: "@acme/p0", kind: "app" },
+    { name: "@acme/p1", kind: "shared" },
+    { name: STRICT_UNNAMED, kind: "app" },
+  ],
+};
+
+oracleProperty({
+  id: "strict-ownership",
+  owns: ["src/core/policy.ts#strictOwnershipOf"],
+  law: STRICT_LAW,
+  histories: {
+    arbitrary: fc.record({
+      pack: fc.constantFrom("absent", "bare", "rules"),
+      rules: fc.array(strictRuleArbitrary, { maxLength: 4 }),
+      queries: fc.array(
+        fc.record({
+          name: fc.constantFrom(...STRICT_NAMES, STRICT_UNNAMED),
+          kind: fc.constantFrom(...KINDS),
+        }),
+        { minLength: 1, maxLength: 6 },
+      ),
+    }),
+    runs: 150,
+    fixedSeeds: [1],
+    states: [
+      STATE_STRICT_NO_PACK,
+      STATE_STRICT_NO_RULES,
+      STATE_STRICT_UNSELECTED,
+      STATE_STRICT_BY_KIND,
+      STATE_STRICT_BY_PACKAGE,
+      STATE_STRICT_MERGED,
+      STATE_STRICT_NO_EXCLUDE,
+    ],
+    constructed: [
+      {
+        name: "every strict selection in one config",
+        enters: [
+          STATE_STRICT_UNSELECTED,
+          STATE_STRICT_BY_KIND,
+          STATE_STRICT_BY_PACKAGE,
+          STATE_STRICT_MERGED,
+          STATE_STRICT_NO_EXCLUDE,
+        ],
+        build: (): StrictHistory => STRICT_EVERY_SELECTION,
+      },
+      {
+        name: "a config without the oracle pack makes no workspace strict",
+        enters: [STATE_STRICT_NO_PACK],
+        build: (): StrictHistory => ({ ...STRICT_EVERY_SELECTION, pack: "absent" }),
+      },
+      {
+        name: "an oracle pack without strict rules makes no workspace strict",
+        enters: [STATE_STRICT_NO_RULES],
+        build: (): StrictHistory => ({ ...STRICT_EVERY_SELECTION, pack: "bare" }),
+      },
+    ],
+  },
+  model: (history: StrictHistory) =>
+    history.queries.map((query) => expectedStrictness(history, query)),
+  driver: (history, observe) => {
+    const config = strictConfig(history);
+    observe(
+      "strict",
+      history.queries.map((query) => attempt(() => strictOwnershipOf(config, query))),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs("strict", "strict ownership", observed(observations, "strict")?.value, expected) ??
+    pass,
+  reached: (history) => strictStates(history),
+  calibrations: [
+    {
+      name: "dropping every exclude glob fails",
+      law: "strict ownership",
+      history: { constructed: "every strict selection in one config" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "strict" && Array.isArray(observation.value)
+            ? {
+                ...observation,
+                value: observation.value.map((value: unknown) =>
+                  value === undefined ? value : { exclude: [] },
+                ),
+              }
+            : observation,
+        ),
+    },
+  ],
+});

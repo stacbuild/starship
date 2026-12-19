@@ -1,0 +1,267 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import type { OracleIo, OracleRunResult, RunOracleOptions } from "./runner.ts";
+import { runOracle } from "./runner.ts";
+
+const STARSHIP_PACKAGE = resolve(import.meta.dir, "../..");
+
+export const E2E_TIMEOUT_MS = 45_000;
+
+export type Scratch = {
+  readonly make: () => string;
+  readonly dispose: () => void;
+};
+
+export function scratchDirs(): Scratch {
+  const dirs: Array<string> = [];
+  return {
+    make: () => {
+      const dir = mkdtempSync(join(tmpdir(), "starship-oracle-run-"));
+      dirs.push(dir);
+      mkdirSync(join(dir, "tmp"));
+      return dir;
+    },
+    dispose: () => {
+      for (const dir of dirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+export function writeFiles(dir: string, files: Readonly<Record<string, string>>): void {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), content);
+  }
+}
+
+export function fixturePackage(
+  dir: string,
+  name: string,
+  files: Readonly<Record<string, string>>,
+): string {
+  mkdirSync(join(dir, "node_modules", "@stacbuild"), { recursive: true });
+  symlinkSync(STARSHIP_PACKAGE, join(dir, "node_modules", "@stacbuild", "starship"), "dir");
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({
+      name,
+      private: true,
+      type: "module",
+      devDependencies: { "@stacbuild/starship": "workspace:*" },
+    }),
+  );
+  writeFiles(dir, files);
+  return dir;
+}
+
+export type Captured = {
+  readonly io: OracleIo;
+  readonly stdout: () => string;
+};
+
+export function capture(onLine: (text: string) => void = () => undefined): Captured {
+  const out: Array<string> = [];
+  return {
+    io: {
+      stdout: (text) => {
+        out.push(text);
+        onLine(text);
+      },
+      stderr: (text) => {
+        onLine(text);
+      },
+    },
+    stdout: () => out.join(""),
+  };
+}
+
+export function run(
+  root: string,
+  options: Omit<RunOracleOptions, "out" | "contexts"> & {
+    readonly contexts?: number;
+  },
+): Promise<OracleRunResult> {
+  return runOracle({
+    contexts: 2,
+    ...options,
+    out: join(root, "out"),
+    env: { TMPDIR: join(root, "tmp"), ...options.env },
+  });
+}
+
+export const FAKE_NODE = [
+  "#!/bin/sh",
+  String.raw`printf "%s\n" "$@" > "$FAKE_ARGS"`,
+  'out=""',
+  'previous=""',
+  'for arg in "$@"; do',
+  '  if [ "$previous" = "--out" ]; then out="$arg"; fi',
+  '  previous="$arg"',
+  "done",
+  'if [ -n "$FAKE_RESULTS" ] && [ -n "$out" ]; then cp "$FAKE_RESULTS" "$out/results.json"; fi',
+  String.raw`if [ -n "$FAKE_LINE" ]; then printf "%s\n" "$FAKE_LINE"; fi`,
+  'if [ -n "$FAKE_WAIT" ]; then',
+  '  pid=""',
+  "  trap 'kill $pid 2>/dev/null; exit 130' INT",
+  "  trap 'kill $pid 2>/dev/null; exit 143' TERM",
+  String.raw`  printf "ready\n"`,
+  "  while :; do sleep 1 & pid=$!; wait $pid; done",
+  "fi",
+  'exit "${FAKE_EXIT:-0}"',
+  "",
+].join("\n");
+
+export function fakeNode(dir: string): string {
+  const path = join(dir, "fake-node.sh");
+  writeFileSync(path, FAKE_NODE);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+export const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+
+export const ADULT = lines(
+  "export function isAdult(age: number): boolean {",
+  "  return age >= 18;",
+  "}",
+);
+
+export type AdultOracleOptions = {
+  readonly minorAge?: number;
+  readonly corrupt?: string;
+  readonly id?: string;
+  readonly namespace?: boolean;
+  readonly owns?: string;
+};
+
+export function adultOracle(options: AdultOracleOptions = {}): string {
+  const id = options.id ?? "adult-at-eighteen";
+  const call = options.namespace === true ? "O.oracleProperty" : "oracleProperty";
+  return lines(
+    options.namespace === true
+      ? 'import * as O from "@stacbuild/starship/oracle";'
+      : 'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+    options.namespace === true ? "const { differs, fc, pass } = O;" : "",
+    'import { isAdult } from "./adult.ts";',
+    "",
+    `${call}({`,
+    `  id: "${id}",`,
+    "  law: {",
+    '    statement: "For every whole age, isAdult is true exactly when the age is at least 18.",',
+    '    authority: "Fixture contract.",',
+    '    limits: "Whole ages from 0 to 120.",',
+    "  },",
+    `  owns: ["${options.owns ?? "src/adult.ts#isAdult"}"],`,
+    "  model: (age: number) => age >= 18,",
+    '  reached: (age: number) => [age < 18 ? "minor" : "adult"],',
+    "  histories: {",
+    "    arbitrary: fc.integer({ min: 0, max: 120 }),",
+    "    runs: 50,",
+    "    fixedSeeds: [1],",
+    '    states: ["minor", "adult"],',
+    "    constructed: [",
+    `      { name: "last minor year", enters: ["minor"], build: () => ${options.minorAge ?? 17} },`,
+    '      { name: "first adult year", enters: ["adult"], build: () => 18 },',
+    "    ],",
+    "  },",
+    "  driver: (age, observe) => {",
+    '    observe("adult", isAdult(age));',
+    "  },",
+    "  check: (_age, observations, expected) =>",
+    `    differs("adult", "${id}", observations[0]?.value, expected) ?? pass,`,
+    "  calibrations: [",
+    "    {",
+    '      name: "flipped answer",',
+    `      law: "${id}",`,
+    '      history: { constructed: "first adult year" },',
+    `      corrupt: (trace) => trace.map((o) => ({ ...o, value: ${options.corrupt ?? "!o.value"} })),`,
+    "    },",
+    "  ],",
+    "});",
+  );
+}
+
+export function skippedOracle(): string {
+  const body = adultOracle({ id: "skipped-law" }).split("\n");
+  return lines(
+    ...body.filter((line) => line.startsWith("import")),
+    'import { describe } from "vitest";',
+    'describe.skip("skipped", () => {',
+    ...body.filter((line) => !line.startsWith("import")),
+    "});",
+  );
+}
+
+export const CLAMP = lines(
+  "export function clamp(value: number, low: number, high: number): number {",
+  "  if (value < low) {",
+  "    return low;",
+  "  }",
+  "  if (value > high) {",
+  "    return high;",
+  "  }",
+  "  return value;",
+  "}",
+);
+
+export function clampOracle(owns = "src/clamp.ts#clamp"): string {
+  return lines(
+    'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+    'import { clamp } from "./clamp.ts";',
+    "",
+    "type History = { readonly value: number; readonly low: number; readonly span: number };",
+    "type Plan = { readonly value: number; readonly low: number; readonly high: number };",
+    "",
+    "oracleProperty({",
+    '  id: "clamp-range",',
+    "  law: {",
+    '    statement: "For every value and ordered bounds, clamp returns the nearest bound outside them and the value inside them.",',
+    '    authority: "Fixture contract.",',
+    '    limits: "Safe integers only.",',
+    "  },",
+    `  owns: ["${owns}"],`,
+    "  resolve: (h: History): Plan => ({ value: h.value, low: h.low, high: h.low + h.span }),",
+    "  model: (p) => (p.value < p.low ? p.low : p.value > p.high ? p.high : p.value),",
+    '  reached: (p) => [p.value < p.low ? "below" : p.value > p.high ? "above" : "inside"],',
+    "  histories: {",
+    "    arbitrary: fc.record({",
+    "      value: fc.integer({ min: -1000, max: 1000 }),",
+    "      low: fc.integer({ min: -100, max: 100 }),",
+    "      span: fc.integer({ min: 0, max: 100 }),",
+    "    }),",
+    "    runs: 100,",
+    "    fixedSeeds: [1],",
+    '    states: ["below", "inside", "above"],',
+    "    constructed: [",
+    '      { name: "below", enters: ["below"], build: (h): History => ({ ...h, value: h.low - 1 }) },',
+    '      { name: "above", enters: ["above"], build: (h): History => ({ ...h, value: h.low + h.span + 1 }) },',
+    '      { name: "at low", enters: ["inside"], build: (h): History => ({ ...h, value: h.low }) },',
+    "    ],",
+    "  },",
+    "  driver: (p, observe) => {",
+    '    observe("result", clamp(p.value, p.low, p.high));',
+    "  },",
+    "  check: (_p, observations, expected) =>",
+    '    differs("result", "clamp-range", observations[0]?.value, expected) ?? pass,',
+    "  calibrations: [",
+    "    {",
+    '      name: "off by one",',
+    '      law: "clamp-range",',
+    '      history: { constructed: "below" },',
+    "      corrupt: (trace) => trace.map((o) => ({ ...o, value: Number(o.value) + 1 })),",
+    "    },",
+    "  ],",
+    "});",
+  );
+}
+
+export const BUN_STYLE_TEST = lines(
+  'import { expect, test } from "bun:test";',
+  'import { isAdult } from "./adult.ts";',
+  'test("an ordinary test the oracle run never loads", () => {',
+  "  expect(isAdult(30)).toBe(true);",
+  "});",
+);

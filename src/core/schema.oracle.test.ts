@@ -1,0 +1,648 @@
+import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
+import type { OracleLaw } from "@stacbuild/starship/oracle";
+import { Schema } from "effect";
+import { Starship } from "./schema.ts";
+import type {
+  AmbientEnvPack,
+  ContextPack,
+  CustomRule,
+  CustomRulesPack,
+  DatabasePack,
+  EffectPack,
+  FileSizePack,
+  OraclePack,
+  Pack,
+  PapercutsPack,
+  RuleSelector,
+  StarshipConfig,
+  StarshipConfigInput,
+  StarshipKind,
+  SunsetsPack,
+  ThinShellPack,
+  UiWorkspaceConfig,
+  WorkspaceDecl,
+} from "./schema.ts";
+
+const LAW = {
+  statement:
+    "Starship.define accepts valid configs as plain data, round-tripping all pack builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when Starship.core() is missing, any pack or custom rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is outside app, a workspace duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict rule omits both kind and packages, maxStatementChars or any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses starship/, or an unknown key appears.",
+  authority:
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack).",
+  limits:
+    "Generated configs use a fixed vocabulary of package names, paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
+} satisfies OracleLaw;
+
+type PackMode = "absent" | "bare" | "full";
+
+type UiPlan = {
+  readonly allowServer: boolean;
+};
+
+type MemberPlan = {
+  readonly kind: StarshipKind;
+  readonly db: boolean;
+  readonly ui: UiPlan | null;
+  readonly zones: boolean;
+  readonly allowedPaths: boolean;
+};
+
+type PackPlan = {
+  readonly database: PackMode;
+  readonly effect: PackMode;
+  readonly ambientEnv: PackMode;
+  readonly oracle: PackMode;
+  readonly sunsets: PackMode;
+  readonly papercuts: PackMode;
+  readonly context: PackMode;
+  readonly fileSize: PackMode;
+  readonly thinShell: PackMode;
+  readonly rules: PackMode;
+};
+
+const CORRUPTIONS = [
+  "missing-core",
+  "duplicate-pack",
+  "db-on-shared",
+  "ui-on-domain",
+  "db-without-database",
+  "duplicate-zone",
+  "dangling-allow-zone",
+  "dangling-deny-zone",
+  "empty-allowed-paths",
+  "strict-without-selector",
+  "statement-limit-below-one",
+  "lock-exclude-empty",
+  "file-budget-below-one",
+  "file-budget-without-paths",
+  "branch-budget-below-one",
+  "branch-budget-without-paths",
+  "duplicate-rule",
+  "reserved-rule-id",
+  "excess-key",
+  "excess-key-in-pack",
+  "excess-key-in-selector",
+] as const;
+
+type Corruption = (typeof CORRUPTIONS)[number];
+
+type ConfigHistory = {
+  readonly members: ReadonlyArray<MemberPlan>;
+  readonly globs: boolean;
+  readonly packs: PackPlan;
+  readonly corruption: Corruption | null;
+};
+
+type Decision =
+  | { readonly accepted: true; readonly config: StarshipConfig }
+  | { readonly accepted: false; readonly schemaError: boolean };
+
+const layoutFields = { zones: fc.boolean(), allowedPaths: fc.boolean() };
+
+const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
+  fc.record({
+    kind: fc.constant("app"),
+    db: fc.constant(false),
+    ui: fc.option(fc.record({ allowServer: fc.boolean() }), { nil: null }),
+    ...layoutFields,
+  }),
+  fc.record({
+    kind: fc.constantFrom("domain", "vendor"),
+    db: fc.boolean(),
+    ui: fc.constant(null),
+    ...layoutFields,
+  }),
+  fc.record({
+    kind: fc.constantFrom("platform", "shared", "tooling"),
+    db: fc.constant(false),
+    ui: fc.constant(null),
+    ...layoutFields,
+  }),
+);
+
+const modeArbitrary: fc.Arbitrary<PackMode> = fc.constantFrom("absent", "bare", "full");
+
+const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
+  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 6 }),
+  globs: fc.boolean(),
+  packs: fc.record({
+    database: modeArbitrary,
+    effect: modeArbitrary,
+    ambientEnv: modeArbitrary,
+    oracle: modeArbitrary,
+    sunsets: modeArbitrary,
+    papercuts: modeArbitrary,
+    context: modeArbitrary,
+    fileSize: fc.constantFrom("absent", "full"),
+    thinShell: fc.constantFrom("absent", "full"),
+    rules: fc.constantFrom("absent", "full"),
+  }),
+  corruption: fc.oneof(
+    { weight: 3, arbitrary: fc.constant(null) },
+    { weight: 2, arbitrary: fc.constantFrom(...CORRUPTIONS) },
+  ),
+});
+
+const memberName = (index: number): string => `@acme/m${index}`;
+
+const databaseMode = (history: ConfigHistory): PackMode =>
+  history.packs.database === "absent" && history.members.some((member) => member.db)
+    ? "bare"
+    : history.packs.database;
+
+const WAYS: CustomRule["ways"] = [
+  { safety: "safe", text: "Use the shared values." },
+  { safety: "person", text: "Ask the owner." },
+];
+
+const FULL_RULES: CustomRulesPack["rules"] = [
+  {
+    id: "acme/no-wire",
+    from: { kind: ["platform", "vendor"] },
+    deny: "@acme/m0",
+    why: "Wire types belong to apps.",
+    ways: WAYS,
+    example: { finding: "a imports wire", fixed: "a imports model" },
+    allowTests: true,
+  },
+  { id: "acme/no-orm", from: "@acme/m1", deny: { kind: ["shared"] }, why: "Keep it.", ways: WAYS },
+];
+
+const DATABASE_BARE = { package: "@acme/db" } satisfies Omit<DatabasePack, "pack">;
+
+const DATABASE_FULL = {
+  package: "@acme/db",
+  schemaPrefix: "tables/",
+  runtimeSubpath: "connect",
+  allowedSubpaths: ["migrate", "tables/platform"],
+  banOrmInApps: ["orm-kit", "@orm/core"],
+} satisfies Omit<DatabasePack, "pack">;
+
+const EFFECT_FULL = {
+  hosts: [memberName(0)],
+  banVendorTransport: true,
+  deterministicKinds: ["domain", "vendor"],
+} satisfies Omit<EffectPack, "pack">;
+
+const AMBIENT_FULL = {
+  envModules: [{ source: "env:module", imports: ["env", "vars"] }],
+  allow: [memberName(0), { kind: ["tooling"] }],
+} satisfies Omit<AmbientEnvPack, "pack">;
+
+const ORACLE_FULL = {
+  testHarnesses: ["@acme/testing"],
+  strict: [
+    { kind: ["domain", "vendor"], exclude: ["src/repo/**", "./src/http/"] },
+    { packages: [memberName(0)] },
+    { kind: ["shared"], packages: [memberName(1)], exclude: ["src/legacy.ts"] },
+  ],
+  lock: { file: "ops/oracles.lock", exclude: ["@acme/*", "tools-kit"] },
+  maxStatementChars: 750,
+  banFakeAttribution: true,
+} satisfies Omit<OraclePack, "pack">;
+
+const SUNSETS_FULL = { file: "ops/sunsets.yaml" } satisfies Omit<SunsetsPack, "pack">;
+
+const PAPERCUTS_FULL = { file: "ops/papercuts.yaml" } satisfies Omit<PapercutsPack, "pack">;
+
+const CONTEXT_FULL = {
+  agentsMaxLines: 200,
+  contextMapMaxLines: 150,
+  domainContextMaxLines: 300,
+} satisfies Omit<ContextPack, "pack">;
+
+const FILE_SIZE_FULL = {
+  budgets: [
+    { max: 350, paths: ["apps/*/src/**"] },
+    { max: 50, paths: ["apps/*/src/index.ts", "./tools/"] },
+  ],
+} satisfies Omit<FileSizePack, "pack">;
+
+const THIN_SHELL_FULL = {
+  budgets: [
+    { maxBranches: 4, paths: ["packages/*/src/shell"] },
+    { maxBranches: 1, paths: ["packages/*/src/shell/http.ts", "./apps/"] },
+  ],
+} satisfies Omit<ThinShellPack, "pack">;
+
+const uiOf = (plan: UiPlan): UiWorkspaceConfig => ({
+  serverPaths: ["src/server", "./src/api/"],
+  allowServer: plan.allowServer ? [memberName(0)] : [],
+});
+
+const ZONES: NonNullable<WorkspaceDecl["zones"]> = [
+  { name: "ui", paths: ["src/ui"], denyZones: ["server"], allowExternal: false },
+  { name: "server", paths: ["src/server"], allowZones: ["ui"], allowExternal: true },
+];
+
+const ALLOWED_PATHS: NonNullable<WorkspaceDecl["allowedPaths"]> = [
+  "src/index.ts",
+  "./src/handlers/**",
+];
+
+const declarationOf = (member: MemberPlan, index: number): WorkspaceDecl => {
+  const withDb: WorkspaceDecl = member.db
+    ? { kind: member.kind, db: `slice${index}` }
+    : { kind: member.kind };
+  const withUi = member.ui === null ? withDb : { ...withDb, ui: uiOf(member.ui) };
+  const withZones = member.zones ? { ...withUi, zones: ZONES } : withUi;
+  return member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
+};
+
+const present = (packs: ReadonlyArray<Pack | null>): ReadonlyArray<Pack> =>
+  packs.flatMap((pack) => (pack === null ? [] : [pack]));
+
+const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
+  const { packs } = history;
+  const database = databaseMode(history);
+  return present([
+    { pack: "core" },
+    database === "absent"
+      ? null
+      : { pack: "database", ...(database === "bare" ? DATABASE_BARE : DATABASE_FULL) },
+    packs.effect === "absent"
+      ? null
+      : packs.effect === "bare"
+        ? { pack: "effect" }
+        : { pack: "effect", ...EFFECT_FULL },
+    packs.ambientEnv === "absent"
+      ? null
+      : packs.ambientEnv === "bare"
+        ? { pack: "ambientEnv" }
+        : { pack: "ambientEnv", ...AMBIENT_FULL },
+    packs.oracle === "absent"
+      ? null
+      : packs.oracle === "bare"
+        ? { pack: "oracle" }
+        : { pack: "oracle", ...ORACLE_FULL },
+    packs.sunsets === "absent"
+      ? null
+      : packs.sunsets === "bare"
+        ? { pack: "sunsets" }
+        : { pack: "sunsets", ...SUNSETS_FULL },
+    packs.papercuts === "absent"
+      ? null
+      : packs.papercuts === "bare"
+        ? { pack: "papercuts" }
+        : { pack: "papercuts", ...PAPERCUTS_FULL },
+    packs.context === "absent"
+      ? null
+      : packs.context === "bare"
+        ? { pack: "context" }
+        : { pack: "context", ...CONTEXT_FULL },
+    packs.fileSize === "absent" ? null : { pack: "fileSize", ...FILE_SIZE_FULL },
+    packs.thinShell === "absent" ? null : { pack: "thinShell", ...THIN_SHELL_FULL },
+    packs.rules === "absent" ? null : { pack: "rules", rules: FULL_RULES },
+  ]);
+};
+
+const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
+  const { packs } = history;
+  const database = databaseMode(history);
+  return present([
+    Starship.core(),
+    database === "absent"
+      ? null
+      : Starship.database(database === "bare" ? DATABASE_BARE : DATABASE_FULL),
+    packs.effect === "absent"
+      ? null
+      : packs.effect === "bare"
+        ? Starship.effect()
+        : Starship.effect(EFFECT_FULL),
+    packs.ambientEnv === "absent"
+      ? null
+      : packs.ambientEnv === "bare"
+        ? Starship.ambientEnv()
+        : Starship.ambientEnv(AMBIENT_FULL),
+    packs.oracle === "absent"
+      ? null
+      : packs.oracle === "bare"
+        ? Starship.oracle()
+        : Starship.oracle(ORACLE_FULL),
+    packs.sunsets === "absent"
+      ? null
+      : packs.sunsets === "bare"
+        ? Starship.sunsets()
+        : Starship.sunsets(SUNSETS_FULL),
+    packs.papercuts === "absent"
+      ? null
+      : packs.papercuts === "bare"
+        ? Starship.papercuts()
+        : Starship.papercuts(PAPERCUTS_FULL),
+    packs.context === "absent"
+      ? null
+      : packs.context === "bare"
+        ? Starship.context()
+        : Starship.context(CONTEXT_FULL),
+    packs.fileSize === "absent" ? null : Starship.fileSize(FILE_SIZE_FULL),
+    packs.thinShell === "absent" ? null : Starship.thinShell(THIN_SHELL_FULL),
+    packs.rules === "absent" ? null : Starship.rules(FULL_RULES),
+  ]);
+};
+
+const plainConfig = (history: ConfigHistory): StarshipConfig => {
+  const packages = Object.fromEntries(
+    history.members.map((member, index) => [memberName(index), declarationOf(member, index)]),
+  );
+  return {
+    workspaces: history.globs
+      ? { packages, globs: { "tools/**": { kind: "tooling" }, infra: { kind: "tooling" } } }
+      : { packages },
+    packs: plainPacks(history),
+  };
+};
+
+const zonedDomain = (zones: NonNullable<WorkspaceDecl["zones"]>): WorkspaceDecl => ({
+  kind: "domain",
+  zones,
+});
+
+const ruleWithId = (id: string): CustomRule => ({
+  id,
+  from: { kind: ["domain"] },
+  deny: "@acme/m0",
+  why: "Keep domains apart.",
+  ways: WAYS,
+});
+
+const corruptedInput = (
+  input: StarshipConfigInput,
+  corruption: Corruption | null,
+): StarshipConfigInput => {
+  const packs = input.packs;
+  const withPackage = (decl: WorkspaceDecl): StarshipConfigInput => ({
+    ...input,
+    workspaces: {
+      ...input.workspaces,
+      packages: { ...input.workspaces.packages, "@acme/bad": decl },
+    },
+  });
+  const withoutRules = packs.filter((pack) => pack.pack !== "rules");
+  const withBudget = (budget: FileSizePack["budgets"][number]): StarshipConfigInput => ({
+    ...input,
+    packs: [
+      ...packs.filter((pack) => pack.pack !== "fileSize"),
+      Starship.fileSize({ budgets: [budget] }),
+    ],
+  });
+  const withBranchBudget = (budget: ThinShellPack["budgets"][number]): StarshipConfigInput => ({
+    ...input,
+    packs: [
+      ...packs.filter((pack) => pack.pack !== "thinShell"),
+      Starship.thinShell({ budgets: [budget] }),
+    ],
+  });
+  const withOracle = (options: Omit<OraclePack, "pack">): StarshipConfigInput => ({
+    ...input,
+    packs: [...packs.filter((pack) => pack.pack !== "oracle"), Starship.oracle(options)],
+  });
+  switch (corruption) {
+    case null:
+      return input;
+    case "missing-core":
+      return { ...input, packs: packs.filter((pack) => pack.pack !== "core") };
+    case "duplicate-pack":
+      return { ...input, packs: [...packs, Starship.core()] };
+    case "db-on-shared": {
+      const shared = withPackage({ kind: "shared", db: "bad" });
+      return packs.some((pack) => pack.pack === "database")
+        ? shared
+        : { ...shared, packs: [...packs, Starship.database({ package: "@acme/db" })] };
+    }
+    case "ui-on-domain":
+      return withPackage({
+        kind: "domain",
+        ui: { serverPaths: ["src/server"], allowServer: [] },
+      });
+    case "db-without-database":
+      return {
+        ...withPackage({ kind: "vendor", db: "bad" }),
+        packs: packs.filter((pack) => pack.pack !== "database"),
+      };
+    case "duplicate-zone":
+      return withPackage(
+        zonedDomain([
+          { name: "pages", paths: ["src/pages"] },
+          { name: "pages", paths: ["src/views"] },
+        ]),
+      );
+    case "dangling-allow-zone":
+      return withPackage(
+        zonedDomain([{ name: "pages", paths: ["src/pages"], allowZones: ["ghost"] }]),
+      );
+    case "dangling-deny-zone":
+      return withPackage(
+        zonedDomain([{ name: "pages", paths: ["src/pages"], denyZones: ["ghost"] }]),
+      );
+    case "empty-allowed-paths":
+      return withPackage(withEmptyAllowedPaths({ kind: "shared", allowedPaths: ALLOWED_PATHS }));
+    case "strict-without-selector":
+      return withOracle({ strict: [{ packages: [memberName(0)] }, { exclude: ["src/repo"] }] });
+    case "statement-limit-below-one":
+      return withOracle({ maxStatementChars: 0 });
+    case "lock-exclude-empty":
+      return withOracle({ lock: withEmptyExclude({ exclude: ["@acme/*"] }) });
+    case "file-budget-below-one":
+      return withBudget({ max: 0, paths: ["src"] });
+    case "file-budget-without-paths":
+      return withBudget(withEmptyPaths({ max: 10, paths: ["src"] }));
+    case "branch-budget-below-one":
+      return withBranchBudget({ maxBranches: 0, paths: ["src/shell"] });
+    case "branch-budget-without-paths":
+      return withBranchBudget(withEmptyPaths({ maxBranches: 3, paths: ["src/shell"] }));
+    case "duplicate-rule":
+      return {
+        ...input,
+        packs: [
+          ...withoutRules,
+          Starship.rules([ruleWithId("acme/twice"), ruleWithId("acme/twice")]),
+        ],
+      };
+    case "reserved-rule-id":
+      return { ...input, packs: [...withoutRules, Starship.rules([ruleWithId("starship/mine")])] };
+    case "excess-key":
+      return withExtraKey(input);
+    case "excess-key-in-pack":
+      return {
+        ...input,
+        packs: packs.map((pack) => (pack.pack === "core" ? withExtraKey(pack) : pack)),
+      };
+    case "excess-key-in-selector": {
+      const selector: Exclude<RuleSelector, string> = withExtraKey({ kind: ["domain"] });
+      return {
+        ...input,
+        packs: [...withoutRules, Starship.rules([{ ...ruleWithId("acme/odd"), from: selector }])],
+      };
+    }
+  }
+};
+
+const withExtraKey = <T extends object>(value: T): T => {
+  const extended = { ...value, extra: true };
+  return extended;
+};
+
+const withEmptyPaths = <T extends object>(value: T): T => {
+  const emptied = { ...value, paths: [] };
+  return emptied;
+};
+
+const withEmptyExclude = <T extends object>(value: T): T => {
+  const emptied = { ...value, exclude: [] };
+  return emptied;
+};
+
+const withEmptyAllowedPaths = <T extends object>(value: T): T => {
+  const emptied = { ...value, allowedPaths: [] };
+  return emptied;
+};
+
+const decide = (history: ConfigHistory): Decision => {
+  try {
+    const config = plainConfig(history);
+    const input: StarshipConfigInput = {
+      workspaces: config.workspaces,
+      packs: builtPacks(history),
+    };
+    return {
+      accepted: true,
+      config: Starship.define(corruptedInput(input, history.corruption)),
+    };
+  } catch (error) {
+    return { accepted: false, schemaError: Schema.isSchemaError(error) };
+  }
+};
+
+const STATE_FULL = "accepted-every-pack-with-every-option";
+const STATE_MINIMAL = "accepted-core-only";
+const corruptionState = (corruption: Corruption): string => `rejected-${corruption}`;
+
+const FULL_PACKS: PackPlan = {
+  database: "full",
+  effect: "full",
+  ambientEnv: "full",
+  oracle: "full",
+  sunsets: "full",
+  papercuts: "full",
+  context: "full",
+  fileSize: "full",
+  thinShell: "full",
+  rules: "full",
+};
+
+const NO_PACKS: PackPlan = {
+  database: "absent",
+  effect: "absent",
+  ambientEnv: "absent",
+  oracle: "absent",
+  sunsets: "absent",
+  papercuts: "absent",
+  context: "absent",
+  fileSize: "absent",
+  thinShell: "absent",
+  rules: "absent",
+};
+
+const EVERY_KIND: ReadonlyArray<MemberPlan> = [
+  { kind: "app", db: false, ui: { allowServer: true }, zones: true, allowedPaths: true },
+  { kind: "domain", db: true, ui: null, zones: true, allowedPaths: false },
+  { kind: "vendor", db: true, ui: null, zones: false, allowedPaths: true },
+  { kind: "platform", db: false, ui: null, zones: false, allowedPaths: false },
+  { kind: "shared", db: false, ui: null, zones: true, allowedPaths: true },
+  { kind: "tooling", db: false, ui: null, zones: false, allowedPaths: false },
+];
+
+oracleProperty({
+  id: "starship-config-decode",
+  owns: ["src/core/schema.ts"],
+  law: LAW,
+  histories: {
+    arbitrary: historyArbitrary,
+    runs: 100,
+    fixedSeeds: [1],
+    states: [STATE_FULL, STATE_MINIMAL, ...CORRUPTIONS.map(corruptionState)],
+    constructed: [
+      {
+        name: "every kind with every pack and option decodes unchanged",
+        enters: [STATE_FULL],
+        build: () => ({ members: EVERY_KIND, globs: true, packs: FULL_PACKS, corruption: null }),
+      },
+      {
+        name: "one shared package with only the core pack decodes unchanged",
+        enters: [STATE_MINIMAL],
+        build: () => ({
+          members: [{ kind: "shared", db: false, ui: null, zones: false, allowedPaths: false }],
+          globs: false,
+          packs: NO_PACKS,
+          corruption: null,
+        }),
+      },
+      ...CORRUPTIONS.map((corruption) => ({
+        name: `a config with ${corruption} is rejected`,
+        enters: [corruptionState(corruption)],
+        build: (generated: ConfigHistory): ConfigHistory => ({
+          members: EVERY_KIND,
+          globs: generated.globs,
+          packs: FULL_PACKS,
+          corruption,
+        }),
+      })),
+    ],
+  },
+  model: (history): Decision =>
+    history.corruption === null
+      ? { accepted: true, config: plainConfig(history) }
+      : { accepted: false, schemaError: true },
+  driver: (history, observe) => {
+    observe("define", decide(history));
+  },
+  check: (_history, observations, expected) => {
+    const seen = observations.find(({ checkpoint }) => checkpoint === "define")?.value;
+    return differs("define", "decode", seen, expected) ?? pass;
+  },
+  reached: (history) => {
+    const hit: Array<string> = [];
+    if (history.corruption !== null) {
+      hit.push(corruptionState(history.corruption));
+    } else if (
+      Object.values(history.packs).every((mode) => mode === "full") &&
+      history.globs &&
+      history.members.some((member) => member.zones && member.kind !== "app") &&
+      history.members.some((member) => member.allowedPaths)
+    ) {
+      hit.push(STATE_FULL);
+    } else if (plainPacks(history).length === 1) {
+      hit.push(STATE_MINIMAL);
+    }
+    return hit;
+  },
+  calibrations: [
+    {
+      name: "accepting a shared package that declares db fails",
+      law: "decode",
+      history: { constructed: "a config with db-on-shared is rejected" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "define"
+            ? { ...observation, value: { accepted: true, config: {} } }
+            : observation,
+        ),
+    },
+    {
+      name: "dropping an option from a decoded config fails",
+      law: "decode",
+      history: { constructed: "every kind with every pack and option decodes unchanged" },
+      corrupt: (observations, history) =>
+        observations.map((observation) =>
+          observation.checkpoint === "define"
+            ? {
+                ...observation,
+                value: {
+                  accepted: true,
+                  config: { ...plainConfig(history), packs: [{ pack: "core" }] },
+                },
+              }
+            : observation,
+        ),
+    },
+  ],
+});

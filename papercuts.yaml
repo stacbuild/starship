@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=./schemas/papercuts.schema.json
+# Unplanned repository friction captured during tasks for periodic structural triage.
+# Written via the `log-papercut` skill; schema-validated by `bun run starship:check`.
+# Open entries warn when stale (>30 days) and never block feature PRs.
+# Field reference: templates/papercuts.yaml.
+
+[]

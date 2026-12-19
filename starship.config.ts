@@ -1,0 +1,59 @@
+import { Starship } from "@stacbuild/starship";
+
+const CORE = "core";
+
+const LIBRARIES = ["dag", "lint", "effect", "oracle", "context", "papercut", "sunset"];
+
+export default Starship.define({
+  workspaces: {
+    packages: {
+      "@stacbuild/starship": {
+        kind: "tooling",
+        allowedPaths: ["src", "templates", "scripts", "*.config.ts"],
+        zones: [
+          { name: "core", paths: ["src/core"], allowZones: [], allowExternal: false },
+          { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
+          { name: "lint", paths: ["src/lint"], allowZones: ["core"], allowExternal: false },
+          { name: "effect", paths: ["src/effect"], allowZones: [], allowExternal: false },
+          { name: "oracle", paths: ["src/oracle"], allowZones: [], allowExternal: false },
+          { name: "context", paths: ["src/context"], allowZones: ["core"], allowExternal: false },
+          { name: "papercut", paths: ["src/papercut"], allowZones: [], allowExternal: false },
+          { name: "sunset", paths: ["src/sunset"], allowZones: [], allowExternal: false },
+          {
+            name: "cli",
+            paths: ["src/cli"],
+            allowZones: [CORE, ...LIBRARIES],
+            allowExternal: false,
+          },
+        ],
+      },
+    },
+  },
+  packs: [
+    Starship.core(),
+    Starship.effect(),
+    Starship.oracle({
+      lock: { file: "oracles.lock" },
+      maxStatementChars: 750,
+      banFakeAttribution: true,
+      strict: [
+        {
+          packages: ["@stacbuild/starship"],
+          exclude: ["src/cli", ...LIBRARIES.map((name) => `src/${name}`)],
+        },
+      ],
+    }),
+    Starship.sunsets({ file: "sunsets.yaml" }),
+    Starship.papercuts({ file: "papercuts.yaml" }),
+    Starship.context(),
+    Starship.fileSize({
+      budgets: [
+        { max: 500, paths: ["src/**"] },
+        { max: 700, paths: ["src/cli/commands.ts", "src/oracle/lock.ts"] },
+        { max: 900, paths: ["src/effect/plugin.ts"] },
+        { max: 1500, paths: ["src/oracle/plugin.ts"] },
+        { max: 1850, paths: ["src/oracle/runner.ts"] },
+      ],
+    }),
+  ],
+});

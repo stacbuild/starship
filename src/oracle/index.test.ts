@@ -1,0 +1,27 @@
+import { describe, expect, test } from "bun:test";
+
+function entries(module: unknown): ReadonlyMap<string, unknown> {
+  return typeof module === "object" && module !== null
+    ? new Map(Object.entries(module))
+    : new Map<string, unknown>();
+}
+
+function mismatched(
+  expected: ReadonlyMap<string, unknown>,
+  actual: ReadonlyMap<string, unknown>,
+): ReadonlyArray<string> {
+  return [...expected].flatMap(([name, value]) => (actual.get(name) === value ? [] : [name]));
+}
+
+describe("@stacbuild/starship/oracle runtime facade", () => {
+  test("re-exports every runtime export of @tanstack/oracles under the same name, plus fast-check as fc", async () => {
+    const facade = entries(await import("./index.ts"));
+    expect(mismatched(entries(await import("@tanstack/oracles")), facade)).toEqual([]);
+    expect(mismatched(entries(await import("fast-check")), entries(facade.get("fc")))).toEqual([]);
+  });
+
+  test("route re-exports every browser-safe route helper", async () => {
+    const route = entries(await import("./route.ts"));
+    expect(mismatched(entries(await import("@tanstack/oracles/route")), route)).toEqual([]);
+  });
+});

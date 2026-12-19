@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=__STARSHIP_PAPERCUTS_SCHEMA__
+# Unplanned repository friction captured during tasks for periodic structural triage.
+# Written via the `log-papercut` skill; schema-validated by `bun run starship:check`.
+# Open entries warn when stale (>30 days) and never block feature PRs.
+#
+# Entry fields:
+#   id:            unique kebab-case identifier
+#   date:          "YYYY-MM-DD"
+#   area:          api | architecture | ci | db | docs | lint | oracle | setup | testing | tooling | other
+#   where:         repo-relative file path, package, or command
+#   hit:           one concise sentence describing what went wrong or wasted turns
+#   suggested_fix: one concise sentence proposing the structural fix
+
+[]

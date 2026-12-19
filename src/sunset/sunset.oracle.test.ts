@@ -1,0 +1,1436 @@
+import { differs, fc, oracleProperty, pass, violation } from "@stacbuild/starship/oracle";
+import type { Observation, OracleLaw, Verdict } from "@stacbuild/starship/oracle";
+import { Result, Schema } from "effect";
+import { evaluateSunsets, sunsetWaivers } from "./evaluate.ts";
+import type { CommandRun, SunsetFinding, SunsetWaivers } from "./evaluate.ts";
+import type { Sunset } from "./schema.ts";
+
+const attempt = <A>(run: () => A): A | "threw" => {
+  try {
+    return run();
+  } catch {
+    return "threw";
+  }
+};
+
+const observed = (
+  observations: ReadonlyArray<Observation>,
+  checkpoint: string,
+): Observation | undefined =>
+  observations.find((observation) => observation.checkpoint === checkpoint);
+
+const API_MANIFEST_BACKSLASHED = String.raw`apps\api\package.json`;
+
+const LIB_BACKSLASHED = String.raw`lib\b.ts`;
+
+const TRACKED = ["apps/web/package.json", "apps/web/src/a.ts", "apps/api/package.json", "lib/b.ts"];
+
+const ENTRY_PATHS: ReadonlyMap<string, string | null> = new Map([
+  ["apps/web", "apps/web"],
+  ["./apps/web/", "apps/web"],
+  ["apps/web/src/a.ts", "apps/web/src/a.ts"],
+  [API_MANIFEST_BACKSLASHED, "apps/api/package.json"],
+  ["lib/b.ts", "lib/b.ts"],
+  ["gone/c.ts", "gone/c.ts"],
+  [".", null],
+  ["./", null],
+  ["/lib/b.ts", null],
+  ["apps/../lib/b.ts", null],
+]);
+
+const MANIFESTS: ReadonlyMap<string, string> = new Map([
+  ["apps/web/package.json", "apps/web/package.json"],
+  ["./apps/web/package.json", "apps/web/package.json"],
+  ["apps/api/package.json", "apps/api/package.json"],
+  [API_MANIFEST_BACKSLASHED, "apps/api/package.json"],
+]);
+
+const LINT_PATHS: ReadonlyMap<string, string | null> = new Map([
+  ["apps/web/src/a.ts", "apps/web/src/a.ts"],
+  ["./apps/web/src/", "apps/web/src"],
+  [LIB_BACKSLASHED, "lib/b.ts"],
+  ["gone/c.ts", "gone/c.ts"],
+  ["apps/api/package.json", "apps/api/package.json"],
+  ["../outside.ts", null],
+  ["./", null],
+  ["/lib/b.ts", null],
+]);
+
+const LINT_RULES = ["starship/boundary-imports", "no-console", "bun:test/expect-expect"];
+
+const TODAYS: ReadonlyMap<string, boolean> = new Map([
+  ["2026-06-01", true],
+  ["2026-06-02", true],
+  ["2026-02-30", false],
+  ["2026-6-1", false],
+]);
+
+const EXPIRIES: ReadonlyMap<string, boolean> = new Map([
+  ["2026-05-31", true],
+  ["2026-06-01", true],
+  ["2026-06-02", true],
+  ["2027-01-15", true],
+  ["2026-02-30", false],
+  ["2026-13-01", false],
+]);
+
+const RANGES: ReadonlyMap<string, boolean> = new Map([
+  [">=1.0.0", true],
+  ["^1.2 || ~2.x", true],
+  ["1.0.0 - 2.0.0", true],
+  [">=1.0.0 <2.0.0-rc.1", true],
+  ["=1.2.3+build.5", true],
+  ["*", true],
+  ["not-a-range", false],
+  ["1.0.0 ||", false],
+  ["  ", false],
+  ["1 - 2 - 3", false],
+  ["v1.0.0", false],
+  [">= 1.0.0", false],
+  ["1.2.3.4", false],
+]);
+
+const VERSIONS = ["0.9.0", "1.0.0", "2.0.0"];
+
+const PACKAGES = ["p", "q", "r"] as const;
+
+type PackageName = (typeof PACKAGES)[number];
+
+type CommandOutcome = {
+  readonly run: CommandRun;
+  readonly cause: string | null;
+  readonly line: string | null;
+};
+
+const COMMANDS: ReadonlyMap<string, CommandOutcome> = new Map([
+  ["ready", { run: { exitCode: 0, signalCode: null, stderr: "" }, cause: null, line: null }],
+  ["pending", { run: { exitCode: 1, signalCode: null, stderr: "" }, cause: null, line: null }],
+  [
+    "broken",
+    {
+      run: { exitCode: 127, signalCode: null, stderr: "sh: broken: not found\nsecond line\n" },
+      cause: "exited with code 127",
+      line: "sh: broken: not found",
+    },
+  ],
+  [
+    "killed",
+    {
+      run: { exitCode: null, signalCode: "SIGTERM", stderr: "" },
+      cause: "terminated by signal SIGTERM",
+      line: null,
+    },
+  ],
+  [
+    "blank",
+    {
+      run: { exitCode: 2, signalCode: null, stderr: "  \n " },
+      cause: "exited with code 2",
+      line: null,
+    },
+  ],
+]);
+
+const IDS = ["s0", "s1", "s2", "s3"];
+
+type TriggerPlan =
+  | {
+      readonly kind: "semver";
+      readonly package: PackageName;
+      readonly condition: string;
+      readonly expires: string | null;
+    }
+  | { readonly kind: "command"; readonly run: string; readonly expires: string }
+  | { readonly kind: "state"; readonly expires: string };
+
+type DagEdgePlan = {
+  readonly manifest: string;
+  readonly dependency: string;
+  readonly field: "dependencies" | "devDependencies";
+};
+
+type ImportPlan = {
+  readonly manifest: string;
+  readonly specifier: string;
+};
+
+type LintPlan = {
+  readonly rule: string;
+  readonly path: string;
+};
+
+type EntryPlan = {
+  readonly id: string;
+  readonly paths: ReadonlyArray<string>;
+  readonly trigger: TriggerPlan;
+  readonly quarantine: boolean | null;
+  readonly dagEdges: ReadonlyArray<DagEdgePlan>;
+  readonly imports: ReadonlyArray<ImportPlan>;
+  readonly lint: ReadonlyArray<LintPlan>;
+};
+
+type SunsetHistory = {
+  readonly today: string;
+  readonly warnDue: boolean;
+  readonly runCommands: boolean;
+  readonly tracked: ReadonlyArray<string>;
+  readonly installed: Readonly<Record<PackageName, ReadonlyArray<string>>>;
+  readonly satisfying: ReadonlyArray<string>;
+  readonly entries: ReadonlyArray<EntryPlan>;
+};
+
+const keys = <V>(table: ReadonlyMap<string, V>): ReadonlyArray<string> => [...table.keys()];
+
+const expiresArbitrary = fc.constantFrom(...keys(EXPIRIES));
+
+const triggerArbitrary: fc.Arbitrary<TriggerPlan> = fc.oneof(
+  fc.record({
+    kind: fc.constant("semver"),
+    package: fc.constantFrom(...PACKAGES),
+    condition: fc.constantFrom(...keys(RANGES)),
+    expires: fc.option(expiresArbitrary, { nil: null }),
+  }),
+  fc.record({
+    kind: fc.constant("command"),
+    run: fc.constantFrom(...keys(COMMANDS)),
+    expires: expiresArbitrary,
+  }),
+  fc.record({ kind: fc.constant("state"), expires: expiresArbitrary }),
+);
+
+const entryArbitrary: fc.Arbitrary<EntryPlan> = fc.record({
+  id: fc.constantFrom(...IDS),
+  paths: fc.array(fc.constantFrom(...keys(ENTRY_PATHS)), { minLength: 1, maxLength: 3 }),
+  trigger: triggerArbitrary,
+  quarantine: fc.option(fc.boolean(), { nil: null }),
+  dagEdges: fc.array(
+    fc.record({
+      manifest: fc.constantFrom(...keys(MANIFESTS)),
+      dependency: fc.constantFrom("@x/api", "@x/web"),
+      field: fc.constantFrom("dependencies", "devDependencies"),
+    }),
+    { maxLength: 2 },
+  ),
+  imports: fc.array(
+    fc.record({
+      manifest: fc.constantFrom(...keys(MANIFESTS)),
+      specifier: fc.constantFrom("@x/api/client", "@x/api"),
+    }),
+    { maxLength: 2 },
+  ),
+  lint: fc.array(
+    fc.record({
+      rule: fc.constantFrom(...LINT_RULES),
+      path: fc.constantFrom(...keys(LINT_PATHS)),
+    }),
+    { maxLength: 3 },
+  ),
+});
+
+const versionsArbitrary = fc.subarray(VERSIONS);
+
+const historyArbitrary: fc.Arbitrary<SunsetHistory> = fc.record({
+  today: fc.constantFrom(...keys(TODAYS)),
+  warnDue: fc.boolean(),
+  runCommands: fc.boolean(),
+  tracked: fc.subarray(TRACKED),
+  installed: fc.record({ p: versionsArbitrary, q: versionsArbitrary, r: versionsArbitrary }),
+  satisfying: versionsArbitrary,
+  entries: fc.array(entryArbitrary, { maxLength: 4 }),
+});
+
+const ownerOf = (index: number): string => `owner ${index}`;
+
+const reasonOf = (index: number): string => `reason ${index}`;
+
+const removeOf = (index: number): string => `remove ${index}`;
+
+type WaiverFields = {
+  quarantine?: boolean;
+  waiveDagEdges?: ReadonlyArray<DagEdgePlan>;
+  waiveImports?: ReadonlyArray<ImportPlan>;
+  waiveLint?: ReadonlyArray<LintPlan>;
+};
+
+const waiverFields = (plan: EntryPlan): WaiverFields => {
+  const fields: WaiverFields = {};
+  if (plan.quarantine !== null) {
+    fields.quarantine = plan.quarantine;
+  }
+  if (plan.dagEdges.length > 0) {
+    fields.waiveDagEdges = plan.dagEdges;
+  }
+  if (plan.imports.length > 0) {
+    fields.waiveImports = plan.imports;
+  }
+  if (plan.lint.length > 0) {
+    fields.waiveLint = plan.lint;
+  }
+  return fields;
+};
+
+const sunsetOf = (plan: EntryPlan, index: number): Sunset => {
+  const base = {
+    id: plan.id,
+    paths: plan.paths,
+    reason: reasonOf(index),
+    remove: removeOf(index),
+    owner: ownerOf(index),
+    ...waiverFields(plan),
+  };
+  const trigger = plan.trigger;
+  switch (trigger.kind) {
+    case "semver": {
+      const entry = {
+        ...base,
+        trigger: {
+          kind: "semver" as const,
+          package: trigger.package,
+          condition: trigger.condition,
+        },
+      };
+      return trigger.expires === null ? entry : { ...entry, expires: trigger.expires };
+    }
+    case "command":
+      return { ...base, trigger: { kind: "command", run: trigger.run }, expires: trigger.expires };
+    case "state":
+      return { ...base, trigger: { kind: "state", check: "Done" }, expires: trigger.expires };
+  }
+};
+
+const resolvingGlob =
+  (pattern: string) =>
+  (path: string): boolean => {
+    const segments: Array<string> = [];
+    for (const segment of pattern.split("/")) {
+      if (segment === "..") {
+        segments.pop();
+      } else if (segment !== "." && segment !== "") {
+        segments.push(segment);
+      }
+    }
+    const resolved = segments.join("/");
+    return resolved === "**"
+      ? true
+      : resolved.endsWith("/**")
+        ? path.startsWith(resolved.slice(0, -2))
+        : resolved === path;
+  };
+
+type ObservedFinding = {
+  readonly level: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly detail: string;
+  readonly owner?: string;
+  readonly reason?: string;
+  readonly remove?: string;
+  readonly handoff?: boolean;
+};
+
+const summarizeFinding = ({ handoff, ...rest }: SunsetFinding): ObservedFinding =>
+  handoff === undefined ? rest : { ...rest, handoff: handoff.length > 0 };
+
+type WaiverSummary = {
+  readonly quarantinedPaths: ReadonlyArray<string>;
+  readonly imports: ReadonlyArray<{
+    readonly sunset: string;
+    readonly manifest: string;
+    readonly specifier: string;
+  }>;
+  readonly dagEdges: ReadonlyArray<{
+    readonly sunset: string;
+    readonly manifest: string;
+    readonly dependency: string;
+    readonly field: string;
+  }>;
+  readonly lintOverrides: ReadonlyArray<{
+    readonly files: ReadonlyArray<string>;
+    readonly rules: ReadonlyArray<readonly [string, string]>;
+  }>;
+};
+
+const summarizeWaivers = (waivers: SunsetWaivers): WaiverSummary => ({
+  quarantinedPaths: waivers.quarantinedPaths,
+  imports: waivers.imports,
+  dagEdges: waivers.dagEdges,
+  lintOverrides: waivers.lintOverrides.map((override) => ({
+    files: override.files,
+    rules: Object.entries(override.rules),
+  })),
+});
+
+type Outcome = {
+  readonly count: number;
+  readonly ids: ReadonlyArray<string>;
+  readonly findings: ReadonlyArray<ObservedFinding>;
+  readonly active: ReadonlyArray<string>;
+  readonly waivers: WaiverSummary;
+  readonly declared: WaiverSummary;
+};
+
+type SunsetExpectation = Outcome & {
+  readonly ran: ReadonlyArray<string>;
+};
+
+const normalOf = (table: ReadonlyMap<string, string | null>, text: string): string | null =>
+  table.get(text) ?? null;
+
+const holds = (normal: string, file: string): boolean =>
+  file === normal || file.startsWith(`${normal}/`);
+
+const tracks = (history: SunsetHistory, normal: string | null): boolean =>
+  normal !== null && history.tracked.some((file) => holds(normal, file));
+
+const covers = (plan: EntryPlan, file: string): boolean =>
+  plan.paths.some((path) => {
+    const normal = normalOf(ENTRY_PATHS, path);
+    return normal !== null && holds(normal, file);
+  });
+
+const NO_WAIVERS: WaiverSummary = {
+  quarantinedPaths: [],
+  imports: [],
+  dagEdges: [],
+  lintOverrides: [],
+};
+
+const declaredOf = (plans: ReadonlyArray<EntryPlan>): WaiverSummary => {
+  const lint = new Map<string, Set<string>>();
+  for (const waiver of plans.flatMap((plan) => plan.lint)) {
+    const normal = normalOf(LINT_PATHS, waiver.path);
+    if (normal !== null) {
+      lint.set(normal, new Set([...(lint.get(normal) ?? []), waiver.rule]));
+    }
+  }
+  return {
+    quarantinedPaths: plans.flatMap((plan) => (plan.quarantine === true ? plan.paths : [])),
+    imports: plans.flatMap((plan) =>
+      plan.imports.map((waiver) => ({
+        sunset: plan.id,
+        manifest: MANIFESTS.get(waiver.manifest) ?? waiver.manifest,
+        specifier: waiver.specifier,
+      })),
+    ),
+    dagEdges: plans.flatMap((plan) =>
+      plan.dagEdges.map((waiver) => ({
+        sunset: plan.id,
+        manifest: MANIFESTS.get(waiver.manifest) ?? waiver.manifest,
+        dependency: waiver.dependency,
+        field: waiver.field,
+      })),
+    ),
+    lintOverrides: [...lint].map(([normal, rules]) => ({
+      files: [normal, `${normal}/**`],
+      rules: [...rules]
+        .toSorted((a, b) => a.localeCompare(b))
+        .map((rule) => [rule, "off"] as const),
+    })),
+  };
+};
+
+const dueFinding = (
+  level: string,
+  kind: string,
+  plan: EntryPlan,
+  index: number,
+  detail: string,
+): ObservedFinding => ({
+  level,
+  kind,
+  id: plan.id,
+  detail,
+  owner: ownerOf(index),
+  reason: reasonOf(index),
+  remove: removeOf(index),
+  handoff: true,
+});
+
+const ownedFailure = (
+  kind: string,
+  plan: EntryPlan,
+  index: number,
+  detail: string,
+): ObservedFinding => ({
+  level: "fail",
+  kind,
+  id: plan.id,
+  detail,
+  owner: ownerOf(index),
+  handoff: true,
+});
+
+const bareFailure = (plan: EntryPlan, detail: string): ObservedFinding => ({
+  level: "fail",
+  kind: "schema",
+  id: plan.id,
+  detail,
+});
+
+const semverVerdicts = (
+  history: SunsetHistory,
+  plan: EntryPlan,
+  index: number,
+  due: string,
+): ReadonlyArray<ObservedFinding> => {
+  const trigger = plan.trigger;
+  if (trigger.kind !== "semver") {
+    return [];
+  }
+  if (RANGES.get(trigger.condition) !== true) {
+    return [
+      bareFailure(
+        plan,
+        `invalid semver condition "${trigger.condition}" for package ${trigger.package}`,
+      ),
+    ];
+  }
+  const versions = history.installed[trigger.package];
+  if (versions.length === 0) {
+    return [
+      ownedFailure(
+        "schema",
+        plan,
+        index,
+        `cannot resolve exact installed version for package "${trigger.package}"`,
+      ),
+    ];
+  }
+  if (!versions.every((version) => history.satisfying.includes(version))) {
+    return [];
+  }
+  const listed = versions.map((version) => `${trigger.package}@${version}`).join(", ");
+  const verb = versions.length > 1 ? "all satisfy" : "satisfies";
+  return [
+    dueFinding(
+      due,
+      "semver",
+      plan,
+      index,
+      `retirement trigger satisfied: ${listed} ${verb} ${trigger.condition}`,
+    ),
+  ];
+};
+
+const commandVerdicts = (
+  history: SunsetHistory,
+  plan: EntryPlan,
+  index: number,
+  due: string,
+): ReadonlyArray<ObservedFinding> => {
+  const trigger = plan.trigger;
+  const outcome = trigger.kind === "command" ? COMMANDS.get(trigger.run) : undefined;
+  if (trigger.kind !== "command" || outcome === undefined || !history.runCommands) {
+    return [];
+  }
+  if (outcome.run.exitCode === 0) {
+    return [dueFinding(due, "command", plan, index, `retirement command exited 0: ${trigger.run}`)];
+  }
+  return outcome.cause === null
+    ? []
+    : [
+        ownedFailure(
+          "command-error",
+          plan,
+          index,
+          `retirement command failed (${outcome.cause}): ${trigger.run}${outcome.line === null ? "" : ` (${outcome.line})`}`,
+        ),
+      ];
+};
+
+const entryVerdicts = (
+  history: SunsetHistory,
+  plan: EntryPlan,
+  index: number,
+  due: string,
+): ReadonlyArray<ObservedFinding> => {
+  const expires = plan.trigger.expires;
+  const expiresValid = expires === null || EXPIRIES.get(expires) === true;
+  const manifests = [
+    ...new Set([...plan.dagEdges, ...plan.imports].map((waiver) => waiver.manifest)),
+  ];
+  return [
+    ...(expiresValid ? [] : [bareFailure(plan, `invalid expires date: ${expires}`)]),
+    ...manifests.flatMap((manifest) =>
+      covers(plan, MANIFESTS.get(manifest) ?? manifest)
+        ? []
+        : [
+            ownedFailure(
+              "schema",
+              plan,
+              index,
+              `waiver manifest ${manifest} is not covered by this entry's paths`,
+            ),
+          ],
+    ),
+    ...plan.lint.flatMap((waiver) => {
+      const label = `lint waiver ${waiver.rule} at ${waiver.path}`;
+      const normal = normalOf(LINT_PATHS, waiver.path);
+      if (normal === null) {
+        return [ownedFailure("schema", plan, index, `${label} must stay a repo-relative path`)];
+      }
+      return [
+        ...(tracks(history, normal)
+          ? []
+          : [ownedFailure("orphan", plan, index, `${label} matches no tracked repository file`)]),
+        ...(covers(plan, normal)
+          ? []
+          : [ownedFailure("schema", plan, index, `${label} is not covered by this entry's paths`)]),
+      ];
+    }),
+    ...plan.paths.flatMap((path) =>
+      tracks(history, normalOf(ENTRY_PATHS, path))
+        ? []
+        : [
+            ownedFailure(
+              "orphan",
+              plan,
+              index,
+              `path matches no tracked repository file (${path})`,
+            ),
+          ],
+    ),
+    ...semverVerdicts(history, plan, index, due),
+    ...commandVerdicts(history, plan, index, due),
+    ...(expires !== null && expiresValid && expires <= history.today
+      ? [dueFinding(due, "expired", plan, index, `expired on ${expires} (today: ${history.today})`)]
+      : []),
+  ];
+};
+
+const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
+  const declared = declaredOf(history.entries);
+  if (TODAYS.get(history.today) !== true) {
+    return {
+      count: 0,
+      ids: [],
+      findings: [
+        {
+          level: "fail",
+          kind: "schema",
+          id: "sunsets.yaml",
+          detail: `invalid today date passed to checkSunsets: ${history.today}`,
+        },
+      ],
+      active: [],
+      waivers: NO_WAIVERS,
+      declared,
+      ran: [],
+    };
+  }
+  const due = history.warnDue ? "warn" : "fail";
+  const findings = history.entries.flatMap((plan, index) =>
+    history.entries.findIndex((other) => other.id === plan.id) < index
+      ? [bareFailure(plan, "duplicate sunset id")]
+      : entryVerdicts(history, plan, index, due),
+  );
+  const failing = new Set(
+    findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+  );
+  const active = history.entries.filter((plan) => !failing.has(plan.id));
+  const ran = history.runCommands
+    ? history.entries.flatMap((plan, index) =>
+        plan.trigger.kind === "command" &&
+        history.entries.findIndex((other) => other.id === plan.id) === index
+          ? [plan.trigger.run]
+          : [],
+      )
+    : [];
+  return {
+    count: history.entries.length,
+    ids: history.entries.map((plan) => plan.id),
+    findings,
+    active: active.map((plan) => plan.id),
+    waivers: declaredOf(active),
+    declared,
+    ran,
+  };
+};
+
+const drive = (history: SunsetHistory, observe: (checkpoint: string, value: unknown) => void) => {
+  const ran: Array<string> = [];
+  const entries = history.entries.map(sunsetOf);
+  observe(
+    "evaluation",
+    attempt((): Outcome => {
+      const evaluation = evaluateSunsets(entries, {
+        today: history.today,
+        warnDue: history.warnDue,
+        trackedFiles: history.tracked,
+        glob: resolvingGlob,
+        versions: (name) => {
+          const known = PACKAGES.find((candidate) => candidate === name);
+          return known === undefined ? [] : history.installed[known];
+        },
+        satisfies: (version) => history.satisfying.includes(version),
+        runCommand: history.runCommands
+          ? (run) => {
+              ran.push(run);
+              return COMMANDS.get(run)?.run ?? { exitCode: 1, signalCode: null, stderr: "" };
+            }
+          : undefined,
+      });
+      return {
+        count: evaluation.count,
+        ids: evaluation.entries.map((entry) => entry.id),
+        findings: evaluation.findings.map(summarizeFinding),
+        active: evaluation.active.map((entry) => entry.id),
+        waivers: summarizeWaivers(evaluation.waivers),
+        declared: summarizeWaivers(sunsetWaivers(entries)),
+      };
+    }),
+  );
+  observe("commands", ran);
+};
+
+const ObservedFindingSchema = Schema.Struct({
+  level: Schema.String,
+  kind: Schema.String,
+  id: Schema.String,
+  detail: Schema.String,
+  owner: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  remove: Schema.optionalKey(Schema.String),
+  handoff: Schema.optionalKey(Schema.Boolean),
+});
+
+const ObservedWaivers = Schema.Struct({
+  quarantinedPaths: Schema.Array(Schema.String),
+  imports: Schema.Array(
+    Schema.Struct({ sunset: Schema.String, manifest: Schema.String, specifier: Schema.String }),
+  ),
+  dagEdges: Schema.Array(
+    Schema.Struct({
+      sunset: Schema.String,
+      manifest: Schema.String,
+      dependency: Schema.String,
+      field: Schema.String,
+    }),
+  ),
+  lintOverrides: Schema.Array(
+    Schema.Struct({
+      files: Schema.Array(Schema.String),
+      rules: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+    }),
+  ),
+});
+
+const ObservedOutcome = Schema.Struct({
+  count: Schema.Finite,
+  ids: Schema.Array(Schema.String),
+  findings: Schema.Array(ObservedFindingSchema),
+  active: Schema.Array(Schema.String),
+  waivers: ObservedWaivers,
+  declared: ObservedWaivers,
+});
+
+type ObservedOutcome = typeof ObservedOutcome.Type;
+
+const outcomeOf = (value: unknown): ObservedOutcome | undefined =>
+  Result.getOrUndefined(
+    Schema.decodeUnknownResult(ObservedOutcome)(value, { onExcessProperty: "error" }),
+  );
+
+const evaluationOf = (observations: ReadonlyArray<Observation>): Observation | undefined =>
+  observed(observations, "evaluation");
+
+const withOutcome =
+  (change: (outcome: ObservedOutcome) => ObservedOutcome) =>
+  (observations: ReadonlyArray<Observation>): ReadonlyArray<Observation> =>
+    observations.map((observation) => {
+      const outcome =
+        observation.checkpoint === "evaluation" ? outcomeOf(observation.value) : undefined;
+      return outcome === undefined ? observation : { ...observation, value: change(outcome) };
+    });
+
+const VERDICTS_LAW = {
+  statement:
+    "evaluateSunsets(entries, facts) checks today as a real YYYY-MM-DD date first, then evaluates each entry in order, reporting duplicate ids, invalid expires, uncovered or repo-escaping waivers, orphaned paths (never matching empty, relative-escape, or absolute paths), semver trigger syntax/versions/satisfaction, command triggers (run once per id: 0 due, 1 pending, else command-error with code/signal and stderr), and passed expires. Findings include owner and handoff (plus reason and remove when due). Under warnDue, due findings downgrade to warnings; all other failures stay fail.",
+  authority:
+    "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests and lint paths must be covered by paths).",
+  limits:
+    "Entries come from fixed pools of four ids, ten entry paths, four manifests, eight lint paths, three rules, six expiry dates, four todays, thirteen ranges, three versions, and five command outcomes; tracked files are a subset of four files. The glob, version lookup, semver satisfaction, and command runner are injected: the oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a trailing `**`, satisfaction ignores the range, and the law does not establish how the Bun shell lists files, reads versions, or spawns commands.",
+} satisfies OracleLaw;
+
+const REVOCATION_LAW = {
+  statement:
+    "An entry stays active exactly when no fail finding carries its id, so any schema error, orphan, broken command, or (without warnDue) due trigger or expiry revokes every waiver for that id; under warnDue, due entries stay active. Active waivers preserve entry order with normalized manifests and sorted lint rules per in-repo path ([path, path/**]). sunsetWaivers applies the same rules across all entries without widening any waiver beyond clean entries.",
+  authority:
+    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), and the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys.",
+  limits:
+    "Same pools and injected facts as the verdicts law. The law covers what evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the Oxlint config apply the waivers.",
+} satisfies OracleLaw;
+
+const S_EXPIRES_BEFORE = "expires-before-today";
+const S_EXPIRES_TODAY = "expires-on-today";
+const S_EXPIRES_AFTER = "expires-after-today";
+const S_INVALID_EXPIRES = "invalid-expires";
+const S_INVALID_TODAY = "invalid-today";
+const S_SEMVER_ONE = "semver-satisfied-by-one-version";
+const S_SEMVER_ALL = "semver-satisfied-by-every-version";
+const S_SEMVER_PARTIAL = "semver-satisfied-by-some-versions";
+const S_SEMVER_UNRESOLVED = "semver-version-unresolved";
+const S_SEMVER_INVALID = "semver-range-invalid";
+const S_COMMAND_READY = "command-exits-zero";
+const S_COMMAND_PENDING = "command-exits-one";
+const S_COMMAND_FAILED = "command-fails-with-stderr";
+const S_COMMAND_BLANK = "command-fails-with-blank-stderr";
+const S_COMMAND_SIGNAL = "command-killed-by-signal";
+const S_COMMAND_SKIPPED = "commands-skipped";
+const S_ORPHAN = "orphan-path";
+const S_ESCAPING_PATH = "path-leaves-repository";
+const S_UNCOVERED_MANIFEST = "waiver-manifest-uncovered";
+const S_LINT_ESCAPING = "lint-path-leaves-repository";
+const S_LINT_ORPHAN = "lint-path-orphan";
+const S_LINT_UNCOVERED = "lint-path-uncovered";
+const S_DUPLICATE = "duplicate-id";
+const S_WARN_DUE = "warn-due-downgrades-due";
+const S_WARN_DUE_FAILS = "warn-due-keeps-failures";
+
+const isFirst = (history: SunsetHistory, plan: EntryPlan, index: number): boolean =>
+  history.entries.findIndex((other) => other.id === plan.id) === index;
+
+const expiryState = (history: SunsetHistory, expires: string | null): ReadonlyArray<string> => {
+  if (expires === null) {
+    return [];
+  }
+  if (EXPIRIES.get(expires) !== true) {
+    return [S_INVALID_EXPIRES];
+  }
+  return [
+    expires < history.today
+      ? S_EXPIRES_BEFORE
+      : expires === history.today
+        ? S_EXPIRES_TODAY
+        : S_EXPIRES_AFTER,
+  ];
+};
+
+const triggerState = (history: SunsetHistory, trigger: TriggerPlan): ReadonlyArray<string> => {
+  if (trigger.kind === "semver") {
+    const versions = history.installed[trigger.package];
+    const satisfied = versions.filter((version) => history.satisfying.includes(version));
+    if (RANGES.get(trigger.condition) !== true) {
+      return [S_SEMVER_INVALID];
+    }
+    if (versions.length === 0) {
+      return [S_SEMVER_UNRESOLVED];
+    }
+    if (satisfied.length === versions.length) {
+      return [versions.length === 1 ? S_SEMVER_ONE : S_SEMVER_ALL];
+    }
+    return satisfied.length > 0 ? [S_SEMVER_PARTIAL] : [];
+  }
+  if (trigger.kind === "command") {
+    if (!history.runCommands) {
+      return [S_COMMAND_SKIPPED];
+    }
+    const outcome = COMMANDS.get(trigger.run);
+    return outcome?.run.exitCode === 0
+      ? [S_COMMAND_READY]
+      : outcome?.run.exitCode === 1
+        ? [S_COMMAND_PENDING]
+        : outcome?.run.signalCode !== null
+          ? [S_COMMAND_SIGNAL]
+          : outcome.line === null
+            ? [S_COMMAND_BLANK]
+            : [S_COMMAND_FAILED];
+  }
+  return [];
+};
+
+const waiverStates = (history: SunsetHistory, plan: EntryPlan): ReadonlyArray<string> => [
+  ...plan.paths.flatMap((path) => {
+    const normal = normalOf(ENTRY_PATHS, path);
+    return normal === null ? [S_ESCAPING_PATH] : tracks(history, normal) ? [] : [S_ORPHAN];
+  }),
+  ...[...plan.dagEdges, ...plan.imports].flatMap((waiver) =>
+    covers(plan, MANIFESTS.get(waiver.manifest) ?? waiver.manifest) ? [] : [S_UNCOVERED_MANIFEST],
+  ),
+  ...plan.lint.flatMap((waiver) => {
+    const normal = normalOf(LINT_PATHS, waiver.path);
+    if (normal === null) {
+      return [S_LINT_ESCAPING];
+    }
+    return [
+      ...(tracks(history, normal) ? [] : [S_LINT_ORPHAN]),
+      ...(covers(plan, normal) ? [] : [S_LINT_UNCOVERED]),
+    ];
+  }),
+];
+
+const verdictStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
+  if (TODAYS.get(history.today) !== true) {
+    return [S_INVALID_TODAY];
+  }
+  const hit = history.entries.flatMap((plan, index) =>
+    isFirst(history, plan, index)
+      ? [
+          ...expiryState(history, plan.trigger.expires),
+          ...triggerState(history, plan.trigger),
+          ...waiverStates(history, plan),
+        ]
+      : [S_DUPLICATE],
+  );
+  if (history.warnDue && expected.findings.some((finding) => finding.level === "warn")) {
+    hit.push(S_WARN_DUE);
+  }
+  if (history.warnDue && expected.findings.some((finding) => finding.level === "fail")) {
+    hit.push(S_WARN_DUE_FAILS);
+  }
+  return hit;
+};
+
+const STATE_LATER: TriggerPlan = { kind: "state", expires: "2027-01-15" };
+
+const plan = (
+  id: string,
+  paths: ReadonlyArray<string>,
+  trigger: TriggerPlan,
+  extra: Partial<Pick<EntryPlan, "quarantine" | "dagEdges" | "imports" | "lint">> = {},
+): EntryPlan => ({
+  id,
+  paths,
+  trigger,
+  quarantine: null,
+  dagEdges: [],
+  imports: [],
+  lint: [],
+  ...extra,
+});
+
+const scene = (
+  entries: ReadonlyArray<EntryPlan>,
+  settings: Partial<Omit<SunsetHistory, "entries">> = {},
+): SunsetHistory => ({
+  today: "2026-06-01",
+  warnDue: false,
+  runCommands: true,
+  tracked: TRACKED,
+  installed: { p: [], q: [], r: [] },
+  satisfying: [],
+  entries,
+  ...settings,
+});
+
+const semver = (pkg: PackageName, condition: string): TriggerPlan => ({
+  kind: "semver",
+  package: pkg,
+  condition,
+  expires: null,
+});
+
+const command = (run: string): TriggerPlan => ({ kind: "command", run, expires: "2027-01-15" });
+
+const expiring = (expires: string): TriggerPlan => ({ kind: "state", expires });
+
+type Verdicts = {
+  readonly count: number;
+  readonly ids: ReadonlyArray<string>;
+  readonly findings: ReadonlyArray<ObservedFinding>;
+};
+
+const verdictsOf = ({ count, ids, findings }: Verdicts): Verdicts => ({ count, ids, findings });
+
+oracleProperty({
+  id: "sunset-verdicts",
+  owns: ["src/sunset/evaluate.ts"],
+  law: VERDICTS_LAW,
+  histories: {
+    arbitrary: historyArbitrary,
+    runs: 200,
+    fixedSeeds: [1],
+    states: [
+      S_EXPIRES_BEFORE,
+      S_EXPIRES_TODAY,
+      S_EXPIRES_AFTER,
+      S_INVALID_EXPIRES,
+      S_INVALID_TODAY,
+      S_SEMVER_ONE,
+      S_SEMVER_ALL,
+      S_SEMVER_PARTIAL,
+      S_SEMVER_UNRESOLVED,
+      S_SEMVER_INVALID,
+      S_COMMAND_READY,
+      S_COMMAND_PENDING,
+      S_COMMAND_FAILED,
+      S_COMMAND_BLANK,
+      S_COMMAND_SIGNAL,
+      S_COMMAND_SKIPPED,
+      S_ORPHAN,
+      S_ESCAPING_PATH,
+      S_UNCOVERED_MANIFEST,
+      S_LINT_ESCAPING,
+      S_LINT_ORPHAN,
+      S_LINT_UNCOVERED,
+      S_DUPLICATE,
+      S_WARN_DUE,
+      S_WARN_DUE_FAILS,
+    ],
+    constructed: [
+      {
+        name: "expiry before, on, and after today",
+        enters: [S_EXPIRES_BEFORE, S_EXPIRES_TODAY, S_EXPIRES_AFTER],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
+            plan("s1", ["lib/b.ts"], expiring("2026-06-01")),
+            plan("s2", ["lib/b.ts"], expiring("2026-06-02")),
+          ]),
+      },
+      {
+        name: "an impossible expiry date",
+        enters: [S_INVALID_EXPIRES],
+        build: () => scene([plan("s0", ["lib/b.ts"], expiring("2026-02-30"))]),
+      },
+      {
+        name: "an impossible today",
+        enters: [S_INVALID_TODAY],
+        build: () =>
+          scene([plan("s0", ["gone/c.ts"], expiring("2026-05-31"))], { today: "2026-02-30" }),
+      },
+      {
+        name: "semver over one version, every version, no version, and a bad range",
+        enters: [S_SEMVER_ONE, S_SEMVER_ALL, S_SEMVER_UNRESOLVED, S_SEMVER_INVALID],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["lib/b.ts"], semver("p", ">=1.0.0")),
+              plan("s1", ["lib/b.ts"], semver("q", "^1.2 || ~2.x")),
+              plan("s2", ["lib/b.ts"], semver("r", "*")),
+              plan("s3", ["lib/b.ts"], semver("p", "1.0.0 ||")),
+            ],
+            {
+              installed: { p: ["1.0.0"], q: ["1.0.0", "2.0.0"], r: [] },
+              satisfying: ["1.0.0", "2.0.0"],
+            },
+          ),
+      },
+      {
+        name: "a semver range that one of two versions misses",
+        enters: [S_SEMVER_PARTIAL],
+        build: () =>
+          scene([plan("s0", ["lib/b.ts"], semver("q", ">=1.0.0"))], {
+            installed: { p: [], q: ["0.9.0", "1.0.0"], r: [] },
+            satisfying: ["1.0.0"],
+          }),
+      },
+      {
+        name: "commands that exit 0, exit 1, fail, and are killed",
+        enters: [S_COMMAND_READY, S_COMMAND_PENDING, S_COMMAND_FAILED, S_COMMAND_SIGNAL],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], command("ready")),
+            plan("s1", ["lib/b.ts"], command("pending")),
+            plan("s2", ["lib/b.ts"], command("broken")),
+            plan("s3", ["lib/b.ts"], command("killed")),
+          ]),
+      },
+      {
+        name: "a command failing with only whitespace on stderr",
+        enters: [S_COMMAND_BLANK],
+        build: () => scene([plan("s0", ["lib/b.ts"], command("blank"))]),
+      },
+      {
+        name: "a ready command with commands skipped",
+        enters: [S_COMMAND_SKIPPED],
+        build: () => scene([plan("s0", ["lib/b.ts"], command("ready"))], { runCommands: false }),
+      },
+      {
+        name: "orphaned and escaping paths with broken waivers",
+        enters: [
+          S_ORPHAN,
+          S_ESCAPING_PATH,
+          S_UNCOVERED_MANIFEST,
+          S_LINT_ESCAPING,
+          S_LINT_ORPHAN,
+          S_LINT_UNCOVERED,
+        ],
+        build: () =>
+          scene([
+            plan("s0", ["gone/c.ts", "/lib/b.ts", "."], STATE_LATER),
+            plan("s1", ["apps/web"], STATE_LATER, {
+              dagEdges: [
+                {
+                  manifest: API_MANIFEST_BACKSLASHED,
+                  dependency: "@x/api",
+                  field: "dependencies",
+                },
+              ],
+              lint: [
+                { rule: "no-console", path: "../outside.ts" },
+                { rule: "no-console", path: "gone/c.ts" },
+                { rule: "no-console", path: LIB_BACKSLASHED },
+              ],
+            }),
+          ]),
+      },
+      {
+        name: "a repeated id",
+        enters: [S_DUPLICATE],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], STATE_LATER),
+            plan("s0", ["gone/c.ts"], command("ready")),
+          ]),
+      },
+      {
+        name: "warn-due over a due entry and an orphan",
+        enters: [S_WARN_DUE, S_WARN_DUE_FAILS],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
+              plan("s1", ["gone/c.ts"], STATE_LATER),
+            ],
+            { warnDue: true },
+          ),
+      },
+    ],
+  },
+  model: (history: SunsetHistory): SunsetExpectation => expectedOutcome(history),
+  driver: drive,
+  check: (_history, observations, expected) => {
+    const raw = evaluationOf(observations)?.value;
+    const outcome = outcomeOf(raw);
+    return (
+      differs(
+        "evaluation",
+        "verdicts",
+        outcome === undefined ? raw : verdictsOf(outcome),
+        verdictsOf(expected),
+      ) ??
+      differs(
+        "commands",
+        "command runs",
+        observed(observations, "commands")?.value,
+        expected.ran,
+      ) ??
+      pass
+    );
+  },
+  reached: (history, _observations, expected) => verdictStates(history, expected),
+  calibrations: [
+    {
+      name: "treating an expiry on today as not yet due fails",
+      law: "verdicts",
+      history: { constructed: "expiry before, on, and after today" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        findings: outcome.findings.filter((finding) => finding.id !== "s1"),
+      })),
+    },
+    {
+      name: "downgrading an orphan under warn-due fails",
+      law: "verdicts",
+      history: { constructed: "warn-due over a due entry and an orphan" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        findings: outcome.findings.map((finding) => ({ ...finding, level: "warn" })),
+      })),
+    },
+    {
+      name: "running a command while commands are skipped fails",
+      law: "command runs",
+      history: { constructed: "a ready command with commands skipped" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "commands"
+            ? { ...observation, value: ["ready"] }
+            : observation,
+        ),
+    },
+  ],
+});
+
+const R_ACTIVE = "clean-entry-waives";
+const R_REVOKED = "failing-entry-revoked";
+const R_EXPIRED_REVOKED = "expired-entry-revoked";
+const R_WARN_DUE_KEEPS = "warn-due-keeps-waivers";
+const R_DUPLICATE_REVOKES = "repeated-id-revokes-first-entry";
+const R_LINT_MERGED = "lint-rules-merge-on-one-path";
+const R_NORMALIZED = "waiver-paths-normalized";
+const R_ESCAPING_DROPPED = "escaping-lint-path-dropped";
+const R_QUARANTINE_ACTIVE = "quarantine-active";
+const R_QUARANTINE_REVOKED = "quarantine-revoked";
+
+const declares = (plan: EntryPlan): boolean =>
+  plan.quarantine === true || plan.dagEdges.length + plan.imports.length + plan.lint.length > 0;
+
+const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
+  const failing = new Set(
+    expected.findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+  );
+  const hit = history.entries.flatMap((entry, index) => {
+    const own = expected.findings.filter((finding) => finding.id === entry.id);
+    const revoked = failing.has(entry.id) || TODAYS.get(history.today) !== true;
+    return [
+      ...(declares(entry)
+        ? revoked
+          ? [
+              R_REVOKED,
+              ...(!history.warnDue && own.some((finding) => finding.kind === "expired")
+                ? [R_EXPIRED_REVOKED]
+                : []),
+              ...(isFirst(history, entry, index) &&
+              own.some((finding) => finding.detail === "duplicate sunset id")
+                ? [R_DUPLICATE_REVOKES]
+                : []),
+            ]
+          : [
+              R_ACTIVE,
+              ...(own.some((finding) => finding.level === "warn") ? [R_WARN_DUE_KEEPS] : []),
+            ]
+        : []),
+      ...(entry.quarantine === true ? [revoked ? R_QUARANTINE_REVOKED : R_QUARANTINE_ACTIVE] : []),
+      ...(!revoked &&
+      ([...entry.dagEdges, ...entry.imports].some(
+        (waiver) => MANIFESTS.get(waiver.manifest) !== waiver.manifest,
+      ) ||
+        entry.lint.some((waiver) => normalOf(LINT_PATHS, waiver.path) !== waiver.path))
+        ? [R_NORMALIZED]
+        : []),
+      ...(entry.lint.some((waiver) => normalOf(LINT_PATHS, waiver.path) === null)
+        ? [R_ESCAPING_DROPPED]
+        : []),
+    ];
+  });
+  if (expected.waivers.lintOverrides.some((override) => override.rules.length > 1)) {
+    hit.push(R_LINT_MERGED);
+  }
+  return hit;
+};
+
+const declaredBy = (
+  clean: ReadonlyArray<EntryPlan>,
+  outcome: ObservedOutcome,
+): string | undefined => {
+  const waivers = outcome.waivers;
+  for (const waiver of waivers.imports) {
+    if (
+      !clean.some(
+        (entry) =>
+          entry.id === waiver.sunset &&
+          entry.imports.some(
+            (declared) =>
+              MANIFESTS.get(declared.manifest) === waiver.manifest &&
+              declared.specifier === waiver.specifier,
+          ),
+      )
+    ) {
+      return `import waiver ${waiver.specifier} for ${waiver.manifest} by ${waiver.sunset}`;
+    }
+  }
+  for (const waiver of waivers.dagEdges) {
+    if (
+      !clean.some(
+        (entry) =>
+          entry.id === waiver.sunset &&
+          entry.dagEdges.some(
+            (declared) =>
+              MANIFESTS.get(declared.manifest) === waiver.manifest &&
+              declared.dependency === waiver.dependency &&
+              declared.field === waiver.field,
+          ),
+      )
+    ) {
+      return `DAG edge waiver ${waiver.manifest} -> ${waiver.dependency} by ${waiver.sunset}`;
+    }
+  }
+  for (const override of waivers.lintOverrides) {
+    for (const [rule] of override.rules) {
+      if (
+        !clean.some((entry) =>
+          entry.lint.some(
+            (declared) =>
+              declared.rule === rule && normalOf(LINT_PATHS, declared.path) === override.files[0],
+          ),
+        )
+      ) {
+        return `lint override ${rule} at ${override.files[0] ?? ""}`;
+      }
+    }
+  }
+  return waivers.quarantinedPaths
+    .filter(
+      (path) => !clean.some((entry) => entry.quarantine === true && entry.paths.includes(path)),
+    )
+    .map((path) => `quarantine of ${path}`)[0];
+};
+
+const revocation = (history: SunsetHistory, outcome: ObservedOutcome): Verdict | undefined => {
+  const failing = new Set(
+    outcome.findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+  );
+  const clean = history.entries.filter((entry) => !failing.has(entry.id));
+  const widened = declaredBy(clean, outcome);
+  return widened === undefined
+    ? undefined
+    : violation(
+        "evaluation",
+        `${widened} is active, but no entry without a failing finding declares it`,
+        "revocation",
+      );
+};
+
+oracleProperty({
+  id: "sunset-revocation",
+  owns: ["src/sunset/evaluate.ts"],
+  law: REVOCATION_LAW,
+  histories: {
+    arbitrary: historyArbitrary,
+    runs: 200,
+    fixedSeeds: [1],
+    states: [
+      R_ACTIVE,
+      R_REVOKED,
+      R_EXPIRED_REVOKED,
+      R_WARN_DUE_KEEPS,
+      R_DUPLICATE_REVOKES,
+      R_LINT_MERGED,
+      R_NORMALIZED,
+      R_ESCAPING_DROPPED,
+      R_QUARANTINE_ACTIVE,
+      R_QUARANTINE_REVOKED,
+    ],
+    constructed: [
+      {
+        name: "a clean entry keeps every declared waiver",
+        enters: [R_ACTIVE, R_LINT_MERGED, R_NORMALIZED, R_QUARANTINE_ACTIVE],
+        build: () =>
+          scene([
+            plan("s0", ["apps/web", "lib/b.ts"], STATE_LATER, {
+              quarantine: true,
+              dagEdges: [
+                {
+                  manifest: "./apps/web/package.json",
+                  dependency: "@x/api",
+                  field: "dependencies",
+                },
+              ],
+              imports: [{ manifest: "apps/web/package.json", specifier: "@x/api/client" }],
+              lint: [
+                { rule: "starship/boundary-imports", path: "./apps/web/src/" },
+                { rule: "no-console", path: "./apps/web/src/" },
+                { rule: "bun:test/expect-expect", path: LIB_BACKSLASHED },
+              ],
+            }),
+          ]),
+      },
+      {
+        name: "an expired entry and an orphaned entry waive nothing",
+        enters: [R_REVOKED, R_EXPIRED_REVOKED, R_QUARANTINE_REVOKED],
+        build: () =>
+          scene([
+            plan("s0", ["apps/web"], expiring("2026-05-31"), {
+              quarantine: true,
+              dagEdges: [
+                { manifest: "apps/web/package.json", dependency: "@x/api", field: "dependencies" },
+              ],
+            }),
+            plan("s1", ["apps/web", "gone/c.ts"], STATE_LATER, {
+              imports: [{ manifest: "apps/web/package.json", specifier: "@x/api" }],
+              lint: [{ rule: "no-console", path: "apps/web/src/a.ts" }],
+            }),
+          ]),
+      },
+      {
+        name: "warn-due keeps a due entry's waivers but not an orphan's",
+        enters: [R_WARN_DUE_KEEPS, R_ACTIVE, R_REVOKED],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["apps/web"], expiring("2026-06-01"), {
+                imports: [{ manifest: "apps/web/package.json", specifier: "@x/api/client" }],
+              }),
+              plan("s1", ["gone/c.ts", "apps/web"], STATE_LATER, {
+                imports: [{ manifest: "apps/web/package.json", specifier: "@x/api" }],
+              }),
+            ],
+            { warnDue: true },
+          ),
+      },
+      {
+        name: "a repeated id revokes the first entry",
+        enters: [R_DUPLICATE_REVOKES],
+        build: () =>
+          scene([
+            plan("s0", ["apps/web"], STATE_LATER, {
+              imports: [{ manifest: "apps/web/package.json", specifier: "@x/api/client" }],
+            }),
+            plan("s0", ["lib/b.ts"], STATE_LATER),
+          ]),
+      },
+      {
+        name: "escaping lint paths are dropped from the declared overrides",
+        enters: [R_ESCAPING_DROPPED],
+        build: () =>
+          scene([
+            plan("s0", ["apps/web"], STATE_LATER, {
+              lint: [
+                { rule: "no-console", path: "../outside.ts" },
+                { rule: "no-console", path: "./" },
+                { rule: "no-console", path: "/lib/b.ts" },
+              ],
+            }),
+          ]),
+      },
+    ],
+  },
+  model: (history: SunsetHistory): SunsetExpectation => expectedOutcome(history),
+  driver: drive,
+  check: (history, observations, expected) => {
+    const raw = evaluationOf(observations)?.value;
+    const outcome = outcomeOf(raw);
+    return (
+      (outcome === undefined ? undefined : revocation(history, outcome)) ??
+      differs(
+        "evaluation",
+        "revocation",
+        outcome === undefined ? raw : { active: outcome.active, waivers: outcome.waivers },
+        { active: expected.active, waivers: expected.waivers },
+      ) ??
+      differs("evaluation", "declared waivers", outcome?.declared ?? raw, expected.declared) ??
+      pass
+    );
+  },
+  reached: (history, _observations, expected) => revocationStates(history, expected),
+  calibrations: [
+    {
+      name: "keeping the waivers of expired and orphaned entries fails",
+      law: "revocation",
+      history: { constructed: "an expired entry and an orphaned entry waive nothing" },
+      corrupt: withOutcome((outcome) => ({ ...outcome, waivers: outcome.declared })),
+    },
+    {
+      name: "waiving an import no entry declares fails",
+      law: "revocation",
+      history: { constructed: "a clean entry keeps every declared waiver" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        waivers: {
+          ...outcome.waivers,
+          imports: [
+            ...outcome.waivers.imports,
+            { sunset: "s0", manifest: "apps/api/package.json", specifier: "@x/api" },
+          ],
+        },
+      })),
+    },
+    {
+      name: "listing lint rules out of order fails",
+      law: "revocation",
+      history: { constructed: "a clean entry keeps every declared waiver" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        waivers: {
+          ...outcome.waivers,
+          lintOverrides: outcome.waivers.lintOverrides.map((override) => ({
+            ...override,
+            rules: override.rules.toReversed(),
+          })),
+        },
+      })),
+    },
+  ],
+});

@@ -1,0 +1,401 @@
+import type { DagDependencyField, Sunset } from "./schema.ts";
+
+export type SunsetFinding = {
+  readonly level: "fail" | "warn";
+  readonly kind: "schema" | "orphan" | "semver" | "command" | "command-error" | "expired";
+  readonly id: string;
+  readonly detail: string;
+  readonly owner?: string;
+  readonly reason?: string;
+  readonly remove?: string;
+  readonly handoff?: string;
+};
+
+export type SunsetsReport = {
+  readonly count: number;
+  readonly entries: ReadonlyArray<Sunset>;
+  readonly findings: ReadonlyArray<SunsetFinding>;
+};
+
+export type SunsetImportWaiver = {
+  readonly sunset: string;
+  readonly manifest: string;
+  readonly specifier: string;
+};
+
+export type SunsetDagEdgeWaiver = {
+  readonly sunset: string;
+  readonly manifest: string;
+  readonly dependency: string;
+  readonly field: typeof DagDependencyField.Type;
+};
+
+export type SunsetLintOverride = {
+  readonly files: ReadonlyArray<string>;
+  readonly rules: Readonly<Record<string, "off">>;
+};
+
+export type SunsetWaivers = {
+  readonly quarantinedPaths: ReadonlyArray<string>;
+  readonly imports: ReadonlyArray<SunsetImportWaiver>;
+  readonly dagEdges: ReadonlyArray<SunsetDagEdgeWaiver>;
+  readonly lintOverrides: ReadonlyArray<SunsetLintOverride>;
+};
+
+export type SunsetEvaluation = SunsetsReport & {
+  readonly active: ReadonlyArray<Sunset>;
+  readonly waivers: SunsetWaivers;
+};
+
+export type CommandRun = {
+  readonly exitCode: number | null;
+  readonly signalCode: string | null;
+  readonly stderr: string;
+};
+
+export type SunsetFacts = {
+  readonly today: string;
+  readonly warnDue: boolean;
+  readonly trackedFiles: ReadonlyArray<string>;
+  readonly glob: (pattern: string) => (path: string) => boolean;
+  readonly versions: (name: string) => ReadonlyArray<string>;
+  readonly satisfies: (version: string, range: string) => boolean;
+  readonly runCommand: ((run: string) => CommandRun) | undefined;
+};
+
+const SEMVER_COMPARATOR =
+  /^(?:>=|<=|>|<|=|\^|~)?(?:\d+|\*)(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+const EXPIRY_HANDOFF =
+  "Hand this back to the human owner to decide (retire now using `remove`, or explicitly extend `expires`). Never silently bump `expires`.";
+
+const TRIGGER_HANDOFF =
+  "Hand this back to the human owner to decide (retire now using `remove`, or adjust the trigger if the condition changed). Extending `expires` alone does not clear a satisfied trigger.";
+
+export function isValidCalendarDate(date: string): boolean {
+  const time = Date.parse(`${date}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+
+function isValidSemverRange(range: string): boolean {
+  return range.split("||").every((part) => {
+    const branch = part.trim();
+    const hyphen = branch.split(/\s+-\s+/);
+    const tokens = hyphen.length === 2 ? hyphen : branch.split(/\s+/);
+    return tokens.every((token) => SEMVER_COMPARATOR.test(token));
+  });
+}
+
+export function normalizeRepoPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function isSafeRepoPattern(pattern: string): boolean {
+  const segments = pattern.replaceAll("\\", "/").replace(/^\.\//, "").split("/");
+  return (
+    pattern.length > 0 &&
+    pattern !== "." &&
+    pattern !== "./" &&
+    !pattern.startsWith("/") &&
+    !segments.includes("..")
+  );
+}
+
+function patternMatcher(facts: SunsetFacts, pattern: string): (path: string) => boolean {
+  if (!isSafeRepoPattern(pattern)) {
+    return () => false;
+  }
+  const normalized = normalizeRepoPath(pattern);
+  const matchers = [facts.glob(normalized), facts.glob(`${normalized}/**`)];
+  return (path) => matchers.some((matches) => matches(path));
+}
+
+function matchesAnyRepoFile(facts: SunsetFacts, pattern: string): boolean {
+  const matches = patternMatcher(facts, pattern);
+  return facts.trackedFiles.some(matches);
+}
+
+function coveredByPaths(facts: SunsetFacts, entry: Sunset, path: string): boolean {
+  const file = normalizeRepoPath(path);
+  return entry.paths.some((pattern) => patternMatcher(facts, pattern)(file));
+}
+
+type LintWaiverProblem = {
+  readonly kind: "schema" | "orphan";
+  readonly detail: string;
+};
+
+function lintWaiverProblems(facts: SunsetFacts, entry: Sunset): ReadonlyArray<LintWaiverProblem> {
+  return (entry.waiveLint ?? []).flatMap((waiver): ReadonlyArray<LintWaiverProblem> => {
+    const label = `lint waiver ${waiver.rule} at ${waiver.path}`;
+    if (!isSafeRepoPattern(waiver.path)) {
+      return [{ kind: "schema", detail: `${label} must stay a repo-relative path` }];
+    }
+    return [
+      ...(matchesAnyRepoFile(facts, waiver.path)
+        ? []
+        : [{ kind: "orphan" as const, detail: `${label} matches no tracked repository file` }]),
+      ...(coveredByPaths(facts, entry, waiver.path)
+        ? []
+        : [{ kind: "schema" as const, detail: `${label} is not covered by this entry's paths` }]),
+    ];
+  });
+}
+
+function waiverManifests(entry: Sunset): ReadonlyArray<string> {
+  return [
+    ...new Set([
+      ...(entry.waiveDagEdges ?? []).map((waiver) => waiver.manifest),
+      ...(entry.waiveImports ?? []).map((waiver) => waiver.manifest),
+    ]),
+  ];
+}
+
+function lintOverrides(entries: ReadonlyArray<Sunset>): ReadonlyArray<SunsetLintOverride> {
+  const byPath = new Map<string, Set<string>>();
+  for (const waiver of entries.flatMap((entry) => entry.waiveLint ?? [])) {
+    const path = normalizeRepoPath(waiver.path);
+    if (isSafeRepoPattern(path)) {
+      byPath.set(path, new Set([...(byPath.get(path) ?? []), waiver.rule]));
+    }
+  }
+  return [...byPath].map(([path, waived]) => ({
+    files: [path, `${path}/**`],
+    rules: Object.fromEntries(
+      [...waived].toSorted((a, b) => a.localeCompare(b)).map((rule) => [rule, "off" as const]),
+    ),
+  }));
+}
+
+export function sunsetWaivers(entries: ReadonlyArray<Sunset>): SunsetWaivers {
+  return {
+    quarantinedPaths: entries.flatMap((entry) => (entry.quarantine === true ? entry.paths : [])),
+    imports: entries.flatMap((entry) =>
+      (entry.waiveImports ?? []).map((waiver) => ({
+        sunset: entry.id,
+        manifest: normalizeRepoPath(waiver.manifest),
+        specifier: waiver.specifier,
+      })),
+    ),
+    dagEdges: entries.flatMap((entry) =>
+      (entry.waiveDagEdges ?? []).map((waiver) => ({
+        sunset: entry.id,
+        manifest: normalizeRepoPath(waiver.manifest),
+        dependency: waiver.dependency,
+        field: waiver.field,
+      })),
+    ),
+    lintOverrides: lintOverrides(entries),
+  };
+}
+
+export function activeSunsets(report: SunsetsReport): ReadonlyArray<Sunset> {
+  const blocked = new Set(
+    report.findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+  );
+  return report.entries.filter((entry) => !blocked.has(entry.id));
+}
+
+function semverFindings(
+  facts: SunsetFacts,
+  entry: Sunset,
+  due: SunsetFinding["level"],
+): ReadonlyArray<SunsetFinding> {
+  if (entry.trigger.kind !== "semver") {
+    return [];
+  }
+  const { package: name, condition } = entry.trigger;
+  if (!isValidSemverRange(condition)) {
+    return [
+      {
+        level: "fail",
+        kind: "schema",
+        id: entry.id,
+        detail: `invalid semver condition "${condition}" for package ${name}`,
+      },
+    ];
+  }
+  const versions = facts.versions(name);
+  if (versions.length === 0) {
+    return [
+      {
+        level: "fail",
+        kind: "schema",
+        id: entry.id,
+        detail: `cannot resolve exact installed version for package "${name}"`,
+        owner: entry.owner,
+        handoff:
+          "Verify the package name matches node_modules or an exact pin in the root or a workspace package.json (or use `bun` with packageManager).",
+      },
+    ];
+  }
+  if (!versions.every((version) => facts.satisfies(version, condition))) {
+    return [];
+  }
+  return [
+    {
+      level: due,
+      kind: "semver",
+      id: entry.id,
+      detail: `retirement trigger satisfied: ${versions.map((version) => `${name}@${version}`).join(", ")} ${versions.length === 1 ? "satisfies" : "all satisfy"} ${condition}`,
+      owner: entry.owner,
+      reason: entry.reason,
+      remove: entry.remove,
+      handoff: TRIGGER_HANDOFF,
+    },
+  ];
+}
+
+function commandFindings(
+  facts: SunsetFacts,
+  entry: Sunset,
+  due: SunsetFinding["level"],
+): ReadonlyArray<SunsetFinding> {
+  if (entry.trigger.kind !== "command" || facts.runCommand === undefined) {
+    return [];
+  }
+  const { run } = entry.trigger;
+  const result = facts.runCommand(run);
+  if (result.exitCode === 0) {
+    return [
+      {
+        level: due,
+        kind: "command",
+        id: entry.id,
+        detail: `retirement command exited 0: ${run}`,
+        owner: entry.owner,
+        reason: entry.reason,
+        remove: entry.remove,
+        handoff: TRIGGER_HANDOFF,
+      },
+    ];
+  }
+  if (result.exitCode === 1) {
+    return [];
+  }
+  const stderr = result.stderr.trim();
+  const cause =
+    result.signalCode === null
+      ? `exited with code ${result.exitCode}`
+      : `terminated by signal ${result.signalCode}`;
+  return [
+    {
+      level: "fail",
+      kind: "command-error",
+      id: entry.id,
+      detail: `retirement command failed (${cause}): ${run}${stderr.length > 0 ? ` (${stderr.split("\n")[0]})` : ""}`,
+      owner: entry.owner,
+      handoff:
+        "Command triggers must exit 1 while pending and 0 when ready to retire. Fix the command or binary dependency.",
+    },
+  ];
+}
+
+function entryFindings(
+  facts: SunsetFacts,
+  entry: Sunset,
+  due: SunsetFinding["level"],
+): ReadonlyArray<SunsetFinding> {
+  const expiresValid = entry.expires === undefined || isValidCalendarDate(entry.expires);
+  return [
+    ...(expiresValid
+      ? []
+      : [
+          {
+            level: "fail" as const,
+            kind: "schema" as const,
+            id: entry.id,
+            detail: `invalid expires date: ${entry.expires}`,
+          },
+        ]),
+    ...waiverManifests(entry).flatMap((manifest) =>
+      coveredByPaths(facts, entry, manifest)
+        ? []
+        : [
+            {
+              level: "fail" as const,
+              kind: "schema" as const,
+              id: entry.id,
+              detail: `waiver manifest ${manifest} is not covered by this entry's paths`,
+              owner: entry.owner,
+              handoff:
+                "List the waiver's package.json in `paths` so retiring the workaround retires the waiver.",
+            },
+          ],
+    ),
+    ...lintWaiverProblems(facts, entry).map(({ kind, detail }) => ({
+      level: "fail" as const,
+      kind,
+      id: entry.id,
+      detail,
+      owner: entry.owner,
+      handoff:
+        "Point each `waiveLint` path at files this entry lists in `paths`, or remove the waiver once the rule passes there.",
+    })),
+    ...entry.paths.flatMap((pattern) =>
+      matchesAnyRepoFile(facts, pattern)
+        ? []
+        : [
+            {
+              level: "fail" as const,
+              kind: "orphan" as const,
+              id: entry.id,
+              detail: `path matches no tracked repository file (${pattern})`,
+              owner: entry.owner,
+              handoff:
+                "If the workaround was deleted, remove this entry from sunsets.yaml in the same PR.",
+            },
+          ],
+    ),
+    ...semverFindings(facts, entry, due),
+    ...commandFindings(facts, entry, due),
+    ...(expiresValid && entry.expires !== undefined && entry.expires <= facts.today
+      ? [
+          {
+            level: due,
+            kind: "expired" as const,
+            id: entry.id,
+            detail: `expired on ${entry.expires} (today: ${facts.today})`,
+            owner: entry.owner,
+            reason: entry.reason,
+            remove: entry.remove,
+            handoff: EXPIRY_HANDOFF,
+          },
+        ]
+      : []),
+  ];
+}
+
+export function evaluateSunsets(
+  entries: ReadonlyArray<Sunset>,
+  facts: SunsetFacts,
+): SunsetEvaluation {
+  if (!isValidCalendarDate(facts.today)) {
+    return {
+      count: 0,
+      entries: [],
+      findings: [
+        {
+          level: "fail",
+          kind: "schema",
+          id: "sunsets.yaml",
+          detail: `invalid today date passed to checkSunsets: ${facts.today}`,
+        },
+      ],
+      active: [],
+      waivers: sunsetWaivers([]),
+    };
+  }
+  const due = facts.warnDue ? "warn" : "fail";
+  const seen = new Set<string>();
+  const findings = entries.flatMap((entry): ReadonlyArray<SunsetFinding> => {
+    if (seen.has(entry.id)) {
+      return [{ level: "fail", kind: "schema", id: entry.id, detail: "duplicate sunset id" }];
+    }
+    seen.add(entry.id);
+    return entryFindings(facts, entry, due);
+  });
+  const report = { count: entries.length, entries, findings };
+  const active = activeSunsets(report);
+  return { ...report, active, waivers: sunsetWaivers(active) };
+}

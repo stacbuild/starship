@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=__STARSHIP_SUNSETS_SCHEMA__
+# Planned temporary scaffolding & workarounds with explicit retirement triggers.
+# Never hot-loaded into normal prompts; verified uncached by `bun run starship:check`.
+# Delete an entry in the same PR that deletes its workaround (orphaned paths fail CI).
+#
+# Entry fields:
+#   id:         unique kebab-case identifier
+#   paths:      non-empty list of repo-relative file paths, directories, or globs (must match >=1 tracked file)
+#   reason:     why this temporary scaffolding exists
+#   trigger:    one of:
+#                 { kind: semver, package: <name>, condition: "<range>" }
+#                 { kind: command, run: "<cmd>" }        (exit 0 => ready to retire, exit 1 => pending)
+#                 { kind: state, check: "<condition>" }  (external/human state)
+#   expires:    "YYYY-MM-DD" (required for `state` and `command` triggers)
+#   quarantine: true (optional: block new imports of these paths in lint)
+#   waiveDagEdges: (optional) exact workspace edges `starship check` and `starship dag` downgrade to warnings while
+#                  this entry is active: [{ manifest: <package.json listed in paths>, dependency: <package>, field: dependencies|... }]
+#   waiveImports:  (optional) exact imports `starship/boundary-imports` allows while this entry exists:
+#                  [{ manifest: <package.json listed in paths>, specifier: "<package/subpath>" }]
+#   waiveLint:     (optional) lint rules switched off for exact paths while this entry exists (the Oxlint config
+#                  spreads `sunsetLintOverrides(root)` into `overrides`): [{ rule: <plugin/rule>, path: <path listed in paths> }]
+#   remove:     exact cleanup instructions once triggered
+#   owner:      human responsible for retiring or explicitly renewing it
+
+[]

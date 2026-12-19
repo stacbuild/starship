@@ -1,0 +1,118 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ADULT,
+  BUN_STYLE_TEST,
+  CLAMP,
+  E2E_TIMEOUT_MS,
+  adultOracle,
+  capture,
+  clampOracle,
+  fixturePackage,
+  run,
+  scratchDirs,
+} from "./runner-fixtures.ts";
+import { GENERATED_CONFIG } from "./runner.ts";
+
+const scratch = scratchDirs();
+
+afterEach(() => {
+  scratch.dispose();
+});
+
+describe("runOracle end to end", () => {
+  test(
+    "passes a clean oracle in a package whose package.json declares no vitest",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+        "src/adult.ts": ADULT,
+        "src/adult.oracle.test.ts": adultOracle(),
+        "src/adult.test.ts": BUN_STYLE_TEST,
+      });
+      const manifest: unknown = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+      expect(JSON.stringify(manifest)).not.toContain("vitest");
+      expect(existsSync(join(pkg, "node_modules", "vitest"))).toBe(false);
+
+      const output = capture();
+      const result = await run(root, { cwd: pkg, io: output.io });
+
+      expect(result.exitCode).toBe(0);
+      const [report] = result.packages;
+      expect(report?.status).toBe("passed");
+      expect(report?.oracleFiles).toEqual(["src/adult.oracle.test.ts"]);
+      expect(report?.sources).toEqual(["src/adult.ts"]);
+      expect(report?.failures).toEqual([]);
+      expect(report?.gaps).toEqual([]);
+      expect(report?.unowned).toBe(0);
+      expect(report?.mutants).toBeGreaterThan(0);
+      expect(report?.killed).toBe(report?.mutants);
+      expect(existsSync(report?.report ?? "")).toBe(true);
+      expect(existsSync(join(pkg, GENERATED_CONFIG))).toBe(true);
+      expect(output.stdout()).toContain("✓ starship oracle @fixture/adult: passed");
+      expect(output.stdout()).not.toContain("UNRESOLVED_IMPORT");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "fails on surviving mutants and lists each gap, unless --allow-gaps asks only for the report",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "clamp"), "@fixture/clamp", {
+        "src/clamp.ts": CLAMP,
+        "src/clamp.oracle.test.ts": clampOracle(),
+      });
+
+      const strict = await run(root, { cwd: pkg, io: capture().io });
+      expect(strict.exitCode).toBe(1);
+      const report = strict.packages[0];
+      expect(report?.status).toBe("failed");
+      expect(report?.failures).toEqual([]);
+      expect(report?.gaps.map((gap) => [gap.outcome, gap.original, gap.replacement])).toEqual([
+        ["survived", "<", "<="],
+        ["survived", ">", ">="],
+      ]);
+
+      const exploring = await run(root, { cwd: pkg, io: capture().io, allowGaps: true });
+      expect(exploring.exitCode).toBe(0);
+      expect(exploring.packages[0]?.status).toBe("passed");
+      expect(exploring.packages[0]?.gaps).toHaveLength(2);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test("exits 0 without starting oracle-gaps when the package has no oracle files", async () => {
+    const root = scratch.make();
+    const pkg = fixturePackage(join(root, "plain"), "@fixture/plain", {
+      "src/adult.ts": ADULT,
+      "src/adult.test.ts": BUN_STYLE_TEST,
+    });
+    const output = capture();
+    const result = await run(root, { cwd: pkg, io: output.io, node: join(root, "no-such-node") });
+    expect(result.exitCode).toBe(0);
+    expect(result.packages[0]?.status).toBe("skipped");
+    expect(output.stdout()).toContain("no *.oracle.test.ts files");
+  });
+
+  test("reports an --out path that is a file as a package error, including in --json", async () => {
+    const root = scratch.make();
+    const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+      "src/adult.ts": ADULT,
+      "src/adult.oracle.test.ts": adultOracle(),
+    });
+    writeFileSync(join(root, "out"), "not a directory");
+    const output = capture();
+    const result = await run(root, {
+      cwd: pkg,
+      json: true,
+      io: output.io,
+      node: join(root, "no-such-node"),
+    });
+    expect(result.exitCode).toBe(3);
+    expect(result.packages[0]?.status).toBe("error");
+    expect(result.packages[0]?.problems[0]).toContain("cannot prepare the report directory");
+    expect(JSON.parse(output.stdout())).toMatchObject({ exitCode: 3 });
+  });
+});

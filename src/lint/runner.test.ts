@@ -1,0 +1,333 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  doctorArgsOf,
+  doctorProblems,
+  hasExplicitConfig,
+  LINT_FLAGS,
+  lintTargetsOf,
+  pinnedBun,
+  runnableTestFiles,
+  runStarshipLint,
+  unlintedTestProblems,
+} from "./runner.ts";
+
+const DEFAULT_CONFIG = join(import.meta.dir, "oxlint.config.ts");
+const dirs: Array<string> = [];
+
+function project(files: Readonly<Record<string, string>>): string {
+  const dir = mkdtempSync(join(tmpdir(), "starship-lint-runner-"));
+  dirs.push(dir);
+  for (const [name, text] of Object.entries(files)) {
+    const target = join(dir, name);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
+  return dir;
+}
+
+type LintDiagnostic = {
+  code?: string;
+  filename?: string;
+};
+
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+function parseDiagnostics(jsonText: string): Array<LintDiagnostic> {
+  const parsed: unknown = JSON.parse(jsonText);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return [];
+  }
+  for (const [key, value] of Object.entries(parsed)) {
+    if (key === "diagnostics" && isUnknownArray(value)) {
+      const out: Array<LintDiagnostic> = [];
+      for (const item of value) {
+        if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+          let code: string | undefined;
+          let filename: string | undefined;
+          for (const [field, val] of Object.entries(item)) {
+            if (field === "code" && typeof val === "string") {
+              code = val;
+            } else if (field === "filename" && typeof val === "string") {
+              filename = val;
+            }
+          }
+          const diag: LintDiagnostic = {};
+          if (code !== undefined) {
+            diag.code = code;
+          }
+          if (filename !== undefined) {
+            diag.filename = filename;
+          }
+          out.push(diag);
+        }
+      }
+      return out;
+    }
+  }
+  return [];
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("starship-lint runner", () => {
+  test("fails a test file that arms a real timer, and passes it without", async () => {
+    const config = `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`;
+    const tsconfig = JSON.stringify({ compilerOptions: { lib: ["es2024", "dom"], strict: true } });
+    const waits = project({
+      "oxlint.config.ts": config,
+      "tsconfig.json": tsconfig,
+      "a.test.ts": "export const timer = setTimeout(() => undefined, 10);\n",
+    });
+    const clean = project({
+      "oxlint.config.ts": config,
+      "tsconfig.json": tsconfig,
+      "a.test.ts": "export const later = queueMicrotask(() => undefined);\n",
+    });
+    expect(await runStarshipLint(["."], waits)).toBe(1);
+    expect(await runStarshipLint(["."], clean)).toBe(0);
+  });
+
+  test("refuses every way a test file can arm a real timer across all Bun test casings, and only in tests", async () => {
+    const dir = project({
+      "oxlint.config.ts": `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`,
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { lib: ["es2024", "dom"], strict: true, allowJs: true, jsx: "react-jsx" },
+      }),
+      "a.test.ts": "setTimeout(() => undefined, 1);\n",
+      "b.spec.ts": "export const signal = AbortSignal.timeout(10);\n",
+      "c.test.tsx": "globalThis.setTimeout(() => undefined, 1);\n",
+      "d.test.js": "globalThis.setInterval(() => undefined, 1);\n",
+      "e.spec.jsx": 'import { setTimeout } from "node:timers";\nexport { setTimeout };\n',
+      "f.test.ts": 'import { setTimeout } from "timers/promises";\nexport { setTimeout };\n',
+      "g.test.ts": 'import { setInterval } from "timers";\nexport { setInterval };\n',
+      "h.test.ts": "await Bun.sleep(1);\n",
+      "i_test.ts": "setTimeout(() => undefined, 1);\n",
+      "j.test.mts": "setTimeout(() => undefined, 1);\n",
+      "k_spec.cjs": "setTimeout(() => undefined, 1);\n",
+      "l.spec.cts": "setTimeout(() => undefined, 1);\n",
+      "m.test.mjs": "setTimeout(() => undefined, 1);\n",
+      "n.Test.ts": "setTimeout(() => undefined, 1);\n",
+      "o.SPEC.ts": "setTimeout(() => undefined, 1);\n",
+      "p_TEST.js": "setTimeout(() => undefined, 1);\n",
+      "work.ts": "export const signal = AbortSignal.timeout(10);\n",
+    });
+    const lint = Bun.spawn([pinnedBun(), "lint", ...LINT_FLAGS, "--format=json", "--all", "."], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const [report] = await Promise.all([new Response(lint.stdout).text(), lint.exited]);
+    const timerFiles = new Set(
+      parseDiagnostics(report)
+        .filter((diag) => diag.code === "starship(no-real-timers-in-tests)")
+        .map((diag) => diag.filename ?? ""),
+    );
+    const expectedTestFiles = [
+      "a.test.ts",
+      "b.spec.ts",
+      "c.test.tsx",
+      "d.test.js",
+      "e.spec.jsx",
+      "f.test.ts",
+      "g.test.ts",
+      "h.test.ts",
+      "i_test.ts",
+      "j.test.mts",
+      "k_spec.cjs",
+      "l.spec.cts",
+      "m.test.mjs",
+      "n.Test.ts",
+      "o.SPEC.ts",
+      "p_TEST.js",
+    ];
+    for (const file of expectedTestFiles) {
+      expect(timerFiles.has(file), `expected timer violation in ${file}`).toBe(true);
+    }
+    expect(timerFiles.has("work.ts")).toBe(false);
+  });
+
+  test("fails when the config asks for a rule bun lint skips", async () => {
+    const dir = project({
+      "oxlint.config.ts": 'export default { rules: { "linebreak-style": ["error", "unix"] } };\n',
+      "a.ts": "export const a = 1;\n",
+    });
+    expect(await runStarshipLint(["."], dir)).toBe(2);
+  });
+
+  test("asks the doctor about the config given with -c, not the default one", async () => {
+    const dir = project({
+      "oxlint.config.ts": "export default { rules: {} };\n",
+      "oxlint.config.mts": 'export default { rules: { "linebreak-style": ["error", "unix"] } };\n',
+      "a.ts": "export const a = 1;\n",
+    });
+    expect(await runStarshipLint(["."], dir)).toBe(0);
+    expect(await runStarshipLint(["-c", "oxlint.config.mts", "."], dir)).toBe(2);
+    expect(await runStarshipLint(["-c=oxlint.config.mts", "."], dir)).toBe(2);
+  });
+
+  test("fails when bun test would run a test file that bun lint skips", async () => {
+    const config = `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`;
+    const tsconfig = JSON.stringify({ compilerOptions: { lib: ["es2024", "dom"], strict: true } });
+    const skipped = project({
+      "oxlint.config.ts": config,
+      "tsconfig.json": tsconfig,
+      "src/upper.test.TS": "export const timer = setTimeout(() => undefined, 10);\n",
+      "src/mixed.Spec.Mts": "export const timer = setTimeout(() => undefined, 10);\n",
+    });
+    const linted = project({
+      "oxlint.config.ts": config,
+      "tsconfig.json": tsconfig,
+      "src/lower.Test.ts": "export const later = queueMicrotask(() => undefined);\n",
+      ".hidden/ignored.test.TS": "export const timer = setTimeout(() => undefined, 10);\n",
+    });
+    expect(await runStarshipLint(["."], skipped)).toBe(2);
+    expect(await runStarshipLint(["."], linted)).toBe(0);
+  });
+
+  test("fails when the doctor fails, however much it prints", async () => {
+    const dir = project({});
+    const bun = join(dir, "bun");
+    writeFileSync(
+      bun,
+      '#!/bin/sh\ncase "$*" in *--doctor*) yes "a diagnostic" | head -n 100000 >&2; echo "the end" >&2; exit 3;; esac\n',
+    );
+    chmodSync(bun, 0o755);
+    expect(await runStarshipLint(["."], dir, bun)).toBe(2);
+  });
+});
+
+describe("doctorArgsOf", () => {
+  test("keeps config, files, and rules while dropping reporting and fix flags", () => {
+    expect(
+      doctorArgsOf([
+        "-c",
+        "other.config.ts",
+        "--rule",
+        "eqeqeq: error",
+        "-f",
+        "json",
+        "-o",
+        "out.json",
+        "--format=stylish",
+        "--quiet",
+        "--fix",
+        "--fix-type=layout",
+        "--max-warnings",
+        "0",
+        "src",
+      ]),
+    ).toEqual([
+      "lint",
+      "--no-script",
+      "--flavor=oxlint",
+      "--type-aware",
+      "--no-inline-config",
+      "--doctor",
+      "--format=json",
+      "-c",
+      "other.config.ts",
+      "--rule",
+      "eqeqeq: error",
+      "src",
+    ]);
+  });
+});
+
+describe("hasExplicitConfig", () => {
+  test("recognizes -c with a separate, attached, or --config path", () => {
+    expect(hasExplicitConfig(["-c", "a.ts"])).toBe(true);
+    expect(hasExplicitConfig(["-ca.ts"])).toBe(true);
+    expect(hasExplicitConfig(["-c=a.ts"])).toBe(true);
+    expect(hasExplicitConfig(["--config", "a.ts"])).toBe(true);
+    expect(hasExplicitConfig(["--config=a.ts"])).toBe(true);
+    expect(hasExplicitConfig(["src", "--fix"])).toBe(false);
+  });
+});
+
+describe("lintTargetsOf", () => {
+  test("keeps positional paths, skips flag values, and gives up on partial selections", () => {
+    expect(lintTargetsOf(["-c", "x.config.ts", "--rule", "eqeqeq: error", "src", "lib"])).toEqual([
+      "src",
+      "lib",
+    ]);
+    expect(lintTargetsOf(["-c", "x.config.ts"])).toEqual(["."]);
+    expect(lintTargetsOf(["--staged"])).toBeUndefined();
+    expect(lintTargetsOf(["--changed=main", "src"])).toBeUndefined();
+  });
+});
+
+describe("unlintedTestProblems", () => {
+  test("names each test file bun test finds that the listed lint files leave out", () => {
+    const dir = project({
+      "a.test.ts": "",
+      "b.TEST.TS": "",
+      "node_modules/pkg/c.test.ts": "",
+      ".cache/d.test.ts": "",
+      "e.ts": "",
+    });
+    const tests = runnableTestFiles(["."], dir);
+    expect(tests.map((file) => file.slice(file.lastIndexOf("/") + 1))).toEqual([
+      "a.test.ts",
+      "b.TEST.TS",
+    ]);
+    const lintedA = tests.filter((file) => file.endsWith("a.test.ts")).join("\n");
+    expect(unlintedTestProblems(tests, lintedA, dir)).toEqual([
+      "1 test file(s) that bun test runs are not linted (rename to a lowercase extension or stop ignoring them): b.TEST.TS",
+    ]);
+    expect(unlintedTestProblems(tests, tests.join("\n"), dir)).toEqual([]);
+  });
+});
+
+function doctorReportJson(overrides: {
+  readonly config?: {
+    readonly path: string | null;
+    readonly kind: string;
+    readonly ignored: string | null;
+  };
+  readonly files?: { readonly not_linted: Readonly<Record<string, number>> };
+  readonly rules?: {
+    readonly not_run: ReadonlyArray<{ readonly rule: string; readonly reason: string }>;
+  };
+}): string {
+  return JSON.stringify({
+    config: { path: "oxlint.config.ts", kind: "oxlint", ignored: null },
+    files: { not_linted: {} },
+    rules: { not_run: [] },
+    ...overrides,
+  });
+}
+
+describe("doctorProblems", () => {
+  test("names each rule and file that does not run", () => {
+    expect(
+      doctorProblems(
+        doctorReportJson({
+          files: { not_linted: { ".vue": 2 } },
+          rules: { not_run: [{ rule: "linebreak-style", reason: "formatting" }] },
+        }),
+      ),
+    ).toEqual(["2 .vue file(s) cannot be linted", "linebreak-style does not run (formatting)"]);
+  });
+
+  test("refuses a non-oxlint config and invalid JSON", () => {
+    expect(
+      doctorProblems(
+        doctorReportJson({ config: { path: "eslint.config.ts", kind: "eslint", ignored: null } }),
+      ),
+    ).toEqual(["expected an Oxlint config, found eslint.config.ts"]);
+    expect(doctorProblems("not json")).toEqual(["bun lint --doctor printed no valid JSON report"]);
+  });
+
+  test("finds nothing in a clean report", () => {
+    expect(doctorProblems(doctorReportJson({}))).toEqual([]);
+  });
+});

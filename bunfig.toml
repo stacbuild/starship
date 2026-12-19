@@ -1,0 +1,23 @@
+[install]
+# Newly resolved npm package versions must be at least 7 days old. This limits
+# exposure to fast-moving supply-chain attacks; locked versions stay as they are.
+minimumReleaseAge = 604800
+minimumReleaseAgeExcludes = ["@tanstack/oracles"]
+
+# `bun fmt` formats JavaScript and TypeScript in Prettier's style at 100
+# columns. Documentation, data and configuration stay as written.
+[fmt]
+printWidth = 100
+ignorePatterns = [
+  "**/*.md",
+  "**/*.mdx",
+  "**/*.markdown",
+  "**/*.json",
+  "**/*.jsonc",
+  "**/*.json5",
+  "**/*.yml",
+  "**/*.yaml",
+  "**/*.toml",
+  "**/*.html",
+  "**/*.htm",
+]

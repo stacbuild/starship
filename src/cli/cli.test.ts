@@ -1,0 +1,635 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { StarshipConfigInput } from "../core/index.ts";
+import { CORE_RULE_META, formatRuleExplanation } from "../core/index.ts";
+import { EFFECT_RULE_META } from "../effect/index.ts";
+import { LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
+import {
+  runCheck,
+  runCli,
+  runDag,
+  runInit,
+  runLint,
+  runPapercutTriage,
+  runSchemas,
+} from "./index.ts";
+import { starshipSkills } from "./skills.ts";
+
+const dirs: Array<string> = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "starship-cli-"));
+  dirs.push(dir);
+  return dir;
+}
+
+type WorkspaceManifest = {
+  readonly name: string;
+  readonly workspaces?: ReadonlyArray<string>;
+  readonly dependencies?: Readonly<Record<string, string>>;
+};
+
+function writeWorkspace(dir: string, rel: string, manifest: WorkspaceManifest) {
+  mkdirSync(join(dir, rel, ".."), { recursive: true });
+  writeFileSync(join(dir, rel), JSON.stringify(manifest));
+}
+
+function writeConfig(dir: string, config: StarshipConfigInput) {
+  writeFileSync(
+    join(dir, "starship.config.ts"),
+    `export default ${JSON.stringify(config, null, 2)};\n`,
+  );
+}
+
+function oracleFile(id: string, statement: string): string {
+  return [
+    'import { oracleProperty } from "@stacbuild/starship/oracle";',
+    `oracleProperty({ id: ${id}, law: { statement: ${JSON.stringify(statement)} } });`,
+    "",
+  ].join("\n");
+}
+
+const APPS: StarshipConfigInput = {
+  workspaces: {
+    packages: {
+      "@x/api": { kind: "app" },
+      "@x/web": { kind: "app" },
+      "@x/worker": { kind: "app" },
+    },
+  },
+  packs: [{ pack: "core" }],
+};
+
+describe("@stacbuild/starship/cli", () => {
+  test("init scaffolds starter templates with resolvable schema headers that pass check immediately", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, "GLOSSARY.md"), "# Custom Glossary\n");
+
+    const init = runInit(dir);
+    expect(init.exitCode).toBe(0);
+    expect(existsSync(join(dir, "sunsets.yaml"))).toBe(true);
+    expect(existsSync(join(dir, "papercuts.yaml"))).toBe(true);
+    expect(existsSync(join(dir, "AGENTS.md"))).toBe(true);
+    expect(existsSync(join(dir, "starship.config.ts"))).toBe(true);
+    expect(existsSync(join(dir, "CONTEXT-MAP.md"))).toBe(true);
+    expect(readFileSync(join(dir, "GLOSSARY.md"), "utf8")).toBe("# Custom Glossary\n");
+
+    for (const ledger of ["sunsets.yaml", "papercuts.yaml"]) {
+      const firstLine = readFileSync(join(dir, ledger), "utf8").split("\n")[0] ?? "";
+      const match = firstLine.match(/\$schema=(\S+)/);
+      expect(match?.[1], `${ledger} missing $schema header`).toBeDefined();
+      const target = resolve(dir, match?.[1] ?? "");
+      expect(existsSync(target), `${ledger} schema target missing: ${target}`).toBe(true);
+    }
+
+    const check = runCheck(dir, { today: "2026-06-01" });
+    expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ sunsets.yaml");
+    expect(check.stdout).toContain("✓ papercuts.yaml");
+    expect(check.stdout).toContain("✓ dag: 0 workspace(s), 0 production edge(s), acyclic");
+    expect(check.stdout).toContain("✓ context");
+    expect(check.stdout).toContain("✓ prose: clean across");
+  });
+
+  test("init links every Starship skill into .agents/skills and .claude/skills, keeps existing links, relinks a stale link only with --force, and never replaces a directory", () => {
+    const skills = starshipSkills();
+    expect(skills.map((skill) => skill.name)).toEqual([
+      "log-papercut",
+      "oracles-design",
+      "oracles-evaluate-review",
+      "oracles-explore",
+      "oracles-review",
+      "oracles-setup",
+      "starship-architecture",
+      "starship-effect",
+      "sunsets",
+      "writing",
+    ]);
+    const dir = makeTempDir();
+    const first = runInit(dir);
+    for (const skill of skills) {
+      const agents = join(dir, ".agents/skills", skill.name);
+      const claude = join(dir, ".claude/skills", skill.name);
+      expect(lstatSync(agents).isSymbolicLink(), agents).toBe(true);
+      expect(realpathSync(agents)).toBe(realpathSync(skill.dir));
+      expect(readlinkSync(claude)).toBe(`../../.agents/skills/${skill.name}`);
+      expect(existsSync(join(claude, "SKILL.md"))).toBe(true);
+      expect(first.stdout).toContain(`✓ linked .agents/skills/${skill.name} -> `);
+      expect(first.stdout).toContain(
+        `✓ linked .claude/skills/${skill.name} -> ../../.agents/skills/${skill.name}`,
+      );
+    }
+
+    const again = runInit(dir);
+    expect(again.exitCode).toBe(0);
+    expect(again.stdout).not.toContain("✓");
+    expect(again.stdout).toContain("- skipped .agents/skills/writing (already linked)");
+    expect(again.stdout).toContain("- skipped .claude/skills/writing (already linked)");
+
+    const writing = join(dir, ".agents/skills/writing");
+    const other = join(dir, "other-skill");
+    mkdirSync(other);
+    rmSync(writing);
+    symlinkSync(other, writing);
+    const sunsets = join(dir, ".claude/skills/sunsets");
+    rmSync(sunsets);
+    mkdirSync(sunsets);
+    writeFileSync(join(sunsets, "SKILL.md"), "# local\n");
+
+    const stale = runInit(dir);
+    expect(stale.stdout).toContain(
+      "- skipped .agents/skills/writing (already exists; pass --force to relink)",
+    );
+    expect(realpathSync(writing)).toBe(realpathSync(other));
+    expect(stale.stdout).toContain(
+      "- skipped .claude/skills/sunsets (a directory; remove it to link the Starship skill)",
+    );
+
+    const forced = runInit(dir, { force: true });
+    expect(forced.stdout).toContain("✓ relinked .agents/skills/writing -> ");
+    expect(realpathSync(writing)).toBe(
+      realpathSync(skills.find((skill) => skill.name === "writing")?.dir ?? ""),
+    );
+    expect(forced.stdout).toContain(
+      "- skipped .claude/skills/sunsets (a directory; remove it to link the Starship skill)",
+    );
+    expect(readFileSync(join(sunsets, "SKILL.md"), "utf8")).toBe("# local\n");
+  });
+
+  test("check fails loudly on expired sunset and warns when warnDue is true", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src/temp.ts"), "export const x = 1;\n");
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      [
+        "- id: expired-shim",
+        "  paths: [src/temp.ts]",
+        "  reason: Temporary compatibility bridge.",
+        "  trigger: { kind: state, check: Clients migrated }",
+        '  expires: "2026-06-01"',
+        "  remove: Delete src/temp.ts.",
+        "  owner: alice",
+      ].join("\n"),
+    );
+
+    const check = runCheck(dir, { today: "2026-06-01" });
+    expect(check.exitCode).toBe(1);
+    expect(check.stdout).toContain("✗ sunset [expired-shim]");
+    expect(check.stdout).toContain("owner:   alice");
+    expect(check.stdout).toContain("Never silently bump");
+
+    const warnOnly = runCheck(dir, { today: "2026-06-01", warnDue: true });
+    expect(warnOnly.exitCode).toBe(0);
+    expect(warnOnly.stdout).toContain("! sunset [expired-shim]");
+  });
+
+  test("dag prints the workspace graph as text, JSON, or Mermaid and rejects conflicting or unknown flags", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    writeWorkspace(dir, "package.json", { name: "root", workspaces: ["packages/*"] });
+    writeConfig(dir, {
+      workspaces: {
+        packages: { "@x/model": { kind: "shared" }, "@x/db": { kind: "platform" } },
+      },
+      packs: [{ pack: "core" }],
+    });
+    writeWorkspace(dir, "packages/model/package.json", { name: "@x/model" });
+    writeWorkspace(dir, "packages/db/package.json", {
+      name: "@x/db",
+      dependencies: { "@x/model": "workspace:*" },
+    });
+
+    const text = runCli(["dag"], join(dir, "packages/db"));
+    expect(text.exitCode).toBe(0);
+    expect(text.stderr).toBe("");
+    expect(text.stdout).toContain("Workspace DAG: 2 workspace(s), 1 production edge(s), acyclic");
+    expect(text.stdout).toContain("    -> @x/model [shared]");
+
+    const json = runCli(["dag", "--json"], dir);
+    const parsed: unknown = JSON.parse(json.stdout);
+    expect(parsed).toMatchObject({
+      edges: [{ from: "@x/db", to: "@x/model", field: "dependencies" }],
+      findings: [],
+    });
+
+    expect(runCli(["dag", "--mermaid"], dir).stdout.startsWith("graph TD\n")).toBe(true);
+    expect(runCli(["dag", "--json", "--mermaid"], dir).exitCode).toBe(1);
+    expect(runCli(["dag", "--dot"], dir).exitCode).toBe(1);
+  });
+
+  test("check and dag fail on DAG violations, and a sunset waives only the exact edge it names", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    writeConfig(dir, APPS);
+    writeWorkspace(dir, "package.json", { name: "root", workspaces: ["apps/*", "packages/*"] });
+    writeWorkspace(dir, "apps/api/package.json", { name: "@x/api" });
+    writeWorkspace(dir, "apps/web/package.json", { name: "@x/web" });
+    writeWorkspace(dir, "apps/worker/package.json", {
+      name: "@x/worker",
+      dependencies: { "@x/api": "workspace:*" },
+    });
+    writeWorkspace(dir, "packages/loose/package.json", { name: "@x/loose" });
+
+    const failing = runCheck(dir, { today: "2026-06-01" });
+    expect(failing.exitCode).toBe(1);
+    expect(failing.stdout).toContain(
+      "✗ dag starship/kind-matrix: @x/worker (app) must not use @x/api (app)",
+    );
+    expect(failing.stdout).toContain("    file: apps/worker/package.json");
+    expect(failing.stdout).toContain("    explain: starship explain starship/kind-matrix");
+    expect(failing.stdout).toContain("✗ dag starship/undeclared-workspace: @x/loose");
+    const dag = runDag(dir, "text", { today: "2026-06-01" });
+    expect(dag.exitCode).toBe(1);
+    expect(dag.stdout).toContain("Workspace DAG: 4 workspace(s)");
+    expect(dag.stderr).toContain("✗ dag starship/kind-matrix: @x/worker");
+
+    rmSync(join(dir, "packages"), { recursive: true, force: true });
+    const sunset = (extra: ReadonlyArray<string>) =>
+      writeFileSync(
+        join(dir, "sunsets.yaml"),
+        [
+          "- id: worker-uses-api",
+          "  paths: [./apps/worker/package.json]",
+          "  reason: The worker reuses API code until it moves into a domain package.",
+          "  trigger: { kind: state, check: Shared code moved }",
+          '  expires: "2026-07-01"',
+          "  remove: Move the shared code and drop the dependency.",
+          "  owner: alice",
+          ...extra,
+        ].join("\n"),
+      );
+
+    sunset([]);
+    expect(runCheck(dir, { today: "2026-06-01" }).stdout).toContain(
+      "✗ dag starship/kind-matrix: @x/worker",
+    );
+
+    sunset([
+      "  waiveDagEdges:",
+      "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: devDependencies }",
+    ]);
+    expect(runCheck(dir, { today: "2026-06-01" }).stdout).toContain(
+      "✗ dag starship/kind-matrix: @x/worker",
+    );
+
+    sunset([
+      "  waiveDagEdges:",
+      "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
+    ]);
+    const covered = runCheck(dir, { today: "2026-06-01" });
+    expect(covered.exitCode).toBe(0);
+    expect(covered.stdout).toContain("✓ dag: 3 workspace(s)");
+    expect(covered.stdout).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
+    expect(covered.stdout).toContain("    sunset:  worker-uses-api (sunsets.yaml)");
+    const waived = runDag(dir, "text", { today: "2026-06-01" });
+    expect(waived.exitCode).toBe(0);
+    expect(waived.stderr).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
+    expect(waived.stderr).toContain("    sunset:  worker-uses-api (sunsets.yaml)");
+    expect(waived.stdout).not.toContain("sunset:");
+
+    writeWorkspace(dir, "apps/worker/package.json", {
+      name: "@x/worker",
+      dependencies: { "@x/api": "workspace:*", "@x/web": "workspace:*" },
+    });
+    const second = runCheck(dir, { today: "2026-06-01" });
+    expect(second.exitCode).toBe(1);
+    expect(second.stdout).toContain(
+      "! dag [apps/worker/package.json] (starship/kind-matrix): @x/worker (app) must not use @x/api",
+    );
+    expect(second.stdout).toContain(
+      "✗ dag starship/kind-matrix: @x/worker (app) must not use @x/web",
+    );
+    const secondDag = runDag(dir, "json", { today: "2026-06-01" });
+    expect(secondDag.exitCode).toBe(1);
+    expect(secondDag.stderr).toMatch(/✗ dag .*@x\/web/);
+  });
+
+  test("dag stops honoring a waiver once its sunset expires or breaks, and keeps --json and --mermaid stdout clean", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    writeConfig(dir, APPS);
+    writeWorkspace(dir, "package.json", { name: "root", workspaces: ["apps/*"] });
+    writeWorkspace(dir, "apps/api/package.json", { name: "@x/api" });
+    writeWorkspace(dir, "apps/web/package.json", { name: "@x/web" });
+    writeWorkspace(dir, "apps/worker/package.json", {
+      name: "@x/worker",
+      dependencies: { "@x/api": "workspace:*" },
+    });
+    const sunset = (paths: string) =>
+      writeFileSync(
+        join(dir, "sunsets.yaml"),
+        [
+          "- id: worker-uses-api",
+          `  paths: [${paths}]`,
+          "  reason: The worker reuses API code until it moves into a domain package.",
+          "  trigger: { kind: state, check: Shared code moved }",
+          '  expires: "2026-07-01"',
+          "  remove: Move the shared code and drop the dependency.",
+          "  owner: alice",
+          "  waiveDagEdges:",
+          "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
+        ].join("\n"),
+      );
+    sunset("apps/worker/package.json");
+
+    const json = runDag(dir, "json", { today: "2026-06-30" });
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      edges: [{ from: "@x/worker", to: "@x/api", field: "dependencies" }],
+    });
+    expect(json.stderr).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
+    const mermaid = runDag(dir, "mermaid", { today: "2026-06-30" });
+    expect(mermaid.exitCode).toBe(0);
+    expect(mermaid.stdout.startsWith("graph TD\n")).toBe(true);
+    expect(mermaid.stdout).not.toContain("dag [");
+    expect(mermaid.stderr).toContain("    sunset:  worker-uses-api (sunsets.yaml)");
+
+    const expired = runDag(dir, "json", { today: "2026-07-01" });
+    expect(expired.exitCode).toBe(1);
+    const expiredJson: unknown = JSON.parse(expired.stdout);
+    expect(expiredJson).toMatchObject({ findings: [{ rule: "starship/kind-matrix" }] });
+    expect(expired.stderr).toContain("✗ dag starship/kind-matrix: @x/worker");
+    expect(expired.stderr).toContain(
+      "    sunset:  worker-uses-api no longer waives this: expired on 2026-07-01",
+    );
+    const expiredCheck = runCheck(dir, { today: "2026-07-01" });
+    expect(expiredCheck.exitCode).toBe(1);
+    expect(expiredCheck.stdout).toContain("✗ dag starship/kind-matrix: @x/worker");
+    const hotfix = runCheck(dir, { today: "2026-07-01", warnDue: true });
+    expect(hotfix.exitCode).toBe(0);
+    expect(hotfix.stdout).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
+
+    writeFileSync(join(dir, "OTHER.md"), "# other\n");
+    sunset("OTHER.md");
+    const uncovered = runCheck(dir, { today: "2026-06-01", warnDue: true });
+    expect(uncovered.exitCode).toBe(1);
+    expect(uncovered.stdout).toContain(
+      "✗ sunset [worker-uses-api]: waiver manifest apps/worker/package.json is not covered",
+    );
+    expect(uncovered.stdout).toContain("✗ dag starship/kind-matrix: @x/worker");
+  });
+
+  test("explain prints a rule's why, ordered fixes, and example, lists every rule including the config's own, and refuses unknown ids", () => {
+    const dir = makeTempDir();
+    writeConfig(dir, {
+      workspaces: { packages: {} },
+      packs: [
+        { pack: "core" },
+        {
+          pack: "rules",
+          rules: [
+            {
+              id: "acme/no-wire-in-model",
+              from: "@acme/model",
+              deny: "@acme/wire",
+              why: "The model never depends on the wire.",
+              ways: [{ safety: "care", text: "Move the value into the model." }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const core = runCli(["explain", "starship/domain-vendor-isolation"], dir);
+    expect(core.exitCode).toBe(0);
+    expect(core.stdout).toBe(
+      `${formatRuleExplanation(CORE_RULE_META["starship/domain-vendor-isolation"])}\n`,
+    );
+    expect(core.stdout).toContain("  fix:\n    [care] Declare a port");
+
+    for (const meta of [
+      LINT_RULE_META["starship/file-size"],
+      LINT_RULE_META["starship/no-junk-drawer-files"],
+      EFFECT_RULE_META["starship-effect/prefer-inferred-service"],
+      EFFECT_RULE_META["starship-effect/one-http-api-group"],
+      PRESET_RULE_META["typescript/consistent-type-definitions"],
+    ]) {
+      const explained = runCli(["explain", meta.id], dir);
+      expect(explained.exitCode, meta.id).toBe(0);
+      expect(explained.stdout).toBe(`${formatRuleExplanation(meta)}\n`);
+    }
+    expect(runCli(["explain", "starship/file-size"], dir).stdout).toContain(
+      "    [safe] Remove redundant manual types",
+    );
+
+    const custom = runCli(["explain", "acme/no-wire-in-model"], dir);
+    expect(custom.stdout).toContain("why: The model never depends on the wire.");
+
+    const listing = runCli(["explain"], dir);
+    expect(listing.exitCode).toBe(0);
+    for (const heading of [
+      "@stacbuild/starship/core:",
+      "@stacbuild/starship/dag:",
+      "@stacbuild/starship/lint:",
+      "@stacbuild/starship/lint preset:",
+      "@stacbuild/starship/effect:",
+      "@stacbuild/starship/oracle:",
+      "starship.config.ts:",
+    ]) {
+      expect(listing.stdout).toContain(heading);
+    }
+    for (const id of [
+      "starship/import-zones",
+      "starship-effect/no-effect-run",
+      "starship-effect/prefer-inferred-service",
+      "starship/file-size",
+      "typescript/consistent-type-definitions",
+      "oracle/require-oracle-tests",
+      "starship/ui-server-paths",
+      "acme/no-wire-in-model",
+    ]) {
+      expect(listing.stdout).toContain(`  ${id}\n`);
+    }
+
+    const unknown = runCli(["explain", "starship/nope"], dir);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain("Unknown rule: starship/nope");
+    expect(runCli(["explain", "a", "b"], dir).exitCode).toBe(1);
+
+    const bare = makeTempDir();
+    const fallback = runCli(["explain", "starship/kind-matrix"], bare);
+    expect(fallback.exitCode).toBe(0);
+    expect(fallback.stderr).toContain("starship.config.ts is missing");
+  });
+
+  test("check fails without starship.config.ts, and requires CONTEXT.md for each domain and each vendor that owns a db slice", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    rmSync(join(dir, "starship.config.ts"));
+    const missing = runCheck(dir, { today: "2026-06-01" });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout).toContain("✗ dag starship/config: starship.config.ts is missing");
+
+    const repo = makeTempDir();
+    runInit(repo);
+    writeConfig(repo, {
+      workspaces: {
+        packages: {
+          "@x/orders": { kind: "domain", db: "orders" },
+          "@x/ledger": { kind: "vendor", db: "ledger" },
+          "@x/stripe": { kind: "vendor" },
+          "@x/db": { kind: "platform" },
+        },
+      },
+      packs: [{ pack: "core" }, { pack: "database", package: "@x/db" }],
+    });
+    writeWorkspace(repo, "package.json", { name: "root", workspaces: ["packages/*"] });
+    mkdirSync(join(repo, "packages/db"), { recursive: true });
+    writeFileSync(
+      join(repo, "packages/db/package.json"),
+      JSON.stringify({ name: "@x/db", exports: { "./schema/*": "./src/schema/*.ts" } }),
+    );
+    for (const name of ["orders", "ledger", "stripe"]) {
+      writeWorkspace(repo, `packages/${name}/package.json`, { name: `@x/${name}` });
+    }
+    const context = runCheck(repo, { today: "2026-06-01" });
+    expect(context.exitCode).toBe(1);
+    expect(context.stdout).toContain("✗ context [packages/orders/CONTEXT.md]");
+    expect(context.stdout).toContain("✗ context [packages/ledger/CONTEXT.md]");
+    expect(context.stdout).not.toContain("packages/stripe/CONTEXT.md");
+  });
+
+  test("check verifies the oracle lock when Starship.oracle sets one, and oracle lock writes it only from such a config", () => {
+    const repo = makeTempDir();
+    runInit(repo);
+    const withLock: StarshipConfigInput = {
+      workspaces: { packages: { "@x/orders": { kind: "shared" }, "@x/kit": { kind: "tooling" } } },
+      packs: [{ pack: "core" }, { pack: "oracle", lock: { exclude: ["@x/kit"] } }],
+    };
+    writeConfig(repo, withLock);
+    writeWorkspace(repo, "package.json", { name: "root", workspaces: ["packages/*"] });
+    writeWorkspace(repo, "packages/orders/package.json", { name: "@x/orders" });
+    writeWorkspace(repo, "packages/kit/package.json", { name: "@x/kit" });
+    mkdirSync(join(repo, "packages/orders/src"), { recursive: true });
+    mkdirSync(join(repo, "packages/kit/src"), { recursive: true });
+    const refund = join(repo, "packages/orders/src/refund.oracle.test.ts");
+    writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays once."));
+    writeFileSync(
+      join(repo, "packages/kit/src/kit.oracle.test.ts"),
+      oracleFile("String(1)", "Unread."),
+    );
+    const directive =
+      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bun run starship oracle lock` without explicit user approval. Show this diff to the user first.";
+
+    const missing = runCheck(repo, { today: "2026-06-01" });
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout).toContain("✗ oracles.lock is missing.");
+    expect(missing.stdout).toContain(
+      "  + added refund-once (@x/orders, packages/orders/src/refund.oracle.test.ts:2)",
+    );
+    expect(missing.stdout).toContain(directive);
+
+    expect(runCli(["oracle", "lock"], join(repo, "packages/orders"))).toEqual({
+      exitCode: 0,
+      stdout: "✓ locked 1 law(s) into oracles.lock\n",
+      stderr: "",
+    });
+    expect(readFileSync(join(repo, "oracles.lock"), "utf8")).toContain(
+      'refund-once:\n  package: "@x/orders"\n  statement: >-\n    For every order, a refund pays once.\n',
+    );
+    const clean = runCheck(repo, { today: "2026-06-01" });
+    expect(clean.exitCode).toBe(0);
+    expect(clean.stdout).toContain("✓ oracles.lock: 1 law(s) locked");
+
+    writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays twice."));
+    const changed = runCheck(repo, { today: "2026-06-01" });
+    expect(changed.exitCode).toBe(1);
+    expect(changed.stdout).toContain("✗ oracles.lock: 0 added, 1 changed, 0 removed law(s)");
+    expect(changed.stdout).toContain(
+      "statement: For every order, a refund pays [-once.-] {+twice.+}",
+    );
+    expect(changed.stdout).toContain(directive);
+
+    writeFileSync(refund, oracleFile("`refund-${kind}`", "For every order, a refund pays once."));
+    const unreadable = runCheck(repo, { today: "2026-06-01" });
+    expect(unreadable.exitCode).toBe(1);
+    expect(unreadable.stdout).toContain("✗ oracles.lock: cannot read the oracle laws");
+    const refused = runCli(["oracle", "lock"], repo);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain(
+      "packages/orders/src/refund.oracle.test.ts:2: oracleProperty has no statically resolvable `id`",
+    );
+
+    expect(runCli(["oracle", "lock", "--force"], repo).exitCode).toBe(1);
+
+    const unlocked = makeTempDir();
+    runInit(unlocked);
+    writeConfig(unlocked, { ...withLock, packs: [{ pack: "core" }, { pack: "oracle" }] });
+    const unset = runCli(["oracle", "lock"], unlocked);
+    expect(unset.exitCode).toBe(1);
+    expect(unset.stderr).toContain("sets no Starship.oracle({ lock })");
+    expect(existsSync(join(unlocked, "oracles.lock"))).toBe(false);
+    expect(runCheck(unlocked, { today: "2026-06-01" }).stdout).not.toContain("oracles.lock");
+  });
+
+  test("papercut triage prints grouped friction summary", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "papercuts.yaml"),
+      [
+        "- id: ci-slow",
+        '  date: "2026-05-01"',
+        "  area: ci",
+        "  where: turbo.json",
+        "  hit: Cache key busted on README edits.",
+        "  suggested_fix: Exclude markdown from task inputs.",
+      ].join("\n"),
+    );
+
+    const triage = runPapercutTriage(dir, "2026-06-01");
+    expect(triage.exitCode).toBe(0);
+    expect(triage.stdout).toContain("[ci] (1)");
+    expect(triage.stdout).toContain("ci-slow");
+  });
+
+  test("schemas --check verifies committed JSON Schemas match Effect schemas", () => {
+    const result = runSchemas({ check: true });
+    expect(result.exitCode).toBe(0);
+  });
+
+  test("resolves repo root from subdirectory and rejects unknown commands and flags", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    const sub = join(dir, "packages/sub");
+    mkdirSync(sub, { recursive: true });
+
+    expect(runCli(["check"], sub).exitCode).toBe(0);
+    expect(runCli(["unknown-cmd"], dir).exitCode).toBe(1);
+    expect(runCli(["schemas", "--chekc"], dir).exitCode).toBe(1);
+    expect(runCli(["check", "--skip-command"], dir).exitCode).toBe(1);
+  });
+
+  test("lint command runs Oxlint with --doctor via @stacbuild/starship/lint", async () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { strict: true, target: "es2024", module: "preserve" } }),
+    );
+    writeFileSync(join(dir, "clean.ts"), "export const ok = 1;\n");
+    expect(await runLint(["clean.ts"], dir)).toBe(0);
+
+    writeFileSync(join(dir, "bad.ts"), 'export const note = "bad \u2014 dash";\n');
+    expect(await runLint(["bad.ts"], dir)).toBe(1);
+  });
+});

@@ -1,0 +1,141 @@
+import { dirname, resolve } from "node:path";
+import type { CompiledPolicy, CompiledWorkspace, WaiverRecord } from "../../core/index.ts";
+import {
+  CompiledPolicy as CompiledPolicySchema,
+  CORE_RULE_META,
+  evaluateImport,
+  formatOxlintMessage,
+  packageNameOf,
+  workspaceOf,
+} from "../../core/index.ts";
+import { Schema } from "effect";
+import { LINT_RULE_META } from "../meta.ts";
+import { isTestFile } from "../test-files.ts";
+import type { AstNode, RuleDefinition } from "./ast.ts";
+import { moduleSourceListeners, withCallListener } from "./ast.ts";
+import {
+  cachedOptions,
+  isLintedFile,
+  isRelativeSpecifier,
+  owningWorkspace,
+  packageRelative,
+  repoRelative,
+} from "./scope.ts";
+
+const ImportWaiver = Schema.Struct({ from: Schema.String, target: Schema.String });
+
+const BoundaryOptions = Schema.Struct({
+  root: Schema.String,
+  policy: CompiledPolicySchema,
+  waivers: Schema.optionalKey(Schema.Array(ImportWaiver)),
+});
+
+const optionsOf = cachedOptions(Schema.decodeUnknownOption(BoundaryOptions));
+
+type Target = {
+  readonly workspace: CompiledWorkspace | undefined;
+  readonly relative: boolean;
+};
+
+function targetOf(
+  policy: CompiledPolicy,
+  root: string,
+  fromFile: string,
+  specifier: string,
+): Target {
+  if (!isRelativeSpecifier(specifier)) {
+    return { workspace: workspaceOf(policy, packageNameOf(specifier)), relative: false };
+  }
+  const rel = repoRelative(root, resolve(dirname(fromFile), specifier));
+  return {
+    workspace: rel === undefined ? undefined : owningWorkspace(policy.workspaces, rel),
+    relative: true,
+  };
+}
+
+export const boundaryImports: RuleDefinition = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Enforce the starship.config.ts kind boundaries, database slices, UI browser boundary, and custom rules on every import, through @stacbuild/starship/core's evaluateImport.",
+    },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          root: { type: "string" },
+          policy: { type: "object" },
+          waivers: { type: "array", items: { type: "object" } },
+        },
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
+    const file = resolve(context.filename);
+    const rel = options === undefined ? undefined : repoRelative(options.root, file);
+    const current =
+      options === undefined || rel === undefined
+        ? undefined
+        : owningWorkspace(options.policy.workspaces, rel);
+    if (options === undefined || rel === undefined || current === undefined) {
+      return {};
+    }
+    const inTest = isTestFile(file);
+    const waivers: ReadonlyArray<WaiverRecord> = (options.waivers ?? []).map((waiver) => ({
+      status: "active",
+      kind: "import",
+      from: waiver.from,
+      target: waiver.target,
+    }));
+    const fromFileRelative = packageRelative(current, rel);
+
+    const checkImport = (node: AstNode, specifier: string): void => {
+      const target = targetOf(options.policy, options.root, file, specifier);
+      const targetPackage = target.workspace?.name;
+      const input = {
+        fromPackage: current.name,
+        fromFileRelative,
+        specifier,
+        isTest: inTest,
+        waivers,
+      };
+      const found = evaluateImport(
+        options.policy,
+        targetPackage === undefined ? input : { ...input, targetPackage },
+      );
+      if (found !== undefined) {
+        context.report({ node, message: formatOxlintMessage(found.detail, found.meta) });
+        return;
+      }
+      if (target.relative && targetPackage !== undefined && targetPackage !== current.name) {
+        context.report({
+          node,
+          message: formatOxlintMessage(
+            `Import ${targetPackage} by its package name, not by the relative path "${specifier}".`,
+            LINT_RULE_META["starship/boundary-imports"],
+          ),
+        });
+      }
+    };
+
+    return withCallListener(moduleSourceListeners(checkImport), (node) => {
+      if (
+        current.kind === "domain" &&
+        !inTest &&
+        node.callee?.type === "Identifier" &&
+        node.callee.name === "fetch"
+      ) {
+        context.report({
+          node,
+          message: formatOxlintMessage(
+            `Domain package ${current.name} must not call raw \`fetch\`.`,
+            CORE_RULE_META["starship/domain-no-fetch"],
+          ),
+        });
+      }
+    });
+  },
+};

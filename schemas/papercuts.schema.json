@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "description": "Unique kebab-case papercut identifier."
+      },
+      "date": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "format": "date",
+        "description": "Date the friction was hit (YYYY-MM-DD)."
+      },
+      "area": {
+        "type": "string",
+        "enum": [
+          "api",
+          "architecture",
+          "ci",
+          "db",
+          "docs",
+          "lint",
+          "oracle",
+          "setup",
+          "testing",
+          "tooling",
+          "other"
+        ],
+        "description": "Subsystem category used to group recurring friction during triage."
+      },
+      "where": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Repo-relative file path, package name, or command where friction occurred."
+      },
+      "hit": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One concise sentence describing what went wrong or wasted turns."
+      },
+      "suggested_fix": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One concise sentence proposing the structural fix (API, lint rule, doc, or script)."
+      }
+    },
+    "required": [
+      "id",
+      "date",
+      "area",
+      "where",
+      "hit",
+      "suggested_fix"
+    ],
+    "additionalProperties": false
+  },
+  "title": "Starship Papercuts Ledger",
+  "description": "Unplanned repository friction captured during work for periodic structural triage."
+}

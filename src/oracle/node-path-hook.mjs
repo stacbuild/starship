@@ -1,0 +1,82 @@
+import { realpathSync } from "node:fs";
+import nodeModule from "node:module";
+import { basename, delimiter, dirname, join, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const NOT_FOUND = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"]);
+
+const TOOLCHAIN = /^(?:vitest|vite|esbuild|fast-check|@tanstack\/oracles)(?:\/.*)?$/;
+
+const HARNESS = /[\\/](?:\.oracle-gaps-[^\\/]+|node_modules[\\/]\.starship-oracle)[\\/]/;
+
+function canonical(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+const HOME = canonical(dirname(import.meta.dirname));
+
+const parents = (process.env.STARSHIP_ORACLE_NODE_MODULES ?? "")
+  .split(delimiter)
+  .filter((dir) => dir.length > 0 && basename(dir) === "node_modules")
+  .map((dir) => pathToFileURL(join(dirname(dir), "starship-oracle-resolve.mjs")).href);
+
+function isBare(specifier) {
+  return !/^(?:\.{0,2}\/|#|[A-Za-z][A-Za-z0-9+.-]*:)/.test(specifier);
+}
+
+function pathOf(url) {
+  if (typeof url !== "string" || !url.startsWith("file:")) {
+    return undefined;
+  }
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+}
+
+function trusted(specifier, parentURL) {
+  if (TOOLCHAIN.test(specifier)) {
+    return true;
+  }
+  const parent = pathOf(parentURL);
+  return parent !== undefined && (parent.startsWith(`${HOME}${sep}`) || HARNESS.test(parent));
+}
+
+function missing(error) {
+  return (
+    typeof error === "object" && error !== null && "code" in error && NOT_FOUND.has(error.code)
+  );
+}
+
+function resolveFromParents(specifier, context, nextResolve, original) {
+  for (const parentURL of parents) {
+    try {
+      return nextResolve(specifier, { ...context, parentURL });
+    } catch (error) {
+      if (!missing(error)) {
+        throw error;
+      }
+    }
+  }
+  throw original;
+}
+
+if (typeof nodeModule.registerHooks === "function" && parents.length > 0) {
+  nodeModule.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      try {
+        return nextResolve(specifier, context);
+      } catch (error) {
+        if (!missing(error) || !isBare(specifier) || !trusted(specifier, context.parentURL)) {
+          throw error;
+        }
+        return resolveFromParents(specifier, context, nextResolve, error);
+      }
+    },
+  });
+}

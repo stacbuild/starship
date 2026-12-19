@@ -1,0 +1,88 @@
+{
+  "name": "@stacbuild/starship",
+  "version": "0.0.0",
+  "description": "Executable architecture guardrails, thin-shell lint, and oracle law governance for TypeScript repositories.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stacbuild/starship.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/runner-fixtures.ts",
+    "skills",
+    "templates",
+    "schemas",
+    "tsconfig",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "starship": "./src/cli/cli.ts",
+    "starship-lint": "./src/lint/bin.ts"
+  },
+  "exports": {
+    ".": "./src/core/index.ts",
+    "./core": "./src/core/index.ts",
+    "./dag": "./src/dag/index.ts",
+    "./lint": "./src/lint/index.ts",
+    "./lint/config": "./src/lint/config.ts",
+    "./lint/plugin": "./src/lint/plugin.ts",
+    "./lint/runner": "./src/lint/runner.ts",
+    "./lint/test-files": "./src/lint/test-files.ts",
+    "./lint/default-config": "./src/lint/oxlint.config.ts",
+    "./effect": "./src/effect/index.ts",
+    "./effect/tsconfig.json": "./tsconfig/effect.json",
+    "./effect/tsconfig.base.json": "./tsconfig/effect.base.json",
+    "./oracle": "./src/oracle/index.ts",
+    "./oracle/route": "./src/oracle/route.ts",
+    "./oracle/vitest": "./src/oracle/vitest.ts",
+    "./oracle/runner": "./src/oracle/runner.ts",
+    "./oracle/lock": "./src/oracle/lock.ts",
+    "./oracle/lint": "./src/oracle/lint.ts",
+    "./oracle/plugin": "./src/oracle/plugin.ts",
+    "./oracle/files": "./src/oracle/files.ts",
+    "./context": "./src/context/index.ts",
+    "./papercut": "./src/papercut/index.ts",
+    "./sunset": "./src/sunset/index.ts",
+    "./cli": "./src/cli/index.ts"
+  },
+  "scripts": {
+    "check": "bun scripts/check.ts",
+    "typecheck": "bun check --no-script && bun check --no-script -p src/core",
+    "effect": "effect-tsgo tsc --noEmit",
+    "lint": "bun src/cli/cli.ts lint",
+    "test": "bun test --path-ignore-patterns='**/*.oracle*.test.*' --pass-with-no-tests",
+    "oracle": "bun src/cli/cli.ts oracle",
+    "format:check": "bun fmt --check",
+    "starship": "bun src/cli/cli.ts",
+    "starship:check": "bun src/cli/cli.ts check"
+  },
+  "dependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@tanstack/oracles": "0.0.7",
+    "effect": "4.1.5",
+    "esbuild": "0.28.2",
+    "fast-check": "4.11.0",
+    "oxc-parser": "0.152.0",
+    "vitest": "4.1.12"
+  },
+  "optionalDependencies": {
+    "bun-lint-darwin-arm64": "npm:@oven/bun-darwin-aarch64@1.4.5-canary.20261120.1",
+    "bun-lint-linux-x64": "npm:@oven/bun-linux-x64@1.4.5-canary.20261120.1"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.73.4",
+    "@types/bun": "1.4.4"
+  }
+}

@@ -1,0 +1,151 @@
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { Option, Predicate, Schema } from "effect";
+
+export type LintWorkspace = {
+  readonly name: string;
+  readonly dir: string;
+  readonly exports: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly main?: string;
+};
+
+const PackageJson = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  workspaces: Schema.optionalKey(
+    Schema.Union([
+      Schema.Array(Schema.String),
+      Schema.Struct({ packages: Schema.optionalKey(Schema.Array(Schema.String)) }),
+    ]),
+  ),
+  exports: Schema.optionalKey(Schema.Unknown),
+  main: Schema.optionalKey(Schema.String),
+  module: Schema.optionalKey(Schema.String),
+});
+
+type PackageJson = typeof PackageJson.Type;
+
+const decodePackageJson = Schema.decodeUnknownOption(Schema.fromJsonString(PackageJson));
+
+function readPackageJson(path: string): PackageJson | undefined {
+  try {
+    return Option.getOrUndefined(decodePackageJson(readFileSync(path, "utf8")));
+  } catch {
+    return undefined;
+  }
+}
+
+function targetsOf(value: unknown): ReadonlyArray<string> {
+  if (Predicate.isString(value)) {
+    return [value];
+  }
+  if (Array.isArray(value)) {
+    const items: ReadonlyArray<unknown> = value;
+    return items.flatMap(targetsOf);
+  }
+  return Predicate.isObject(value) ? Object.values(value).flatMap(targetsOf) : [];
+}
+
+function exportsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>> {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  const subpaths = Predicate.isObject(raw)
+    ? Object.entries(raw).filter(([key]) => key.startsWith("."))
+    : [];
+  return subpaths.length > 0
+    ? Object.fromEntries(subpaths.map(([key, value]) => [key, targetsOf(value)]))
+    : { ".": targetsOf(raw) };
+}
+
+function normalizePattern(pattern: string): string {
+  return pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function canonicalPath(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function isPatternList(
+  workspaces: NonNullable<PackageJson["workspaces"]>,
+): workspaces is ReadonlyArray<string> {
+  return Array.isArray(workspaces);
+}
+
+function patternsOf(workspaces: PackageJson["workspaces"]): ReadonlyArray<string> {
+  if (workspaces === undefined) {
+    return [];
+  }
+  return isPatternList(workspaces) ? workspaces : (workspaces.packages ?? []);
+}
+
+function workspaceDirs(root: string): ReadonlyArray<string> {
+  const includes: Array<string> = [];
+  const excludes: Array<Bun.Glob> = [];
+  for (const raw of patternsOf(readPackageJson(join(root, "package.json"))?.workspaces)) {
+    const pattern = normalizePattern(raw);
+    if (pattern.startsWith("!")) {
+      const negated = normalizePattern(pattern.slice(1));
+      if (negated.length > 0) {
+        excludes.push(new Bun.Glob(negated), new Bun.Glob(`${negated}/**`));
+      }
+    } else if (pattern.length > 0) {
+      includes.push(pattern);
+    }
+  }
+  const rootCanonical = canonicalPath(root) ?? root;
+  const candidates = new Set<string>();
+  for (const pattern of includes) {
+    const glob = new Bun.Glob(`${pattern}/package.json`);
+    for (const file of glob.scanSync({ cwd: root, onlyFiles: true, followSymlinks: true })) {
+      const dir = dirname(file.replaceAll("\\", "/"));
+      if (
+        dir !== "." &&
+        !dir.split("/").includes("node_modules") &&
+        !excludes.some((exclude) => exclude.match(dir))
+      ) {
+        candidates.add(dir);
+      }
+    }
+  }
+  const located = [...candidates].flatMap((dir) => {
+    const canonical = canonicalPath(join(root, dir));
+    if (canonical === undefined || canonical === rootCanonical) {
+      return [];
+    }
+    const direct = relative(rootCanonical, canonical).replaceAll("\\", "/") === dir;
+    return [{ dir, canonical, direct }];
+  });
+  const byCanonical = new Map<string, string>();
+  for (const candidate of located.toSorted(
+    (a, b) => Number(b.direct) - Number(a.direct) || a.dir.localeCompare(b.dir),
+  )) {
+    if (!byCanonical.has(candidate.canonical)) {
+      byCanonical.set(candidate.canonical, candidate.dir);
+    }
+  }
+  return [...byCanonical.values()].toSorted((a, b) => a.localeCompare(b));
+}
+
+function rootPackageDirs(root: string): ReadonlyArray<string> | undefined {
+  const manifest = readPackageJson(join(root, "package.json"));
+  return manifest !== undefined && manifest.workspaces === undefined ? ["."] : undefined;
+}
+
+export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspace> {
+  const seen = new Set<string>();
+  return (rootPackageDirs(root) ?? workspaceDirs(root)).flatMap((dir) => {
+    const manifest = readPackageJson(join(root, dir, "package.json"));
+    const name = manifest?.name;
+    if (manifest === undefined || name === undefined || name.length === 0 || seen.has(name)) {
+      return [];
+    }
+    seen.add(name);
+    const main = manifest.module ?? manifest.main;
+    const workspace = { name, dir, exports: exportsOf(manifest.exports) };
+    return [main === undefined ? workspace : { ...workspace, main }];
+  });
+}

@@ -1,0 +1,103 @@
+import { resolve } from "node:path";
+import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
+import { Schema } from "effect";
+import { LINT_RULE_META } from "../meta.ts";
+import { isTestFile } from "../test-files.ts";
+import type { AstComment, RuleDefinition } from "./ast.ts";
+import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
+
+const FileBudgetOption = Schema.Struct({
+  max: Schema.Int,
+  paths: Schema.Array(Schema.String),
+});
+
+const FileSizeOptions = Schema.Struct({
+  root: Schema.String,
+  budgets: Schema.Array(FileBudgetOption),
+});
+
+type FileBudgetOption = typeof FileBudgetOption.Type;
+
+const optionsOf = cachedOptions(Schema.decodeUnknownOption(FileSizeOptions));
+
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/;
+
+const budgetOf = (
+  budgets: ReadonlyArray<FileBudgetOption>,
+  rel: string,
+): FileBudgetOption | undefined =>
+  budgets.findLast((budget) =>
+    budget.paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
+  );
+
+function blankComment(lines: Array<string>, comment: AstComment): void {
+  const { start, end } = comment.loc;
+  for (let line = start.line; line <= end.line; line++) {
+    const text = lines[line - 1] ?? "";
+    const from = line === start.line ? start.column : 0;
+    const to = line === end.line ? end.column : text.length;
+    lines[line - 1] =
+      `${text.slice(0, from)}${" ".repeat(Math.max(0, to - from))}${text.slice(to)}`;
+  }
+}
+
+export function codeLineNumbers(
+  text: string,
+  comments: ReadonlyArray<AstComment>,
+): ReadonlyArray<number> {
+  const lines = text.split(LINE_BREAK);
+  for (const comment of comments) {
+    blankComment(lines, comment);
+  }
+  return lines.flatMap((line, index) => (line.trim() === "" ? [] : [index + 1]));
+}
+
+export const fileSize: RuleDefinition = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Keep each non-test file within the line budget the fileSize pack in starship.config.ts gives its path, counting lines that hold code (blank and comment-only lines do not count); the last budget whose paths match the file wins.",
+    },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          root: { type: "string" },
+          budgets: { type: "array", items: { type: "object" } },
+        },
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
+    const file = resolve(context.filename);
+    const rel =
+      options === undefined || isTestFile(file) ? undefined : repoRelative(options.root, file);
+    const budget =
+      options === undefined || rel === undefined ? undefined : budgetOf(options.budgets, rel);
+    if (rel === undefined || budget === undefined) {
+      return {};
+    }
+    return {
+      Program() {
+        const code = codeLineNumbers(
+          context.sourceCode.getText(),
+          context.sourceCode.getAllComments(),
+        );
+        const first = code[budget.max];
+        if (first === undefined) {
+          return;
+        }
+        context.report({
+          loc: { start: { line: first, column: 0 }, end: { line: first, column: 1 } },
+          message: formatOxlintMessage(
+            `${rel} has ${code.length} lines of code, over its ${budget.max}-line budget.`,
+            LINT_RULE_META["starship/file-size"],
+          ),
+        });
+      },
+    };
+  },
+};

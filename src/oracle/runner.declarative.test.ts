@@ -1,0 +1,314 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ADULT,
+  adultOracle,
+  capture,
+  fakeNode,
+  fixturePackage,
+  lines,
+  run,
+  scratchDirs,
+} from "./runner-fixtures.ts";
+import { declarativeBindings, SETUP_ERROR_HINT, unownedMutants } from "./runner.ts";
+
+const scratch = scratchDirs();
+
+afterEach(() => {
+  scratch.dispose();
+});
+
+function unowned(fn: string, id: string) {
+  return { id, outcome: "unowned", source: "src/errors.ts", function: fn };
+}
+
+function sorted(bindings: ReadonlySet<string>): ReadonlyArray<string> {
+  return [...bindings].toSorted((a, b) => a.localeCompare(b));
+}
+
+describe("declarativeBindings", () => {
+  test("ignores declarative Effect Schema definitions and constants when reporting unowned code", () => {
+    const bindings = declarativeBindings(
+      "src/model.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'export const Kind = Schema.Literals(["a", "b"]);',
+        "export const LIMITS = { max: 100 } as const;",
+        "export const Row = Schema.Struct({ id: Schema.String, n: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: LIMITS.max })) });",
+        'export class Card extends Schema.Class<Card>("@x/Card")({ id: Schema.String }) {}',
+        "export const compute = (n: number) => n + 1;",
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["<module>", "Card", "Kind", "LIMITS", "Row"]);
+    expect(bindings.has("compute")).toBe(false);
+
+    const schemaOnly = declarativeBindings(
+      "src/schemas.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'export class Card extends Schema.Class<Card>("@x/Card")({ id: Schema.String }) {}',
+      ),
+    );
+    expect(schemaOnly.has("<module>")).toBe(true);
+    expect(schemaOnly.has("Card")).toBe(true);
+  });
+
+  test("counts a schema that names an imported schema inside a Schema call as declarative", () => {
+    const bindings = declarativeBindings(
+      "src/told.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { Tickets } from "@acme/model";',
+        'import * as Wire from "../wire.ts";',
+        'import Default from "./default.ts";',
+        "export const Told = Schema.Struct({ tickets: Schema.optional(Schema.NullOr(Tickets)) });",
+        "export const Spread = Schema.Struct({ ...Wire.Order.fields, extra: Default });",
+        'export class Ticketed extends Schema.Class<Ticketed>("Ticketed")({ tickets: Tickets }) {}',
+        'export const Listed = Schema.Array(Tickets.pipe(Schema.brand("Listed")));',
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["<module>", "Listed", "Spread", "Ticketed", "Told"]);
+  });
+
+  test("keeps a binding with a function body, an imported call, or an imported value outside a Schema call non-declarative", () => {
+    const bindings = declarativeBindings(
+      "src/rules.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { Tickets, makeField } from "@acme/model";',
+        "export const Validated = Schema.String.pipe(Schema.filter((s) => s.length > 0));",
+        "export const Called = Schema.Struct({ field: makeField() });",
+        "export const Alias = Tickets;",
+        'export const Branded = Tickets.pipe(Schema.brand("x"));',
+        'export const Chained = Schema.Struct({ f: Schema.String.pipe(Schema.filter(function (s) { return s.length > 0; })) }).pipe(Schema.brand("y"));',
+        'export const Inner = Schema.Struct({ f: () => 1 }).pipe(Schema.brand("z"));',
+        "export const Plain = Schema.Struct({ tickets: Tickets });",
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["Plain"]);
+  });
+
+  test("judges a long method chain once per link", () => {
+    const links = Array.from({ length: 60 }, () => ".pipe(run)").join("");
+    const bindings = declarativeBindings(
+      "src/chain.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { run, start } from "./effects.ts";',
+        `export const Program = start()${links};`,
+        `export const Rows = Schema.Array(Schema.String)${'.pipe(Schema.brand("x"))'.repeat(60)};`,
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["Rows"]);
+  });
+
+  test("counts an empty-body Context.Service port from effect as declarative", () => {
+    const ports = declarativeBindings(
+      "src/ports.ts",
+      lines(
+        'import { Context, Schema } from "effect";',
+        'import * as Services from "effect/Context";',
+        'import type { Effect } from "effect";',
+        'export class Unpaid extends Schema.TaggedError<Unpaid>()("Unpaid", {}) {}',
+        "export class Payouts extends Context.Service<",
+        "  Payouts,",
+        "  { readonly pay: (id: string) => Effect.Effect<string, Unpaid> }",
+        '>()("@x/Payouts") {}',
+        'export class Ledger extends Services.Service<Ledger, { readonly n: number }>()("@x/Ledger") {}',
+      ),
+    );
+    expect(sorted(ports)).toEqual(["<module>", "Ledger", "Payouts", "Unpaid"]);
+  });
+
+  test("keeps a concrete service, a service with make, and a Service from outside effect non-declarative", () => {
+    const services = declarativeBindings(
+      "src/services.ts",
+      lines(
+        'import { Context, Effect, Layer } from "effect";',
+        'import { Service } from "./service.ts";',
+        'export class Port extends Context.Service<Port, { readonly n: number }>()("@x/Port") {}',
+        "export class Layered extends Context.Service<Layered, { readonly n: number }>()(",
+        '  "@x/Layered",',
+        ") {",
+        "  static readonly layer = Layer.succeed(Layered)({ n: 1 });",
+        "}",
+        "export class Made extends Context.Service<Made>()(",
+        '  "@x/Made",',
+        "  { make: Effect.succeed({ n: 1 }) },",
+        ") {}",
+        'export class Bare extends Service<Bare, { readonly n: number }>()("@x/Bare") {}',
+        'export class Counted extends Context.Reference<number>()("@x/Counted") {}',
+      ),
+    );
+    expect(sorted(services)).toEqual(["Port"]);
+
+    const foreign = declarativeBindings(
+      "src/foreign.ts",
+      lines(
+        'import { Context } from "./context.ts";',
+        'export class Port extends Context.Service<Port, { readonly n: number }>()("@x/Port") {}',
+      ),
+    );
+    expect(sorted(foreign)).toEqual([]);
+  });
+
+  test("marks a module of tagged errors and functions declarative while its functions stay owned", () => {
+    const bindings = declarativeBindings(
+      "src/errors.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'export class Unpaid extends Schema.TaggedError<Unpaid>()("Unpaid", { id: Schema.String }) {}',
+        'export class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}',
+        "export const isPaid = (cents: number): boolean => cents > 0;",
+        "export const reason = function (error: Unpaid): string { return error.id; };",
+        "export function refuse(): Refused { return new Refused(); }",
+        "export function overload(value: string): string;",
+        "export function overload(value: string): string { return value; }",
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["<module>", "Refused", "Unpaid"]);
+
+    const ownership = unownedMutants(
+      {
+        baseline: [],
+        results: [
+          unowned("<module>", "errors.ts:M1"),
+          unowned("Unpaid", "errors.ts:M2"),
+          unowned("isPaid", "errors.ts:M3"),
+          unowned("reason", "errors.ts:M4"),
+          unowned("refuse", "errors.ts:M5"),
+        ],
+      },
+      new Set([...bindings].map((name) => `src/errors.ts#${name}`)),
+    );
+    expect(ownership.functions).toEqual([
+      "src/errors.ts#isPaid",
+      "src/errors.ts#reason",
+      "src/errors.ts#refuse",
+    ]);
+
+    const computed = declarativeBindings(
+      "src/computed.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'export class Unpaid extends Schema.TaggedError<Unpaid>()("Unpaid", {}) {}',
+        "export const LIMIT = Math.max(1, 2);",
+        "export const isPaid = (cents: number): boolean => cents > LIMIT;",
+      ),
+    );
+    expect(sorted(computed)).toEqual(["Unpaid"]);
+  });
+
+  test("never counts a type-only import as a value", () => {
+    const bindings = declarativeBindings(
+      "src/typed.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import type { Tickets } from "@acme/model";',
+        'import { type Seats } from "@acme/model";',
+        "export const UsesType = Schema.Struct({ tickets: Tickets });",
+        "export const UsesInlineType = Schema.Struct({ seats: Seats });",
+      ),
+    );
+    expect(sorted(bindings)).toEqual([]);
+  });
+});
+
+const SCHEMAS = lines(
+  'import { Schema } from "effect";',
+  'import { Tickets } from "./tickets.ts";',
+  "export const Told = Schema.Struct({ tickets: Schema.optional(Schema.NullOr(Tickets)) });",
+  "export const isTold = (value: unknown): boolean => Schema.is(Told)(value);",
+);
+
+const TICKETS = lines(
+  'import { Schema } from "effect";',
+  "export const Tickets = Schema.Array(Schema.String);",
+);
+
+function schemaPackage(root: string): string {
+  return fixturePackage(join(root, "adult"), "@fixture/adult", {
+    "src/adult.ts": ADULT,
+    "src/adult.oracle.test.ts": adultOracle(),
+    "src/schemas.ts": SCHEMAS,
+    "src/tickets.ts": TICKETS,
+  });
+}
+
+const KILLED = {
+  id: "adult.ts:M1",
+  outcome: "killed",
+  source: "src/adult.ts",
+  function: "isAdult",
+};
+
+function setupError(id: string, fn: string, authored = false) {
+  return { id, outcome: "setup-error", source: "src/schemas.ts", function: fn, authored };
+}
+
+function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>, json = false) {
+  const report = join(root, "results.json");
+  writeFileSync(
+    report,
+    JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
+  );
+  const output = capture();
+  const env = { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: report };
+  return run(root, { cwd: pkg, io: output.io, node: fakeNode(root), env, json }).then((result) => ({
+    result,
+    stdout: output.stdout(),
+  }));
+}
+
+describe("schema setup errors starship oracle classifies", () => {
+  test("print beside the final gap count and in --json, and never hide a setup error outside a declarative binding", async () => {
+    const root = scratch.make();
+    const pkg = schemaPackage(root);
+    const declarative = [
+      KILLED,
+      setupError("schemas.ts:M1", "Told"),
+      setupError("schemas.ts:M2", "Told"),
+    ];
+
+    const clean = await fakeRun(root, pkg, declarative);
+    expect(clean.result.exitCode).toBe(0);
+    expect(clean.result.packages[0]?.schemaSetupErrors).toBe(2);
+    expect(clean.result.packages[0]?.gaps).toEqual([]);
+    expect(clean.stdout).toContain(
+      "passed, 1 oracle file(s), 1 mutant(s), 1 killed, 0 gap(s) (2 schema setup error(s) filtered), 0 unowned",
+    );
+
+    const json = await fakeRun(root, pkg, declarative, true);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      exitCode: 0,
+      packages: [{ schemaSetupErrors: 2, gaps: [] }],
+    });
+
+    const mixed = await fakeRun(root, pkg, [
+      ...declarative,
+      setupError("schemas.ts:M3", "isTold"),
+      setupError("authored:told", "Told", true),
+    ]);
+    expect(mixed.result.exitCode).toBe(1);
+    expect(mixed.result.packages[0]?.schemaSetupErrors).toBe(2);
+    expect(mixed.result.packages[0]?.gaps.map((gap) => gap.id)).toEqual([
+      "schemas.ts:M3",
+      "authored:told",
+    ]);
+    expect(mixed.stdout).toContain("2 gap(s) (2 schema setup error(s) filtered)");
+
+    expect(mixed.stdout).toContain(
+      "hint: a setup-error gap means an oracle file failed to load with the mutant in place.",
+    );
+    expect(mixed.stdout).toContain("`await import(...)` inside the driver");
+    expect(mixed.result.packages[0]?.problems).toContain(SETUP_ERROR_HINT);
+
+    const none = await fakeRun(root, pkg, [KILLED]);
+    expect(none.result.packages[0]?.schemaSetupErrors).toBe(0);
+    expect(none.stdout).toContain(" 0 gap(s), 0 unowned");
+    expect(none.stdout).not.toContain("filtered");
+    expect(none.stdout).not.toContain("hint: a setup-error gap");
+    expect(clean.stdout).not.toContain("hint: a setup-error gap");
+  });
+});

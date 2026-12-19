@@ -1,0 +1,52 @@
+# Starship context map
+
+`@stacbuild/starship` is a single-package repository: its root `package.json`
+has no `"workspaces"`, so Starship checks the root package as one `tooling`
+workspace at directory `.`. [starship.config.ts](starship.config.ts) splits it
+into zones, one per module under `src/`.
+
+## Module graph
+
+`core` is the leaf. Each module may import only the zones listed; lint
+(`starship/import-zones`) rejects every other relative import between them.
+
+| Module | May import | Owns |
+| :--- | :--- | :--- |
+| [`src/core`](src/core/) | nothing | `starship.config.ts` schema and builders, `compilePolicy`, every policy evaluator, rule metadata and formatters |
+| [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, manifest edge checks, cycle search, `starship dag` output |
+| [`src/lint`](src/lint/) | `core` | Oxlint preset, `toOxlintConfig`, the Starship JS plugin rules, the pinned `bun lint` runner |
+| [`src/context`](src/context/) | `core` | context-plane file checks and the prose linter |
+| [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
+| [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, Vitest config, gap runner, law lock, oracle Oxlint rules |
+| [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
+| [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint waivers and quarantines |
+| [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, skill links, and command output |
+
+`effect` and `oracle` read the workspace table from plain JSON rule options,
+so they stay free of `core`. `src/core` also has its own
+[tsconfig.json](src/core/tsconfig.json) without Bun types.
+
+## Package assets
+
+| Path | Contents |
+| :--- | :--- |
+| [skills/](skills/) | agent skills `starship init` links into host repositories |
+| [templates/](templates/) | starter files `starship init` copies |
+| [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
+| [tsconfig/](tsconfig/) | the `@effect/tsgo` base tsconfig behind `@stacbuild/starship/effect/tsconfig.json` |
+| [docs/](docs/) | the manifesto and its influences |
+
+## Verification
+
+- `*.test.ts`: `bun:test` unit tests, run by `bun run test`.
+- `*.oracle.test.ts`: self-oracles in `src/core`, `src/dag`, and
+  `src/sunset`, run by `bun run oracle`. Strict ownership covers `src/core`;
+  [oracles.lock](oracles.lock) records every law.
+
+## Context plane files
+
+- [AGENTS.md](AGENTS.md): operational rules and commands.
+- [CONTEXT-MAP.md](CONTEXT-MAP.md): this map.
+- [GLOSSARY.md](GLOSSARY.md): canonical vocabulary.
+- [sunsets.yaml](sunsets.yaml): planned temporary workarounds with retirement triggers.
+- [papercuts.yaml](papercuts.yaml): unplanned repository friction.

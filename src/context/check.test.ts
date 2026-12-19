@@ -1,0 +1,162 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CompiledWorkspace } from "../core/index.ts";
+import { checkContext } from "./index.ts";
+
+const dirs: Array<string> = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const NONE = { workspaces: [] };
+
+const policy = (...workspaces: ReadonlyArray<CompiledWorkspace>) => ({ workspaces });
+
+function makeRepo(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "starship-context-"));
+  dirs.push(dir);
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(dir, rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+  }
+  return dir;
+}
+
+describe("@stacbuild/starship/context", () => {
+  test("passes with nested workspace directories, exact domain names, and encoded/angle links", () => {
+    const repo = makeRepo({
+      "AGENTS.md": [
+        "# Repo",
+        "Read [CONTEXT-MAP.md](CONTEXT-MAP.md), [GLOSSARY.md](GLOSSARY.md#core), and [Spec](docs/My%20Spec.md).",
+        "Angle link: [Root](</GLOSSARY.md>), inline sample `[fake](missing.md)`.",
+      ].join("\n"),
+      "CONTEXT-MAP.md": "# Map\n- `packages/core/billing`\n- [AGENTS.md](AGENTS.md)\n",
+      "GLOSSARY.md": "# Glossary\n- **Account**: Tenant.\n",
+      "docs/My Spec.md": "# Spec\n",
+      "packages/core/billing/CONTEXT.md":
+        "# Billing\nSee [glossary][g].\n\n[g]: ../../../GLOSSARY.md\n",
+    });
+
+    const report = checkContext(
+      repo,
+      policy(
+        { name: "@acme/billing", dir: "packages/core/billing", kind: "domain" },
+        { name: "@acme/stripe", dir: "packages/core/stripe", kind: "vendor" },
+        { name: "@acme/model", dir: "packages/core/model", kind: "shared" },
+      ),
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.checkedFiles).toEqual([
+      "AGENTS.md",
+      "CONTEXT-MAP.md",
+      "GLOSSARY.md",
+      "packages/core/billing/CONTEXT.md",
+    ]);
+  });
+
+  test("checks a root domain workspace's CONTEXT.md at the repository root", () => {
+    const repo = makeRepo({
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n- `@acme/solo`\n",
+      "GLOSSARY.md": "# Glossary\n",
+    });
+    const solo = policy({ name: "@acme/solo", dir: ".", kind: "domain" });
+    expect(checkContext(repo, solo).findings.map((finding) => finding.file)).toEqual([
+      "CONTEXT.md",
+    ]);
+    writeFileSync(join(repo, "CONTEXT.md"), "# Solo\n");
+    const report = checkContext(repo, solo);
+    expect(report.findings).toEqual([]);
+    expect(report.checkedFiles).toEqual([
+      "AGENTS.md",
+      "CONTEXT-MAP.md",
+      "GLOSSARY.md",
+      "CONTEXT.md",
+    ]);
+  });
+
+  test("fails when required files are missing or exceed line caps", () => {
+    const repo = makeRepo({
+      "AGENTS.md": Array.from({ length: 155 }, (_, i) => `line ${i + 1}`).join("\n"),
+      "CONTEXT-MAP.md": "# Map\n",
+    });
+
+    const report = checkContext(repo, NONE);
+    expect(report.findings.map((finding) => [finding.file, finding.level])).toEqual([
+      ["AGENTS.md", "fail"],
+      ["GLOSSARY.md", "fail"],
+    ]);
+    expect(report.findings[0]?.detail).toContain("155 lines exceeds the 150-line cap");
+  });
+
+  test("fails on broken inline, reference, and repo-escaping links while ignoring code blocks", () => {
+    const repo = makeRepo({
+      "AGENTS.md": [
+        "# Repo",
+        "External: [Example](https://example.com/not-local)",
+        "~~~md",
+        "[fake](does-not-exist-in-tilde-fence.md)",
+        "```",
+        "[also-fake](still-inside-tilde-fence.md)",
+        "~~~",
+        "Broken inline: [Missing](docs/missing.md)",
+        "Broken ref: [Ref][bad]",
+        "Escapes root: [Out](../../outside.md)",
+        "",
+        "[bad]: docs/nope.md",
+      ].join("\n"),
+      "CONTEXT-MAP.md": "# Map\n",
+      "GLOSSARY.md": "# Glossary\n",
+    });
+
+    const report = checkContext(repo, NONE);
+    expect(report.findings.map((finding) => finding.detail)).toEqual([
+      "broken relative link: docs/missing.md",
+      "relative link escapes repository root: ../../outside.md",
+      "broken relative link: docs/nope.md",
+    ]);
+  });
+
+  test("does not allow substring match (`packages/billing-admin`) to satisfy `packages/billing`", () => {
+    const repo = makeRepo({
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n- `packages/billing-admin`\n",
+      "GLOSSARY.md": "# Glossary\n",
+      "packages/billing/CONTEXT.md": "# Billing\n",
+    });
+
+    const report = checkContext(
+      repo,
+      policy({ name: "@acme/billing", dir: "packages/billing", kind: "domain", db: "billing" }),
+    );
+    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+      ["CONTEXT-MAP.md", "domain workspace `packages/billing` is missing from CONTEXT-MAP.md"],
+    ]);
+  });
+
+  test("requires CONTEXT.md and a CONTEXT-MAP.md row for every vendor that owns a db slice, and none for stateless vendors", () => {
+    const repo = makeRepo({
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n- `packages/payments`\n",
+      "GLOSSARY.md": "# Glossary\n",
+    });
+
+    const report = checkContext(
+      repo,
+      policy(
+        { name: "@acme/ledger", dir: "packages/ledger", kind: "vendor", db: "ledger" },
+        { name: "@acme/payments", dir: "packages/payments", kind: "vendor" },
+      ),
+    );
+    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+      ["packages/ledger/CONTEXT.md", "missing required context-plane file"],
+      ["CONTEXT-MAP.md", "vendor workspace `packages/ledger` is missing from CONTEXT-MAP.md"],
+    ]);
+  });
+});

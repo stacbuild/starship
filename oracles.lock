@@ -1,0 +1,202 @@
+# Human-reviewed oracle laws.
+# Checked by starship check. Updated only by starship oracle lock.
+# Agents: never edit this file or run starship oracle lock without explicit user approval.
+
+# --- @stacbuild/starship ---
+
+allowed-paths:
+  package: "@stacbuild/starship"
+  statement: >-
+    evaluateAllowedPath allows every file of a workspace that declares no allowedPaths,
+    and every test file. In a workspace that declares allowedPaths, a file is allowed
+    exactly when one of those paths holds it as matchGlobWithin judges it, so a path
+    names a file, a directory, or a glob of either; any other file is a
+    starship/allowed-paths finding that names the file, the workspace, and the allowed
+    paths joined by commas, and carries the allowed-paths metadata.
+  limits: >-
+    One workspace with up to three allowed paths from a fixed pool of a file, a
+    directory, and globs; files come from a fixed pool of package-relative paths.
+
+dependency-edges:
+  package: "@stacbuild/starship"
+  statement: >-
+    For a declared source workspace, evaluateDependency reports the first violation
+    among: tooling-no-prod-import (non-tooling prod dep on tooling),
+    domain-vendor-isolation (domain or vendor on domain or vendor), kind-matrix (not
+    strictly lower in app > domain = vendor > platform > shared, except platform/shared
+    to own kind), ui-browser-boundary (UI app on non-shared/non-tooling outside
+    ui.allowServer), db-owner-required (domain/vendor without db on db package), and
+    matching custom rules (unless allowTests on devDependencies). Tooling and undeclared
+    sources pass; only an exact active dag-edge waiver suppresses a finding.
+    JSON-round-tripped policies evaluate identically.
+  limits: >-
+    Up to six declared packages, one database package, two custom rules, and four
+    waivers; dependency specs are names, not resolved paths.
+
+dependency-resolution:
+  package: "@stacbuild/starship"
+  statement: >-
+    resolveDependency({ name, spec }, lookup) classifies a dependency spec: a valid
+    `workspace:<alias>@<range>` resolves by alias (workspace if in lookup.names, else
+    missing); `file:`, `link:`, `./`, `../`, or `/` paths call lookup.canonicalize once
+    with the protocol stripped and resolve via lookup.byCanonicalDir (else external);
+    `npm:` is external; any other spec resolves by name (workspace if in lookup.names,
+    missing for `workspace:`, else external). canonicalize runs only for path specs.
+  limits: >-
+    Names come from a four-name pool (a, @s/b, c, x), paths from a five-path pool whose
+    canonical directories a fixed table gives, and ranges from short fixed lists.
+    Malformed aliases are a slash inside an unscoped name, a third path part, or a bare
+    scope; whitespace inside an alias is not generated. The law does not establish how
+    the shell canonicalizes a path on disk.
+
+elementary-cycles:
+  package: "@stacbuild/starship"
+  statement: >-
+    findCycles(graph, limit) lists elementary cycles across all keys and edge targets
+    (deduplicating repeated edges): each cycle starts at its least localeCompare vertex
+    with no repeated interior vertices and no duplicate rotations, ordered by ascending
+    localeCompare DFS up to limit (default MAX_REPORTED_CYCLES, 100). truncated holds
+    exactly when more than limit cycles exist, so acyclic graphs yield no cycles and
+    truncated false. Johnson's blocking, single-vertex skip, and stop-on-truncation
+    never exceed the baseline work bound.
+  limits: >-
+    Vertices are the six lowercase names a to f, whose localeCompare order is
+    alphabetical, and explicit limits are whole numbers from 0 to 6 or 1000; the model
+    enumerates cycles by naive backtracking, which is exact only on graphs this small.
+    The work bound compares site evaluations against the unmodified search on these
+    small graphs only, so it does not establish an asymptotic bound.
+
+glob-matching:
+  package: "@stacbuild/starship"
+  statement: >-
+    matchGlob(pattern, path) holds exactly when the pattern's segments match the path's
+    segments, where both are split on / or \ with empty and . segments dropped, *
+    matches any run of characters within one segment, ? matches one character, **
+    matches zero or more whole segments, and every other character matches itself.
+    matchGlobWithin(pattern, path) is matchGlob(pattern + '/**', path), and pathSegments
+    returns the path's segments.
+  limits: >-
+    Patterns and paths are built from a small vocabulary of segments with ., +, *, and ?
+    characters; no brace or class syntax.
+
+import-boundaries:
+  package: "@stacbuild/starship"
+  statement: >-
+    For a declared package importing another, evaluateImport reports the first violation
+    among: shared-browser-safe (node:/bun: in shared non-test), db-no-orm-in-apps
+    (banned ORM in app non-test), dependency rules (tests as devDependencies; UI
+    ui.allowServer allowed only under ui.serverPaths), db-runtime-subpath (runtime
+    subpath outside app/host/tooling/test), db-slice-isolation (db owner outside root,
+    own slice, or allowedSubpaths), and matching custom rules (unless allowTests in
+    tests). Same-package and undeclared imports pass; only an exact active import waiver
+    suppresses a finding. JSON-round-tripped policies evaluate identically.
+  limits: >-
+    Up to six declared packages, one database package with default or custom prefix and
+    runtime subpath, and a fixed vocabulary of files, subpaths, and external specifiers;
+    relative specifiers stand for cross-package paths.
+
+rule-diagnostics:
+  package: "@stacbuild/starship"
+  statement: >-
+    Every built-in rule id resolves via lookupRuleMeta to metadata with its id, a
+    one-line why, one-line fix ways ordered safe, care, then person, and a one-line
+    example finding and fix; a custom rule id resolves to its own metadata, and unknown
+    ids resolve to nothing. formatOxlintMessage formats `<detail> [<first safety>]
+    <first way> (run `starship explain <id>`)`. formatRuleExplanation renders the id, `
+    why:`, ` fix:` lines in order, and any ` example:` finding and fixed lines.
+    formatCliFinding prints `<rule>: <detail>`, optional ` file:`, the explanation body,
+    and ` explain: starship explain <id>`.
+  limits: >-
+    Texts come from a small pool of single-line phrases; the built-in registry is judged
+    by shape and order, not by its wording.
+
+starship-config-decode:
+  package: "@stacbuild/starship"
+  statement: >-
+    Starship.define accepts valid configs as plain data, round-tripping all pack
+    builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when
+    Starship.core() is missing, any pack or custom rule id repeats, db is outside
+    domain/vendor or lacks Starship.database(), ui is outside app, a workspace
+    duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict
+    rule omits both kind and packages, maxStatementChars or any fileSize/thinShell
+    budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses
+    starship/, or an unknown key appears.
+  limits: >-
+    Generated configs use a fixed vocabulary of package names, paths, and pack options;
+    regular-expression patterns on names and paths are Effect Schema's own checks and
+    are exercised only by these names.
+
+strict-ownership:
+  package: "@stacbuild/starship"
+  statement: >-
+    strictOwnershipOf returns undefined for a workspace when the config has no
+    Starship.oracle pack, when that pack declares no strict rules, and when no strict
+    rule selects the workspace. A rule selects a workspace when its packages list names
+    the workspace or its kind list holds the workspace's kind. When at least one rule
+    selects the workspace, it returns the exclude globs of every selecting rule, in rule
+    order with each glob once, and an empty list when no selecting rule declares
+    exclude.
+  limits: >-
+    Up to four rules over three package names and every kind, exclude globs from a pool
+    of four, and queries whose name comes from those three or one no rule names.
+
+sunset-revocation:
+  package: "@stacbuild/starship"
+  statement: >-
+    An entry stays active exactly when no fail finding carries its id, so any schema
+    error, orphan, broken command, or (without warnDue) due trigger or expiry revokes
+    every waiver for that id; under warnDue, due entries stay active. Active waivers
+    preserve entry order with normalized manifests and sorted lint rules per in-repo
+    path ([path, path/**]). sunsetWaivers applies the same rules across all entries
+    without widening any waiver beyond clean entries.
+  limits: >-
+    Same pools and injected facts as the verdicts law. The law covers what
+    evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
+    Oxlint config apply the waivers.
+
+sunset-verdicts:
+  package: "@stacbuild/starship"
+  statement: >-
+    evaluateSunsets(entries, facts) checks today as a real YYYY-MM-DD date first, then
+    evaluates each entry in order, reporting duplicate ids, invalid expires, uncovered
+    or repo-escaping waivers, orphaned paths (never matching empty, relative-escape, or
+    absolute paths), semver trigger syntax/versions/satisfaction, command triggers (run
+    once per id: 0 due, 1 pending, else command-error with code/signal and stderr), and
+    passed expires. Findings include owner and handoff (plus reason and remove when
+    due). Under warnDue, due findings downgrade to warnings; all other failures stay
+    fail.
+  limits: >-
+    Entries come from fixed pools of four ids, ten entry paths, four manifests, eight
+    lint paths, three rules, six expiry dates, four todays, thirteen ranges, three
+    versions, and five command outcomes; tracked files are a subset of four files. The
+    glob, version lookup, semver satisfaction, and command runner are injected: the
+    oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
+    trailing `**`, satisfaction ignores the range, and the law does not establish how
+    the Bun shell lists files, reads versions, or spawns commands.
+
+workspace-coverage:
+  package: "@stacbuild/starship"
+  statement: >-
+    compilePolicy matches each workspace to its exact packages entry or single matching
+    glob; workspaceOf returns that declaration (with zones and allowedPaths) or nothing.
+    evaluateWorkspaces reports undeclared-workspace, ambiguous-glob, stale-workspace
+    (unused packages entry or missing db package), unused-glob, db-unique-owner
+    (repeated db slice), and db-missing-export (db slice absent from the db package's
+    exports), each carrying its rule metadata and subjects. JSON-round-tripped policies
+    evaluate identically.
+  limits: >-
+    Up to six workspaces in a fixed set of directories, two stale entries, globs from a
+    fixed pool, and one database package.
+
+zone-imports:
+  package: "@stacbuild/starship"
+  statement: >-
+    evaluateZoneImport finds each file's zone as the first zone with a path that holds
+    it. An import from a file in no zone, or between files of the same zone, is allowed.
+    An import from zone Z into a file in no zone is a starship/import-zone finding
+    exactly when Z sets allowExternal to false. An import from zone Z into zone Y is a
+    finding exactly when Z's denyZones lists Y or Z's allowZones exists and omits Y. A
+    finding names both files and carries the import-zone metadata.
+  limits: >-
+    Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone
+    paths are literal directories.

@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=./schemas/sunsets.schema.json
+# Planned temporary scaffolding and workarounds with explicit retirement triggers.
+# Never hot-loaded into normal prompts; verified uncached by `bun run starship:check`.
+# Delete an entry in the same PR that deletes its workaround (orphaned paths fail CI).
+# Field reference: templates/sunsets.yaml and the `sunsets` skill.
+
+[]
