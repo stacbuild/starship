@@ -717,7 +717,8 @@ describe("@stacbuild/starship/effect", () => {
     expect(messages.at(-1)).toContain("`Expressed`");
   });
 
-  test("one-http-api-group reports every HttpApiGroup.make and HttpApiBuilder.group after the first in a file, and spares tests", () => {
+  test("one-http-api-group reports one finding per file that names each repeated constructor, its count, and its groups, and spares tests", () => {
+    const program: Visit = ["Program:exit", { type: "Program" }];
     const visits: ReadonlyArray<Visit> = [
       ["CallExpression", callOf(member("HttpApiGroup", "make"), literal("orders"))],
       ["CallExpression", callOf(member("HttpApiBuilder", "group"), id("Api"), literal("orders"))],
@@ -725,25 +726,34 @@ describe("@stacbuild/starship/effect", () => {
       ["CallExpression", callOf(member("HttpApiGroup", "add"), id("endpoint"))],
       ["CallExpression", callOf(member("Other", "make"), literal("x"))],
       ["CallExpression", callOf(member("HttpApiGroup", "make"), literal("payouts"))],
-      ["CallExpression", callOf(member("HttpApiBuilder", "group"), id("Api"), literal("refunds"))],
+      ["CallExpression", callOf(member("HttpApiBuilder", "group"), id("Api"), id("name"))],
+      program,
     ];
     const messages = runRule("one-http-api-group", at("apps/api", "src/api.ts"), [], visits);
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(1);
     expect(messages[0]).toContain(
-      "This file calls `HttpApiGroup.make` 2 times; keep one group per file.",
+      "This file calls `HttpApiGroup.make` 3 times (orders, refunds, payouts) and `HttpApiBuilder.group` 2 times; keep one group per file.",
     );
-    expect(messages[1]).toContain("This file calls `HttpApiGroup.make` 3 times");
-    expect(messages[2]).toContain("This file calls `HttpApiBuilder.group` 2 times");
     expect(messages[0]).toContain("(run `starship explain starship-effect/one-http-api-group`)");
 
     expect(runRule("one-http-api-group", at("apps/api", "src/api.test.ts"), [], visits)).toEqual(
       [],
     );
     expect(
-      runRule("one-http-api-group", at("apps/api", "src/orders.ts"), [], visits.slice(0, 2)),
+      runRule(
+        "one-http-api-group",
+        at("apps/api", "src/orders.ts"),
+        [],
+        [...visits.slice(0, 2), program],
+      ),
     ).toEqual([]);
     expect(
-      runRule("one-http-api-group", at("apps/api", "src/refunds.ts"), [], visits.slice(2, 4)),
+      runRule(
+        "one-http-api-group",
+        at("apps/api", "src/refunds.ts"),
+        [],
+        [...visits.slice(2, 4), program],
+      ),
     ).toEqual([]);
   });
 });

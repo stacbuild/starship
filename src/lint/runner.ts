@@ -349,6 +349,12 @@ function tail(text: string): string {
   return text.trim().split("\n").slice(-3).join(" | ");
 }
 
+const CONFIG_LOAD_ERROR = /Cannot load the configuration file (.+?):?$/m;
+
+export function unloadableConfig(diagnostics: string): string | undefined {
+  return CONFIG_LOAD_ERROR.exec(diagnostics)?.[1];
+}
+
 export async function runStarshipLint(
   args: ReadonlyArray<string>,
   cwd = process.cwd(),
@@ -386,6 +392,13 @@ export async function runStarshipLint(
       new Response(listed.stderr).text(),
       listed.exited,
     ]);
+  const unloadable = doctorStatus === 0 ? undefined : unloadableConfig(diagnostics);
+  if (unloadable !== undefined) {
+    process.stderr.write(
+      `starship lint: bun lint cannot load ${unloadable}; fix the error it printed above.\n`,
+    );
+    return status === 0 ? 2 : status;
+  }
   const problems = [
     ...(doctorStatus === 0
       ? doctorProblems(report)

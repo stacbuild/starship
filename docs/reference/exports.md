@@ -34,7 +34,7 @@ evaluators, so a rule means the same thing in `starship check` and in `starship 
 | :--- | :--- |
 | `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, and the runner functions. |
 | `@stacbuild/starship/lint/config` | `toOxlintConfig`, `createStarshipOxlintConfig`, and the plugin name constants, without the runner and rule metadata that `/lint` adds. |
-| `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zones`, `allowed-paths`, `no-prose-comments`, `no-em-dash`, the test-integrity rules, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, and `thin-shell`. `createStarshipOxlintConfig` registers it. |
+| `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zone`, `allowed-paths`, `no-prose-comments`, `no-em-dash`, the test-integrity rules, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, and `thin-shell`. `createStarshipOxlintConfig` registers it. |
 | `@stacbuild/starship/lint/runner` | `runStarshipLint`: runs `bun lint` with the Starship flags, `--doctor` verification, and the unlinted test file guard. |
 | `@stacbuild/starship/lint/test-files` | `TEST_FILES_GLOB` and `isTestFile`: the one definition of a test file that lint and its overrides share. |
 | `@stacbuild/starship/lint/default-config` | The Oxlint config `starship lint` uses when it finds no `oxlint.config.*` or `.oxlintrc.json*` up to the repository root. |

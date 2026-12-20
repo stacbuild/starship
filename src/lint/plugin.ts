@@ -15,7 +15,7 @@ import {
 } from "./rules/tests.ts";
 import { thinShell } from "./rules/thin-shell.ts";
 import { validatorNotFunction } from "./rules/validator.ts";
-import { importZones } from "./rules/zones.ts";
+import { importZone } from "./rules/zones.ts";
 
 export type {
   AstComment,
@@ -50,7 +50,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-em-dash": noEmDash,
     "no-prose-comments": noProseComments,
     "boundary-imports": boundaryImports,
-    "import-zones": importZones,
+    "import-zone": importZone,
     "allowed-paths": allowedPaths,
     "validator-not-function": validatorNotFunction,
     "external-imports": externalImports,

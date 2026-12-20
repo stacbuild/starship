@@ -5,6 +5,7 @@ import {
   compilePolicy,
   CORE_RULE_META,
   customRuleMeta,
+  formatCliFinding,
   formatRuleExplanation,
   strictOwnershipOf,
 } from "../core/index.ts";
@@ -177,7 +178,27 @@ export function runSchemas(options: { readonly check?: boolean } = {}): CliResul
   };
 }
 
+function lintConfigProblem(root: string): string | undefined {
+  if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
+    return undefined;
+  }
+  const loaded = loadStarshipConfig(root);
+  return Result.isFailure(loaded)
+    ? `✗ ${formatCliFinding({
+        rule: "starship/config",
+        file: STARSHIP_CONFIG_FILE,
+        detail: loaded.failure,
+        meta: DAG_RULE_META["starship/config"],
+      })}\n`
+    : undefined;
+}
+
 export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<number> {
+  const problem = lintConfigProblem(findRepoRoot(cwd));
+  if (problem !== undefined) {
+    process.stderr.write(problem);
+    return Promise.resolve(2);
+  }
   return runStarshipLint(args, cwd);
 }
 

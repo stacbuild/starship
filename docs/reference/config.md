@@ -73,7 +73,7 @@ type ZoneRule = {
 | `kind` | The workspace's layer. Dependencies point down: `app` -> `domain` or `vendor` -> `platform` -> `shared`; `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On a browser `app`: browser files import only `shared` packages, and files under `serverPaths` may also import the packages `allowServer` lists. |
-| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zones`). |
+| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
 Discovery reads the root `package.json` `"workspaces"` field. Every discovered workspace must

@@ -164,7 +164,9 @@ Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts`
 discovered workspace as kind `tooling`), `oxlint.config.ts`, `AGENTS.md`, `CONTEXT-MAP.md`, and
 `GLOSSARY.md`. Then it links each Starship skill into `.agents/skills/<name>` and
 `.claude/skills/<name>`. It skips files and links that exist; `--force` overwrites the files and
-relinks the skills. It never replaces a real directory with a link.
+relinks the skills. It never replaces a real directory with a link. When it creates a file, it
+ends by reminding you to run your formatter (for example `bun fmt`), since the templates follow
+Starship's format rather than the repository's formatter config.
 
 ## schemas
 

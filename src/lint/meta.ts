@@ -102,18 +102,6 @@ export const LINT_RULE_META = {
       fixed: 'import { billing } from "@acme/billing"',
     },
   },
-  "starship/import-zones": {
-    id: "starship/import-zones",
-    why: "A workspace's zones keep its internal layers apart; the rule applies each zone's allowZones, denyZones, and allowExternal to relative imports inside the workspace.",
-    ways: [
-      { safety: "safe", text: "Import the value through a zone this zone may use." },
-      { safety: "person", text: "Ask the owner to change the zone in starship.config.ts." },
-    ],
-    example: {
-      finding: 'src/components/cart.tsx in zone "components" imports src/server/db.ts',
-      fixed: "src/components/cart.tsx receives the data as a prop from its route",
-    },
-  },
   "starship/validator-not-function": {
     id: "starship/validator-not-function",
     why: "A server function's validator is the only check on untrusted client input; a raw function only asserts the type, while a Standard Schema decodes the value and rejects bad input at the boundary.",

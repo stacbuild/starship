@@ -8,7 +8,7 @@ into zones, one per module under `src/`.
 ## Module graph
 
 `core` is the leaf. Each module may import only the zones listed; lint
-(`starship/import-zones`) rejects every other relative import between them.
+(`starship/import-zone`) rejects every other relative import between them.
 
 | Module | May import | Owns |
 | :--- | :--- | :--- |

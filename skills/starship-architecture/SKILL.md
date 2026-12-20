@@ -31,12 +31,9 @@ workspace.
 Inside one workspace:
 
 - `zones` name internal layers by path, and each zone's `allowZones` and
-  `denyZones` say which zones it may import. Two ids name this check:
-  `starship/import-zones` is the Oxlint rule that `starship lint` runs on
-  relative imports, and each finding it reports carries the core policy id
-  `starship/import-zone`, which its message tells you to explain. Search lint
-  output for `starship(import-zones)` and run
-  `starship explain starship/import-zone`.
+  `denyZones` say which zones it may import. `starship lint` checks relative
+  imports with `starship/import-zone`: search lint output for
+  `starship(import-zone)` and run `starship explain starship/import-zone`.
 - `allowedPaths` lists the only paths a non-test file may live under
   (`starship/allowed-paths`). Ask the owner before adding a top-level
   directory to it.
@@ -119,7 +116,6 @@ id lists every rule.
 
 - `starship/kind-matrix`, `starship/domain-vendor-isolation`
 - `starship/boundary-imports` (lint: imports across workspaces)
-- `starship/import-zones` (the lint rule) and `starship/import-zone` (the
-  policy id its findings carry), `starship/allowed-paths`
+- `starship/import-zone`, `starship/allowed-paths`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`
 - `typescript/consistent-type-definitions`
