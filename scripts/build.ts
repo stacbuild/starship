@@ -6,6 +6,16 @@ const ROOT = join(import.meta.dir, "..");
 const DIST = join(ROOT, "dist");
 const ASSETS: ReadonlyArray<string> = ["skills", "templates", "schemas", "tsconfig", "docs"];
 const CODE = /\.(?:ts|mjs)$/;
+const METADATA: ReadonlyArray<string> = [
+  "description",
+  "keywords",
+  "homepage",
+  "bugs",
+  "license",
+  "author",
+  "repository",
+  "engines",
+];
 
 const Targets = Schema.Record(Schema.String, Schema.String);
 const ExportTarget = Schema.Union([Schema.String, Targets]);
@@ -17,8 +27,14 @@ const BuiltManifest = Schema.Struct({
 });
 const Manifest = Schema.Record(Schema.String, Schema.Json);
 
-const source = Schema.decodeSync(Schema.fromJsonString(SourceManifest))(
-  readFileSync(join(ROOT, "package.json"), "utf8"),
+const sourceJson = readFileSync(join(ROOT, "package.json"), "utf8");
+const source = Schema.decodeSync(Schema.fromJsonString(SourceManifest))(sourceJson);
+const sourceFields = Schema.decodeSync(Schema.fromJsonString(Manifest))(sourceJson);
+const metadata = Object.fromEntries(
+  METADATA.flatMap((field) => {
+    const value = sourceFields[field];
+    return value === undefined ? [] : [[field, value]];
+  }),
 );
 const entries = [
   ...new Set([...Object.values(source.exports), ...Object.values(source.bin)]),
@@ -70,7 +86,7 @@ if (missing.length > 0) {
 const manifest = Schema.decodeSync(Schema.fromJsonString(Manifest))(generated);
 writeFileSync(
   join(DIST, "package.json"),
-  `${JSON.stringify({ ...manifest, exports, files: [...built.files, ...ASSETS] }, null, 2)}\n`,
+  `${JSON.stringify({ ...manifest, ...metadata, exports, files: [...built.files, ...ASSETS] }, null, 2)}\n`,
 );
 process.stdout.write(
   `✓ build: dist/ with ${Object.keys(exports).length} export(s) and ${Object.keys(source.bin).length} bin(s)\n`,

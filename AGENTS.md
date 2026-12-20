@@ -24,7 +24,8 @@ code, and the `oracles-*` skills for oracle work.
 ## Commands
 
 - `bun run check`: typecheck, Effect diagnostics, lint, tests, oracles, build,
-  format check, and `starship check` (the CI gate). Run it before opening a PR.
+  format check, the rules reference check, and `starship check` (the CI gate).
+  Run it before opening a PR.
 - `bun run build`: writes the publishable package to `dist/` (see
   [Dependencies and releases](#dependencies-and-releases)).
 - `bun run typecheck`, `bun run effect`, `bun run lint`, `bun run test`,
@@ -33,6 +34,9 @@ code, and the `oracles-*` skills for oracle work.
   `schemas`, `papercut triage`).
 - `bun run starship explain <rule-id>`: a rule's reason, its fixes ranked
   `[safe]`, `[care]`, `[person]`, and an example.
+- `bun run docs:rules`: regenerates [docs/reference/rules.md](docs/reference/rules.md)
+  from every rule's `RuleMeta` after a rule change; `bun run docs:rules:check`
+  fails when it drifts.
 - `bun fmt`: formats the code (`bunfig.toml` `[fmt]`). Run it before every commit.
 - `bun run starship schemas`: regenerates `schemas/*.schema.json` after a
   change to the `sunsets.yaml` or `papercuts.yaml` Effect Schemas.

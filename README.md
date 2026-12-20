@@ -24,8 +24,13 @@ bunx starship init
 ```
 
 `starship init` scaffolds any missing root files (`starship.config.ts`,
-`AGENTS.md`, `CONTEXT-MAP.md`, `GLOSSARY.md`, `sunsets.yaml`, `papercuts.yaml`)
-and links every Starship skill into `.agents/skills/` and `.claude/skills/`.
+`oxlint.config.ts`, `AGENTS.md`, `CONTEXT-MAP.md`, `GLOSSARY.md`,
+`sunsets.yaml`, `papercuts.yaml`) and links every Starship skill into
+`.agents/skills/` and `.claude/skills/`. The generated `starship.config.ts`
+declares every workspace it discovers (in a single-package repository, the root
+package) as kind `tooling`, so `bunx starship check` passes on the first run;
+change each kind to the real one next. `starship --version` prints the
+installed version.
 
 A repository declares its architecture once, in a root `starship.config.ts`:
 
@@ -46,7 +51,13 @@ Every workspace has a kind (`app`, `domain`, `vendor`, `platform`, `shared`,
 Packs are composable plain data: `core`, `database`, `effect`, `ambientEnv`,
 `oracle`, `sunsets`, `papercuts`, `context`, `fileSize`, `thinShell`, and
 `rules` for the repository's own deny rules. No `package.json` carries a
-`"starship"` block.
+`"starship"` block. `starship check` runs the sunsets check only when `packs`
+includes `Starship.sunsets()`, the papercuts check only with
+`Starship.papercuts()`, and the context and prose checks only with
+`Starship.context()`. `Starship.sunsets({ file })` and
+`Starship.papercuts({ file })` move a ledger to another repository-relative
+path. When `starship.config.ts` is missing or invalid, `starship check` fails
+on `starship/config` and still runs all four with the default files.
 
 A repository whose root `package.json` has no `"workspaces"` field is a
 single-package repository: Starship treats the root package as its one
@@ -69,10 +80,10 @@ other module and receive the workspace table as plain JSON rule options. Only
 | [`/effect`](src/effect/) | [2 · Effect-native design](docs/manifesto.md#pillar-2-effect-native-design-explicit-dependencies-typed-failures-and-determinism) | Hidden global I/O forcing `mock.module`, untyped exceptions, ambient `Date`/`Math.random`, Effect misuse | The `@effect/tsgo` base tsconfig (`@stacbuild/starship/effect/tsconfig.json`), the `starship-effect` skill, and Effect lint rules (`no-effect-run`, opt-in `no-vendor-transport`, `no-ambient-time-or-random`, `no-schema-class`, `no-service-constructor-imports`, `prefer-effect-match`, the manual `_tag` rules, `prefer-inferred-service`, and `one-http-api-group`). |
 | [`/lint`](src/lint/) | [3 · Strict static checking](docs/manifesto.md#pillar-3-strict-refactor-first-static-checking) | Slow ESLint stacks, relaxed test rules, `as`/`!` casts, `console.*` leaks, weakened unit/E2E tests, inline prose comment walls | The native `bun lint --flavor=oxlint --type-aware` runner with `--doctor` verification, the strict `@cloudflare/oxlint-config` preset, `toOxlintConfig` (compiles `starship.config.ts` once and passes the workspace table to every kind-aware rule), and the Starship JS plugin (`boundary-imports`, `import-zones`, `allowed-paths`, `no-prose-comments`, `no-em-dash`, test integrity, sunset quarantine, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, and `thin-shell`), plus the `starship-architecture` skill. |
 | [`/oracle`](src/oracle/) | [4 · Executable specs and oracles](docs/manifesto.md#pillar-4-executable-specs-oracles-and-honest-verification) | Stale prose business rules, green example tests that miss boundary inputs and interleavings, uncalibrated checks, unreplayable seeds, and code changes no test notices | The runtime facade over `@tanstack/oracles` (and fast-check as `fc`), a generated Vitest config, the `starship oracle` gap check (mutation testing over owned code and its call tree) with optional strict ownership, the oracle law lock (`oracles.lock`), the `oracle/*` Oxlint rules, and five skills (`oracles-explore`, `oracles-design`, `oracles-review`, `oracles-evaluate-review`, `oracles-setup`). |
-| [`/context`](src/context/) | [5 · Context plane](docs/manifesto.md#pillar-5-zero-prose-comments-and-the-5-surface-context-plane) | Bloated hot-loaded prompts, dead links in docs, undocumented `domain` packages drifting out of the repo map, AI-slop prose and em-dashes | Starter templates, the `writing` skill, and CI checks for required files, line caps (150 / 100 / 300), live relative links, a `CONTEXT.md` and a map row for every `domain` and stateful `vendor`, and mechanical prose tells. |
+| [`/context`](src/context/) | [5 · Context plane](docs/manifesto.md#pillar-5-zero-prose-comments-and-the-5-surface-context-plane) | Bloated hot-loaded prompts, dead links in docs, undocumented `domain` packages drifting out of the repo map, AI-slop prose and em-dashes | Starter templates, the `writing` skill, and CI checks for required files, line caps (150 / 100 / 300), live relative links in the context files, `README.md`, and `docs/**/*.md`, a `CONTEXT.md` and a map row for every `domain` and stateful `vendor`, and mechanical prose tells. |
 | [`/sunset`](src/sunset/) | [5 · Context plane](docs/manifesto.md#pillar-5-zero-prose-comments-and-the-5-surface-context-plane) | Inline `// temporary` excuse comments that spread and workarounds that live forever | The `sunsets.yaml` Effect Schema and generated JSON Schema, the `sunsets` skill, lint waivers and quarantines, exact `waiveDagEdges`, and an uncached CI check that fails on orphaned paths, satisfied triggers, or passed `expires` dates, over an `evaluateSunsets` core proven by self-oracles. |
 | [`/papercut`](src/papercut/) | [5 · Context plane](docs/manifesto.md#pillar-5-zero-prose-comments-and-the-5-surface-context-plane) | Unplanned API, doc, and tooling friction hacked around instead of fixed structurally | The `papercuts.yaml` Effect Schema and generated JSON Schema, the `log-papercut` skill, a strict schema and ID check (stale entries warn), and `triage` grouping by area. |
-| [`/cli`](src/cli/) | [All pillars and loops](docs/manifesto.md#the-closed-loops-how-starship-keeps-itself-clean-over-time) | Fragmented scripts and manual setup across repositories | The `starship` binary: `init`, `check`, `dag`, `explain`, `lint`, `oracle`, `oracle lock`, `schemas`, and `papercut triage`. |
+| [`/cli`](src/cli/) | [All pillars and loops](docs/manifesto.md#the-closed-loops-how-starship-keeps-itself-clean-over-time) | Fragmented scripts and manual setup across repositories | The `starship` binary: `init`, `check`, `dag`, `explain`, `lint`, `oracle`, `oracle lock`, `schemas`, `papercut triage`, and `--version`. |
 
 Other exports: `/lint/config`, `/lint/plugin`, `/lint/runner`,
 `/lint/test-files`, `/lint/default-config`, `/effect/plugin`,
@@ -83,7 +94,8 @@ Other exports: `/lint/config`, `/lint/plugin`, `/lint/runner`,
 
 Every finding names its rule id, and `starship explain <rule-id>` prints the
 rule's reason, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an
-example. No module enforces
+example. [docs/reference/rules.md](docs/reference/rules.md) lists every rule
+with the same text. No module enforces
 [Pillar 6](docs/manifesto.md#pillar-6-high-signal-low-noise-code-review) yet;
 a host repository applies its review rules in its own review tooling.
 
@@ -114,13 +126,19 @@ export default toOxlintConfig(config, {
 });
 ```
 
+`starship init` writes the minimal form,
+`toOxlintConfig(config, { root: import.meta.dir })`. When
+`Starship.sunsets({ file })` names a ledger other than `sunsets.yaml`, pass
+that path as the second argument of `sunsetImportWaivers`, `quarantinedPaths`,
+and `sunsetLintOverrides`.
+
 Then run these in CI:
 
-- `starship check`: `starship.config.ts`, `sunsets.yaml` triggers and expiry
-  dates, `papercuts.yaml`, the workspace DAG, prose rules, context-plane caps
-  and links, and the oracle lock. Run it uncached; pass `--warn-due` (or set
-  `STARSHIP_WARN_DUE_SUNSETS=1`) on `main` deploys so expired sunsets warn
-  instead of blocking hotfixes.
+- `starship check`: `starship.config.ts` and the workspace DAG, plus what the
+  packs declare: sunset triggers and expiry dates, the papercuts ledger, prose
+  rules, context-plane caps and links, and the oracle lock. Run it uncached;
+  pass `--warn-due` (or set `STARSHIP_WARN_DUE_SUNSETS=1`) on `main` deploys
+  so expired sunsets warn instead of blocking hotfixes.
 - `starship lint`: Oxlint through the built-in `bun lint`, failing when
   `--doctor` reports a rule or file the config cannot run.
 - `starship oracle`: every `*.oracle.test.ts` file through the gap check.
@@ -154,7 +172,8 @@ bun run check
 ```
 
 `bun run check` runs typecheck, Effect diagnostics, lint, tests, the oracle gap
-check, the format check, and `starship check` against this repository. See
+check, the build, the format check, the rules reference check, and
+`starship check` against this repository. See
 [AGENTS.md](AGENTS.md) and [CONTEXT-MAP.md](CONTEXT-MAP.md).
 
 ## License

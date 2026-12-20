@@ -1,0 +1,55 @@
+import type { CheckContextOptions } from "../context/index.ts";
+import type { Pack, StarshipConfig } from "../core/index.ts";
+import type { OracleLockOptions } from "../oracle/lock.ts";
+import { DEFAULT_ORACLE_LOCK_FILE } from "../oracle/lock.ts";
+import { DEFAULT_PAPERCUTS_FILE } from "../papercut/index.ts";
+import { DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
+
+export type CheckPlan = {
+  readonly sunsets: string | undefined;
+  readonly papercuts: string | undefined;
+  readonly context: CheckContextOptions | undefined;
+};
+
+export const DEFAULT_CHECK_PLAN: CheckPlan = {
+  sunsets: DEFAULT_SUNSETS_FILE,
+  papercuts: DEFAULT_PAPERCUTS_FILE,
+  context: {},
+};
+
+type PackOf<Tag extends Pack["pack"]> = Extract<Pack, { readonly pack: Tag }>;
+
+function packOf<Tag extends Pack["pack"]>(
+  config: StarshipConfig,
+  tag: Tag,
+): PackOf<Tag> | undefined {
+  return config.packs.find((pack): pack is PackOf<Tag> => pack.pack === tag);
+}
+
+export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
+  if (config === undefined) {
+    return DEFAULT_CHECK_PLAN;
+  }
+  const sunsets = packOf(config, "sunsets");
+  const papercuts = packOf(config, "papercuts");
+  const context = packOf(config, "context");
+  return {
+    sunsets: sunsets === undefined ? undefined : (sunsets.file ?? DEFAULT_SUNSETS_FILE),
+    papercuts: papercuts === undefined ? undefined : (papercuts.file ?? DEFAULT_PAPERCUTS_FILE),
+    context:
+      context === undefined
+        ? undefined
+        : {
+            agentsMaxLines: context.agentsMaxLines,
+            contextMapMaxLines: context.contextMapMaxLines,
+            domainContextMaxLines: context.domainContextMaxLines,
+          },
+  };
+}
+
+export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {
+  const lock = config === undefined ? undefined : packOf(config, "oracle")?.lock;
+  return lock === undefined
+    ? undefined
+    : { file: lock.file ?? DEFAULT_ORACLE_LOCK_FILE, exclude: lock.exclude ?? [] };
+}

@@ -57,6 +57,36 @@ describe("@stacbuild/starship/papercut", () => {
     expect(report.findings).toEqual([]);
   });
 
+  test("reads the ledger a custom file names and reports it by that path when missing", () => {
+    const repo = makeRepo({
+      "papercuts.yaml": "not: [valid\n",
+      "ops/papercuts.yaml": [
+        "- id: unclear-db-helper",
+        '  date: "2026-05-20"',
+        "  area: db",
+        "  where: platform/db/src/client.ts",
+        "  hit: Helper threw an opaque error when called without a transaction.",
+        "  suggested_fix: Require a typed connection service parameter.",
+      ].join("\n"),
+    });
+
+    const report = checkPapercuts(repo, { today: "2026-06-01", file: "ops/papercuts.yaml" });
+    expect(report.findings).toEqual([]);
+    expect(report.entries.map((entry) => entry.id)).toEqual(["unclear-db-helper"]);
+    expect(checkPapercuts(repo, { today: "2026-06-01" }).findings[0]?.id).toBe("papercuts.yaml");
+    expect(
+      checkPapercuts(repo, { today: "2026-06-01", file: "ops/missing.yaml" }).findings,
+    ).toEqual([
+      {
+        level: "fail",
+        kind: "schema",
+        id: "ops/missing.yaml",
+        detail: "missing",
+        fix: "Create `ops/missing.yaml` (write `[]` explicitly when no papercuts exist); `starship init` scaffolds the default `papercuts.yaml`.",
+      },
+    ]);
+  });
+
   test("fails on invalid area, excess properties, duplicate IDs, and impossible dates", () => {
     const invalidArea = makeRepo({
       "papercuts.yaml": [

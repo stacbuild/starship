@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=__STARSHIP_PAPERCUTS_SCHEMA__
 # Unplanned repository friction captured during tasks for periodic structural triage.
-# Written via the `log-papercut` skill; schema-validated by `bun run starship:check`.
+# Written via the `log-papercut` skill; schema-validated by `bunx starship check`.
 # Open entries warn when stale (>30 days) and never block feature PRs.
 #
 # Entry fields:

@@ -1,5 +1,6 @@
 export {
   checkPapercuts,
+  DEFAULT_PAPERCUTS_FILE,
   triagePapercuts,
   type CheckPapercutsOptions,
   type PapercutFinding,

@@ -14,6 +14,10 @@ Skills live in `.agents/skills` (symlinked into `.claude/skills`; `starship init
 ## Commands
 
 - `bun run check`: full CI gate (typecheck, Effect diagnostics, lint, tests, builds, format, and `starship check`).
+- `bunx starship check`: verifies `starship.config.ts`, the workspace DAG, and the sunsets, papercuts, context docs, prose rules, and oracle lock its packs declare. CI runs it uncached.
+- `bunx starship lint`: Oxlint through `bun lint`, configured by [oxlint.config.ts](oxlint.config.ts) from `starship.config.ts`.
+- `bunx starship oracle`: runs every `*.oracle.test.ts` file through the gap check; it fails on a failing oracle, a surviving mutant, or a gap.
+- `bunx starship explain <rule-id>`: prints why a rule exists, its fixes ranked `[safe]`, `[care]`, `[person]`, and an example.
 - `bun fmt`: format all files before committing.
 
 ## Architecture, lint, and comments
@@ -28,3 +32,5 @@ Skills live in `.agents/skills` (symlinked into `.claude/skills`; `starship init
 ## Tests
 
 Verification splits into three layers: fast local Oracles, real-runtime E2E, and tiny post-deploy smoke checks. Four hard bans: no change-detector mirrors/tombstones, no testing providers/Postgres/OS/SDKs, no speculative micro-races, and no `mock.module` / `vi.mock` (use Effect `Layer`s).
+
+`oracles.lock` holds the human-reviewed oracle laws once `Starship.oracle({ lock: {} })` turns it on, and `starship check` fails when a law differs from it. Never edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval; show the law diff to the user first.

@@ -1,0 +1,989 @@
+# Rules reference
+
+Starship ships 60 rules, grouped below by the export that reports them.
+`bun run docs:rules` generates this page from each rule's `RuleMeta`, and
+`bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
+prints the same text in a terminal, and `starship explain` lists every rule,
+including the custom rules a repository declares with `Starship.rules([...])`.
+
+| Module | Rules |
+| :--- | ---: |
+| `@stacbuild/starship/core` | 19 |
+| `@stacbuild/starship/dag` | 5 |
+| `@stacbuild/starship/lint` | 15 |
+| `@stacbuild/starship/lint preset` | 1 |
+| `@stacbuild/starship/effect` | 11 |
+| `@stacbuild/starship/oracle` | 9 |
+
+## `@stacbuild/starship/core`
+
+### `starship/kind-matrix`
+
+Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
+
+Fixes:
+
+- `[safe]` Move the code both packages need into a package of a lower kind.
+- `[care]` Invert the dependency: the lower package declares a port and the app wires it.
+- `[person]` Ask the owner whether the package has the right kind.
+
+Example:
+
+```text
+finding: @acme/model (shared) depends on @acme/db (platform)
+fixed:   @acme/db depends on @acme/model, and @acme/model keeps only pure values.
+```
+
+### `starship/domain-vendor-isolation`
+
+Domain and vendor packages are independent units: only an app composes them, so each can change, test, and deploy without its siblings.
+
+Fixes:
+
+- `[care]` Declare a port in the calling package and let the app wire the sibling into it.
+- `[care]` Move the shared values into a shared package both siblings may use.
+- `[person]` Ask the owner to record a sunset waiver while the edge is retired.
+
+Example:
+
+```text
+finding: @acme/orders (domain) imports @acme/payments-api (vendor)
+fixed:   @acme/orders declares a PaymentsPort, and the app provides a layer built on @acme/payments-api.
+```
+
+### `starship/db-owner-required`
+
+Only domain and vendor packages that own a database slice may reach the database package, so every table has one owner.
+
+Fixes:
+
+- `[care]` Declare the package's own slice with db in starship.config.ts.
+- `[care]` Call the domain that owns the data instead of the database.
+
+Example:
+
+```text
+finding: @acme/catalog (domain, no db) depends on @acme/db
+fixed:   "@acme/catalog": { kind: "domain", db: "catalog" } in starship.config.ts
+```
+
+### `starship/db-slice-isolation`
+
+A package that owns a database slice reads and writes only its own tables, so a schema change has exactly one owner to review it.
+
+Fixes:
+
+- `[safe]` Import the package's own schema slice or the database package root.
+- `[care]` Call the owning domain's public API for data in another slice.
+
+Example:
+
+```text
+finding: @acme/orders (db "orders") imports @acme/db/schema/catalog
+fixed:   @acme/orders calls @acme/catalog through a port the app wires.
+```
+
+### `starship/db-unique-owner`
+
+Each database slice has one owning package, so ownership of every table stays unambiguous.
+
+Fixes:
+
+- `[care]` Give each package its own db slice name.
+- `[person]` Ask the owners which package keeps the slice, and merge or split the packages.
+
+Example:
+
+```text
+finding: @acme/orders and @acme/billing both declare db "orders"
+fixed:   @acme/billing declares db "billing" and owns its own tables.
+```
+
+### `starship/db-missing-export`
+
+A declared database slice must exist as a subpath export of the database package, or its owner cannot import its own schema.
+
+Fixes:
+
+- `[safe]` Add the slice's schema subpath to the database package's exports.
+- `[care]` Fix the db slice name in starship.config.ts.
+
+Example:
+
+```text
+finding: @acme/orders declares db "orders", but @acme/db exports no "./schema/orders"
+fixed:   "./schema/orders": "./src/schema/orders.ts" in the exports of @acme/db
+```
+
+### `starship/db-runtime-subpath`
+
+Only composition roots, Effect hosts, tooling, and tests open database connections, so domain code stays transport-neutral and testable.
+
+Fixes:
+
+- `[safe]` Depend on the database service and let the app provide its layer.
+- `[care]` Move the connection wiring into the app or an Effect host package.
+
+Example:
+
+```text
+finding: @acme/orders imports @acme/db/runtime
+fixed:   @acme/orders requires the Database service, and the app provides the runtime layer.
+```
+
+### `starship/db-no-orm-in-apps`
+
+Apps compose domains; queries live in the domain that owns the data, so the app never bypasses domain rules.
+
+Fixes:
+
+- `[safe]` Keep ORM imports in test files only.
+- `[care]` Move the query into the domain package that owns the table.
+
+Example:
+
+```text
+finding: @acme/api imports drizzle-orm
+fixed:   @acme/api calls @acme/orders, which runs the query.
+```
+
+### `starship/ui-browser-boundary`
+
+Browser modules ship to users, so a UI app's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.
+
+Fixes:
+
+- `[safe]` Import the browser-safe values from a shared package.
+- `[care]` Move the import into a file under the app's ui.serverPaths.
+- `[person]` Ask the owner to add the package to ui.allowServer.
+
+Example:
+
+```text
+finding: apps/web/src/routes/index.tsx imports @acme/db
+fixed:   apps/web/src/server/orders.ts imports the domain, and the route calls the server function.
+```
+
+### `starship/shared-browser-safe`
+
+Shared packages run in every runtime, including the browser, so they never import Node or Bun runtime modules outside tests.
+
+Fixes:
+
+- `[safe]` Use a web-standard API, or take the value as a parameter.
+- `[care]` Move the runtime-specific code into a platform package.
+
+Example:
+
+```text
+finding: @acme/model imports "node:crypto"
+fixed:   @acme/model uses globalThis.crypto.randomUUID().
+```
+
+### `starship/domain-no-fetch`
+
+Domain packages stay transport-neutral; external HTTP belongs in a vendor package behind a service.
+
+Fixes:
+
+- `[care]` Call a vendor package's service instead of fetch.
+- `[care]` Move the HTTP call into a new vendor package.
+
+Example:
+
+```text
+finding: @acme/orders calls fetch("https://payments.example")
+fixed:   @acme/orders requires PaymentsPort, and the app provides it from a vendor package.
+```
+
+### `starship/tooling-no-prod-import`
+
+Tooling serves development and operations, so production code never depends on it and it never ships to users.
+
+Fixes:
+
+- `[safe]` Move the dependency to devDependencies and use it only from tests.
+- `[care]` Move the code production needs out of the tooling package.
+
+Example:
+
+```text
+finding: @acme/orders depends on @acme/test-kit in dependencies
+fixed:   @acme/orders lists @acme/test-kit in devDependencies and imports it only from tests.
+```
+
+### `starship/import-zone`
+
+Zones keep a package's internal layers apart, so a component never reaches into code its zone must not know about.
+
+Fixes:
+
+- `[safe]` Import the value through a zone this zone may use.
+- `[care]` Move the shared code into a zone both sides may import.
+- `[person]` Ask the owner to change the zone's allowZones or denyZones.
+
+Example:
+
+```text
+finding: src/components/cart.tsx in zone "components" imports src/server/db.ts
+fixed:   src/components/cart.tsx receives the data as a prop from its route.
+```
+
+### `starship/allowed-paths`
+
+A workspace that declares allowedPaths keeps each linted file under one of them, so new code lands only in the layers its layout names; test files follow the code they test and are exempt.
+
+Fixes:
+
+- `[safe]` Move the file under a path the workspace's allowedPaths lists.
+- `[care]` Split the file so each part lands under the allowed path for its layer.
+- `[person]` Ask the owner to list the path, such as a root config file, in allowedPaths.
+
+Example:
+
+```text
+finding: src/util.ts is outside the allowedPaths of @acme/api: src/index.ts, src/handlers/**
+fixed:   the helper moves to src/handlers/util.ts
+```
+
+### `starship/undeclared-workspace`
+
+Every workspace has a declared kind, so the architecture checks never skip a package.
+
+Fixes:
+
+- `[safe]` Add the package under packages in starship.config.ts.
+- `[safe]` Add a glob under globs that matches its directory.
+
+Example:
+
+```text
+finding: packages/search (@acme/search) matches no packages or globs entry
+fixed:   "@acme/search": { kind: "domain" } in starship.config.ts
+```
+
+### `starship/stale-workspace`
+
+Configuration names only packages that exist, so a rename or deletion never leaves a silent, dead rule.
+
+Fixes:
+
+- `[safe]` Remove the entry, or rename it to the package's current name.
+
+Example:
+
+```text
+finding: packages declares "@acme/legacy", but no workspace has that name
+fixed:   the "@acme/legacy" entry is removed from starship.config.ts
+```
+
+### `starship/unused-glob`
+
+Every glob matches at least one workspace directory, so a moved directory never leaves a silent, dead rule.
+
+Fixes:
+
+- `[safe]` Remove the glob, or point it at the directory that moved.
+
+Example:
+
+```text
+finding: glob "libs/*" matches no workspace directory
+fixed:   the glob is "packages/*", where the workspaces now live
+```
+
+### `starship/ambiguous-glob`
+
+A workspace's kind comes from one declaration, so two matching globs never disagree about it.
+
+Fixes:
+
+- `[safe]` Declare the package under packages, which wins over globs.
+- `[care]` Narrow the globs so only one matches the directory.
+
+Example:
+
+```text
+finding: tooling/ci matches globs "tooling/*" and "tooling/**"
+fixed:   only "tooling/**" remains in globs
+```
+
+### `starship/cycle`
+
+Production dependencies form a DAG, so every package can build, test, and change without its dependents.
+
+Fixes:
+
+- `[care]` Move the code both packages need into a package of a lower kind.
+- `[person]` Ask the owners which edge to remove.
+
+Example:
+
+```text
+finding: production dependency cycle: @acme/a -> @acme/b -> @acme/a
+fixed:   @acme/a and @acme/b both depend on @acme/common.
+```
+
+## `@stacbuild/starship/dag`
+
+### `starship/config`
+
+starship.config.ts is the one place that declares every workspace's kind, so every check reads the same architecture.
+
+Fixes:
+
+- `[safe]` Fix the error the message names in starship.config.ts.
+- `[care]` Create starship.config.ts at the repository root with Starship.define and Starship.core().
+
+Example:
+
+```text
+finding: starship.config.ts is invalid: packs must include Starship.core()
+fixed:   packs: [Starship.core(), ...] in starship.config.ts
+```
+
+### `starship/workspace-manifest`
+
+Every workspace package.json is a readable JSON object with a unique name and no kind of its own, so discovery sees each package once.
+
+Fixes:
+
+- `[safe]` Fix the package.json field the message names.
+- `[safe]` Delete a leftover "starship" block; starship.config.ts declares the kind.
+
+Example:
+
+```text
+finding: packages/orders/package.json declares a "starship" block
+fixed:   the block is gone, and "@acme/orders": { kind: "domain" } sits in starship.config.ts
+```
+
+### `starship/duplicate-name`
+
+Package names identify workspaces in dependencies and in starship.config.ts, so two workspaces never share one.
+
+Fixes:
+
+- `[safe]` Rename one of the packages and update its dependents.
+
+Example:
+
+```text
+finding: package name "@acme/orders" is also declared by legacy/orders/package.json
+fixed:   legacy/orders is named @acme/legacy-orders
+```
+
+### `starship/unknown-dependency`
+
+A workspace: dependency names a package in this repository, so a typo never resolves to nothing.
+
+Fixes:
+
+- `[safe]` Fix the dependency's package name.
+- `[care]` Add the missing workspace to the root package.json workspaces.
+
+Example:
+
+```text
+finding: dependencies names "@acme/ordrs" with "workspace:*", but no workspace has that name
+fixed:   "@acme/orders": "workspace:*"
+```
+
+### `starship/ui-server-paths`
+
+Each ui.serverPaths entry matches a server-only file in the app, so the browser boundary never exempts a path that does not exist.
+
+Fixes:
+
+- `[safe]` Point the entry at the app's server files, or remove it.
+- `[care]` Move the app's server modules under one declared path.
+
+Example:
+
+```text
+finding: ui.serverPaths entry "src/server" matches no file in apps/web
+fixed:   serverPaths: ["src/server.ts"]
+```
+
+## `@stacbuild/starship/lint`
+
+### `starship/no-module-mock`
+
+Module mocks swap code behind the test's back and leak between files; Effect Layers make every fake an explicit, typed dependency.
+
+Fixes:
+
+- `[care]` Provide a fake Layer for the service the code under test requires.
+- `[care]` Pass the dependency in as a parameter at an explicit seam.
+
+Example:
+
+```text
+finding: mock.module("./mailer.ts", () => ({ send: fake }))
+fixed:   program.pipe(Effect.provide(Mailer.layerFake))
+```
+
+### `starship/no-real-timers-in-tests`
+
+Tests that wait for real time are slow and flaky; TestClock makes time deterministic.
+
+Fixes:
+
+- `[safe]` Advance TestClock instead of arming a real timer.
+- `[care]` Use the repository's Bun test helper instead of @effect/vitest.
+
+Example:
+
+```text
+finding: await Bun.sleep(1000)
+fixed:   yield* TestClock.adjust("1 second")
+```
+
+### `starship/no-source-reads-in-tests`
+
+A test that reads source text breaks on every refactor and proves nothing about behavior.
+
+Fixes:
+
+- `[care]` Assert the code's observable behavior instead.
+- `[care]` Enforce the structure with a lint rule over the AST.
+
+Example:
+
+```text
+finding: readFileSync("src/orders.ts", "utf8").includes("Effect.gen")
+fixed:   the test runs the program and checks its result
+```
+
+### `starship/no-inline-lint-disable-in-tests`
+
+Tests prove the rules hold; a test that switches a rule off hides the problem the rule names.
+
+Fixes:
+
+- `[safe]` Refactor the test so the rule passes.
+- `[person]` Ask the owner for a sunset waiveLint entry if the rule cannot pass yet.
+
+Example:
+
+```text
+finding: // oxlint-disable-next-line no-console
+fixed:   the test asserts on the logger's output instead of printing
+```
+
+### `starship/no-quarantined-imports`
+
+A quarantined sunset path is a workaround on its way out, so it gains no new callers.
+
+Fixes:
+
+- `[safe]` Import the replacement the sunset entry names instead.
+- `[person]` Ask the sunset's owner before adding a caller.
+
+Example:
+
+```text
+finding: import { legacy } from "./legacy.ts"
+fixed:   import { current } from "./current.ts"
+```
+
+### `starship/no-em-dash`
+
+The em-dash is a prose tell; plain punctuation reads the same and stays greppable.
+
+Fixes:
+
+- `[safe]` Use a period, colon, comma, parentheses, or an ASCII hyphen.
+
+Example:
+
+```text
+finding: "alpha \u2014 beta"
+fixed:   "alpha: beta"
+```
+
+### `starship/no-prose-comments`
+
+Every fact has one home that a check keeps true; prose comments drift from the code they describe.
+
+Fixes:
+
+- `[care]` Route the fact to its home: domain rules to oracle files, architecture to CONTEXT.md, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.
+- `[safe]` Delete the comment when the code already says it.
+
+Example:
+
+```text
+finding: // retry twice because the vendor drops the first request
+fixed:   a test named after the vendor quirk asserts the retry
+```
+
+### `starship/boundary-imports`
+
+Imports cross workspaces only by package name, so each import passes through the package's public exports and the kind boundaries.
+
+Fixes:
+
+- `[safe]` Import the other workspace by its package name.
+- `[care]` Export what you need from the other package's public entry.
+
+Example:
+
+```text
+finding: import { billing } from "../../billing/src/index.ts"
+fixed:   import { billing } from "@acme/billing"
+```
+
+### `starship/import-zones`
+
+A workspace's zones keep its internal layers apart; the rule applies each zone's allowZones, denyZones, and allowExternal to relative imports inside the workspace.
+
+Fixes:
+
+- `[safe]` Import the value through a zone this zone may use.
+- `[person]` Ask the owner to change the zone in starship.config.ts.
+
+Example:
+
+```text
+finding: src/components/cart.tsx in zone "components" imports src/server/db.ts
+fixed:   src/components/cart.tsx receives the data as a prop from its route
+```
+
+### `starship/validator-not-function`
+
+A server function's validator is the only check on untrusted client input; a raw function only asserts the type, while a Standard Schema decodes the value and rejects bad input at the boundary.
+
+Fixes:
+
+- `[safe]` Pass Schema.toStandardSchemaV1(schema) built from the input's Effect Schema.
+- `[care]` Move the input's shape into a shared Schema that the caller and the server both use.
+
+Example:
+
+```text
+finding: createServerFn().inputValidator((id: string) => id)
+fixed:   createServerFn().inputValidator(Schema.toStandardSchemaV1(Schema.String))
+```
+
+### `starship/external-imports`
+
+Some external packages belong to one layer, such as HTTP frameworks in apps; the host bans them where they would couple a package to a transport.
+
+Fixes:
+
+- `[care]` Move the code that needs the package into an app.
+- `[care]` Declare a port in this package and let the app implement it.
+
+Example:
+
+```text
+finding: @acme/orders (domain) must not import "hono"
+fixed:   @acme/api mounts the Hono routes and calls @acme/orders
+```
+
+### `starship/no-ambient-env`
+
+Configuration enters through the composition root, so a package's behavior never depends on hidden process state.
+
+Fixes:
+
+- `[care]` Read the value through an Effect Config or a service the composition root provides.
+- `[person]` Ask the owner to add the package to the ambientEnv allow list.
+
+Example:
+
+```text
+finding: process.env.API_KEY in @acme/orders
+fixed:   yield* Config.redacted("API_KEY") in the app that provides the layer
+```
+
+### `starship/no-junk-drawer-files`
+
+A module named types, helpers, utils, common, misc, shared, or stuff, or a numbered part split, says nothing about what it owns, so unrelated code collects in it and every reader has to open it to find out.
+
+Fixes:
+
+- `[safe]` Let TypeScript infer a type used once, and keep a named type beside the code that produces it.
+- `[care]` Name the module after the domain concept or role it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, and move each export to the module that owns its concept.
+
+Example:
+
+```text
+finding: src/utils.ts exports formatPrice, retryFetch, and the Order type
+fixed:   src/price.ts exports formatPrice, src/http/client.ts owns the retry, and Order lives in src/order.ts
+```
+
+### `starship/file-size`
+
+A file over its budget holds more than one concern, so agents load code they do not need and merges collide; the fileSize pack in starship.config.ts sets each path's budget in lines of code, without blank or comment-only lines.
+
+Fixes:
+
+- `[safe]` Remove redundant manual types: declare concrete services as Context.Service\<Self>()(id, { make }), and let TypeScript infer query and helper return types.
+- `[care]` Separate I/O adapters (src/repo/, src/http/) from pure rules and parsers, so the pure logic sits where an oracle can own it.
+- `[care]` Split a module that holds several subdomains along its real domain nouns, with one HttpApiGroup per file. Never create types.ts, helpers.ts, or utils.ts.
+- `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the split lands.
+
+Example:
+
+```text
+finding: src/orders.ts has 612 lines of code, over its 350-line budget.
+fixed:   src/orders/pricing.ts holds the pure rules, src/orders/repo.ts the queries, and src/orders/service.ts the Layer
+```
+
+### `starship/thin-shell`
+
+A shell file orchestrates I/O: it calls ports, decodes results, and hands values to pure core functions. Strict oracle ownership excludes shell paths, so a branch in a shell is a decision no oracle checks; the thinShell pack in starship.config.ts caps the branch points in each function there.
+
+Fixes:
+
+- `[care]` Extract the decision into a pure core function, own it with an oracle, and call it from the shell.
+- `[safe]` Write a default for an absent value with ??, which does not count as a branch.
+- `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the extraction lands.
+
+Example:
+
+```text
+finding: `syncPlacement` in packages/market/src/shell/placement.ts has 9 branch points, over its 4-branch thin-shell budget.
+fixed:   src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
+```
+
+## `@stacbuild/starship/lint preset`
+
+### `typescript/consistent-type-definitions`
+
+Starship standardizes on `type` over `interface`: a type alias cannot merge declarations or be reopened from another file, it composes unions, intersections, and mapped types with one syntax, and it matches the types Effect Schema derives (`typeof X.Type`), so every shape reads the same way.
+
+Fixes:
+
+- `[safe]` Rewrite `interface X { ... }` as `type X = { ... }`, and `interface X extends A, B { ... }` as `type X = A & B & { ... }`.
+- `[safe]` Derive the type from its schema with `type X = typeof X.Type` when an Effect Schema already describes the shape.
+- `[care]` Replace declaration merging or module augmentation with an explicit intersection type, and keep `interface` only where a library requires augmentation.
+
+Example:
+
+```text
+finding: interface Order { readonly id: string }
+fixed:   type Order = { readonly id: string }
+```
+
+## `@stacbuild/starship/effect`
+
+### `starship-effect/no-manual-effect-error-tag`
+
+Schema.TaggedError and Data.TaggedError own the \_tag, so a hand-written one can only drift from the class name.
+
+Fixes:
+
+- `[safe]` Delete the \_tag field and let the tagged base class define it.
+- `[care]` Turn the `extends Error` class into a Schema.TaggedError.
+
+Example:
+
+```text
+finding: class Missing extends Error { readonly _tag = "Missing" }
+fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+```
+
+### `starship-effect/no-manual-tag-comparison`
+
+Effect's tag-aware combinators narrow the type and stay exhaustive; comparing \_tag strings by hand does neither.
+
+Fixes:
+
+- `[safe]` Use Effect.catchTag, Match.valueTags, Schema.is, or Predicate.isTagged.
+
+Example:
+
+```text
+finding: if (error._tag === "Missing")
+fixed:   Effect.catchTag("Missing", () => fallback)
+```
+
+### `starship-effect/no-manual-tagged-construction`
+
+Tagged values built by hand skip their schema and constructor, so they can carry fields the type never allows.
+
+Fixes:
+
+- `[safe]` Construct the value with its TaggedError, TaggedClass, Option, or Result constructor.
+
+Example:
+
+```text
+finding: Effect.fail({ _tag: "Missing" } as const)
+fixed:   Effect.fail(new Missing())
+```
+
+### `starship-effect/no-service-constructor-imports`
+
+Services arrive through Layers, so deterministic packages name only the service tag and the app chooses the live implementation.
+
+Fixes:
+
+- `[safe]` Access the service with `yield* Service` instead of `new`.
+- `[care]` Import the service tag, and provide the live Layer in the app.
+
+Example:
+
+```text
+finding: import { MailerLive } from "./mailer.live.ts"
+fixed:   yield* Mailer, with Mailer.layer provided by the app
+```
+
+### `starship-effect/prefer-effect-match`
+
+Match and catchTags check every case at compile time; a switch on \_tag silently misses new variants.
+
+Fixes:
+
+- `[safe]` Use Match.valueTags, Match.typeTags, or Effect.catchTags.
+
+Example:
+
+```text
+finding: switch (event._tag) { ... }
+fixed:   Match.valueTags(event, { Created: ..., Deleted: ... })
+```
+
+### `starship-effect/no-schema-class`
+
+Schema.Class and Schema.TaggedClass decode into class instances that spread, compare, and serialize unlike the plain values every other schema yields; Schema.Opaque over a Struct keeps a nominal type on plain data. Errors keep Schema.TaggedError.
+
+Fixes:
+
+- `[safe]` Declare `class X extends Schema.Opaque<X>()(Schema.Struct({ ... })) {}` with the same fields.
+- `[care]` Wrap a Schema.TaggedStruct in Schema.Opaque for a tagged value, and build values with `X.make(...)` instead of `new X(...)`.
+
+Example:
+
+```text
+finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Number }) {}
+fixed:   class Pulse extends Schema.Opaque<Pulse>()(Schema.Struct({ at: Schema.Number })) {}
+```
+
+### `starship-effect/no-effect-run`
+
+Only composition roots, Effect hosts, tooling, and tests run Effects, so every other package returns a value the caller can compose, retry, and test.
+
+Fixes:
+
+- `[safe]` Return the Effect and let the app run it.
+- `[person]` Ask the owner to list the package under the effect pack's hosts.
+
+Example:
+
+```text
+finding: Effect.runPromise(program) in @acme/orders
+fixed:   @acme/orders returns program, and @acme/api runs it
+```
+
+### `starship-effect/no-vendor-transport`
+
+Vendor clients depend on HttpClient.HttpClient, so the app picks the transport and tests swap it for a fake.
+
+Fixes:
+
+- `[safe]` Depend on HttpClient.HttpClient and let the app provide the transport Layer.
+
+Example:
+
+```text
+finding: import { FetchHttpClient } from "effect/http"
+fixed:   yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by the app
+```
+
+### `starship-effect/no-ambient-time-or-random`
+
+Domain, shared, vendor, and non-host platform packages read time and randomness from Effect services, so TestClock and seeded tests control them. The rule bans new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators (randomBytes, randomUUID, randomInt, randomFill, generateKey, generateKeyPair, generatePrime), in tests too. Outside tests it also bans Date.parse and new Date(string), whose lenient parser accepts engine-specific formats. Deterministic crypto stays allowed: createHash, createHmac, timingSafeEqual, scrypt, pbkdf2, createCipheriv, createDecipheriv, and crypto.subtle digest, importKey, sign, verify, encrypt, and decrypt.
+
+Fixes:
+
+- `[safe]` Read time from Clock or DateTime.now, parse dates with DateTime.make, and draw randomness from Random.
+- `[safe]` Decode date strings at the boundary with Schema.DateTimeUtcFromString, and build fixed dates from epoch milliseconds with new Date(ms).
+- `[care]` Take secret bytes, IVs, and UUIDs from an Effect service the app provides as a Layer, so tests swap in a seeded fake.
+- `[person]` Ask the owner to list a runtime platform package under the effect pack's hosts.
+
+Example:
+
+```text
+finding: const now = Date.now()
+fixed:   const now = yield* Clock.currentTimeMillis
+```
+
+### `starship-effect/prefer-inferred-service`
+
+A concrete service that writes its shape as a type argument and builds it in `static layer` states every method signature twice; Effect 4's `Context.Service<Self>()(id, { make })` infers the shape from `make`, so the signatures live once, beside their code. An abstract port, `Context.Service<Port, Shape>()(id)` with no layer in its class, keeps the written shape because the app provides its implementation.
+
+Fixes:
+
+- `[safe]` Declare `class X extends Context.Service<X>()(id, { make })` with the Effect that builds the service as `make`, and write `static readonly layer = Layer.effect(this, this.make)`.
+- `[care]` Keep the written shape and move the layer to the app or a vendor package when the class is a port that other packages implement.
+
+Example:
+
+```text
+finding: class Invoices extends Context.Service<Invoices, { total: ... }>()("acme/Invoices") { static readonly layer = Layer.effect(Invoices, make) }
+fixed:   class Invoices extends Context.Service<Invoices>()("acme/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }
+```
+
+### `starship-effect/one-http-api-group`
+
+One HttpApiGroup per file keeps each group's endpoints, schemas, and handlers together, so a change to one group touches one file and no file grows into a grab bag of unrelated endpoints.
+
+Fixes:
+
+- `[care]` Move each extra HttpApiGroup.make into its own file named after the group, and add the groups to the API with HttpApi.make(...).add(...).
+- `[care]` Move each extra HttpApiBuilder.group into a handler file named after its group, and merge the group layers where the app builds the API.
+
+Example:
+
+```text
+finding: src/api.ts declares the Orders and Refunds groups
+fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds, and src/api.ts adds both
+```
+
+## `@stacbuild/starship/oracle`
+
+### `oracle/no-direct-tanstack`
+
+@stacbuild/starship/oracle pins the oracle runtime, fast-check, and Vitest that the gap check and lint rules expect, so every oracle file imports them through it.
+
+Fixes:
+
+- `[safe]` Import the same names from @stacbuild/starship/oracle.
+
+Example:
+
+```text
+finding: import fc from "fast-check"
+fixed:   import { fc } from "@stacbuild/starship/oracle"
+```
+
+### `oracle/no-unit-test`
+
+An oracle file states laws through oracleProperty, so its campaigns, replay, reach, and calibration cover every test it registers.
+
+Fixes:
+
+- `[care]` Turn the example into a fixed history of an oracleProperty.
+- `[safe]` Move the unit test out of the \*.oracle.test.ts file.
+
+Example:
+
+```text
+finding: it("clamps to the maximum", ...) in clamp.oracle.test.ts
+fixed:   oracleProperty(CLAMP_LAW, { fixed: [{ input: 11 }], ... })
+```
+
+### `oracle/oracle-property-only`
+
+Raw fast-check campaigns skip oracleProperty's fixed and random campaigns, replay, reach, and calibration.
+
+Fixes:
+
+- `[care]` State the law as an oracleProperty.
+
+Example:
+
+```text
+finding: fc.assert(fc.property(fc.integer(), check))
+fixed:   oracleProperty(LAW, { arbitrary: fc.integer(), ... })
+```
+
+### `oracle/pure-model`
+
+An oracle's expected answer is a pure function of the plan and the trace, so a failure replays exactly.
+
+Fixes:
+
+- `[care]` Derive the value from the history instead of ambient state.
+- `[care]` Record the value as an observation in the driver.
+
+Example:
+
+```text
+finding: expected: () => Date.now() + plan.delay
+fixed:   expected: (plan, trace) => trace.startedAt + plan.delay
+```
+
+### `oracle/replayable-seed`
+
+Seeds come from the replay variables or fixedSeeds, so the printed replay line reproduces any failure.
+
+Fixes:
+
+- `[safe]` Declare fixed seeds in fixedSeeds or with oracleFixedSeed(\<number>).
+
+Example:
+
+```text
+finding: seed: 42 inside the oracle file
+fixed:   fixedSeeds: [oracleFixedSeed(42)]
+```
+
+### `oracle/probe-form`
+
+Probes use the one form a production build strips and the gap check recognizes, so they cost nothing in production and always count.
+
+Fixes:
+
+- `[safe]` Write the probe as globalThis.\_\_oracleProbe?.(id, value).
+
+Example:
+
+```text
+finding: const probe = globalThis.__oracleProbe; probe?.(id, true)
+fixed:   globalThis.__oracleProbe?.(id, true)
+```
+
+### `oracle/require-oracle-tests`
+
+Packages of the oracle-only kinds prove their behavior with oracle laws, and the oracle-or-smoke kinds add real-runtime smoke tests, so no ordinary unit test hides there.
+
+Fixes:
+
+- `[care]` State the behavior in a \*.oracle.test.ts file with oracleProperty.
+- `[care]` Keep real-runtime checks in a \*.smoke.test.ts file where the kind allows it.
+- `[person]` Ask the owner to list a legacy suite under frozen while it migrates.
+
+Example:
+
+```text
+finding: packages/orders/src/orders.test.ts in a domain package
+fixed:   packages/orders/src/orders.oracle.test.ts states the laws
+```
+
+### `oracle/law-concise`
+
+A person approves every law in oracles.lock, and a law statement past a few sentences hides its promise in mechanics no reviewer can check at a glance.
+
+Fixes:
+
+- `[care]` Restate the promise in three to five sentences in the GLOSSARY.md domain terms.
+- `[care]` Move histories, mechanics, and edge lists into the model, the constructed histories, or limits.
+- `[person]` Show the shorter law to the developer before running `starship oracle lock`.
+
+Example:
+
+```text
+finding: This law.statement has 1240 characters, over the 750-character limit.
+fixed:   statement: For every order, a refund returns the paid amount once and never more than was paid.
+```
+
+### `oracle/no-fake-attribution`
+
+An agent cannot prove who approved a law, so a person's name or GitHub login in authority fabricates review that oracles.lock records instead.
+
+Fixes:
+
+- `[safe]` Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.
+- `[person]` Ask the developer to write an undocumented decision into GLOSSARY.md, a CONTEXT.md, or an ADR first.
+
+Example:
+
+```text
+finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"
+fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
+```

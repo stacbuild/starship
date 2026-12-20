@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { CompiledPolicy, CompiledWorkspace } from "../core/index.ts";
 
@@ -24,6 +24,9 @@ const DEFAULT_AGENTS_MAX_LINES = 150;
 const DEFAULT_CONTEXT_MAP_MAX_LINES = 100;
 const DEFAULT_DOMAIN_CONTEXT_MAX_LINES = 300;
 const EXTERNAL_LINK_PREFIX = /^(?:https?:|mailto:|file:|tel:|#)/i;
+const README_FILE = "README.md";
+const DOCS_DIR = "docs";
+const SKIPPED_DOC_DIRS = new Set(["node_modules"]);
 
 export function needsContextDoc(workspace: CompiledWorkspace): boolean {
   return workspace.kind === "domain" || (workspace.kind === "vendor" && workspace.db !== undefined);
@@ -190,6 +193,39 @@ function mentionsExactIdentifier(markdown: string, token: string): boolean {
   return pattern.test(markdown);
 }
 
+function linkFindings(
+  root: string,
+  relPath: string,
+  content: string,
+): ReadonlyArray<ContextFinding> {
+  const baseDir = dirname(join(root, relPath));
+  return relativeLinkTargets(content).flatMap((target): ReadonlyArray<ContextFinding> => {
+    const resolved = target.startsWith("/")
+      ? resolve(root, target.slice(1))
+      : resolve(baseDir, target);
+    if (relative(root, resolved).startsWith("..")) {
+      return [
+        {
+          level: "fail",
+          file: relPath,
+          detail: `relative link escapes repository root: ${target}`,
+          fix: `Keep local links inside the repository in ${relPath}.`,
+        },
+      ];
+    }
+    return existsWithExactCase(resolved, root)
+      ? []
+      : [
+          {
+            level: "fail",
+            file: relPath,
+            detail: `broken relative link: ${target}`,
+            fix: `Update or remove the link to ${target} in ${relPath}.`,
+          },
+        ];
+  });
+}
+
 function checkMarkdownFile(
   root: string,
   relPath: string,
@@ -227,32 +263,33 @@ function checkMarkdownFile(
     });
   }
 
-  const baseDir = dirname(fullPath);
-  for (const target of relativeLinkTargets(content)) {
-    const resolved = target.startsWith("/")
-      ? resolve(root, target.slice(1))
-      : resolve(baseDir, target);
-    const relFromRoot = relative(root, resolved);
-    if (relFromRoot.startsWith("..")) {
-      findings.push({
-        level: "fail",
-        file: relPath,
-        detail: `relative link escapes repository root: ${target}`,
-        fix: `Keep local links inside the repository in ${relPath}.`,
-      });
-      continue;
-    }
-    if (!existsWithExactCase(resolved, root)) {
-      findings.push({
-        level: "fail",
-        file: relPath,
-        detail: `broken relative link: ${target}`,
-        fix: `Update or remove the link to ${target} in ${relPath}.`,
-      });
-    }
-  }
-
+  findings.push(...linkFindings(root, relPath, content));
   return content;
+}
+
+function markdownFilesUnder(root: string, rel: string): ReadonlyArray<string> {
+  const dir = join(root, rel);
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    return [];
+  }
+  return readdirSync(dir, { withFileTypes: true })
+    .toSorted((a, b) => a.name.localeCompare(b.name))
+    .flatMap((entry) => {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        return entry.name.startsWith(".") || SKIPPED_DOC_DIRS.has(entry.name)
+          ? []
+          : markdownFilesUnder(root, child);
+      }
+      return entry.isFile() && entry.name.endsWith(".md") ? [child] : [];
+    });
+}
+
+function linkedDocs(root: string): ReadonlyArray<string> {
+  return [
+    ...(existsSync(join(root, README_FILE)) ? [README_FILE] : []),
+    ...markdownFilesUnder(root, DOCS_DIR),
+  ];
 }
 
 export function checkContext(
@@ -289,6 +326,11 @@ export function checkContext(
         fix: `Add a row for \`${dir}\` in CONTEXT-MAP.md.`,
       });
     }
+  }
+
+  for (const doc of linkedDocs(root)) {
+    checkedFiles.push(doc);
+    findings.push(...linkFindings(root, doc, readFileSync(join(root, doc), "utf8")));
   }
 
   return { checkedFiles, findings };

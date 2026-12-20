@@ -20,6 +20,7 @@ export type PapercutsReport = {
 
 export type CheckPapercutsOptions = {
   readonly today: string;
+  readonly file?: string;
   readonly staleDays?: number;
 };
 
@@ -27,6 +28,8 @@ export type PapercutGroup = {
   readonly area: PapercutAreaValue;
   readonly entries: ReadonlyArray<Papercut>;
 };
+
+export const DEFAULT_PAPERCUTS_FILE = "papercuts.yaml";
 
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_STALE_DAYS = 30;
@@ -51,6 +54,7 @@ function parseUtcDateMs(date: string): number | undefined {
 }
 
 export function checkPapercuts(root: string, options: CheckPapercutsOptions): PapercutsReport {
+  const file = options.file ?? DEFAULT_PAPERCUTS_FILE;
   const todayMs = parseUtcDateMs(options.today);
   if (todayMs === undefined) {
     return {
@@ -60,14 +64,14 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
         {
           level: "fail",
           kind: "schema",
-          id: "papercuts.yaml",
+          id: file,
           detail: `invalid today date passed to checkPapercuts: ${options.today}`,
         },
       ],
     };
   }
 
-  const filePath = join(root, "papercuts.yaml");
+  const filePath = join(root, file);
   if (!existsSync(filePath)) {
     return {
       count: 0,
@@ -76,9 +80,9 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
         {
           level: "fail",
           kind: "schema",
-          id: "papercuts.yaml",
-          detail: "missing at repository root",
-          fix: "Run `starship init` or create `papercuts.yaml` (write `[]` explicitly when no papercuts exist).",
+          id: file,
+          detail: "missing",
+          fix: `Create \`${file}\` (write \`[]\` explicitly when no papercuts exist); \`starship init\` scaffolds the default \`${DEFAULT_PAPERCUTS_FILE}\`.`,
         },
       ],
     };
@@ -95,7 +99,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
           {
             level: "fail",
             kind: "schema",
-            id: "papercuts.yaml",
+            id: file,
             detail: "empty file (write `[]` explicitly when no papercuts exist)",
           },
         ],
@@ -110,7 +114,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
         {
           level: "fail",
           kind: "schema",
-          id: "papercuts.yaml",
+          id: file,
           detail: `invalid YAML: ${error instanceof Error ? error.message : String(error)}`,
         },
       ],
@@ -126,7 +130,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
         {
           level: "fail",
           kind: "schema",
-          id: "papercuts.yaml",
+          id: file,
           detail: `schema mismatch: ${decoded.failure.message}`,
         },
       ],

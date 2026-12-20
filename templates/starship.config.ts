@@ -1,9 +1,8 @@
-import type { StarshipConfigInput } from "@stacbuild/starship";
+import { Starship } from "@stacbuild/starship";
 
-export default {
+export default Starship.define({
   workspaces: {
     packages: {},
-    globs: {},
   },
-  packs: [{ pack: "core" }, { pack: "sunsets" }, { pack: "papercuts" }, { pack: "context" }],
-} satisfies StarshipConfigInput;
+  packs: [Starship.core(), Starship.sunsets(), Starship.papercuts(), Starship.context()],
+});

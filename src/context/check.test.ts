@@ -57,6 +57,7 @@ describe("@stacbuild/starship/context", () => {
       "CONTEXT-MAP.md",
       "GLOSSARY.md",
       "packages/core/billing/CONTEXT.md",
+      "docs/My Spec.md",
     ]);
   });
 
@@ -121,6 +122,42 @@ describe("@stacbuild/starship/context", () => {
       "relative link escapes repository root: ../../outside.md",
       "broken relative link: docs/nope.md",
     ]);
+  });
+
+  test("checks relative links in README.md and every docs/**/*.md file, skipping dot and node_modules directories", () => {
+    const repo = makeRepo({
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n",
+      "GLOSSARY.md": "# Glossary\n",
+      "README.md": "# Repo\nSee [the guide](docs/guide.md) and [setup](docs/setup.md).\n",
+      "docs/guide.md":
+        "# Guide\nBack to [the readme](../README.md) and [the API](reference/api.md).\n",
+      "docs/reference/api.md": "# API\nSee [the code](../../src/index.ts).\n",
+      "docs/reference/empty.md": "",
+      "docs/notes.txt": "[not markdown](missing.md)\n",
+      "docs/.cache/page.md": "[skipped](missing.md)\n",
+      "docs/node_modules/pkg/README.md": "[skipped](missing.md)\n",
+    });
+
+    const report = checkContext(repo, NONE);
+    expect(report.checkedFiles).toEqual([
+      "AGENTS.md",
+      "CONTEXT-MAP.md",
+      "GLOSSARY.md",
+      "README.md",
+      "docs/guide.md",
+      "docs/reference/api.md",
+      "docs/reference/empty.md",
+    ]);
+    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+      ["README.md", "broken relative link: docs/setup.md"],
+      ["docs/reference/api.md", "broken relative link: ../../src/index.ts"],
+    ]);
+
+    writeFileSync(join(repo, "docs/guide.md"), "# Guide\nSee [outside](../../outside.md).\n");
+    expect(checkContext(repo, NONE).findings.map((finding) => finding.detail)).toContain(
+      "relative link escapes repository root: ../../outside.md",
+    );
   });
 
   test("does not allow substring match (`packages/billing-admin`) to satisfy `packages/billing`", () => {

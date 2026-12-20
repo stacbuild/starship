@@ -6,11 +6,14 @@ each package owns.
 
 ## Package kinds and dependency DAG
 
-Workspaces live flat under `apps/*`, `packages/*`, `tooling/*`, and `infra/`.
-[starship.config.ts](starship.config.ts) declares each one's kind (exact names
-under `packages`, directories under `globs`); no `package.json` carries a
-`"starship"` block. `@stacbuild/starship/core` judges every edge in `starship check`
-and in lint, and `starship explain <rule-id>` explains any finding:
+[starship.config.ts](starship.config.ts) declares every workspace's kind
+(exact names under `packages`, directories under `globs`); no `package.json`
+carries a `"starship"` block. In a monorepo the workspaces are the packages the
+root `package.json` lists under `"workspaces"`. A single-package repository has
+one workspace, the root package at directory `.`, and splits it internally with
+`zones` and `allowedPaths`. `@stacbuild/starship/core` judges every edge in
+`starship check` and in lint, and `starship explain <rule-id>` explains any
+finding:
 
 | Kind | May depend on | Must never import |
 | :--- | :--- | :--- |
@@ -27,14 +30,14 @@ nothing else).
 
 ## Workspace index
 
-| Package | Kind | Owns |
+| Workspace | Kind | Owns |
 | :--- | :--- | :--- |
-| `packages/<example>` | `domain` | <What this domain owns> |
-| `packages/<vendor>` | `vendor` | <What external provider this adapter wraps> |
+| `<workspace directory, or . for a single package>` | `<kind>` | <What this workspace owns> |
 
 ## Context plane files
 
 - [starship.config.ts](starship.config.ts): every workspace's kind, the packs, and repository rules.
+- [oxlint.config.ts](oxlint.config.ts): the lint config compiled from `starship.config.ts`.
 - [AGENTS.md](AGENTS.md): concise operational rules, commands, testing bans, and comment routing.
 - [CONTEXT-MAP.md](CONTEXT-MAP.md): this 1-page repository map.
 - [GLOSSARY.md](GLOSSARY.md): canonical ubiquitous-language definitions.

@@ -1,5 +1,6 @@
 export {
   checkSunsets,
+  DEFAULT_SUNSETS_FILE,
   quarantinedPaths,
   sunsetImportWaivers,
   sunsetLintOverrides,

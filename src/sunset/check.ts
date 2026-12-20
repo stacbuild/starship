@@ -13,8 +13,11 @@ import { evaluateSunsets, normalizeRepoPath, sunsetWaivers } from "./evaluate.ts
 import type { Sunset } from "./schema.ts";
 import { SunsetsFile } from "./schema.ts";
 
+export const DEFAULT_SUNSETS_FILE = "sunsets.yaml";
+
 export type CheckSunsetsOptions = {
   readonly today: string;
+  readonly file?: string;
   readonly runCommands?: boolean;
   readonly warnDue?: boolean;
 };
@@ -171,16 +174,18 @@ function listRepoFiles(root: string): ReadonlyArray<string> {
   return out;
 }
 
-function parseSunsetsFile(root: string): Result.Result<ReadonlyArray<Sunset>, SunsetFinding> {
-  const filePath = join(root, "sunsets.yaml");
+function parseSunsetsFile(
+  root: string,
+  file: string,
+): Result.Result<ReadonlyArray<Sunset>, SunsetFinding> {
+  const filePath = join(root, file);
   if (!existsSync(filePath)) {
     return Result.fail({
       level: "fail",
       kind: "schema",
-      id: "sunsets.yaml",
-      detail: "missing at repository root",
-      handoff:
-        "Run `starship init` or create `sunsets.yaml` (write `[]` explicitly when no workarounds exist).",
+      id: file,
+      detail: "missing",
+      handoff: `Create \`${file}\` (write \`[]\` explicitly when no workarounds exist); \`starship init\` scaffolds the default \`${DEFAULT_SUNSETS_FILE}\`.`,
     });
   }
 
@@ -191,7 +196,7 @@ function parseSunsetsFile(root: string): Result.Result<ReadonlyArray<Sunset>, Su
       return Result.fail({
         level: "fail",
         kind: "schema",
-        id: "sunsets.yaml",
+        id: file,
         detail: "empty file (write `[]` explicitly when no workarounds exist)",
       });
     }
@@ -200,7 +205,7 @@ function parseSunsetsFile(root: string): Result.Result<ReadonlyArray<Sunset>, Su
     return Result.fail({
       level: "fail",
       kind: "schema",
-      id: "sunsets.yaml",
+      id: file,
       detail: `invalid YAML: ${error instanceof Error ? error.message : String(error)}`,
     });
   }
@@ -210,7 +215,7 @@ function parseSunsetsFile(root: string): Result.Result<ReadonlyArray<Sunset>, Su
     return Result.fail({
       level: "fail",
       kind: "schema",
-      id: "sunsets.yaml",
+      id: file,
       detail: `schema mismatch: ${decoded.failure.message}`,
     });
   }
@@ -218,21 +223,30 @@ function parseSunsetsFile(root: string): Result.Result<ReadonlyArray<Sunset>, Su
   return Result.succeed(decoded.success);
 }
 
-function declaredWaivers(root: string): SunsetWaivers {
-  const parsed = parseSunsetsFile(root);
+function declaredWaivers(root: string, file: string): SunsetWaivers {
+  const parsed = parseSunsetsFile(root, file);
   return sunsetWaivers(Result.isFailure(parsed) ? [] : parsed.success);
 }
 
-export function sunsetImportWaivers(root: string): ReadonlyArray<SunsetImportWaiver> {
-  return declaredWaivers(root).imports;
+export function sunsetImportWaivers(
+  root: string,
+  file: string = DEFAULT_SUNSETS_FILE,
+): ReadonlyArray<SunsetImportWaiver> {
+  return declaredWaivers(root, file).imports;
 }
 
-export function sunsetLintOverrides(root: string): ReadonlyArray<SunsetLintOverride> {
-  return declaredWaivers(root).lintOverrides;
+export function sunsetLintOverrides(
+  root: string,
+  file: string = DEFAULT_SUNSETS_FILE,
+): ReadonlyArray<SunsetLintOverride> {
+  return declaredWaivers(root, file).lintOverrides;
 }
 
-export function quarantinedPaths(root: string): ReadonlyArray<string> {
-  return declaredWaivers(root).quarantinedPaths;
+export function quarantinedPaths(
+  root: string,
+  file: string = DEFAULT_SUNSETS_FILE,
+): ReadonlyArray<string> {
+  return declaredWaivers(root, file).quarantinedPaths;
 }
 
 function runCommand(root: string, run: string): CommandRun {
@@ -250,7 +264,7 @@ function runCommand(root: string, run: string): CommandRun {
 }
 
 export function checkSunsets(root: string, options: CheckSunsetsOptions): SunsetEvaluation {
-  const parsed = parseSunsetsFile(root);
+  const parsed = parseSunsetsFile(root, options.file ?? DEFAULT_SUNSETS_FILE);
   if (Result.isFailure(parsed)) {
     return {
       count: 0,

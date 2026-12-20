@@ -155,6 +155,49 @@ describe("@stacbuild/starship/sunset", () => {
     ]);
   });
 
+  test("reads the ledger a custom file names, and every reader defaults to sunsets.yaml", () => {
+    const repo = makeRepo({
+      "apps/worker/package.json": "{}\n",
+      "src/legacy.ts": "",
+      "sunsets.yaml": "[]\n",
+      "ops/sunsets.yaml": [
+        ...waiverEntry(
+          "covered",
+          "apps/worker/package.json",
+          "apps/worker/package.json",
+          "2026-07-01",
+        ),
+        ...lintEntry("legacy", "src/legacy.ts", ["{ rule: no-console, path: src/legacy.ts }"]),
+        "  quarantine: true",
+      ].join("\n"),
+    });
+    const file = "ops/sunsets.yaml";
+
+    expect(checkSunsets(repo, { today: "2026-06-01", file }).count).toBe(2);
+    expect(sunsetImportWaivers(repo, file)).toEqual([
+      { sunset: "covered", manifest: "apps/worker/package.json", specifier: "@x/api/client" },
+    ]);
+    expect(sunsetLintOverrides(repo, file)).toEqual([
+      { files: ["src/legacy.ts", "src/legacy.ts/**"], rules: { "no-console": "off" } },
+    ]);
+    expect(quarantinedPaths(repo, file)).toEqual(["src/legacy.ts"]);
+    expect(checkSunsets(repo, { today: "2026-06-01" }).count).toBe(0);
+    expect(sunsetImportWaivers(repo)).toEqual([]);
+    expect(quarantinedPaths(repo)).toEqual([]);
+
+    const missing = checkSunsets(repo, { today: "2026-06-01", file: "ops/missing.yaml" });
+    expect(missing.findings).toEqual([
+      {
+        level: "fail",
+        kind: "schema",
+        id: "ops/missing.yaml",
+        detail: "missing",
+        handoff:
+          "Create `ops/missing.yaml` (write `[]` explicitly when no workarounds exist); `starship init` scaffolds the default `sunsets.yaml`.",
+      },
+    ]);
+  });
+
   test("turns lint waivers into one Oxlint override per path with every waived rule off", () => {
     const repo = makeRepo({
       "apps/web/src/legacy.ts": "",
