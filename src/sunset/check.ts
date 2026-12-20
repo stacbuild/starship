@@ -224,8 +224,16 @@ function parseSunsetsFile(
 }
 
 function declaredWaivers(root: string, file: string): SunsetWaivers {
+  if (!existsSync(join(root, file))) {
+    return sunsetWaivers([]);
+  }
   const parsed = parseSunsetsFile(root, file);
-  return sunsetWaivers(Result.isFailure(parsed) ? [] : parsed.success);
+  if (Result.isFailure(parsed)) {
+    throw new Error(
+      `${file} is invalid, so Starship cannot read its lint waivers: ${parsed.failure.detail}. Fix ${file} (quote rule ids that start with @, such as "@nkzw/no-instanceof") and run \`starship check\`.`,
+    );
+  }
+  return sunsetWaivers(parsed.success);
 }
 
 export function sunsetImportWaivers(

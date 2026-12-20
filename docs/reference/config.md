@@ -281,3 +281,9 @@ type ToOxlintOptions = {
 When `Starship.sunsets({ file })` names another ledger, pass that path as the second argument of
 `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides`. The
 [getting-started guide](../getting-started.md#oxlintconfigts) shows a full `oxlint.config.ts`.
+
+The three readers return no waivers when the ledger does not exist. When it exists but is not
+valid YAML or fails the `sunsets.yaml` schema, they throw an error that names the file and the
+problem, so `starship lint` stops instead of linting without the waivers. YAML reserves `@` at
+the start of a value: quote a `waiveLint` rule id that starts with it, as in
+`{ rule: "@nkzw/no-instanceof", path: src/legacy.ts }`.

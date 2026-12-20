@@ -51,7 +51,9 @@ trigger and human owner.
      `{ rule: <plugin/rule>, path: <file, directory, or glob> }`. The host's
      Oxlint config spreads `sunsetLintOverrides(root)` into `overrides`, so
      the rule is off for that path until the entry is deleted. Every `path`
-     must match a file and fall under the entry's `paths`.
+     must match a file and fall under the entry's `paths`. Quote a rule id
+     that starts with `@` (`rule: "@nkzw/no-instanceof"`): YAML rejects an
+     unquoted `@`, and an invalid ledger stops `starship lint`.
    - `remove`: exact cleanup steps once triggered.
    - `owner`: the human responsible for retiring or extending it.
 3. Run `starship check` to confirm schema validity and path matching.
