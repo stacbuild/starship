@@ -544,6 +544,11 @@ describe("@stacbuild/starship/cli", () => {
     writeWorkspace(repo, "packages/kit/package.json", { name: "@x/kit" });
     mkdirSync(join(repo, "packages/orders/src"), { recursive: true });
     mkdirSync(join(repo, "packages/kit/src"), { recursive: true });
+    const bootstrap = runCheck(repo, { today: "2026-06-01" });
+    expect(bootstrap.exitCode).toBe(0);
+    expect(bootstrap.stdout).toContain("✓ oracles.lock: 0 law(s) locked");
+    expect(existsSync(join(repo, "oracles.lock"))).toBe(false);
+
     const refund = join(repo, "packages/orders/src/refund.oracle.test.ts");
     writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays once."));
     writeFileSync(
@@ -551,7 +556,7 @@ describe("@stacbuild/starship/cli", () => {
       oracleFile("String(1)", "Unread."),
     );
     const directive =
-      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bun run starship oracle lock` without explicit user approval. Show this diff to the user first.";
+      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.";
 
     const missing = runCheck(repo, { today: "2026-06-01" });
     expect(missing.exitCode).toBe(1);

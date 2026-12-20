@@ -178,7 +178,7 @@ Turns on the `oracle/*` rules when `oxlint.config.ts` also passes `createOracleJ
 | :--- | :--- | :--- |
 | `testHarnesses` | `["@effect/vitest"]` | Packages whose `it` and `test` register tests, for `oracle/no-unit-test`. |
 | `strict` | `[]` | Rules that make `starship oracle` fail the packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. |
-| `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`). `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
+| `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
 | `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
 | `banFakeAttribution` | `false` | Turns on `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. |
 

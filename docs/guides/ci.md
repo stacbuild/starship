@@ -99,7 +99,8 @@ Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
 `oracles.lock` is the human-reviewed copy of every oracle law. With
 `Starship.oracle({ lock: {} })` in `packs`, `starship check` compares each law's `id`, package,
 `statement`, and `limits` with the lock, and prints a word diff of every added, changed, or removed
-law when they differ.
+law when they differ. While no oracle file declares a law, `starship check` passes without the lock
+file, so a repository can turn the lock on before it writes its first oracle.
 
 A changed law changes what the code must do, so a person approves it:
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Result } from "effect";
 import type { LockedLaw, LockWorkspace } from "./lock.ts";
@@ -361,7 +361,34 @@ describe("checkOracleLock and writeOracleLock", () => {
     );
     expect(message).toContain("returns the paid amount at [-most-] {+least+} 3 times.");
     expect(message).toContain(
-      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bun run starship oracle lock` without explicit user approval. Show this diff to the user first.",
+      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
+    );
+  });
+
+  test("pass with no lock file while no law exists, and fail once a law appears or a locked law is removed", () => {
+    const root = repo({ "packages/orders/src/refund.ts": "export const refund = 1;\n" });
+    expect(checkOracleLock(root, [ORDERS])).toEqual({
+      status: "locked",
+      file: "oracles.lock",
+      count: 0,
+    });
+    expect(existsSync(join(root, "oracles.lock"))).toBe(false);
+
+    writeFiles(root, { "packages/orders/src/refund.oracle.test.ts": REFUND_FILE });
+    const added = checkOracleLock(root, [ORDERS]);
+    expect(added.status === "differs" ? [added.missing, added.diff.added.length] : []).toEqual([
+      true,
+      1,
+    ]);
+
+    expect(Result.isSuccess(writeOracleLock(root, [ORDERS]))).toBe(true);
+    rmSync(join(root, "packages/orders/src/refund.oracle.test.ts"));
+    const removed = checkOracleLock(root, [ORDERS]);
+    expect(
+      removed.status === "differs" ? [removed.missing, removed.diff.removed.length] : [],
+    ).toEqual([false, 1]);
+    expect(removed.status === "differs" ? removed.message : "").toContain(
+      "oracles.lock: 0 added, 0 changed, 1 removed law(s)",
     );
   });
 
