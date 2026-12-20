@@ -3,8 +3,8 @@
 How we build software with Starship: why fast-moving, agent-assisted codebases
 decay, how recurring failure modes share one root cause, how six pillars reverse
 them, and the closed feedback loops that keep the system healthy over time.
-See [../README.md](../README.md#modules-and-subpath-exports)
-for the package map and [influences.md](influences.md) for primary sources.
+See [reference/exports.md](reference/exports.md) for the package map and
+[influences.md](influences.md) for primary sources.
 
 ---
 
@@ -121,10 +121,14 @@ acyclicity, domain and vendor isolation, shared browser safety, the raw
 `Starship.database({ package, schemaPrefix, runtimeSubpath, allowedSubpaths,
 banOrmInApps })`, `Starship.effect({ hosts, banVendorTransport,
 deterministicKinds })`, `Starship.ambientEnv({ envModules, allow })`,
-`Starship.oracle({ testHarnesses, strict })`, `Starship.sunsets()`,
-`Starship.papercuts()`, `Starship.context()`, `Starship.fileSize({ budgets })`
-for per-path line budgets, and `Starship.rules([...])` for the repository's
-own deny rules by package name or `{ kind: [...] }`.
+`Starship.oracle({ testHarnesses, strict, lock, maxStatementChars,
+banFakeAttribution })`, `Starship.sunsets({ file })`,
+`Starship.papercuts({ file })`, `Starship.context()`,
+`Starship.fileSize({ budgets })` for per-path line budgets,
+`Starship.thinShell({ budgets: [{ maxBranches, paths }] })` for per-function
+branch budgets in I/O shells, and `Starship.rules([...])` for the repository's
+own deny rules by package name or `{ kind: [...] }`. The
+[config reference](reference/config.md) gives every option.
 
 - **One policy engine, zero manual allowlists:** `@stacbuild/starship/core` compiles the
   config into one plain-JSON policy and judges every manifest edge
@@ -165,11 +169,11 @@ own deny rules by package name or `{ kind: [...] }`.
   empty every-minute polling), and never add throwaway compatibility shims for
   brief backend-to-web deploy windows.
 
-**Modules that enforce Pillar 1:** [`@stacbuild/starship/core`](../README.md#modules-and-subpath-exports) (the
+**Modules that enforce Pillar 1:** [`@stacbuild/starship/core`](reference/exports.md#core) (the
 `starship.config.ts` schema, packs, policy evaluators, and rule metadata),
-[`@stacbuild/starship/dag`](../README.md#modules-and-subpath-exports) (workspace DAG & acyclicity check in CI, `starship dag`
+[`@stacbuild/starship/dag`](reference/exports.md#dag) (workspace DAG & acyclicity check in CI, `starship dag`
 printer), and
-[`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (per-kind import boundaries from the compiled policy,
+[`@stacbuild/starship/lint`](reference/exports.md#lint) (per-kind import boundaries from the compiled policy,
 locking each slice owner to its own schema subpath and keeping ORM imports out
 of apps).
 
@@ -234,7 +238,7 @@ without bespoke scaffolding:
   (unhandled errors, missing requirements, unexecuted effects, miswired layers,
   and API suggestions) fails CI automatically.
 
-**Modules that enforce Pillar 2:** [`@stacbuild/starship/effect`](../README.md#modules-and-subpath-exports) (`@effect/tsgo` base
+**Modules that enforce Pillar 2:** [`@stacbuild/starship/effect`](reference/exports.md#effect) (`@effect/tsgo` base
 tsconfig, the `starship-effect` skill, and the `starship-effect/*` lint rules:
 `no-effect-run` for `Effect.run*`, `ManagedRuntime.make`, and web handler
 builders outside apps, tooling, the effect pack's `hosts`, and tests;
@@ -242,7 +246,7 @@ builders outside apps, tooling, the effect pack's `hosts`, and tests;
 randomness; `no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
 `one-http-api-group`; and the opt-in `no-vendor-transport`) wired into
-[`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports).
+[`@stacbuild/starship/lint`](reference/exports.md#lint).
 
 ---
 
@@ -309,14 +313,20 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     the `fileSize` pack gives it, counting only lines that hold code. The
     `starship-architecture` skill shows where the split goes: by domain noun,
     or pure logic apart from I/O adapters.
+  - **Thin shells:** `starship/thin-shell` caps the branch points (`if`, `?:`,
+    a `case` with a test, loops, `&&`, and `||`; never `??`) of each function
+    under the paths a `Starship.thinShell({ budgets: [{ maxBranches, paths }] })`
+    budget names. Shells such as `src/http/` and `src/repo/` sit outside strict
+    oracle ownership, so a decision there is one no oracle checks; the rule
+    pushes it into a pure module an oracle owns.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, zero prose
     comments, and banned em-dashes** enforced in the same fast pass.
 
-**Modules that enforce Pillar 3:** [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (Oxlint type-aware runner
+**Modules that enforce Pillar 3:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (Oxlint type-aware runner
 with `--doctor`, strict prod+test preset, test-integrity rules,
-`no-prose-comments`, `no-em-dash`, `no-junk-drawer-files`, `file-size`, and
-sunset quarantine) together with
-[`@stacbuild/starship/effect`](../README.md#modules-and-subpath-exports)
+`no-prose-comments`, `no-em-dash`, `no-junk-drawer-files`, `file-size`,
+`thin-shell`, and sunset quarantine) together with
+[`@stacbuild/starship/effect`](reference/exports.md#effect)
 (Effect lint rules and `@effect/tsgo`).
 
 ---
@@ -359,7 +369,18 @@ and lint rules:
    - **Laws:** each `oracleProperty` states one human-approved law (its `law`:
      a "For every ..." statement, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
-     changes one.
+     changes one. `Starship.oracle({ maxStatementChars })` turns on
+     `oracle/law-concise`, which keeps each statement short enough to review
+     at a glance, and `Starship.oracle({ banFakeAttribution: true })` turns on
+     `oracle/no-fake-attribution`, which rejects a person's approval stamp
+     (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
+     cannot prove who approved a law.
+   - **The law lock:** with `Starship.oracle({ lock: {} })`, `oracles.lock`
+     holds the reviewed copy of every law (`id`, package, `statement`, and
+     `limits`). `starship check` fails with a word diff whenever an oracle
+     file's laws differ from it. Only `starship oracle lock`, run with a
+     human's explicit approval of that diff, rewrites the lock, so every
+     change to what the code must do reaches a person.
    - **Independent model:** a pure function, reference structure, transition
      table, or step function computes the expected observation from the plan
      alone. It never imports or mirrors production's machinery, and lint
@@ -418,10 +439,11 @@ and lint rules:
   migration backfills and large case matrices run on the PR and are never
   committed. A flaky test is a fault to fix or delete, never retry around.
 
-**Modules that enforce Pillar 4:** [`@stacbuild/starship/oracle`](../README.md#modules-and-subpath-exports) (the oracle runtime
+**Modules that enforce Pillar 4:** [`@stacbuild/starship/oracle`](reference/exports.md#oracle) (the oracle runtime
 facade over `@tanstack/oracles`, the `starship oracle` gap check, the `oracle/*`
-lint rules, and the five oracle skills) and
-[`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (the four hard test bans). Each host
+lint rules, the law lock that `starship check` compares with `oracles.lock` and
+only `starship oracle lock` rewrites, and the five oracle skills) and
+[`@stacbuild/starship/lint`](reference/exports.md#lint) (the four hard test bans). Each host
 repository owns its actual test, Postgres, E2E, and smoke runtimes.
 
 ---
@@ -446,8 +468,9 @@ repository owns its actual test, Postgres, E2E, and smoke runtimes.
 ### How Starship solves it
 
 Enforce **zero inline prose comments in source files** (allowing only mechanical
-compiler/linter directives such as `@ts-expect-error`, `oxlint-disable`, and
-`prettier-ignore`, with no free-form quirk loophole) and enforce **plain,
+compiler and formatter directives such as `@ts-expect-error` and
+`prettier-ignore`, with no free-form quirk loophole; `starship lint` passes
+`--no-inline-config`, so an `oxlint-disable` comment turns nothing off) and enforce **plain,
 human-sounding engineering prose** across docs and chat (deterministic prose
 linting for em-dashes, chatbot residue, negative parallelism, inflated verbs,
 and hype words, paired with a short `writing` skill for structure and voice).
@@ -462,18 +485,19 @@ directly in the lint error message:
 | **Planned temporary scaffolding** | **`sunsets.yaml`** (schema-validated YAML + generated JSON Schema; never hot-loaded into normal prompts) | Managed via the `sunsets` skill; checked uncached in CI on every run (`semver`, `command`, `expires`, orphan check, `quarantine: true`) |
 | **Unplanned friction / API traps** | **`papercuts.yaml`** (schema-validated YAML + generated JSON Schema) | Written via the `log-papercut` skill; schema-checked in CI; triaged regularly into real fixes |
 | **External platform/runtime quirks** | **Test description + assertion** (or the vendor's oracle `Layer`s) | Removing a workaround immediately fails a test explaining *why* it is needed |
-| **Work history / "why we changed X"** | **Git + Entire checkpoints** (`/explain`) | Queried on demand; never pollutes live code |
+| **Work history / "why we changed X"** | **Git history and the PR and agent session records the host keeps** | Queried on demand; never pollutes live code |
 
-**Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (`no-prose-comments` +
-`no-em-dash` + `quarantine: true` import blocker), [`@stacbuild/starship/context`](../README.md#modules-and-subpath-exports) (starter templates,
+**Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (`no-prose-comments` +
+`no-em-dash` + `quarantine: true` import blocker), [`@stacbuild/starship/context`](reference/exports.md#context) (starter templates,
 `writing` skill for docs & chat, and `starship check` for required files, line
 caps, live relative links, a map row and `CONTEXT.md` for every `domain` and
-stateful `vendor`, and mechanical prose linting), [`@stacbuild/starship/sunset`](../README.md#modules-and-subpath-exports) (`sunsets.yaml` Effect Schema
+stateful `vendor`, and mechanical prose linting), [`@stacbuild/starship/sunset`](reference/exports.md#sunset) (`sunsets.yaml` Effect Schema
 + generated JSON Schema, `sunsets` skill, uncached CI trigger/expiry/orphan
-checker), [`@stacbuild/starship/papercut`](../README.md#modules-and-subpath-exports) (`papercuts.yaml` Effect Schema + generated JSON
-Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports)
-(`starship init`, `starship check`, `starship dag`, `starship schemas`,
-`starship papercut triage`).
+checker), [`@stacbuild/starship/papercut`](reference/exports.md#papercut) (`papercuts.yaml` Effect Schema + generated JSON
+Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](reference/exports.md#cli)
+(`starship init`, `starship check`, `starship dag`, `starship explain`,
+`starship lint`, `starship oracle`, `starship oracle lock`, `starship schemas`,
+and `starship papercut triage`; see the [CLI reference](reference/cli.md)).
 
 ---
 
@@ -526,7 +550,7 @@ strong-model calibration audits) in its own review skill or review bot.
 Static rules alone decay if nothing closes the feedback loop. Starship runs five
 continuous loops:
 
-1. **The Sunset Loop (planned workarounds → guaranteed retirement)** ([`@stacbuild/starship/sunset`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports))
+1. **The Sunset Loop (planned workarounds → guaranteed retirement)** ([`@stacbuild/starship/sunset`](reference/exports.md#sunset) + [`@stacbuild/starship/lint`](reference/exports.md#lint) + [`@stacbuild/starship/cli`](reference/exports.md#cli))
    - *Enter:* Any deliberate temporary workaround goes through the `sunsets`
      skill into schema-validated `sunsets.yaml` with `paths`, `trigger`
      (`semver`, `command`, or `state`), `expires`, `remove`, `owner`, and
@@ -537,11 +561,12 @@ continuous loops:
      Orphaned paths fail immediately; a satisfied `semver` or `command` trigger
      or passed `expires` date fails CI and **hands the decision back to the
      human owner** (retire now using `remove`, or explicitly extend `expires`;
-     agents must never silently bump `expires`).
+     agents must never silently bump `expires`). A deploy from `main` reports
+     a due sunset as a warning (`--warn-due`), so a hotfix never waits on it.
    - *Exit:* Workaround and its `sunsets.yaml` entry are deleted together in the
      same PR.
 
-2. **The Papercut Loop (unplanned friction → structural upgrade)** ([`@stacbuild/starship/papercut`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports))
+2. **The Papercut Loop (unplanned friction → structural upgrade)** ([`@stacbuild/starship/papercut`](reference/exports.md#papercut) + [`@stacbuild/starship/cli`](reference/exports.md#cli))
    - *Capture:* Whenever an agent hits unexpected friction (confusing API, stale
      doc, missing guardrail, broken script), it uses the `log-papercut` skill to
      record one concise, schema-validated entry in `papercuts.yaml` and moves on
@@ -553,20 +578,25 @@ continuous loops:
      (redesign the API, add a lint rule, improve a doc/template), then removes
      the resolved entries.
 
-3. **The Refactor-First Static Loop (lint/type signal → clean code)** ([`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/effect`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/dag`](../README.md#modules-and-subpath-exports))
+3. **The Refactor-First Static Loop (lint/type signal → clean code)** ([`@stacbuild/starship/lint`](reference/exports.md#lint) + [`@stacbuild/starship/effect`](reference/exports.md#effect) + [`@stacbuild/starship/dag`](reference/exports.md#dag))
    - Strict typecheck, `@effect/tsgo`, workspace DAG checks, and `starship lint`
      run in seconds across both production and test code. Violations trigger
      clean refactors rather than rule exceptions, keeping one uniform style that
      agents imitate on the first pass.
 
-4. **The Verification Loop (human law → continuous proof → safe refactors)** ([`@stacbuild/starship/oracle`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/dag`](../README.md#modules-and-subpath-exports))
+4. **The Verification Loop (human law → continuous proof → safe refactors)** ([`@stacbuild/starship/oracle`](reference/exports.md#oracle) + [`@stacbuild/starship/lint`](reference/exports.md#lint) + [`@stacbuild/starship/dag`](reference/exports.md#dag))
    - Human-owned oracle laws, generated campaigns, mandatory per-law
      calibrations, the `starship oracle` gap check (no surviving mutants),
      DB-constraint checks, and preview E2E proof
      verify observable behavior continuously, freeing agents
      to refactor internals aggressively without fear of silent regressions.
+   - The law lock closes the loop on the laws themselves: `starship check`
+     fails when an oracle file's laws differ from `oracles.lock`, and only
+     `starship oracle lock`, run after a human approves the printed diff,
+     rewrites it. Agents refactor code freely; a change to what the code must
+     do always passes through a person.
 
-5. **The Review Calibration Loop (low noise → no silent drift)** (the host repository's review tooling; no Starship package yet)
+5. **The Review Calibration Loop (low noise → no silent drift)** (the host repository's review tooling; no Starship module yet)
    - Tracking pushes/PR, send-backs/PR, and dismissals/PR alongside a periodic
      strong-model audit of accepted dismissals and dropped findings ensures low
      review noise never hides real defects; any real miss gets promoted into a
