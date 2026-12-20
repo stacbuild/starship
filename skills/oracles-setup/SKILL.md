@@ -82,11 +82,16 @@ import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 A module that runs in a browser or a native app and only registers routes
 imports `@stacbuild/starship/oracle/route`, which loads no Node built-ins.
 
-**No Vitest config.** `starship oracle` writes a generated config to
-`node_modules/.starship-oracle/vitest.config.mjs` in the package on every run,
-from `createOracleVitestConfig()` in `@stacbuild/starship/oracle/vitest`. It includes
+**No Vitest config.** `starship oracle` generates one at
+`node_modules/.starship-oracle/vitest.config.mjs` in the package, from
+`createOracleVitestConfig()` in `@stacbuild/starship/oracle/vitest`. It includes
 exactly the oracle files `starship oracle` found in the package, never those
-of a nested package. When the package needs a setup file (for
+of a nested package. A run rewrites the file only when its content changes,
+so an unchanged set of oracle files keeps the same config, and the gap
+check's SQLite evidence cache (`evidence.sqlite` in its state directory under
+the OS temporary directory) stays valid between cold runs. The CI guide
+(`docs/guides/ci.md` in the installed `@stacbuild/starship` package) shows how
+to keep that cache between CI runs. When the package needs a setup file (for
 `configureOracles`, below), write a config file that exports
 `createOracleVitestConfig({ setupFiles: [...] })` and pass it with
 `--config <file>` (relative to the package). Its include must cover every
@@ -127,7 +132,8 @@ the probe statement `probing && globalThis.__oracleProbe?.(...)` lints clean.
 A test harness that wraps a runner's `it` or `test` (`@effect/vitest` by
 default) registers tests too: name the repository's own harness packages with
 `Starship.oracle({ testHarnesses: ["@your/testing"] })`, and
-`oracle/no-unit-test` and `oracle/require-oracle-tests` follow them.
+`oracle/no-unit-test` follows them. When you turn on
+`oracle/require-oracle-tests`, pass the same list as its `harnesses` option.
 
 **Strict ownership.** A `strict` rule makes `starship oracle` fail the
 packages it selects on code no oracle owns, as `--strict-ownership` does for
@@ -155,7 +161,26 @@ an excluded path never hides logic from the gap check. Widen `exclude` only
 when a new adapter directory appears, never to make a run pass;
 `oracles-review` reports either change as a quiet exclusion.
 
-The rules, all errors:
+**Law lock.** Turn on the lock and the two law rules in the same pack:
+
+```ts
+Starship.oracle({
+  testHarnesses: ["@your/testing"],
+  lock: {},
+  maxStatementChars: 750,
+  banFakeAttribution: true,
+}),
+```
+
+With `lock`, `starship check` compares every law (its `id`, package,
+`statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
+with a word diff while they differ. `lock.exclude` takes package-name globs
+whose laws stay out of the lock. Do not write the lock now: step 7 writes it
+once the developer approves the first oracle's laws. Ask the developer
+before you protect the lock file with a `CODEOWNERS` entry.
+
+The rules. With `Starship.oracle()` and the plugin, the first six are errors;
+the last three are opt-in:
 
 | Rule | Applies to | Rejects |
 | :--- | :--- | :--- |
@@ -166,6 +191,8 @@ The rules, all errors:
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
 | `oracle/require-oracle-tests` | every source file, opt-in | test files and test code outside the allowed files in workspaces of the configured kinds |
+| `oracle/law-concise` | oracle files, opt-in through `maxStatementChars` | a `law.statement` longer than that many characters |
+| `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 
 `oracle/require-oracle-tests` is off in `ORACLE_RULES`. A repository that has
 moved its behavior tests to oracles turns it on through `toOxlintConfig`'s
@@ -211,23 +238,25 @@ review. Work oracle first: probe the real code, propose laws with their
 authority, make the oracle fail on a bug before fixing production, and never
 weaken or quarantine an oracle. Run oracles only through `starship oracle`
 (never Vitest alone); green is not done until it reports no gaps, and there
-are no equivalent mutants. Skills: `oracles-explore` (find where an oracle
-helps), `oracles-design` (before changing an oracle or the code it owns),
-`oracles-review`, and `oracles-evaluate-review`.
+are no equivalent mutants. `oracles.lock` holds the approved laws: never edit
+it or run `starship oracle lock` without explicit user approval, and show the
+user the law diff `starship check` prints first. Skills: `oracles-explore`
+(find where an oracle helps), `oracles-design` (before changing an oracle or
+the code it owns), `oracles-review`, and `oracles-evaluate-review`.
 ```
 
 ## 5. Make the skills findable
 
-The five skills ship in the package's `skills/` directory. Link each one into
-every skills directory the developer's agents read, the way the repository
-links its other Starship skills (for example
-`.agents/skills/<name> -> <path to @stacbuild/starship>/skills/<name>`, and
-`.claude/skills/<name> -> ../../.agents/skills/<name>`), for each of
-`oracles-explore`, `oracles-design`, `oracles-review`,
-`oracles-evaluate-review`, and `oracles-setup`. A link always reads the
-installed version. Check that git does not ignore the skills directories
-(`git check-ignore .agents/skills .claude/skills`). Never overwrite a skill
-with the same name without asking.
+`starship init` links all ten Starship skills, the five oracle skills
+included, into `.agents/skills/<name>` and `.claude/skills/<name>`, so a link
+always reads the installed version. Check that `oracles-explore`,
+`oracles-design`, `oracles-review`, `oracles-evaluate-review`, and
+`oracles-setup` are there. If they are not, run `starship init`: it skips
+every file and link that exists and never replaces a real directory, so it
+never overwrites a skill with the same name; tell the developer about each
+`skipped` line. For an agent that reads another skills directory, link the
+same skills there. Check that git does not ignore the skills directories
+(`git check-ignore .agents/skills .claude/skills`).
 
 ## 6. Build the first oracle
 
@@ -355,13 +384,20 @@ hand makes the oracle fail, or the report shows the change never ran), show
 the developer the evidence, record it with the `log-papercut` skill, and go
 on. Do not rewrite production or the oracle to make it go away.
 
+**Lock the laws.** Once the oracle passes, run `starship check`: with
+`lock: {}` it fails and prints every new law. Show that diff to the
+developer. Only after they approve it, run `starship oracle lock` from the
+repository root, and commit `oracles.lock` with the oracle file.
+`starship check` passes once the lock matches.
+
 ## 8. Report
 
 Tell the developer:
 
 - the `@stacbuild/starship` version and where configuration changed
 - which skill links were written
-- the first oracle's law and its result
+- the first oracle's law and its result, and whether the developer approved
+  it into `oracles.lock`
 - the gap check's totals, and every gap left, grouped as: open because its
   inputs lie outside the law's stated limits (recommend widening the grammar
   and the law; the developer decides, and these are not closed); allowed

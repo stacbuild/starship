@@ -359,7 +359,8 @@ feature brief, including one handed to a subagent, is never approval.
 
 Write each law's statement in three to five sentences, at most 750
 characters, in the domain terms `GLOSSARY.md` defines. Once the oracle file
-exists, `starship check` prints the law diff against `oracles.lock`: stop,
+exists and `Starship.oracle({ lock })` is on, `starship check` prints the law
+diff against `oracles.lock`: stop,
 show that diff to the developer, and run `bun run starship oracle lock` only
 after they approve it.
 

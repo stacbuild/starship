@@ -7,7 +7,10 @@ builds bundled JavaScript and `.d.ts` files into `dist/`, and publishes `dist/`
 to npm through Release Please and npm trusted publishing.
 
 Start here for orientation:
-- [README.md](README.md): what each module does and how a repository adopts it.
+- [README.md](README.md): the front door; [docs/](docs/) holds the getting-started guide, the
+  adoption and CI guides, and the CLI, config, exports, and rules references.
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md): how changes and reports
+  reach the repository.
 - [CONTEXT-MAP.md](CONTEXT-MAP.md): the module map and the internal dependency graph.
 - [GLOSSARY.md](GLOSSARY.md): canonical vocabulary.
 - [starship.config.ts](starship.config.ts): this repository's own Starship policy (zones, packs, budgets).

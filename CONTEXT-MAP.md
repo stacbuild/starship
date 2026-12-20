@@ -34,7 +34,7 @@ so they stay free of `core`. `src/core` also has its own
 | [templates/](templates/) | starter files `starship init` copies |
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
 | [tsconfig/](tsconfig/) | the `@effect/tsgo` base tsconfig behind `@stacbuild/starship/effect/tsconfig.json` |
-| [docs/](docs/) | the manifesto, its influences, and the rules reference `bun run docs:rules` generates |
+| [docs/](docs/) | getting started, the adoption and CI guides, the CLI, config, exports, and rules references (`bun run docs:rules` generates the rules page), the manifesto, and its influences |
 | `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts); gitignored |
 
 ## Verification

@@ -24,9 +24,10 @@ the lineage and can revisit primary sources.
   - Prompted treating inline narration, tautological JSDoc essays, and inline
     changelogs as active context poison rather than harmless noise.
 - **`przytrzask/pi-anti-slop` (`no-ai-comments`):**
-  - Inspired Starship's compact allow-list comment lint rule (`allowJSDoc:
-    false`, directives only) with an **instructive error message** telling the
-    agent where each kind of fact belongs instead.
+  - Inspired Starship's allow-list comment lint rule
+    (`starship/no-prose-comments`: no JSDoc or prose, only compiler, linter,
+    formatter, and coverage directives) with an **instructive error message**
+    telling the agent where each kind of fact belongs instead.
 
 ## 2. Strict, fast native linting (Oxlint on `bun lint`)
 

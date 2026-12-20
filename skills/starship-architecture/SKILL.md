@@ -23,11 +23,20 @@ Dependencies point down: `app` -> `domain` | `vendor` -> `platform` ->
 `shared`. A `domain` and a `vendor` never import each other: the calling
 package declares a port, and the app wires the other package into it. Run
 `starship dag` to print the graph and `starship check` to verify it.
+`starship check` judges `package.json` edges; `starship lint` judges imports
+with `starship/boundary-imports`, which also requires every cross-workspace
+import to use the package name, never a relative path into another
+workspace.
 
 Inside one workspace:
 
 - `zones` name internal layers by path, and each zone's `allowZones` and
-  `denyZones` say which zones it may import (`starship/import-zone`).
+  `denyZones` say which zones it may import. Two ids name this check:
+  `starship/import-zones` is the Oxlint rule that `starship lint` runs on
+  relative imports, and each finding it reports carries the core policy id
+  `starship/import-zone`, which its message tells you to explain. Search lint
+  output for `starship(import-zones)` and run
+  `starship explain starship/import-zone`.
 - `allowedPaths` lists the only paths a non-test file may live under
   (`starship/allowed-paths`). Ask the owner before adding a top-level
   directory to it.
@@ -86,7 +95,21 @@ oracle check it. Move the decision into a pure module and own it. Never widen
 `exclude` to make a run pass. A `Starship.thinShell({ budgets })` pack caps
 the branch points (`if`, `?:`, a `case` with a test, loops, `&&`, `||`) of
 each function under the paths it names (`starship/thin-shell`); `??` does not
-count.
+count, and a nested function counts on its own. Paths are
+repository-relative, and the last budget whose paths match a file wins:
+
+```ts
+Starship.thinShell({
+  budgets: [
+    { maxBranches: 6, paths: ["packages/*/src/repo/**", "packages/*/src/http/**"] },
+    { maxBranches: 2, paths: ["packages/orders/src/http/**"] },
+  ],
+}),
+```
+
+When a shell function passes its budget, extract the decision into a pure
+function an oracle owns and call it from the shell. Write a default for an
+absent value with `??`. Ask the owner before raising a budget.
 
 ## Rule index
 
@@ -95,6 +118,8 @@ Run `starship explain <rule-id>` for a rule's reason, its fixes ranked
 id lists every rule.
 
 - `starship/kind-matrix`, `starship/domain-vendor-isolation`
-- `starship/import-zone`, `starship/allowed-paths`
+- `starship/boundary-imports` (lint: imports across workspaces)
+- `starship/import-zones` (the lint rule) and `starship/import-zone` (the
+  policy id its findings carry), `starship/allowed-paths`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`
 - `typescript/consistent-type-definitions`

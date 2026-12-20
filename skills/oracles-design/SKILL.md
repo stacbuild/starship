@@ -87,21 +87,29 @@ the prose lives in the oracle's own strings and names, never in a comment:
 
 - **Each `oracleProperty` carries one law**, so a failure names the law it
   breaks. Its `law` option holds that law's prose:
-  - `statement` is three to five sentences, at most 750 characters
-    (`oracle/law-concise`), in the domain terms `GLOSSARY.md` defines: the
+  - `statement` is three to five sentences, short enough to review at a
+    glance, in the domain terms `GLOSSARY.md` defines: the
     promise over its domain ("For every ..."), the edges where it is easy to
     get wrong, and what a caller sees when it breaks. Histories, mechanics,
     and edge lists belong in the model, the constructed histories, or
     `limits`.
   - `authority` points to where the rule is written: `GLOSSARY.md`, a
     `CONTEXT.md`, an ADR, or an external spec, in its own words where you
-    can. It never names a person, a date, or a GitHub login
-    (`oracle/no-fake-attribution`). When the developer settles a question
-    no document answers, write their answer into `GLOSSARY.md`, the
-    package's `CONTEXT.md`, or an ADR in the same change, and cite that.
+    can. It never names a person, a date, or a GitHub login. When the
+    developer settles a question no document answers, write their answer
+    into `GLOSSARY.md`, the package's `CONTEXT.md`, or an ADR in the same
+    change, and cite that.
   - `limits` is what the property does not establish, each limit with its
     reason about the code ("`slugify` drops every character outside ASCII"),
     never about who has not decided yet.
+  - Two lint rules enforce these limits, and both are opt-in through the
+    oracle pack in `starship.config.ts`: `oracle/law-concise` caps each
+    `statement` once `Starship.oracle({ maxStatementChars: 750 })` sets a
+    limit, and `oracle/no-fake-attribution` rejects a person's approval
+    stamp in `authority`, such as `Decision by <name> (GitHub <login>)`, once
+    `Starship.oracle({ banFakeAttribution: true })` turns it on. Without
+    them, hold the same limits by hand: a reviewer of `oracles.lock` needs
+    them either way.
 - **Write the file in literate order:** the `law` first, then the `model`,
   the `histories`, the `driver`, and the `check`, then the `calibrations`.
   Properties may share one model, grammar, and driver, declared above them in

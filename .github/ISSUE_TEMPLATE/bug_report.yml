@@ -1,0 +1,63 @@
+name: Bug report
+description: A Starship command, rule, or doc gives a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Search the open issues first. Report vulnerabilities through the Security tab instead.
+  - type: input
+    id: starship-version
+    attributes:
+      label: Starship version
+      description: The output of `bunx starship --version`.
+      placeholder: "0.1.2"
+    validations:
+      required: true
+  - type: input
+    id: bun-version
+    attributes:
+      label: Bun version
+      description: The output of `bun --version`.
+      placeholder: "1.5.0"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran.
+      placeholder: bunx starship lint packages/orders
+    validations:
+      required: true
+  - type: input
+    id: rule-id
+    attributes:
+      label: Rule id
+      description: The rule id the finding names, if there is one.
+      placeholder: starship/kind-matrix
+  - type: textarea
+    id: config
+    attributes:
+      label: Config excerpt
+      description: The parts of `starship.config.ts` and `oxlint.config.ts` the problem involves.
+      render: ts
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full output of the command.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What you expected the command to do, and why.
+    validations:
+      required: true
+  - type: input
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Optional. A link to the smallest repository that shows the problem.
