@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/stacbuild/starship/compare/starship-v0.1.1...starship-v0.1.2) (2026-12-20)
+
+
+### Features
+
+* honor ledger packs, fix init first-run, add --version and rules reference ([#10](https://github.com/stacbuild/starship/issues/10)) ([8e3a86a](https://github.com/stacbuild/starship/commit/8e3a86a97b805db6fc0271a0a2386834b37e22a7))
+
 ## [0.1.1](https://github.com/stacbuild/starship/compare/starship-v0.1.0...starship-v0.1.1) (2026-12-19)
 
 
