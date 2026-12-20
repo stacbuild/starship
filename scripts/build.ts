@@ -3,6 +3,13 @@ import { join } from "node:path";
 import { Schema } from "effect";
 
 const ROOT = join(import.meta.dir, "..");
+const OPTIONAL_PEERS: ReadonlyArray<string> = [
+  "@tanstack/oracles",
+  "vitest",
+  "fast-check",
+  "esbuild",
+];
+const SHARED_DEPENDENCIES: ReadonlySet<string> = new Set(["effect"]);
 const DIST = join(ROOT, "dist");
 const ASSETS: ReadonlyArray<string> = ["skills", "templates", "schemas", "tsconfig", "docs"];
 const CODE = /\.(?:ts|mjs)$/;
@@ -20,7 +27,7 @@ const METADATA: ReadonlyArray<string> = [
 const Targets = Schema.Record(Schema.String, Schema.String);
 const ExportTarget = Schema.Union([Schema.String, Targets]);
 type ExportTarget = typeof ExportTarget.Type;
-const SourceManifest = Schema.Struct({ exports: Targets, bin: Targets });
+const SourceManifest = Schema.Struct({ exports: Targets, bin: Targets, dependencies: Targets });
 const BuiltManifest = Schema.Struct({
   exports: Schema.Record(Schema.String, ExportTarget),
   files: Schema.Array(Schema.String),
@@ -83,10 +90,43 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
+const unpinnedPeers = OPTIONAL_PEERS.filter((name) => source.dependencies[name] === undefined);
+if (unpinnedPeers.length > 0) {
+  process.stderr.write(
+    `✗ build: package.json dependencies pin no version of ${unpinnedPeers.join(", ")}\n`,
+  );
+  process.exit(1);
+}
+const dependencies = Object.fromEntries(
+  Object.entries(source.dependencies).flatMap(([name, version]) =>
+    OPTIONAL_PEERS.includes(name)
+      ? []
+      : [[name, SHARED_DEPENDENCIES.has(name) ? `^${version}` : version]],
+  ),
+);
+const peerDependencies = Object.fromEntries(
+  OPTIONAL_PEERS.map((name) => [name, `^${source.dependencies[name]}`]),
+);
+const peerDependenciesMeta = Object.fromEntries(
+  OPTIONAL_PEERS.map((name) => [name, { optional: true }]),
+);
+
 const manifest = Schema.decodeSync(Schema.fromJsonString(Manifest))(generated);
 writeFileSync(
   join(DIST, "package.json"),
-  `${JSON.stringify({ ...manifest, ...metadata, exports, files: [...built.files, ...ASSETS] }, null, 2)}\n`,
+  `${JSON.stringify(
+    {
+      ...manifest,
+      ...metadata,
+      dependencies,
+      peerDependencies,
+      peerDependenciesMeta,
+      exports,
+      files: [...built.files, ...ASSETS],
+    },
+    null,
+    2,
+  )}\n`,
 );
 process.stdout.write(
   `✓ build: dist/ with ${Object.keys(exports).length} export(s) and ${Object.keys(source.bin).length} bin(s)\n`,

@@ -21,6 +21,7 @@ import { LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
 import { runStarshipLint } from "../lint/runner.ts";
 import { ORACLE_RULE_META } from "../oracle/lint.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
+import { oraclePeerInstalled, oraclePeersProblem } from "../oracle/peers.ts";
 import type { OracleIo, StrictOwnership } from "../oracle/runner.ts";
 import { ORACLE_USAGE, oracleDocsDir, parseOracleArgs, runOracle } from "../oracle/runner.ts";
 import { DEFAULT_PAPERCUTS_FILE, papercutsJsonSchema } from "../papercut/index.ts";
@@ -29,7 +30,7 @@ import { Result } from "effect";
 import { lockWorkspaces, runCheck, runDag, runPapercutTriage } from "./check.ts";
 import { runInit } from "./init.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
-import { oracleLockOf } from "./packs.ts";
+import { declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 
 const SCHEMA_TARGETS: ReadonlyArray<{
@@ -240,6 +241,7 @@ export async function runOracleCommand(
   args: ReadonlyArray<string>,
   cwd: string,
   io: OracleIo = processIo,
+  peerInstalled: (name: string) => boolean = oraclePeerInstalled,
 ): Promise<number> {
   const parsed = parseOracleArgs(args);
   if (parsed.kind === "help") {
@@ -247,6 +249,10 @@ export async function runOracleCommand(
     return 0;
   }
   if (parsed.kind === "docs") {
+    if (!peerInstalled("@tanstack/oracles")) {
+      io.stderr(`${oraclePeersProblem(["@tanstack/oracles"])}\n`);
+      return 2;
+    }
     io.stdout(`${oracleDocsDir()}\n`);
     return 0;
   }
@@ -254,7 +260,8 @@ export async function runOracleCommand(
     io.stderr(`${parsed.error}\n\n${ORACLE_USAGE}\n`);
     return 1;
   }
-  const strictPackages = oracleStrictPackages(findRepoRoot(cwd));
+  const root = findRepoRoot(cwd);
+  const strictPackages = oracleStrictPackages(root);
   if (Result.isFailure(strictPackages)) {
     io.stderr(`starship oracle: ${strictPackages.failure}\n`);
     return 2;
@@ -264,6 +271,10 @@ export async function runOracleCommand(
     cwd,
     io,
     strictPackages: strictPackages.success,
+    peerInstalled,
+    requirePeers:
+      existsSync(join(root, STARSHIP_CONFIG_FILE)) &&
+      declaresOracle(Result.getOrUndefined(loadStarshipConfig(root))),
   });
   return result.exitCode;
 }

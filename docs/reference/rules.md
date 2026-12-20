@@ -832,7 +832,7 @@ fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds,
 
 ### `oracle/no-direct-tanstack`
 
-@stacbuild/starship/oracle pins the oracle runtime, fast-check, and Vitest that the gap check and lint rules expect, so every oracle file imports them through it.
+@stacbuild/starship/oracle wraps the oracle runtime, fast-check, and Vitest in the versions its peer dependencies allow and the gap check and lint rules expect, so every oracle file imports them through it.
 
 Fixes:
 

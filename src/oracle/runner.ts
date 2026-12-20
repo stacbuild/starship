@@ -27,6 +27,7 @@ import {
   unwrap,
 } from "./ast.ts";
 import { isOracleFile, isProductionFile } from "./files.ts";
+import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
 import {
   SKIPPED_DIRS,
   createOracleVitestConfig,
@@ -72,6 +73,8 @@ export type RunOracleOptions = {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly io?: OracleIo;
   readonly signals?: OracleSignals;
+  readonly peerInstalled?: (name: string) => boolean;
+  readonly requirePeers?: boolean;
 };
 
 export type OracleFailureKind = "load" | "law" | "calibration" | "reach" | "missing" | "empty";
@@ -1789,9 +1792,23 @@ function uniqueSlug(slug: string, used: Set<string>): string {
   return candidate;
 }
 
+function hasOracleFiles(target: PackageTarget): boolean {
+  return target.problem === undefined && discoverOracleFiles(target.dir).length > 0;
+}
+
 export async function runOracle(options: RunOracleOptions): Promise<OracleRunResult> {
   const io = options.io ?? processIo;
   const cwd = resolve(options.cwd);
+  const targets = resolveTargets(options);
+  const needsPeers = options.requirePeers === true || targets.some(hasOracleFiles);
+  const missing = needsPeers ? missingOraclePeers(options.peerInstalled) : [];
+  if (missing.length > 0) {
+    io.stderr(`${oraclePeersProblem(missing)}\n`);
+    if (options.json === true) {
+      io.stdout(`${JSON.stringify({ exitCode: 2, packages: [] }, null, 2)}\n`);
+    }
+    return { exitCode: 2, packages: [] };
+  }
   let base = options.out === undefined ? undefined : resolve(cwd, options.out);
   const outRoot = (): string => {
     base ??= mkdtempSync(join(tmpdir(), "starship-oracle-"));
@@ -1801,7 +1818,6 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
   const packages: Array<OraclePackageReport> = [];
   const used = new Set<string>();
   try {
-    const targets = resolveTargets(options);
     const announceSkips = (options.targets ?? []).length > 0 || targets.length === 1;
     for (const target of targets) {
       if (relay.received() !== undefined) {

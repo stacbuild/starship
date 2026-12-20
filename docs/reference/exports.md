@@ -65,10 +65,16 @@ and a host may too. Run diagnostics with `effect-tsgo tsc --noEmit` from `@effec
 | `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. Pass the plugin to `toOxlintConfig` and add `Starship.oracle()` to turn on the `oracle/*` rules. |
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at. |
 | `@stacbuild/starship/oracle/files` | `ORACLE_FILES_GLOB`, `SMOKE_FILES_GLOB`, and the file classifiers the runner and the lint rules share. |
-| `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load Starship's pinned Vitest and fast-check in a package that declares neither. It needs Node 22.15.0 or later. |
+| `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither. It needs Node 22.15.0 or later. |
 
-The package pins `@tanstack/oracles`, fast-check, and Vitest. Oracle files import them only
-through `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
+`@tanstack/oracles`, Vitest, fast-check, and esbuild are optional peer dependencies of
+`@stacbuild/starship`: a repository that turns on `Starship.oracle()` installs them beside
+Starship, and every other repository skips them. Only `@stacbuild/starship/oracle`,
+`@stacbuild/starship/oracle/route`, and `starship oracle` load them; `starship check`, `lint`,
+`dag`, `explain`, and `init` run without them. When one is missing and the config declares
+`Starship.oracle()` or a package holds an oracle file, `starship oracle` exits 2 and prints the
+`bun add` command that installs all four. Oracle files import them only through
+`@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
 
 ## context
 

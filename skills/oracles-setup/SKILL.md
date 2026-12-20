@@ -48,17 +48,32 @@ Find out, and tell the developer:
 Declare `@stacbuild/starship` as an exact-pinned dev dependency of the package
 that holds the oracle files, the way the repository declares Starship
 elsewhere (for example `bun add --dev --exact @stacbuild/starship`). Oracle
-files import its `@stacbuild/starship/oracle` subpath. Run the install, and
-tell the developer the version in `@stacbuild/starship`'s `package.json`.
+files import its `@stacbuild/starship/oracle` subpath.
+
+`@stacbuild/starship` declares the oracle toolchain, `@tanstack/oracles`,
+`vitest`, `fast-check`, and `esbuild`, as optional peer dependencies, so a
+repository without oracles never installs it. Add the four as exact-pinned dev
+dependencies beside every `@stacbuild/starship` declaration, in the versions
+`peerDependencies` in `@stacbuild/starship`'s `package.json` allows:
+
+```sh
+bun add --dev --exact @tanstack/oracles@<version> vitest@<version> fast-check@<version> esbuild@<version>
+```
+
+Once `starship.config.ts` declares `Starship.oracle()` or a package holds an
+oracle file, `starship oracle` exits 2 while one is missing and prints this
+command with the versions Starship is tested with. Run the install, and tell
+the developer the versions you installed.
 
 Add nothing else for oracles:
 
-- Never add `@tanstack/oracles`, `fast-check`, `vitest`, or
-  `@fast-check/vitest` to the package. `@stacbuild/starship/oracle` pins the versions the
-  gap check and the lint rules expect, and `starship oracle` loads Vitest for
-  the package without the package declaring it. Lint reports a direct import
-  of any of them, `vitest/config` included, in every file outside
-  `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
+- Never import `@tanstack/oracles`, `fast-check`, `vitest`, or
+  `@fast-check/vitest` directly, and never add `@fast-check/vitest`.
+  `@stacbuild/starship/oracle` re-exports what oracle files need, and
+  `starship oracle` loads Vitest for each package, so a package that holds
+  oracle files but does not declare Starship needs none of them. Lint reports
+  a direct import of any of them, `vitest/config` included, in every file
+  outside `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
 - Never install `eslint` or `@tanstack/eslint-plugin-oracles`. Starship lints
   oracle files with Oxlint (step 3).
 - Never add, upgrade, or downgrade the repository's `typescript`. The gap
@@ -356,11 +371,12 @@ Options:
   file the `owns` entries name), the Vitest config, the number of warm Vitest
   contexts, and the report directory.
 
-Each `replay:` line runs Starship's pinned Vitest, and each `Replay:` and
-`Rerun:` line runs Starship's `oracle-replay`, with the run's config from the
-package directory, so each works in a package that declares no Vitest. Paste
-it into a shell as printed. `oracle-replay` exits 0 only when the law the line
-names ran and passed, and says `never ran` when the line selects nothing.
+Each `replay:` line runs the Vitest installed beside Starship, and each
+`Replay:` and `Rerun:` line runs Starship's `oracle-replay`, with the run's
+config from the package directory, so each works in a package that declares
+no Vitest. Paste it into a shell as printed. `oracle-replay` exits 0 only when
+the law the line names ran and passed, and says `never ran` when the line
+selects nothing.
 
 **Act on results as they arrive.** A run can take minutes. Start it in the
 background with its output in a log at a path of its own, record its process
