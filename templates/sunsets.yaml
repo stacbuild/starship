@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=__STARSHIP_SUNSETS_SCHEMA__
 # Planned temporary scaffolding & workarounds with explicit retirement triggers.
-# Never hot-loaded into normal prompts; verified uncached by `bun run starship:check`.
+# Never hot-loaded into normal prompts; verified uncached by `bunx starship check`.
 # Delete an entry in the same PR that deletes its workaround (orphaned paths fail CI).
 #
 # Entry fields:

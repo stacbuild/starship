@@ -418,7 +418,7 @@ and lint rules:
   migration backfills and large case matrices run on the PR and are never
   committed. A flaky test is a fault to fix or delete, never retry around.
 
-**Modules that enforce Pillar 4:** [`@stacbuild/starship/oracle`](../src/oracle/) (the oracle runtime
+**Modules that enforce Pillar 4:** [`@stacbuild/starship/oracle`](../README.md#modules-and-subpath-exports) (the oracle runtime
 facade over `@tanstack/oracles`, the `starship oracle` gap check, the `oracle/*`
 lint rules, and the five oracle skills) and
 [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (the four hard test bans). Each host
@@ -465,13 +465,13 @@ directly in the lint error message:
 | **Work history / "why we changed X"** | **Git + Entire checkpoints** (`/explain`) | Queried on demand; never pollutes live code |
 
 **Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) (`no-prose-comments` +
-`no-em-dash` + `quarantine: true` import blocker), [`@stacbuild/starship/context`](../src/context/) (starter templates,
+`no-em-dash` + `quarantine: true` import blocker), [`@stacbuild/starship/context`](../README.md#modules-and-subpath-exports) (starter templates,
 `writing` skill for docs & chat, and `starship check` for required files, line
 caps, live relative links, a map row and `CONTEXT.md` for every `domain` and
-stateful `vendor`, and mechanical prose linting), [`@stacbuild/starship/sunset`](../src/sunset/) (`sunsets.yaml` Effect Schema
+stateful `vendor`, and mechanical prose linting), [`@stacbuild/starship/sunset`](../README.md#modules-and-subpath-exports) (`sunsets.yaml` Effect Schema
 + generated JSON Schema, `sunsets` skill, uncached CI trigger/expiry/orphan
-checker), [`@stacbuild/starship/papercut`](../src/papercut/) (`papercuts.yaml` Effect Schema + generated JSON
-Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](../src/cli/)
+checker), [`@stacbuild/starship/papercut`](../README.md#modules-and-subpath-exports) (`papercuts.yaml` Effect Schema + generated JSON
+Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports)
 (`starship init`, `starship check`, `starship dag`, `starship schemas`,
 `starship papercut triage`).
 
@@ -526,7 +526,7 @@ strong-model calibration audits) in its own review skill or review bot.
 Static rules alone decay if nothing closes the feedback loop. Starship runs five
 continuous loops:
 
-1. **The Sunset Loop (planned workarounds → guaranteed retirement)** ([`@stacbuild/starship/sunset`](../src/sunset/) + [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/cli`](../src/cli/))
+1. **The Sunset Loop (planned workarounds → guaranteed retirement)** ([`@stacbuild/starship/sunset`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/lint`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports))
    - *Enter:* Any deliberate temporary workaround goes through the `sunsets`
      skill into schema-validated `sunsets.yaml` with `paths`, `trigger`
      (`semver`, `command`, or `state`), `expires`, `remove`, `owner`, and
@@ -541,7 +541,7 @@ continuous loops:
    - *Exit:* Workaround and its `sunsets.yaml` entry are deleted together in the
      same PR.
 
-2. **The Papercut Loop (unplanned friction → structural upgrade)** ([`@stacbuild/starship/papercut`](../src/papercut/) + [`@stacbuild/starship/cli`](../src/cli/))
+2. **The Papercut Loop (unplanned friction → structural upgrade)** ([`@stacbuild/starship/papercut`](../README.md#modules-and-subpath-exports) + [`@stacbuild/starship/cli`](../README.md#modules-and-subpath-exports))
    - *Capture:* Whenever an agent hits unexpected friction (confusing API, stale
      doc, missing guardrail, broken script), it uses the `log-papercut` skill to
      record one concise, schema-validated entry in `papercuts.yaml` and moves on

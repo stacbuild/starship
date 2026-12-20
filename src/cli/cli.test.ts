@@ -13,8 +13,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Result } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, formatRuleExplanation } from "../core/index.ts";
+import { loadStarshipConfig } from "../dag/index.ts";
 import { EFFECT_RULE_META } from "../effect/index.ts";
 import { LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
 import {
@@ -26,6 +28,7 @@ import {
   runPapercutTriage,
   runSchemas,
 } from "./index.ts";
+import { PACKAGE_ROOT } from "./package-root.ts";
 import { starshipSkills } from "./skills.ts";
 
 const dirs: Array<string> = [];
@@ -42,8 +45,17 @@ function makeTempDir(): string {
   return dir;
 }
 
+function makeInstalledRepo(): string {
+  const dir = makeTempDir();
+  mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
+  symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
+  return dir;
+}
+
 type WorkspaceManifest = {
   readonly name: string;
+  readonly version?: string;
+  readonly private?: boolean;
   readonly workspaces?: ReadonlyArray<string>;
   readonly dependencies?: Readonly<Record<string, string>>;
 };
@@ -76,21 +88,30 @@ const APPS: StarshipConfigInput = {
       "@x/worker": { kind: "app" },
     },
   },
-  packs: [{ pack: "core" }],
+  packs: [{ pack: "core" }, { pack: "sunsets" }],
 };
 
 describe("@stacbuild/starship/cli", () => {
   test("init scaffolds starter templates with resolvable schema headers that pass check immediately", () => {
-    const dir = makeTempDir();
+    const dir = makeInstalledRepo();
     writeFileSync(join(dir, "GLOSSARY.md"), "# Custom Glossary\n");
 
     const init = runInit(dir);
     expect(init.exitCode).toBe(0);
-    expect(existsSync(join(dir, "sunsets.yaml"))).toBe(true);
-    expect(existsSync(join(dir, "papercuts.yaml"))).toBe(true);
-    expect(existsSync(join(dir, "AGENTS.md"))).toBe(true);
-    expect(existsSync(join(dir, "starship.config.ts"))).toBe(true);
-    expect(existsSync(join(dir, "CONTEXT-MAP.md"))).toBe(true);
+    for (const file of [
+      "sunsets.yaml",
+      "papercuts.yaml",
+      "AGENTS.md",
+      "starship.config.ts",
+      "oxlint.config.ts",
+      "CONTEXT-MAP.md",
+    ]) {
+      expect(existsSync(join(dir, file)), file).toBe(true);
+      expect(init.stdout).toContain(`✓ created ${file}`);
+    }
+    expect(init.stdout).toContain(
+      "- skipped GLOSSARY.md (already exists; pass --force to overwrite)",
+    );
     expect(readFileSync(join(dir, "GLOSSARY.md"), "utf8")).toBe("# Custom Glossary\n");
 
     for (const ledger of ["sunsets.yaml", "papercuts.yaml"]) {
@@ -176,7 +197,7 @@ describe("@stacbuild/starship/cli", () => {
   });
 
   test("check fails loudly on expired sunset and warns when warnDue is true", () => {
-    const dir = makeTempDir();
+    const dir = makeInstalledRepo();
     runInit(dir);
     mkdirSync(join(dir, "src"), { recursive: true });
     writeFileSync(join(dir, "src/temp.ts"), "export const x = 1;\n");
@@ -492,7 +513,7 @@ describe("@stacbuild/starship/cli", () => {
           "@x/db": { kind: "platform" },
         },
       },
-      packs: [{ pack: "core" }, { pack: "database", package: "@x/db" }],
+      packs: [{ pack: "core" }, { pack: "database", package: "@x/db" }, { pack: "context" }],
     });
     writeWorkspace(repo, "package.json", { name: "root", workspaces: ["packages/*"] });
     mkdirSync(join(repo, "packages/db"), { recursive: true });
@@ -609,7 +630,7 @@ describe("@stacbuild/starship/cli", () => {
   });
 
   test("resolves repo root from subdirectory and rejects unknown commands and flags", () => {
-    const dir = makeTempDir();
+    const dir = makeInstalledRepo();
     runInit(dir);
     const sub = join(dir, "packages/sub");
     mkdirSync(sub, { recursive: true });
@@ -631,5 +652,182 @@ describe("@stacbuild/starship/cli", () => {
 
     writeFileSync(join(dir, "bad.ts"), 'export const note = "bad \u2014 dash";\n');
     expect(await runLint(["bad.ts"], dir)).toBe(1);
+  });
+
+  test("check skips the sunsets, papercuts, context, and prose checks that starship.config.ts declares no pack for", () => {
+    const dir = makeTempDir();
+    writeConfig(dir, { workspaces: { packages: {} }, packs: [{ pack: "core" }] });
+    writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
+    writeFileSync(
+      join(dir, "README.md"),
+      "# Repo \u2014 draft\n\nSee [the guide](docs/missing.md).\n",
+    );
+
+    const check = runCheck(dir, { today: "2026-06-01" });
+    expect(check).toEqual({
+      exitCode: 0,
+      stdout: "✓ dag: 0 workspace(s), 0 production edge(s), acyclic\n",
+      stderr: "",
+    });
+    expect(runDag(dir, "text", { today: "2026-06-01" }).exitCode).toBe(0);
+
+    const declared = makeTempDir();
+    writeConfig(declared, {
+      workspaces: { packages: {} },
+      packs: [{ pack: "core" }, { pack: "sunsets" }, { pack: "papercuts" }, { pack: "context" }],
+    });
+    writeFileSync(join(declared, "README.md"), "# Repo \u2014 draft\n");
+    const failing = runCheck(declared, { today: "2026-06-01" });
+    expect(failing.exitCode).toBe(1);
+    expect(failing.stdout).toContain("✗ sunset [sunsets.yaml]: missing");
+    expect(failing.stdout).toContain("✗ papercut [papercuts.yaml]: missing");
+    expect(failing.stdout).toContain("✗ context [AGENTS.md]: missing required context-plane file");
+    expect(failing.stdout).toContain("✗ prose [README.md:1] (no-em-dash)");
+  });
+
+  test("check, dag, and papercut triage read the files Starship.sunsets({ file }) and Starship.papercuts({ file }) name", () => {
+    const dir = makeTempDir();
+    writeConfig(dir, {
+      ...APPS,
+      packs: [
+        { pack: "core" },
+        { pack: "sunsets", file: "docs/sunsets.yaml" },
+        { pack: "papercuts", file: "docs/papercuts.yaml" },
+      ],
+    });
+    writeWorkspace(dir, "package.json", { name: "root", workspaces: ["apps/*"] });
+    writeWorkspace(dir, "apps/api/package.json", { name: "@x/api" });
+    writeWorkspace(dir, "apps/web/package.json", { name: "@x/web" });
+    writeWorkspace(dir, "apps/worker/package.json", {
+      name: "@x/worker",
+      dependencies: { "@x/api": "workspace:*" },
+    });
+    writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
+    writeFileSync(join(dir, "papercuts.yaml"), "not: [valid\n");
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(
+      join(dir, "docs/sunsets.yaml"),
+      [
+        "- id: worker-uses-api",
+        "  paths: [apps/worker/package.json]",
+        "  reason: The worker reuses API code until it moves into a domain package.",
+        "  trigger: { kind: state, check: Shared code moved }",
+        '  expires: "2026-07-01"',
+        "  remove: Move the shared code and drop the dependency.",
+        "  owner: alice",
+        "  waiveDagEdges:",
+        "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(dir, "docs/papercuts.yaml"),
+      [
+        "- id: ci-slow",
+        '  date: "2026-05-30"',
+        "  area: ci",
+        "  where: turbo.json",
+        "  hit: Cache key busted on README edits.",
+        "  suggested_fix: Exclude markdown from task inputs.",
+      ].join("\n"),
+    );
+
+    const check = runCheck(dir, { today: "2026-06-01" });
+    expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ docs/sunsets.yaml: 1 active, none due");
+    expect(check.stdout).toContain("✓ docs/papercuts.yaml: 1 open, schema valid");
+    expect(check.stdout).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
+    expect(check.stdout).toContain("    sunset:  worker-uses-api (docs/sunsets.yaml)");
+
+    const dag = runDag(dir, "text", { today: "2026-06-01" });
+    expect(dag.exitCode).toBe(0);
+    expect(dag.stderr).toContain("    sunset:  worker-uses-api (docs/sunsets.yaml)");
+    expect(runPapercutTriage(dir, "2026-06-01").stdout).toContain("  - ci-slow (2026-05-30)");
+
+    const expired = runCheck(dir, { today: "2026-07-01" });
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stdout).toContain("✗ sunset [worker-uses-api]: expired on 2026-07-01");
+    expect(expired.stdout).toContain("✗ dag starship/kind-matrix: @x/worker");
+
+    rmSync(join(dir, "docs"), { recursive: true });
+    const missing = runCheck(dir, { today: "2026-06-01" });
+    expect(missing.stdout).toContain("✗ sunset [docs/sunsets.yaml]: missing");
+    expect(missing.stdout).toContain("    action:  Create `docs/sunsets.yaml`");
+    expect(missing.stdout).toContain("✗ papercut [docs/papercuts.yaml]: missing");
+  });
+
+  test("--version and -V print the version in @stacbuild/starship/package.json", async () => {
+    const manifest: unknown = await Bun.file(join(PACKAGE_ROOT, "package.json")).json();
+    const dir = makeTempDir();
+    for (const flag of ["--version", "-V"]) {
+      const result = runCli([flag], dir);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
+      expect(manifest).toMatchObject({ version: result.stdout.trim() });
+    }
+    expect(runCli(["--version", "extra"], dir).exitCode).toBe(1);
+    expect(runCli(["--help"], dir).stdout).toContain("  -V, --version");
+
+    const binary = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), "-V"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(binary.exitCode).toBe(0);
+    expect(binary.stdout.toString("utf8")).toBe(runCli(["--version"], dir).stdout);
+  });
+
+  test("init followed by check passes in a fresh single-package repository", () => {
+    const dir = makeInstalledRepo();
+    writeWorkspace(dir, "package.json", { name: "acme-app", version: "1.0.0" });
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/index.ts"), "export const answer = 42;\n");
+
+    const init = runCli(["init"], dir);
+    expect(init.exitCode).toBe(0);
+    expect(init.stdout).toContain(
+      '✓ created starship.config.ts (declares 1 workspace(s) as kind "tooling"; change each to its real kind)',
+    );
+    expect(Result.getOrUndefined(loadStarshipConfig(dir))?.workspaces.packages).toEqual({
+      "acme-app": { kind: "tooling" },
+    });
+
+    const check = runCli(["check"], dir);
+    expect(check.stderr).toBe("");
+    expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ sunsets.yaml: 0 active, none due");
+    expect(check.stdout).toContain("✓ papercuts.yaml: 0 open, schema valid");
+    expect(check.stdout).toContain("✓ dag: 1 workspace(s), 0 production edge(s), acyclic");
+    expect(check.stdout).toContain("✓ context: 3 file(s) valid");
+    expect(check.stdout).toContain("✓ prose: clean across");
+  });
+
+  test("init followed by check passes in a fresh monorepo", () => {
+    const dir = makeInstalledRepo();
+    writeWorkspace(dir, "package.json", {
+      name: "acme",
+      private: true,
+      workspaces: ["apps/*", "packages/*"],
+    });
+    writeWorkspace(dir, "apps/web/package.json", {
+      name: "@acme/web",
+      dependencies: { "@acme/ui": "workspace:*" },
+    });
+    writeWorkspace(dir, "packages/ui/package.json", {
+      name: "@acme/ui",
+      dependencies: { "@acme/model": "workspace:*" },
+    });
+    writeWorkspace(dir, "packages/model/package.json", { name: "@acme/model" });
+
+    const init = runCli(["init"], dir);
+    expect(init.exitCode).toBe(0);
+    expect(init.stdout).toContain('declares 3 workspace(s) as kind "tooling"');
+
+    const check = runCli(["check"], dir);
+    expect(check.stderr).toBe("");
+    expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ dag: 3 workspace(s), 2 production edge(s), acyclic");
+    expect(check.stdout).toContain("✓ context: 3 file(s) valid");
+    expect(check.stdout).not.toContain("✗");
   });
 });
