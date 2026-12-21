@@ -27,6 +27,10 @@ export type AstNode = {
   readonly property?: AstNode | null;
   readonly callee?: AstNode | null;
   readonly arguments?: ReadonlyArray<AstNode | null>;
+  readonly params?: ReadonlyArray<AstNode | null>;
+  readonly param?: AstNode | null;
+  readonly argument?: AstNode | null;
+  readonly shorthand?: boolean;
   readonly source?: AstNode | null;
   readonly specifiers?: ReadonlyArray<AstNode | null>;
   readonly imported?: AstNode | null;

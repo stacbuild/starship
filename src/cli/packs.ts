@@ -1,5 +1,13 @@
 import type { CheckContextOptions } from "../context/index.ts";
-import type { DeadCodePack, Pack, ProsePack, StarshipConfig, TsconfigPack } from "../core/index.ts";
+import type {
+  DeadCodePack,
+  E2ePack,
+  IoWallsPack,
+  Pack,
+  ProsePack,
+  StarshipConfig,
+  TsconfigPack,
+} from "../core/index.ts";
 import { packLayers } from "../core/index.ts";
 import type { OracleLockOptions } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE } from "../oracle/lock.ts";
@@ -14,6 +22,7 @@ type CheckPlan = {
   readonly tsconfig: TsconfigPack | undefined;
   readonly prose: ProsePack | undefined;
   readonly deadCode: DeadCodePack | undefined;
+  readonly e2e: E2ePack | undefined;
 };
 
 const DEFAULT_CHECK_PLAN: CheckPlan = {
@@ -24,6 +33,7 @@ const DEFAULT_CHECK_PLAN: CheckPlan = {
   tsconfig: undefined,
   prose: undefined,
   deadCode: undefined,
+  e2e: undefined,
 };
 
 type PackOf<Tag extends Pack["pack"]> = Extract<Pack, { readonly pack: Tag }>;
@@ -58,6 +68,7 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
     tsconfig: layers.tsconfig,
     prose: layers.prose,
     deadCode: layers.deadCode,
+    e2e: packOf(config, "e2e"),
   };
 }
 
@@ -67,6 +78,10 @@ export function declaresEffect(config: StarshipConfig | undefined): boolean {
 
 export function declaresOracle(config: StarshipConfig | undefined): boolean {
   return config !== undefined && packOf(config, "oracle") !== undefined;
+}
+
+export function ioWallsOf(config: StarshipConfig): IoWallsPack | undefined {
+  return packOf(config, "ioWalls");
 }
 
 export function sunsetsFileOf(config: StarshipConfig | undefined): string | undefined {

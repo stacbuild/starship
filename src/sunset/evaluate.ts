@@ -40,6 +40,7 @@ export type SunsetWaivers = {
   readonly imports: ReadonlyArray<SunsetImportWaiver>;
   readonly dagEdges: ReadonlyArray<SunsetDagEdgeWaiver>;
   readonly lintOverrides: ReadonlyArray<SunsetLintOverride>;
+  readonly ownershipPaths: ReadonlyArray<string>;
 };
 
 export type SunsetEvaluation = SunsetsReport & {
@@ -120,26 +121,43 @@ function coveredByPaths(facts: SunsetFacts, entry: Sunset, path: string): boolea
   return entry.paths.some((pattern) => patternMatcher(facts, pattern)(file));
 }
 
-type LintWaiverProblem = {
+type PathWaiverProblem = {
   readonly kind: "schema" | "orphan";
   readonly detail: string;
 };
 
-function lintWaiverProblems(facts: SunsetFacts, entry: Sunset): ReadonlyArray<LintWaiverProblem> {
-  return (entry.waiveLint ?? []).flatMap((waiver): ReadonlyArray<LintWaiverProblem> => {
-    const label = `lint waiver ${waiver.rule} at ${waiver.path}`;
-    if (!isSafeRepoPattern(waiver.path)) {
-      return [{ kind: "schema", detail: `${label} must stay a repo-relative path` }];
-    }
-    return [
-      ...(matchesAnyRepoFile(facts, waiver.path)
-        ? []
-        : [{ kind: "orphan" as const, detail: `${label} matches no tracked repository file` }]),
-      ...(coveredByPaths(facts, entry, waiver.path)
-        ? []
-        : [{ kind: "schema" as const, detail: `${label} is not covered by this entry's paths` }]),
-    ];
-  });
+function pathWaiverProblems(
+  facts: SunsetFacts,
+  entry: Sunset,
+  label: string,
+  path: string,
+): ReadonlyArray<PathWaiverProblem> {
+  if (!isSafeRepoPattern(path)) {
+    return [{ kind: "schema", detail: `${label} must stay a repo-relative path` }];
+  }
+  return [
+    ...(matchesAnyRepoFile(facts, path)
+      ? []
+      : [{ kind: "orphan" as const, detail: `${label} matches no tracked repository file` }]),
+    ...(coveredByPaths(facts, entry, path)
+      ? []
+      : [{ kind: "schema" as const, detail: `${label} is not covered by this entry's paths` }]),
+  ];
+}
+
+function lintWaiverProblems(facts: SunsetFacts, entry: Sunset): ReadonlyArray<PathWaiverProblem> {
+  return (entry.waiveLint ?? []).flatMap((waiver) =>
+    pathWaiverProblems(facts, entry, `lint waiver ${waiver.rule} at ${waiver.path}`, waiver.path),
+  );
+}
+
+function ownershipWaiverProblems(
+  facts: SunsetFacts,
+  entry: Sunset,
+): ReadonlyArray<PathWaiverProblem> {
+  return (entry.waiveOwnership ?? []).flatMap((waiver) =>
+    pathWaiverProblems(facts, entry, `ownership waiver at ${waiver.path}`, waiver.path),
+  );
 }
 
 function waiverManifests(entry: Sunset): ReadonlyArray<string> {
@@ -167,6 +185,19 @@ function lintOverrides(entries: ReadonlyArray<Sunset>): ReadonlyArray<SunsetLint
   }));
 }
 
+function ownershipPaths(entries: ReadonlyArray<Sunset>): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      entries.flatMap((entry) =>
+        (entry.waiveOwnership ?? []).flatMap((waiver) => {
+          const path = normalizeRepoPath(waiver.path);
+          return isSafeRepoPattern(path) ? [path] : [];
+        }),
+      ),
+    ),
+  ];
+}
+
 export function sunsetWaivers(entries: ReadonlyArray<Sunset>): SunsetWaivers {
   return {
     quarantinedPaths: entries.flatMap((entry) => (entry.quarantine === true ? entry.paths : [])),
@@ -186,6 +217,7 @@ export function sunsetWaivers(entries: ReadonlyArray<Sunset>): SunsetWaivers {
       })),
     ),
     lintOverrides: lintOverrides(entries),
+    ownershipPaths: ownershipPaths(entries),
   };
 }
 
@@ -331,6 +363,15 @@ function entryFindings(
       owner: entry.owner,
       handoff:
         "Point each `waiveLint` path at files this entry lists in `paths`, or remove the waiver once the rule passes there.",
+    })),
+    ...ownershipWaiverProblems(facts, entry).map(({ kind, detail }) => ({
+      level: "fail" as const,
+      kind,
+      id: entry.id,
+      detail,
+      owner: entry.owner,
+      handoff:
+        "Point each `waiveOwnership` path at files this entry lists in `paths`, or remove the waiver once oracles own those files.",
     })),
     ...entry.paths.flatMap((pattern) =>
       matchesAnyRepoFile(facts, pattern)

@@ -79,8 +79,14 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
 function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
   return {
     root,
-    workspaces: policy.workspaces.map(({ name, dir, kind, db }) =>
-      definedFields({ name, dir, kind, db }),
+    workspaces: policy.workspaces.map(({ name, dir, kind, db, ui }) =>
+      definedFields({
+        name,
+        dir,
+        kind,
+        db,
+        uiServerPaths: ui?.serverPaths === undefined ? undefined : [...ui.serverPaths],
+      }),
     ),
   };
 }
@@ -125,6 +131,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
       config,
       root,
       scope,
+      policy,
       jsPluginNames: new Set((options.jsPlugins ?? []).map((plugin) => plugin.name)),
       externalImports: options.externalImports ?? [],
     }),

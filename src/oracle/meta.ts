@@ -80,24 +80,29 @@ export const ORACLE_RULE_META = {
   },
   "oracle/require-oracle-tests": {
     id: "oracle/require-oracle-tests",
-    why: "Packages of the oracle-only kinds prove their behavior with oracle laws, and the oracle-or-smoke kinds add real-runtime smoke tests, so no ordinary unit test hides there.",
+    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in app workspaces with a ui, and nowhere in shared workspaces. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
     ways: [
       {
-        safety: "care",
-        text: "State the behavior in a *.oracle.test.ts file with oracleProperty.",
+        safety: "safe",
+        text: "Rename a support module that registers no test to <name>.testkit.<ext>, and move a test registration out of a testkit into a test file that imports it.",
       },
       {
         safety: "care",
-        text: "Keep real-runtime checks in a *.smoke.test.ts file where the kind allows it.",
+        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty.",
+      },
+      {
+        safety: "care",
+        text: "Move test code out of a production file into a test file, and its shared fixtures into a *.testkit.* file.",
       },
       {
         safety: "person",
-        text: "Ask the owner to list a legacy suite under frozen while it migrates.",
+        text: "Ask the owner for a sunsets.yaml entry whose waiveLint lists oracle/require-oracle-tests and the paths of a suite still being migrated.",
       },
     ],
     example: {
-      finding: "packages/orders/src/orders.test.ts in a domain package",
-      fixed: "packages/orders/src/orders.oracle.test.ts states the laws",
+      finding: "packages/orders/src/orders.test.ts in a domain workspace",
+      fixed:
+        "packages/orders/src/orders.oracle.test.ts states the laws, and packages/orders/src/repo/orders.contract.test.ts checks the Postgres queries",
     },
   },
   "oracle/law-concise": {

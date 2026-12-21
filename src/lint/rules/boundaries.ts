@@ -10,7 +10,7 @@ import {
 } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners, withCallListener } from "./ast.ts";
 import {
@@ -83,7 +83,7 @@ export const boundaryImports: RuleDefinition = {
     if (options === undefined || rel === undefined || current === undefined) {
       return {};
     }
-    const inTest = isTestFile(file);
+    const inTest = isTestSupportFile(file);
     const waivers: ReadonlyArray<WaiverRecord> = (options.waivers ?? []).map((waiver) => ({
       status: "active",
       kind: "import",

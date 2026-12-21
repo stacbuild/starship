@@ -1,0 +1,811 @@
+import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
+import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
+import { Result, Schema } from "effect";
+import type { StarshipKind } from "./schema.ts";
+import {
+  CONTRACT_FILES_GLOB,
+  E2E_FILES_GLOB,
+  evaluateTestPlacement,
+  isContractFile,
+  isDeclarationFile,
+  isE2eFile,
+  isOracleFile,
+  isProductionFile,
+  isSourceFile,
+  isTestFile,
+  isTestkitFile,
+  isTestSupportFile,
+  ORACLE_FILES_GLOB,
+  TEST_FILES_GLOB,
+  TESTKIT_FILES_GLOB,
+  testKindOf,
+} from "./test-kinds.ts";
+import type { TestPlacement } from "./test-kinds.ts";
+
+const LAW = {
+  statement:
+    "testKindOf gives a test file ([._]test or [._]spec before a source extension, any case) kind oracle, contract, or e2e when it ends .<kind>.test.<ext>, else generic; testkits (.testkit.<ext>) and others get none. Each *_FILES_GLOB matches exactly what its predicate accepts; isProductionFile accepts source files but .d.<ext>, test, and testkit files. evaluateTestPlacement allows kindless files; E2E workspaces allow only e2e files; elsewhere generic and e2e files are refused, oracle files allowed, and contract files allowed in platform, tooling, and ui-less apps, under ui.serverPaths in ui apps, under src/repo or src/http in domain and vendor, never in shared. A refusal has a reason and a detail naming the file and any allowed contract paths.",
+  authority:
+    "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace).",
+  limits:
+    "Paths use forward slashes and come from fixed pools of thirteen directories, thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title case; no basename starts with a dot, since glob engines differ on dotfiles. Globs are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.",
+} satisfies OracleLaw;
+
+const SOURCE_EXTENSIONS = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+type Kind = "oracle" | "contract" | "e2e" | "generic";
+
+const KIND_WORDS: ReadonlyMap<string, Kind> = new Map([
+  ["oracle", "oracle"],
+  ["contract", "contract"],
+  ["e2e", "e2e"],
+]);
+
+const WORKSPACE_KINDS: ReadonlyArray<StarshipKind> = [
+  "app",
+  "domain",
+  "vendor",
+  "platform",
+  "shared",
+  "tooling",
+];
+
+const DIRS = [
+  "",
+  "src",
+  "src/repo",
+  "src/repo/deep",
+  "src/http",
+  "./src/http",
+  "lib/src/repo",
+  "src/repository",
+  "src/httpd",
+  "src/server",
+  "src/server/api",
+  "src/a/server",
+  "src/serverless",
+];
+
+const STEMS = [
+  "a",
+  "a.oracle",
+  "a.contract",
+  "a.e2e",
+  "a.smoke",
+  "a.oracle-x",
+  "a.oracle.smoke",
+  "a.testkit",
+  "oracle",
+  "contract",
+  "a.b",
+  "a_x",
+  "a.d",
+];
+
+const SUFFIXES = [
+  "",
+  ".test",
+  ".spec",
+  "_test",
+  "_spec",
+  ".testkit",
+  ".d",
+  ".test.d",
+  ".tests",
+  "-test",
+];
+
+const EXTENSIONS = [...SOURCE_EXTENSIONS, "json", "css"];
+
+const CASINGS = ["lower", "upper", "title"] as const;
+
+type Casing = (typeof CASINGS)[number];
+
+const UI_PATHS: ReadonlyArray<ReadonlyArray<string>> = [
+  ["src/server"],
+  ["src/server", "src/*/server"],
+  ["src/server/api"],
+  [],
+];
+
+type FileCase = {
+  readonly dir: string;
+  readonly stem: string;
+  readonly suffix: string;
+  readonly extension: string;
+  readonly casing: Casing;
+};
+
+type Query = {
+  readonly file: FileCase;
+  readonly kind: StarshipKind;
+  readonly ui: ReadonlyArray<string> | null;
+  readonly e2e: boolean | null;
+};
+
+type History = {
+  readonly queries: ReadonlyArray<Query>;
+};
+
+const titled = (name: string): string =>
+  name
+    .split(".")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(".");
+
+const CASED: Readonly<Record<Casing, (name: string) => string>> = {
+  lower: (name) => name,
+  upper: (name) => name.toUpperCase(),
+  title: titled,
+};
+
+const pathOf = (file: FileCase): string => {
+  const name = CASED[file.casing](`${file.stem}${file.suffix}.${file.extension}`);
+  return file.dir === "" ? name : `${file.dir}/${name}`;
+};
+
+type Grammar = {
+  readonly kind: Kind | null;
+  readonly testkit: boolean;
+  readonly declaration: boolean;
+  readonly source: boolean;
+  readonly last: string;
+  readonly named: number;
+};
+
+const grammarOf = (path: string): Grammar => {
+  const parts = (path.split("/").at(-1) ?? "").toLowerCase().split(".");
+  const named = parts.slice(0, -1);
+  const last = named.at(-1) ?? "";
+  const sourceExtension = named.length > 0 && SOURCE_EXTENSIONS.includes(parts.at(-1) ?? "");
+  const dotted = (word: string): boolean => named.length > 1 && last === word;
+  const test =
+    sourceExtension &&
+    (dotted("test") || dotted("spec") || last.endsWith("_test") || last.endsWith("_spec"));
+  const word = dotted("test") && named.length > 2 ? named.at(-2) : undefined;
+  const kind: Kind | null = test
+    ? ((word === undefined ? undefined : KIND_WORDS.get(word)) ?? "generic")
+    : null;
+  const declaration = sourceExtension && dotted("d");
+  return {
+    kind,
+    testkit: sourceExtension && dotted("testkit"),
+    declaration,
+    source: sourceExtension && !declaration,
+    last,
+    named: named.length,
+  };
+};
+
+const flagsOf = (grammar: Grammar): ReadonlyArray<boolean> => [
+  grammar.kind !== null,
+  grammar.kind === "oracle",
+  grammar.kind === "contract",
+  grammar.kind === "e2e",
+  grammar.testkit,
+  grammar.kind !== null || grammar.testkit,
+  grammar.declaration,
+  grammar.source,
+  grammar.source && grammar.kind === null && !grammar.testkit,
+];
+
+const globVerdictsOf = (grammar: Grammar): ReadonlyArray<boolean> => [
+  grammar.kind !== null,
+  grammar.kind === "oracle",
+  grammar.kind === "contract",
+  grammar.kind === "e2e",
+  grammar.testkit,
+];
+
+type Column =
+  "e2e-workspace" | "app" | "ui-app" | "domain" | "vendor" | "platform" | "shared" | "tooling";
+
+type Place = "anywhere" | "server-paths" | "adapter-paths" | "nowhere";
+
+const PLACEMENT_TABLE: Readonly<Record<Column, Readonly<Record<Kind, Place>>>> = {
+  "e2e-workspace": { oracle: "nowhere", contract: "nowhere", e2e: "anywhere", generic: "nowhere" },
+  app: { oracle: "anywhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
+  "ui-app": { oracle: "anywhere", contract: "server-paths", e2e: "nowhere", generic: "nowhere" },
+  domain: { oracle: "anywhere", contract: "adapter-paths", e2e: "nowhere", generic: "nowhere" },
+  vendor: { oracle: "anywhere", contract: "adapter-paths", e2e: "nowhere", generic: "nowhere" },
+  platform: { oracle: "anywhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
+  shared: { oracle: "anywhere", contract: "nowhere", e2e: "nowhere", generic: "nowhere" },
+  tooling: { oracle: "anywhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
+};
+
+const REFUSAL_OF_KIND: Readonly<Record<Kind, string>> = {
+  oracle: "oracle-disallowed",
+  contract: "contract-disallowed",
+  e2e: "e2e-disallowed",
+  generic: "generic-name",
+};
+
+const ADAPTER_DIRS = ["src/repo", "src/http"];
+
+const segmentsOf = (path: string): ReadonlyArray<string> =>
+  path.split("/").filter((segment) => segment !== "" && segment !== ".");
+
+const segmentMatches = (pattern: string, segment: string): boolean =>
+  new RegExp(
+    `^${pattern.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`).replaceAll("*", ".*")}$`,
+  ).test(segment);
+
+const within = (prefix: string, path: string): boolean => {
+  const head = segmentsOf(prefix);
+  const segments = segmentsOf(path);
+  return (
+    head.length <= segments.length &&
+    head.every((pattern, index) => segmentMatches(pattern, segments[index] ?? ""))
+  );
+};
+
+const columnOf = (query: Query): Column =>
+  query.e2e === true
+    ? "e2e-workspace"
+    : query.kind === "app" && query.ui !== null
+      ? "ui-app"
+      : query.kind;
+
+type PlacementVerdict =
+  | { readonly allowed: true }
+  | {
+      readonly allowed: boolean | null;
+      readonly reason: string | null;
+      readonly missing: ReadonlyArray<string>;
+      readonly clean: boolean;
+    };
+
+const CONTRACT_PATHS: Readonly<Record<Column, (query: Query) => ReadonlyArray<string>>> = {
+  "e2e-workspace": () => [],
+  app: () => [],
+  "ui-app": (query) => query.ui ?? [],
+  domain: () => ADAPTER_DIRS,
+  vendor: () => ADAPTER_DIRS,
+  platform: () => [],
+  shared: () => [],
+  tooling: () => [],
+};
+
+const mentionsOf = (query: Query): ReadonlyArray<string> => {
+  const path = pathOf(query.file);
+  const contract = grammarOf(path).kind === "contract";
+  return [path, ...(contract ? CONTRACT_PATHS[columnOf(query)](query) : [])];
+};
+
+const placementOf = (query: Query): PlacementVerdict => {
+  const path = pathOf(query.file);
+  const kind = grammarOf(path).kind;
+  if (kind === null) {
+    return { allowed: true };
+  }
+  const column = columnOf(query);
+  const place = PLACEMENT_TABLE[column][kind];
+  const allowed =
+    place === "anywhere" ||
+    (place === "server-paths" && (query.ui ?? []).some((prefix) => within(prefix, path))) ||
+    (place === "adapter-paths" && ADAPTER_DIRS.some((prefix) => within(prefix, path)));
+  return allowed
+    ? { allowed: true }
+    : {
+        allowed: false,
+        reason: column === "e2e-workspace" ? "non-e2e-in-e2e-workspace" : REFUSAL_OF_KIND[kind],
+        missing: [],
+        clean: true,
+      };
+};
+
+type Expected = {
+  readonly kinds: ReadonlyArray<Kind | null>;
+  readonly flags: ReadonlyArray<ReadonlyArray<boolean>>;
+  readonly globs: ReadonlyArray<ReadonlyArray<boolean>>;
+  readonly placements: ReadonlyArray<PlacementVerdict>;
+  readonly mentions: ReadonlyArray<ReadonlyArray<string>>;
+};
+
+const attempt = <A>(run: () => A): A | "threw" => {
+  try {
+    return run();
+  } catch {
+    return "threw";
+  }
+};
+
+const observed = (
+  observations: ReadonlyArray<Observation>,
+  checkpoint: string,
+): Observation | undefined =>
+  observations.find((observation) => observation.checkpoint === checkpoint);
+
+const GLOB_SPECIAL = /[.+?^$()|\\]/g;
+
+const globSource = (glob: string): string => {
+  let source = "";
+  let index = 0;
+  while (index < glob.length) {
+    const rest = glob.slice(index);
+    const close = rest.indexOf(rest.startsWith("[") ? "]" : "}");
+    if (rest.startsWith("**/")) {
+      source += "(?:[^/]*/)*";
+      index += 3;
+    } else if (rest.startsWith("*")) {
+      source += "[^/]*";
+      index += 1;
+    } else if (rest.startsWith("{") && close > 0) {
+      source += `(?:${rest.slice(1, close).split(",").map(globSource).join("|")})`;
+      index += close + 1;
+    } else if (rest.startsWith("[") && close > 0) {
+      source += rest.slice(0, close + 1);
+      index += close + 1;
+    } else {
+      source += rest.charAt(0).replaceAll(GLOB_SPECIAL, String.raw`\$&`);
+      index += 1;
+    }
+  }
+  return source;
+};
+
+const globMatches = (glob: string): ((path: string) => boolean) => {
+  const pattern = new RegExp(`^${globSource(glob)}$`);
+  return (path) => pattern.test(path);
+};
+
+const PlacementRecord = Schema.Struct({
+  allowed: Schema.NullOr(Schema.Boolean),
+  reason: Schema.NullOr(Schema.String),
+  detail: Schema.NullOr(Schema.String),
+});
+
+type PlacementRecord = typeof PlacementRecord.Type;
+
+const recordOf = (placement: TestPlacement): PlacementRecord =>
+  placement.allowed
+    ? { allowed: placement.allowed, reason: null, detail: null }
+    : { allowed: placement.allowed, reason: placement.reason, detail: placement.detail };
+
+type ObservedVerdict = PlacementVerdict | "unreadable";
+
+const verdictOf = (value: unknown, mentions: ReadonlyArray<string>): ObservedVerdict => {
+  const record = Result.getOrUndefined(Schema.decodeUnknownResult(PlacementRecord)(value));
+  if (record === undefined) {
+    return "unreadable";
+  }
+  const detail = record.detail ?? "";
+  return record.allowed === true && record.reason === null && record.detail === null
+    ? { allowed: true }
+    : {
+        allowed: record.allowed,
+        reason: record.reason,
+        missing: mentions.filter((mention) => !detail.includes(mention)),
+        clean: record.detail !== null && !detail.includes("undefined") && !detail.includes("\n"),
+      };
+};
+
+const verdictsOf = (
+  value: unknown,
+  expected: Expected,
+): ReadonlyArray<ObservedVerdict> | "unreadable" =>
+  Array.isArray(value)
+    ? value.map((item: unknown, index) => verdictOf(item, expected.mentions[index] ?? []))
+    : "unreadable";
+
+type PlacementInput = {
+  kind: StarshipKind;
+  fileRelative: string;
+  uiServerPaths?: ReadonlyArray<string>;
+  isE2eWorkspace?: boolean;
+};
+
+const inputOf = (query: Query): PlacementInput => {
+  const input: PlacementInput = { kind: query.kind, fileRelative: pathOf(query.file) };
+  if (query.ui !== null) {
+    input.uiServerPaths = query.ui;
+  }
+  if (query.e2e !== null) {
+    input.isE2eWorkspace = query.e2e;
+  }
+  return input;
+};
+
+const G_ORACLE = "oracle-kind";
+const G_CONTRACT = "contract-kind";
+const G_E2E = "e2e-kind";
+const G_OTHER_WORD = "generic-with-another-kind-word";
+const G_PLAIN = "generic-plain-test-name";
+const G_SPEC = "generic-spec-name";
+const G_UNDERSCORE = "generic-underscore-name";
+const G_TESTKIT = "testkit-has-no-kind";
+const G_DECLARATION = "declaration-is-no-source";
+const G_FOREIGN = "foreign-extension-has-no-kind";
+const G_PRODUCTION = "production-file";
+const G_CASE = "kind-read-in-another-case";
+const P_UNKINDED = "file-without-kind-allowed";
+const P_E2E_HOME = "e2e-file-in-e2e-workspace-allowed";
+const P_E2E_FOREIGN = "other-test-in-e2e-workspace-refused";
+const P_GENERIC = "generic-name-refused";
+const P_E2E_OUTSIDE = "e2e-file-outside-e2e-workspace-refused";
+const P_ORACLE = "oracle-file-allowed";
+const P_CONTRACT_FREE = "contract-allowed-anywhere";
+const P_CONTRACT_SERVER = "contract-under-server-path-allowed";
+const P_CONTRACT_OFF_SERVER = "contract-outside-server-paths-refused";
+const P_CONTRACT_ADAPTER = "contract-under-adapter-path-allowed";
+const P_CONTRACT_OFF_ADAPTER = "contract-outside-adapter-paths-refused";
+const P_CONTRACT_LOOKALIKE = "contract-under-lookalike-adapter-dir-refused";
+const P_CONTRACT_SHARED = "contract-in-shared-refused";
+const P_UI_IGNORED = "ui-server-paths-ignored-outside-app";
+
+const grammarStates = (query: Query, grammar: Grammar): ReadonlyArray<string> => {
+  const extension = query.file.extension;
+  return [
+    grammar.kind === "oracle" ? G_ORACLE : "",
+    grammar.kind === "contract" ? G_CONTRACT : "",
+    grammar.kind === "e2e" ? G_E2E : "",
+    grammar.kind === "generic" && grammar.last === "test" && grammar.named > 2 ? G_OTHER_WORD : "",
+    grammar.kind === "generic" && grammar.last === "test" && grammar.named === 2 ? G_PLAIN : "",
+    grammar.kind === "generic" && grammar.last === "spec" ? G_SPEC : "",
+    grammar.kind === "generic" && grammar.last.includes("_") ? G_UNDERSCORE : "",
+    grammar.testkit ? G_TESTKIT : "",
+    grammar.declaration ? G_DECLARATION : "",
+    !SOURCE_EXTENSIONS.includes(extension) && ["test", "testkit"].includes(grammar.last)
+      ? G_FOREIGN
+      : "",
+    grammar.source && grammar.kind === null && !grammar.testkit ? G_PRODUCTION : "",
+    grammar.kind !== null && grammar.kind !== "generic" && query.file.casing !== "lower"
+      ? G_CASE
+      : "",
+  ];
+};
+
+const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> => {
+  const expected = placementOf(query);
+  const path = pathOf(query.file);
+  const place = grammar.kind === null ? null : PLACEMENT_TABLE[columnOf(query)][grammar.kind];
+  const lookalike = ["src/repository", "src/httpd"].some((prefix) => within(prefix, path));
+  return [
+    grammar.kind === null ? P_UNKINDED : "",
+    query.e2e === true && grammar.kind === "e2e" ? P_E2E_HOME : "",
+    query.e2e === true && grammar.kind !== null && grammar.kind !== "e2e" ? P_E2E_FOREIGN : "",
+    query.e2e !== true && grammar.kind === "generic" ? P_GENERIC : "",
+    query.e2e !== true && grammar.kind === "e2e" ? P_E2E_OUTSIDE : "",
+    query.e2e !== true && grammar.kind === "oracle" ? P_ORACLE : "",
+    query.e2e !== true && grammar.kind === "contract" && place === "anywhere"
+      ? P_CONTRACT_FREE
+      : "",
+    place === "server-paths" && grammar.kind === "contract"
+      ? expected.allowed
+        ? P_CONTRACT_SERVER
+        : P_CONTRACT_OFF_SERVER
+      : "",
+    place === "adapter-paths" && grammar.kind === "contract"
+      ? expected.allowed
+        ? P_CONTRACT_ADAPTER
+        : lookalike
+          ? P_CONTRACT_LOOKALIKE
+          : P_CONTRACT_OFF_ADAPTER
+      : "",
+    query.e2e !== true && query.kind === "shared" && grammar.kind === "contract"
+      ? P_CONTRACT_SHARED
+      : "",
+    query.e2e !== true &&
+    query.kind !== "app" &&
+    query.ui !== null &&
+    grammar.kind === "contract" &&
+    !(query.ui ?? []).some((prefix) => within(prefix, path)) &&
+    place !== "nowhere"
+      ? P_UI_IGNORED
+      : "",
+  ];
+};
+
+const statesOf = (query: Query): ReadonlyArray<string> => {
+  const grammar = grammarOf(pathOf(query.file));
+  return [...grammarStates(query, grammar), ...placementStates(query, grammar)].filter(
+    (state) => state !== "",
+  );
+};
+
+const fileArbitrary: fc.Arbitrary<FileCase> = fc.oneof(
+  fc.record({
+    dir: fc.constantFrom(...DIRS),
+    stem: fc.constantFrom(...STEMS),
+    suffix: fc.constantFrom(...SUFFIXES),
+    extension: fc.constantFrom(...EXTENSIONS),
+    casing: fc.constantFrom(...CASINGS),
+  }),
+  fc.record({
+    dir: fc.constantFrom(...DIRS),
+    stem: fc.constantFrom("a.oracle", "a.contract", "a.e2e"),
+    suffix: fc.constant(".test"),
+    extension: fc.constantFrom(...SOURCE_EXTENSIONS),
+    casing: fc.constantFrom(...CASINGS),
+  }),
+);
+
+const queryArbitrary: fc.Arbitrary<Query> = fc.record({
+  file: fileArbitrary,
+  kind: fc.constantFrom(...WORKSPACE_KINDS),
+  ui: fc.option(fc.constantFrom(...UI_PATHS), { nil: null }),
+  e2e: fc.oneof(
+    { weight: 3, arbitrary: fc.constant(null) },
+    { weight: 1, arbitrary: fc.boolean() },
+  ),
+});
+
+const MAX_QUERIES = 6000;
+
+const file = (dir: string, stem: string, suffix: string, extension = "ts"): FileCase => ({
+  dir,
+  stem,
+  suffix,
+  extension,
+  casing: "lower",
+});
+
+const HOOK: History = {
+  queries: [
+    { file: file("src", "a.oracle-x", ".test"), kind: "domain", ui: null, e2e: null },
+    { file: file("src", "a.oracle", ".test"), kind: "domain", ui: null, e2e: null },
+    { file: file("src/repo", "a.contract", ".test"), kind: "domain", ui: null, e2e: null },
+    { file: file("src/repository", "a.contract", ".test"), kind: "domain", ui: null, e2e: null },
+    { file: file("src", "a", ".testkit"), kind: "domain", ui: null, e2e: null },
+  ],
+};
+
+const EVERY_NAME: History = {
+  queries: STEMS.flatMap((stem) =>
+    SUFFIXES.flatMap((suffix) =>
+      EXTENSIONS.map((extension, index): Query => ({
+        file: { dir: "src", stem, suffix, extension, casing: CASINGS[index % 3] ?? "lower" },
+        kind: "platform",
+        ui: null,
+        e2e: null,
+      })),
+    ),
+  ),
+};
+
+const PLACEMENT_FILES: ReadonlyArray<readonly [string, string]> = [
+  ["a.oracle", ".test"],
+  ["a.contract", ".test"],
+  ["a.e2e", ".test"],
+  ["a", ".test"],
+  ["a", ".testkit"],
+];
+
+const UI_CHOICES: ReadonlyArray<ReadonlyArray<string> | null> = [null, ...UI_PATHS];
+
+const E2E_CHOICES: ReadonlyArray<boolean | null> = [null, false, true];
+
+const EVERY_PLACEMENT: History = {
+  queries: WORKSPACE_KINDS.flatMap((kind) =>
+    UI_CHOICES.flatMap((ui) =>
+      E2E_CHOICES.flatMap((e2e) =>
+        DIRS.flatMap((dir) =>
+          PLACEMENT_FILES.map(([stem, suffix]): Query => ({
+            file: file(dir, stem, suffix),
+            kind,
+            ui,
+            e2e,
+          })),
+        ),
+      ),
+    ),
+  ),
+};
+
+const GLOBS = [
+  TEST_FILES_GLOB,
+  ORACLE_FILES_GLOB,
+  CONTRACT_FILES_GLOB,
+  E2E_FILES_GLOB,
+  TESTKIT_FILES_GLOB,
+];
+
+const replaced =
+  <A>(checkpoint: string, value: (plan: History) => A) =>
+  (observations: ReadonlyArray<Observation>, plan: History): ReadonlyArray<Observation> =>
+    observations.map((observation) =>
+      observation.checkpoint === checkpoint ? { ...observation, value: value(plan) } : observation,
+    );
+
+oracleProperty({
+  id: "test-kind-placement",
+  owns: ["src/core/test-kinds.ts"],
+  law: LAW,
+  histories: {
+    arbitrary: fc.record({
+      queries: fc.array(queryArbitrary, { minLength: 1, maxLength: MAX_QUERIES }),
+    }),
+    runs: 100,
+    fixedSeeds: [1],
+    bases: 1,
+    states: [
+      G_ORACLE,
+      G_CONTRACT,
+      G_E2E,
+      G_OTHER_WORD,
+      G_PLAIN,
+      G_SPEC,
+      G_UNDERSCORE,
+      G_TESTKIT,
+      G_DECLARATION,
+      G_FOREIGN,
+      G_PRODUCTION,
+      G_CASE,
+      P_UNKINDED,
+      P_E2E_HOME,
+      P_E2E_FOREIGN,
+      P_GENERIC,
+      P_E2E_OUTSIDE,
+      P_ORACLE,
+      P_CONTRACT_FREE,
+      P_CONTRACT_SERVER,
+      P_CONTRACT_OFF_SERVER,
+      P_CONTRACT_ADAPTER,
+      P_CONTRACT_OFF_ADAPTER,
+      P_CONTRACT_LOOKALIKE,
+      P_CONTRACT_SHARED,
+      P_UI_IGNORED,
+    ],
+    constructed: [
+      {
+        name: "an oracle-x test is generic beside a real oracle and an adapter contract",
+        enters: [G_OTHER_WORD, G_ORACLE, G_CONTRACT, G_TESTKIT, P_GENERIC, P_ORACLE],
+        build: (): History => HOOK,
+      },
+      {
+        name: "every stem, suffix, extension, and casing",
+        enters: [
+          G_ORACLE,
+          G_CONTRACT,
+          G_E2E,
+          G_OTHER_WORD,
+          G_PLAIN,
+          G_SPEC,
+          G_UNDERSCORE,
+          G_TESTKIT,
+          G_DECLARATION,
+          G_FOREIGN,
+          G_PRODUCTION,
+          G_CASE,
+        ],
+        build: (): History => EVERY_NAME,
+      },
+      {
+        name: "every test kind in every workspace column and directory",
+        enters: [
+          P_UNKINDED,
+          P_E2E_HOME,
+          P_E2E_FOREIGN,
+          P_GENERIC,
+          P_E2E_OUTSIDE,
+          P_ORACLE,
+          P_CONTRACT_FREE,
+          P_CONTRACT_SERVER,
+          P_CONTRACT_OFF_SERVER,
+          P_CONTRACT_ADAPTER,
+          P_CONTRACT_OFF_ADAPTER,
+          P_CONTRACT_LOOKALIKE,
+          P_CONTRACT_SHARED,
+          P_UI_IGNORED,
+        ],
+        build: (): History => EVERY_PLACEMENT,
+      },
+    ],
+  },
+  model: (history): Expected => {
+    const grammars = history.queries.map((query) => grammarOf(pathOf(query.file)));
+    return {
+      kinds: grammars.map((grammar) => grammar.kind),
+      flags: grammars.map(flagsOf),
+      globs: grammars.map(globVerdictsOf),
+      placements: history.queries.map(placementOf),
+      mentions: history.queries.map(mentionsOf),
+    };
+  },
+  driver: (history, observe) => {
+    const paths = history.queries.map((query) => pathOf(query.file));
+    observe(
+      "kinds",
+      paths.map((path) => attempt(() => testKindOf(path) ?? null)),
+    );
+    observe(
+      "flags",
+      paths.map((path) =>
+        attempt(() => [
+          isTestFile(path),
+          isOracleFile(path),
+          isContractFile(path),
+          isE2eFile(path),
+          isTestkitFile(path),
+          isTestSupportFile(path),
+          isDeclarationFile(path),
+          isSourceFile(path),
+          isProductionFile(path),
+        ]),
+      ),
+    );
+    const matchers = attempt(() => GLOBS.map(globMatches));
+    observe(
+      "globs",
+      paths.map((path) =>
+        matchers === "threw" ? "threw" : matchers.map((matches) => matches(path)),
+      ),
+    );
+    observe(
+      "placements",
+      history.queries.map((query) =>
+        attempt(() => recordOf(evaluateTestPlacement(inputOf(query)))),
+      ),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs("kinds", "test kinds", observed(observations, "kinds")?.value, expected.kinds) ??
+    differs("flags", "test kinds", observed(observations, "flags")?.value, expected.flags) ??
+    differs("globs", "file globs", observed(observations, "globs")?.value, expected.globs) ??
+    differs(
+      "placements",
+      "placement",
+      verdictsOf(observed(observations, "placements")?.value, expected),
+      expected.placements,
+    ) ??
+    pass,
+  reached: (history) => history.queries.flatMap(statesOf),
+  calibrations: [
+    {
+      name: "reading an oracle-x test as an oracle file fails",
+      law: "test kinds",
+      history: {
+        constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
+      },
+      corrupt: replaced("kinds", (plan) =>
+        plan.queries.map((query) => {
+          const kind = grammarOf(pathOf(query.file)).kind;
+          return kind === "generic" ? "oracle" : kind;
+        }),
+      ),
+    },
+    {
+      name: "a test glob that misses upper-case names fails",
+      law: "file globs",
+      history: { constructed: "every stem, suffix, extension, and casing" },
+      corrupt: replaced("globs", (plan) =>
+        plan.queries.map((query) =>
+          query.file.casing === "lower"
+            ? globVerdictsOf(grammarOf(pathOf(query.file)))
+            : [false, false, false, false, false],
+        ),
+      ),
+    },
+    {
+      name: "allowing a contract test in a lookalike adapter directory fails",
+      law: "placement",
+      history: {
+        constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
+      },
+      corrupt: replaced("placements", (plan) =>
+        plan.queries.map((query) => {
+          const path = pathOf(query.file);
+          return grammarOf(path).kind === "generic"
+            ? { allowed: false, reason: "generic-name", detail: path }
+            : { allowed: true, reason: null, detail: null };
+        }),
+      ),
+    },
+    {
+      name: "a contract refusal that leaves out the adapter paths fails",
+      law: "placement",
+      history: {
+        constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
+      },
+      corrupt: replaced("placements", (plan) =>
+        plan.queries.map((query) => {
+          const path = pathOf(query.file);
+          const verdict = placementOf(query);
+          return verdict.allowed === true
+            ? { allowed: true, reason: null, detail: null }
+            : { allowed: false, reason: verdict.reason, detail: path };
+        }),
+      ),
+    },
+  ],
+});

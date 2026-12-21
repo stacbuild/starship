@@ -1,15 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ORACLE_FILES_GLOB, isOracleFile, isSmokeFile } from "./files.ts";
-import {
-  ADULT,
-  adultOracle,
-  capture,
-  fixturePackage,
-  run,
-  scratchDirs,
-} from "./runner-fixtures.ts";
+import { ORACLE_FILES_GLOB, isOracleFile } from "./files.ts";
+import { ADULT, adultOracle, capture, fixturePackage, run, scratchDirs } from "./runner.testkit.ts";
 import {
   GENERATED_CONFIG,
   createReplayRewriter,
@@ -162,9 +155,12 @@ describe("oracle file names", () => {
     "src/a.oracle.ts",
     "src/a.smoke.test.ts",
     "src/a.oracle.smoke.test.ts",
+    "src/a.contract.test.ts",
+    "src/a.e2e.test.ts",
+    "src/a.oracle.testkit.ts",
   ];
 
-  test("isOracleFile agrees with the generated config's default include and exclude, and never takes a smoke test", () => {
+  test("isOracleFile agrees with the generated config's default include and exclude, and takes only <name>.oracle.test.<ext>", () => {
     const config = createOracleVitestConfig();
     const included = config.test.include.map((glob) => new Bun.Glob(glob));
     const excluded = config.test.exclude.map((glob) => new Bun.Glob(glob));
@@ -175,9 +171,12 @@ describe("oracle file names", () => {
     }
     expect(config.test.include).toEqual([ORACLE_FILES_GLOB]);
     expect(config.test.exclude).toEqual([...ORACLE_VITEST_EXCLUDE]);
-    expect(isOracleFile("src/a.oracle.smoke.test.ts")).toBe(false);
-    expect(isSmokeFile("src/a.oracle.smoke.test.ts")).toBe(true);
-    expect(isOracleFile("src/A.Oracle.Test.TS")).toBe(true);
+    expect(names.filter(isOracleFile)).toEqual([
+      "src/a.oracle.test.ts",
+      "src/a.oracle.test.cts",
+      "src/a.oracle.test.cjs",
+      "src/A.Oracle.Test.TS",
+    ]);
   });
 
   test("exactIncludes escapes glob syntax, so each include matches only its own file", () => {

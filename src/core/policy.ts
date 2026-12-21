@@ -4,7 +4,7 @@ import type { CoreRuleId, DependencyField, PolicyFinding } from "./diagnostics.t
 import { matchGlob, matchGlobWithin } from "./glob.ts";
 import type { CustomRulesPack, DatabasePack, EffectPack, OraclePack, Pack } from "./packs.ts";
 import { matchPackagePattern, packageNameOf } from "./patterns.ts";
-import { ISOLATED_KINDS } from "./schema.ts";
+import { ISOLATED_KINDS, STRICT_KINDS } from "./schema.ts";
 import type {
   CompiledDatabase,
   CompiledPolicy,
@@ -445,7 +445,14 @@ export function strictOwnershipOf(
   config: StarshipConfig,
   workspace: { readonly name: string; readonly kind: StarshipKind },
 ): StrictOwnership | undefined {
-  const selecting = (config.packs.find(isOraclePack)?.strict ?? []).filter(
+  const oracle = config.packs.find(isOraclePack);
+  if (oracle === undefined) {
+    return undefined;
+  }
+  if (STRICT_KINDS.includes(workspace.kind)) {
+    return { exclude: [] };
+  }
+  const selecting = (oracle.strict ?? []).filter(
     (rule) =>
       rule.packages?.includes(workspace.name) === true ||
       rule.kind?.includes(workspace.kind) === true,

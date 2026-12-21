@@ -9,7 +9,7 @@ import {
   lines,
   run,
   scratchDirs,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import type { GapResults } from "./runner.ts";
 import { baselineFailures } from "./runner.ts";
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ADULT,
@@ -13,7 +13,7 @@ import {
   run,
   scratchDirs,
   writeFiles,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import type { StrictOwnership } from "./runner.ts";
 import { defaultSources, ownedSources, ownsDeclared } from "./runner.ts";
 
@@ -263,6 +263,28 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
   });
 });
 
+describe("starship oracle mutates production files only", () => {
+  test("hands the gap check no testkit, contract test, or e2e test, even a testkit the oracle file imports", async () => {
+    const root = scratch.make();
+    const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+      "src/adult.ts": ADULT,
+      "src/ages.testkit.ts": lines(
+        'import { expect } from "bun:test";',
+        "export const AGES = [0, 17, 18, 120];",
+        "export const same = (a: number, b: number): void => expect(a).toBe(b);",
+      ),
+      "src/adult.contract.test.ts": "export {};\n",
+      "src/adult.e2e.test.ts": "export {};\n",
+      "src/adult.oracle.test.ts": `import { AGES } from "./ages.testkit.ts";\nvoid AGES;\n${adultOracle()}`,
+    });
+    const killed = [mutant("adult.ts:M1", "killed", "src/adult.ts", "isAdult")];
+    const result = await strictRun(root, pkg, killed, new Map());
+    expect(result.exitCode).toBe(0);
+    expect(result.report?.sources).toEqual(["src/adult.ts"]);
+    expect(readFileSync(join(root, "args.txt"), "utf8")).not.toContain("ages.testkit.ts");
+  });
+});
+
 describe("owns entries", () => {
   test("reads owns lists from the syntax tree, skipping comments, strings, and assertion arguments", () => {
     const entries = ownsDeclared(
@@ -292,7 +314,9 @@ describe("owns entries", () => {
       "src/b.ts": "export const b = 1;\n",
       "src/types.d.ts": "export type T = number;\n",
       "src/b.test.ts": "export {};\n",
-      "src/b.smoke.test.ts": "export {};\n",
+      "src/b.contract.test.ts": "export {};\n",
+      "src/b.e2e.test.ts": "export {};\n",
+      "src/b.testkit.ts": "export const ages = [0, 18];\n",
       "src/nested/c.tsx": "export const c = 1;\n",
       "src/child/package.json": "{}",
       "src/child/d.ts": "export const d = 1;\n",

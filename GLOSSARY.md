@@ -12,8 +12,15 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   decides which kinds may depend on which.
 - **Pack:** a plain-data block in `starship.config.ts` that switches on a
   group of checks (`core`, the pyramid packs, `database`, `effect`,
-  `ambientEnv`, `oracle`, `sunsets`, `papercuts`, `context`, `fileSize`,
-  `thinShell`, `rules`, `oxlint`, `externalImports`).
+  `ambientEnv`, `oracle`, `ioWalls`, `e2e`, `sunsets`, `papercuts`, `context`,
+  `fileSize`, `thinShell`, `rules`, `oxlint`, `externalImports`).
+- **Adapter:** a thin production module under `src/repo/` or `src/http/` of a
+  `domain` or `vendor` workspace that translates between domain types and a
+  database or HTTP boundary.
+- **I/O wall:** the two-way rule pair on `domain`, `vendor`, and `shared`
+  workspaces: Lock A keeps database and HTTP I/O inside `src/repo/` and
+  `src/http/` (and out of `shared`), while Lock B requires every file there to
+  import real I/O and stay within branch caps.
 - **Pyramid pack:** one of the seven rungs of the policy, each owning a
   disjoint set of lint rules or one check step: `boundaries`, `tsconfig`,
   `lintBugs`, `lintStyle`, `deadCode`, `testing`, and `prose`. `core` stands
@@ -49,8 +56,16 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Retired rule:** a lint rule Starship removed; `starship check` flags a
   config or sunset that still names it.
 
-## Oracles
+## Oracles and tests
 
+- **Test kind:** one of the three test file names Starship accepts:
+  `*.oracle.test.*` (law and model checks), `*.contract.test.*` (boundary
+  tests), or `*.e2e.test.*` (real-runtime flows in an E2E workspace).
+- **Contract test:** a `*.contract.test.*` file that tests code against a real
+  database, HTTP, process, or filesystem boundary rather than a unit mock.
+- **Testkit:** a `*.testkit.*` helper module shared by tests; never discovered
+  as a test, never mutated as production code, and never imported by non-tooling
+  production code.
 - **Oracle file:** a `*.oracle.test.ts` file of `oracleProperty` calls that
   check code against an independent model.
 - **Law:** an oracle property's human-readable statement, with optional

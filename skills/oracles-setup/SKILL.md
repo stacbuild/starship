@@ -34,7 +34,10 @@ Find out, and tell the developer:
   (step 3).
 - Where production source lives (for example `src/`).
 - The package's ordinary test command. Bun's test runner, like most runners,
-  matches `*.test.ts`, so it also matches oracle files (step 3).
+  matches `*.test.ts`, so it also matches oracle and E2E files (step 3).
+- Which test files exist and what each one proves. With `Starship.oracle()`,
+  every test file names its kind (step 3), so a first session usually renames
+  some.
 - The Node version on the machine and in CI. The gap check runs on Node, and
   `starship oracle` needs Node 22.15 or later for its module resolution hook.
   If CI runs an older Node, report it, and do not change CI without the
@@ -85,10 +88,17 @@ run step 7 again.
 ## 3. Configure
 
 **Where oracle files go.** Put each oracle file beside the code it owns, named
-`*.oracle.test.ts` (any `*.oracle*.test.{ts,tsx,js,jsx,mjs}` name works, for
-example `src/parse.oracle.property.test.ts`). `starship oracle` finds oracle
-files by that name, and the gap check finds the oracle in each file by its
-`oracleProperty` call. Import everything from `@stacbuild/starship/oracle`:
+`<name>.oracle.test.ts` (or `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`,
+`.cjs`). The kind is the segment right before `.test.`, so
+`src/parse.oracle.test.ts` is an oracle file and `src/parse.oracle.property.test.ts`
+is a generic test that lint rejects. `starship oracle` finds oracle files by
+that name, and the gap check finds the oracle in each file by its
+`oracleProperty` call. A model, history grammar, driver, or fixture that
+several oracle files share goes in a `<name>.testkit.ts` file, which no runner
+discovers and the gap check never mutates. Named `*.oracle.test.*`, a support
+module fails the run as an oracle file without a law; named `*.test.*`, it
+fails lint as a generic test. Import everything from
+`@stacbuild/starship/oracle`:
 
 ```ts
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
@@ -114,9 +124,18 @@ oracle file of the package: an oracle file the config leaves out fails the
 run.
 
 **Keep oracle files out of the ordinary test run.** An oracle file registers
-its tests through Vitest, and only the gap check runs it. Exclude the oracle
-glob from the package's ordinary test command, and check the file list that
-command prints.
+its tests through Vitest, and only the gap check runs it; E2E files run under
+the host's E2E runner. Exclude both globs from the package's ordinary test
+command, so it runs contract tests only, and check the file list that command
+prints:
+
+```sh
+bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*'
+```
+
+`ORACLE_FILES_GLOB` and `E2E_FILES_GLOB` from
+`@stacbuild/starship/lint/test-files` hold the case-insensitive forms, for a
+test command written in TypeScript.
 
 **Framework settings.** The defaults use the `ORACLE` environment prefix and
 accept every property id. Call `configureOracles` only to change that, in a
@@ -143,25 +162,37 @@ the probe statement `probing && globalThis.__oracleProbe?.(...)` lints clean.
 A test harness that wraps a runner's `it` or `test` (`@effect/vitest` by
 default) registers tests too: name the repository's own harness packages with
 `Starship.oracle({ testHarnesses: ["@your/testing"] })`, and
-`oracle/no-unit-test` follows them. When you turn on
-`oracle/require-oracle-tests`, pass the same list as its `harnesses` option.
+`oracle/no-unit-test` and `oracle/require-oracle-tests` follow them.
 
-**Strict ownership.** A `strict` rule makes `starship oracle` fail the
-packages it selects on code no oracle owns, as `--strict-ownership` does for
-every package it checks. A rule selects by `kind`, by `packages`, or by both,
-and names at least one. Its `exclude` lists package-relative paths, each a
-file, a directory, or a glob, whose unowned mutants do not fail the run.
-Starship still mutates excluded files and judges every mutant an oracle
-reaches there, so a gap in an excluded file still fails. A package that
-several rules select gets the `exclude` paths of all of them.
+**Strict ownership.** A strict package fails `starship oracle` on code no
+oracle owns, as `--strict-ownership` does for every package it checks. The
+workspace kind decides which packages are strict:
+
+| Kind | Strict | Left out of ownership |
+| :--- | :--- | :--- |
+| `shared` | always | nothing |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 |
+| `platform`, `app`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
+
+Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
+under `src/repo/**` imports the database set, and one under `src/http/**` the
+HTTP set or `fetch`. Lock B2 (`starship/adapter-branches`) caps it at 6
+branch points per function and 12 per file. `starship oracle` evaluates both
+on every run, so a pure file parked in an adapter directory, or an adapter
+that grew decisions, becomes owned and fails the run until an oracle owns it.
+Starship still mutates every excluded file and judges every mutant an oracle
+reaches there, so a gap in an excluded file still fails.
+
+A `strict` rule selects `platform`, `app`, or `tooling` packages by `kind`,
+by `packages`, or by both, and names at least one. Its `exclude` lists
+package-relative paths, each a file, a directory, or a glob. A rule that
+selects a `shared`, `domain`, or `vendor` package fails `Starship.define`:
+those kinds are strict already and take no `exclude`.
 
 ```ts
 Starship.oracle({
   testHarnesses: ["@your/testing"],
-  strict: [
-    { kind: ["domain", "vendor"], exclude: ["src/repo", "src/http/**"] },
-    { packages: ["@your/model"] },
-  ],
+  strict: [{ packages: ["@your/crypto"], exclude: ["src/kms.ts"] }],
 }),
 ```
 
@@ -169,8 +200,15 @@ Exclude only thin I/O adapters: files that build a query or request, decode
 the result, and return it. Every business decision (a limit, a state
 transition, a price, a permission) stays in a pure module an oracle owns, so
 an excluded path never hides logic from the gap check. Widen `exclude` only
-when a new adapter directory appears, never to make a run pass;
-`oracles-review` reports either change as a quiet exclusion.
+when a new adapter file appears, never to make a run pass; `oracles-review`
+reports either change as a quiet exclusion.
+
+A `shared`, `domain`, or `vendor` package that oracles do not own yet, such
+as a vendor client with no oracles, stages its exclusion in `sunsets.yaml`
+(the `sunsets` skill): an entry whose `waiveOwnership` lists the paths still
+unowned, with a trigger and an owner. `starship oracle` leaves those paths out
+while the entry exists. Ask the developer before adding one, and shrink its
+paths as oracles take the code over.
 
 **Law lock.** Turn on the lock and the two law rules in the same pack:
 
@@ -190,8 +228,8 @@ whose laws stay out of the lock. Do not write the lock now: step 7 writes it
 once the developer approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
-The rules. With `Starship.oracle()` and the plugin, the first six are errors;
-the last three are opt-in:
+The rules. With `Starship.oracle()` and the plugin, the first seven are
+errors; the last two are opt-in:
 
 | Rule | Applies to | Rejects |
 | :--- | :--- | :--- |
@@ -201,25 +239,55 @@ the last three are opt-in:
 | `oracle/pure-model` | oracle files | `Date.now`, `Date()`, `new Date()`, `Math.random`, `performance.now`, `crypto.randomUUID`, `crypto.getRandomValues`, the random functions of `node:crypto`, `process.hrtime`, `process.uptime`, and timers inside `model`, `check`, `reached`, and `predict`, directly, through `globalThis` or an alias, or through a helper in the same file |
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
-| `oracle/require-oracle-tests` | every source file, opt-in | test files and test code outside the allowed files in workspaces of the configured kinds |
+| `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
 | `oracle/law-concise` | oracle files, opt-in through `maxStatementChars` | a `law.statement` longer than that many characters |
 | `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 
-`oracle/require-oracle-tests` is off in `ORACLE_RULES`. A repository that has
-moved its behavior tests to oracles turns it on through `Starship.oxlint` in
-`starship.config.ts` with `rules: { "oracle/require-oracle-tests": ["error", { frozen }] }`;
-Starship adds the workspace table from `starship.config.ts`, so the
-rule knows each file's kind. In the oracle-only kinds (default `domain`,
-`shared`, and `vendor`), only `*.oracle.test.*` files may hold tests. In the
-oracle-or-smoke kinds (default `platform` and `app`), `*.smoke.test.*` files
-may too. Other kinds are exempt. The rule reads every source file, not only test file names: a
-value import of a test runner (`bun:test`, `vitest`, `node:test`,
-`@jest/globals`, `@fast-check/vitest`) or a `test`, `it`, or `describe`
-registration in a plain module fails too. A helper that imports only types,
-or helpers that register nothing, passes. `foo.oracle.smoke.test.ts` is a
-smoke test, not an oracle file. `frozen` lists the legacy test files
-(repository-relative paths) still waiting to be ported. Turning the rule on
-is the developer's decision.
+**Test kinds.** `oracle/require-oracle-tests` is an error whenever
+`Starship.oracle()` is in `packs`. Starship passes it the workspace table from
+`starship.config.ts` (each workspace's kind and `ui.serverPaths`), the
+`Starship.e2e` workspaces, and `testHarnesses`, so it takes no options. Every
+test file names its kind in the segment before `.test.<ext>`:
+
+| File | Proves | Run by |
+| :--- | :--- | :--- |
+| `<name>.oracle.test.ts` | laws over pure behavior | `starship oracle` |
+| `<name>.contract.test.ts` | our code against a real boundary (Postgres, HTTP, files, a process) | the ordinary test command |
+| `<name>.e2e.test.ts` | a running stack, driven from outside | the host's E2E runner |
+| `<name>.testkit.ts` | nothing: shared fixtures, models, drivers, fakes | nothing |
+
+Any other test name (`foo.test.ts`, `foo.spec.ts`, `foo_test.ts`) fails.
+Each kind then has its places:
+
+| Workspace | oracle | contract | e2e |
+| :--- | :--- | :--- | :--- |
+| `shared` | anywhere | never | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `app` with `ui` | anywhere | only under `ui.serverPaths` | never |
+| `app` without `ui`, `platform`, `tooling` | anywhere | anywhere | never |
+| an E2E workspace `Starship.e2e` lists | never | never | anywhere |
+
+The rule also reads every source file, not only test file names. A testkit
+that registers a test fails. A production file outside `tooling` and the
+`testHarnesses` packages fails when it value-imports a test runner (`bun:test`,
+`vitest`, `node:test`, `@jest/globals`, `@fast-check/vitest`) or registers a
+`test`, `it`, or `describe`; a helper that imports only types, or registers
+nothing, passes. Two lint rules run beside it: `starship/no-test-imports`
+fails a production file outside `tooling` that imports a test file or a
+testkit, and `starship/contract-boundary` fails a contract test in an `app`,
+`platform`, `domain`, or `vendor` workspace that reaches no real boundary,
+directly or through one testkit it imports. Name a repository's own boundary
+harness, such as a Postgres test package, in
+`Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
+
+When you classify an existing test: a test that checks a real boundary is a
+contract test, and moves under the workspace's contract paths; a test of pure
+behavior becomes laws in an oracle file (`oracles-explore`); a fixture module
+becomes a testkit. A suite that cannot move in one PR stays where it is under
+a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
+and the paths still waiting, with a trigger and an owner (the `sunsets`
+skill). Ask the developer before adding that entry, and shrink its paths as
+files move.
 
 Check that the rules are live: add `fc.assert(fc.property(fc.nat(), () =>
 true));` to an oracle file, run `starship lint <that file>`, see
@@ -242,10 +310,11 @@ and keep the rest of the file.
 ## Oracles
 
 Oracle files (`*.oracle.test.ts`) state the code's laws and check production
-against an independent model with `@stacbuild/starship/oracle`. The laws belong to the
-maintainers: propose a law, never adopt or change one without their approval.
-The owned production code is yours to improve; every oracle passing is the
-review. Work oracle first: probe the real code, propose laws with their
+against an independent model with `@stacbuild/starship/oracle`; the models,
+histories, and drivers they share live in `*.testkit.ts` files. The laws
+belong to the maintainers: propose a law, never adopt or change one without
+their approval. The owned production code is yours to improve; every oracle
+passing is the review. Work oracle first: probe the real code, propose laws with their
 authority, make the oracle fail on a bug before fixing production, and never
 weaken or quarantine an oracle. Run oracles only through `starship oracle`
 (never Vitest alone); green is not done until it reports no gaps, and there
@@ -287,10 +356,11 @@ including the module-level data it reads. An unnamed default export is
 `src/index.ts#default`. For a first oracle, own only the function it covers.
 `starship oracle` mutates every production file under `src/` and every file
 the `owns` entries name, so a helper in another file that the owned function
-calls is mutated and judged too. A function no oracle owns is reported as
-unowned: a warning by default, and a failure under `--strict-ownership` or in
-a package a `strict` rule selects. A module-level `Schema.*` definition and an
-abstract port with an empty body and no `make`,
+calls is mutated and judged too; it never mutates a test file or a testkit. A
+function no oracle owns is reported as unowned: a warning by default, and a
+failure under `--strict-ownership` or in a strict package (step 3). A
+module-level `Schema.*` definition and an abstract port with an empty body and
+no `make`,
 `class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so
 neither counts as unowned.
 
@@ -332,8 +402,8 @@ It exits:
 - **1** when any of those fails (an oracle file that does not load, one whose
   every test is skipped, one oracle-gaps reads as an ordinary test file, and
   one a custom `--config` leaves out all fail), or any gap is left, or, under
-  `--strict-ownership` or in a package a `strict` rule selects, any mutant is
-  unowned outside the rule's `exclude`. `--allow-gaps` reports gaps
+  `--strict-ownership` or in a strict package, any mutant is unowned outside
+  the package's exclusions. `--allow-gaps` reports gaps
   without failing, for exploration only. Never use it to call work done.
 - **2** when the run is refused, including an `--only` list that matches no
   mutant. Do what the printed `fix:` line says.
@@ -354,7 +424,7 @@ Options:
 - `--stop-daemon`: stop the warm daemon of each package, then exit.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
-  checked. A `Starship.oracle({ strict })` rule turns this on per package.
+  checked. Strict packages (step 3) get this without the flag.
 - `--json`: one JSON report on stdout instead of the stream, with each
   package's `replays` lines.
 - `--test-timeout <ms>`: Vitest's per-test limit for the baseline and every

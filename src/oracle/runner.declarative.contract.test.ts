@@ -10,7 +10,7 @@ import {
   lines,
   run,
   scratchDirs,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import { declarativeBindings, SETUP_ERROR_HINT, unownedMutants } from "./runner.ts";
 
 const scratch = scratchDirs();

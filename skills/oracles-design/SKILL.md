@@ -401,16 +401,18 @@ Techniques: `guide.md`, "Histories", in the reference docs.
   gap check judges only owned code. `starship oracle` mutates every production
   file under `src/` and every file the `owns` entries name, so the owned call
   tree is mutated across files, and code no oracle owns is reported as
-  unowned (a warning, or a failure under `--strict-ownership` or in a package
-  a `Starship.oracle({ strict })` rule selects).
-  - In a package a `strict` rule selects, every function outside the rule's
-    `exclude` paths needs an owner. Those paths hold thin I/O adapters
-    (`src/repo/`, `src/http/`) that only map data. Put a decision the law
-    needs in a pure module and own it there. Never move it into an excluded
-    path, and never widen `exclude` to close an unowned finding.
-  - Keep pure decision logic in a core module and thin Effect I/O
-    orchestration in a shell (`starship/thin-shell` caps the branch points
-    of each shell function). Own the core with laws about its decisions.
+  unowned (a warning, or a failure under `--strict-ownership`, in every
+  `shared`, `domain`, and `vendor` package, or in a `platform`, `app`, or
+  `tooling` package a `Starship.oracle({ strict })` rule selects).
+  - In a strict package, every function outside excluded paths needs an owner.
+    For `domain` and `vendor` packages, Starship automatically excludes only
+    `src/repo/` and `src/http/` adapters that pass both I/O walls (Lock B1 and
+    Lock B2); `shared` has no exclusion. Put a decision the law needs in a pure
+    module and own it there. Never move it into `src/repo/` or `src/http/`, and
+    never widen `exclude` or `waiveOwnership` to close an unowned finding.
+  - Keep pure decision logic in a core module and thin I/O adapters within the
+    adapter branch caps (`starship/adapter-branches`; `starship/thin-shell`
+    covers extra non-adapter paths). Own the core with laws about its decisions.
     Never mint a plumbing law, such as one about an `Effect.all` concurrency
     option, to kill a shell mutant: move the decision into the core instead.
   - A method of an object that a function returns (`createEmitter().emit`) has

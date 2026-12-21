@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { PackagePattern } from "./patterns.ts";
+import { ModulePattern, PackagePattern } from "./patterns.ts";
 import {
   CustomRule,
   PackageName,
@@ -67,6 +67,7 @@ export type OracleLock = typeof OracleLock.Type;
 export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),
   testHarnesses: Schema.optionalKey(Schema.Array(PackageName)),
+  contractBoundaries: Schema.optionalKey(Schema.Array(ModulePattern)),
   strict: Schema.optionalKey(Schema.Array(OracleStrictRule)),
   lock: Schema.optionalKey(OracleLock),
   maxStatementChars: Schema.optionalKey(LineLimit),
@@ -74,6 +75,50 @@ export const OraclePack = Schema.Struct({
 });
 
 export type OraclePack = typeof OraclePack.Type;
+
+export const AdapterBudget = Schema.Struct({
+  maxBranches: Schema.optionalKey(LineLimit),
+  maxFileBranches: Schema.optionalKey(LineLimit),
+});
+
+export type AdapterBudget = typeof AdapterBudget.Type;
+
+export const IoWallsPack = Schema.Struct({
+  pack: Schema.Literal("ioWalls"),
+  httpPackages: Schema.optionalKey(Schema.Array(PackagePattern)),
+  adapters: Schema.optionalKey(AdapterBudget),
+});
+
+export type IoWallsPack = typeof IoWallsPack.Type;
+
+export const E2eCoverageExemption = Schema.Struct({
+  target: Schema.NonEmptyString,
+  why: Schema.NonEmptyString,
+});
+
+export type E2eCoverageExemption = typeof E2eCoverageExemption.Type;
+
+export const E2eCoverageConfig = Schema.Struct({
+  api: Schema.optionalKey(Schema.Struct({ package: PackageName })),
+  routes: Schema.optionalKey(
+    Schema.Struct({ package: PackageName, dir: Schema.optionalKey(RelativePath) }),
+  ),
+  unions: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ package: PackageName, export: Schema.NonEmptyString })),
+  ),
+  exempt: Schema.optionalKey(Schema.Array(E2eCoverageExemption)),
+});
+
+export type E2eCoverageConfig = typeof E2eCoverageConfig.Type;
+
+export const E2ePack = Schema.Struct({
+  pack: Schema.Literal("e2e"),
+  workspaces: Schema.NonEmptyArray(PackageName),
+  allowImports: Schema.optionalKey(Schema.Array(ModulePattern)),
+  coverage: Schema.optionalKey(Schema.Union([Schema.Literal(false), E2eCoverageConfig])),
+});
+
+export type E2ePack = typeof E2ePack.Type;
 
 export const SunsetsPack = Schema.Struct({
   pack: Schema.Literal("sunsets"),
@@ -248,6 +293,8 @@ export const Pack = Schema.Union([
   CustomRulesPack,
   OxlintPack,
   ExternalImportsPack,
+  IoWallsPack,
+  E2ePack,
 ]);
 
 export type Pack = typeof Pack.Type;

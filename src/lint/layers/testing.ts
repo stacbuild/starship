@@ -1,5 +1,5 @@
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
-import { TEST_FILES } from "../test-files.ts";
+import { TEST_FILES, TEST_SUPPORT_FILES } from "../test-files.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
 import { pickAnywhere, pickJsPlugins, TESTING_RULES } from "./upstream.ts";
 
@@ -33,11 +33,19 @@ function testFileRules(testBlocks: ReadonlyArray<string>): ReadonlyArray<TestFil
         "vitest/expect-expect": expectExpect,
         "vitest/no-conditional-expect": "error",
         "vitest/valid-expect": "error",
+        ...pickAnywhere(TESTING_RULES),
+      },
+    },
+    {
+      files: TEST_SUPPORT_FILES,
+      rules: {
         "starship/no-module-mock": "error",
         "starship/no-real-timers-in-tests": "error",
         "starship/no-source-reads-in-tests": "error",
         "starship/no-inline-lint-disable-in-tests": "error",
-        ...pickAnywhere(TESTING_RULES),
+        "starship/no-test-doubles": "error",
+        "starship/no-snapshot-tests": "error",
+        "starship/no-dom-render-tests": "error",
       },
     },
   ];

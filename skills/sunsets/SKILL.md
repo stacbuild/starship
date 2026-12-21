@@ -53,7 +53,17 @@ trigger and human owner.
      the rule is off for that path until the entry is deleted. Every `path`
      must match a file and fall under the entry's `paths`. Quote a rule id
      that starts with `@` (`rule: "@nkzw/no-instanceof"`): YAML rejects an
-     unquoted `@`, and an invalid ledger stops `starship lint`.
+     unquoted `@`, and an invalid ledger stops `starship lint`. A test suite
+     still waiting to be renamed to a test kind or ported to oracles uses
+     `{ rule: oracle/require-oracle-tests, path: <its files> }`.
+   - `waiveOwnership` (optional): code strict oracle ownership skips while
+     the entry exists, each `{ path: <file, directory, or glob> }`.
+     `shared`, `domain`, and `vendor` packages are always strict and take no
+     `exclude`, so this is the only way to stage code no oracle owns yet,
+     such as a vendor client adopted before its oracles. `starship oracle`
+     reads the paths through `sunsetOwnershipWaivers(root)`; every `path`
+     must match a file and fall under the entry's `paths`. Shrink the list
+     as oracles take files over, and delete the entry when none is left.
    - `remove`: exact cleanup steps once triggered.
    - `owner`: the human responsible for retiring or extending it.
 3. Run `starship check` to confirm schema validity and path matching.

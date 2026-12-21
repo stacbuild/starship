@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { isLintedFile } from "./scope.ts";
 
@@ -25,7 +25,7 @@ const PART_SPLIT = /(?:^|[-_.])part[-_]?\d+$/i;
 
 function junkDrawerStem(filename: string): string | undefined {
   const name = basename(filename);
-  if (!SOURCE_EXTENSION.test(name) || DECLARATION_FILE.test(name) || isTestFile(name)) {
+  if (!SOURCE_EXTENSION.test(name) || DECLARATION_FILE.test(name) || isTestSupportFile(name)) {
     return undefined;
   }
   const stem = name.replace(SOURCE_EXTENSION, "");
@@ -39,7 +39,7 @@ export const noJunkDrawerFiles: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Disallow generic grab-bag module names (types, helpers, utils, util, common, misc, shared, stuff) and numbered part splits outside tests and declaration files; name each module after the concept or role it owns.",
+        "Disallow generic grab-bag module names (types, helpers, utils, util, common, misc, shared, stuff) and numbered part splits outside tests, testkits, and declaration files; name each module after the concept or role it owns.",
     },
     schema: [],
   },

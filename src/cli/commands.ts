@@ -8,7 +8,6 @@ import {
   customRuleMeta,
   formatCliFinding,
   formatRuleExplanation,
-  strictOwnershipOf,
 } from "../core/index.ts";
 import type { DagFormat } from "../dag/index.ts";
 import {
@@ -42,12 +41,14 @@ import {
   runPapercutTriage,
   shouldWarnDue,
 } from "./check.ts";
+import { E2E_RULE_META } from "./e2e.ts";
 import { runInit } from "./init.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
 import { declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { SETUP_RULE_META } from "./setup.ts";
+import { strictPackagesOf } from "./strict-ownership.ts";
 
 const SCHEMA_TARGETS: ReadonlyArray<{
   readonly name: string;
@@ -135,7 +136,10 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
     { title: "@stacbuild/starship/lint preset", rules: Object.values(PRESET_RULE_META) },
     { title: "@stacbuild/starship/effect", rules: Object.values(EFFECT_RULE_META) },
     { title: "@stacbuild/starship/oracle", rules: Object.values(ORACLE_RULE_META) },
-    { title: "@stacbuild/starship/cli", rules: Object.values(SETUP_RULE_META) },
+    {
+      title: "@stacbuild/starship/cli",
+      rules: [...Object.values(SETUP_RULE_META), ...Object.values(E2E_RULE_META)],
+    },
     { title: "starship.config.ts", rules: customRules(config).map(customRuleMeta) },
   ];
 }
@@ -241,14 +245,7 @@ export function oracleStrictPackages(
     config,
     discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir })),
   );
-  return Result.succeed(
-    new Map(
-      policy.workspaces.flatMap((workspace): ReadonlyArray<readonly [string, StrictOwnership]> => {
-        const strict = strictOwnershipOf(config, workspace);
-        return strict === undefined ? [] : [[workspace.name, strict]];
-      }),
-    ),
-  );
+  return strictPackagesOf(root, config, policy);
 }
 
 const processIo: OracleIo = {
@@ -308,7 +305,7 @@ const USAGE = [
   "Commands:",
   "  check [--only <steps> | --fast] [--skip-commands] [--warn-due]",
   "                                        Verify Starship setup and run every enabled check end to end (`--fast` skips lint and oracle for parallel CI)",
-  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, lock, lint, oracle",
+  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, lint, oracle",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",

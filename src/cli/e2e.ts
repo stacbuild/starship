@@ -1,0 +1,354 @@
+import { readFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { Option, Schema } from "effect";
+import type {
+  CompiledPolicy,
+  CompiledWorkspace,
+  E2eCoverageConfig,
+  E2ePack,
+  PolicyFinding,
+  RuleMeta,
+} from "../core/index.ts";
+import { formatCliFinding, isE2eFile, isProductionFile, isTestkitFile } from "../core/index.ts";
+import { DAG_RULE_META, ownerDir } from "../dag/index.ts";
+import { LINT_RULE_META } from "../lint/index.ts";
+import type { E2eUsage, SourceFile } from "./e2e-targets.ts";
+import {
+  apiTargets,
+  collectUsage,
+  pathCovered,
+  routeTargets,
+  unionTargets,
+} from "./e2e-targets.ts";
+import type { Section } from "./sections.ts";
+
+export const E2E_RULE_META = {
+  "starship/e2e-uncovered": {
+    id: "starship/e2e-uncovered",
+    why: "Every API endpoint, file route, and opted-in job tag the system exposes is a path a user or caller takes; an E2E test drives each one through the deployed system, or the config says why it cannot.",
+    ways: [
+      {
+        safety: "care",
+        text: "Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path, visits the route, or sends the job tag.",
+      },
+      {
+        safety: "person",
+        text: "Add the target to Starship.e2e coverage.exempt with a `why` the owner agrees to.",
+      },
+    ],
+    example: {
+      finding: "admin.listUsers (GET /admin/users) has no E2E test",
+      fixed: "tooling/e2e/src/admin.e2e.test.ts calls client.admin.listUsers()",
+    },
+  },
+  "starship/e2e-stale-exempt": {
+    id: "starship/e2e-stale-exempt",
+    why: "An exemption outlives its reason once the target is gone or an E2E test covers it, and a stale entry hides the next target that reuses its name.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the entry from Starship.e2e coverage.exempt.",
+      },
+    ],
+    example: {
+      finding: "coverage.exempt lists admin.ticketFairyEvent, which an E2E test now covers",
+      fixed: "coverage.exempt no longer lists admin.ticketFairyEvent",
+    },
+  },
+} satisfies { readonly [id: string]: RuleMeta };
+
+type E2eReport = {
+  readonly workspaces: number;
+  readonly targets: number | undefined;
+  readonly covered: number;
+  readonly exempt: number;
+  readonly findings: ReadonlyArray<PolicyFinding>;
+};
+
+type Target = {
+  readonly id: string;
+  readonly label: string;
+  readonly file: string;
+  readonly covered: boolean;
+};
+
+type CoverageReport = {
+  readonly targets: ReadonlyArray<Target>;
+  readonly findings: ReadonlyArray<PolicyFinding>;
+};
+
+const Manifest = Schema.Struct({
+  scripts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+});
+
+const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest));
+
+const RETRY_FLAG =
+  /(?:^|\s)--(retries|retry|rerun-each|repeat-each)(?:=(\S*)|\s+([^\s-]\S*)|(?=\s|$))/g;
+
+const CODE_FILE = /\.(?:ts|tsx)$/;
+
+function readText(root: string, file: string): string {
+  try {
+    return readFileSync(join(root, file), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function configFinding(detail: string): PolicyFinding {
+  return {
+    rule: "starship/config",
+    file: "starship.config.ts",
+    detail,
+    meta: DAG_RULE_META["starship/config"],
+  };
+}
+
+function scriptFindings(root: string, workspace: CompiledWorkspace): ReadonlyArray<PolicyFinding> {
+  const file = posix.join(workspace.dir, "package.json");
+  const scripts = Option.match(decodeManifest(readText(root, file)), {
+    onNone: () => ({}),
+    onSome: (manifest) => manifest.scripts ?? {},
+  });
+  return Object.entries(scripts).flatMap(([name, script]) =>
+    [...script.matchAll(RETRY_FLAG)].flatMap((match) =>
+      (match[2] ?? match[3]) === "0"
+        ? []
+        : [
+            {
+              rule: "starship/e2e-no-retries",
+              file,
+              detail: `script "${name}" of E2E workspace ${workspace.name} passes --${match[1] ?? ""}; E2E tests run once, so drop the flag or set it to 0.`,
+              meta: LINT_RULE_META["starship/e2e-no-retries"],
+            },
+          ],
+    ),
+  );
+}
+
+type Sources = {
+  readonly root: string;
+  readonly files: ReadonlyArray<string>;
+  readonly dirs: ReadonlyArray<string>;
+};
+
+function ownedFiles(
+  sources: Sources,
+  dir: string,
+  keep: (relative: string) => boolean,
+): ReadonlyArray<SourceFile> {
+  return sources.files.flatMap((file) => {
+    const relative = dir === "." ? file : file.slice(dir.length + 1);
+    return ownerDir(sources.dirs, file) === dir && keep(relative)
+      ? [{ file, source: readText(sources.root, file) }]
+      : [];
+  });
+}
+
+const isCodeFile = (relative: string): boolean =>
+  CODE_FILE.test(relative) && isProductionFile(relative);
+
+function packageFiles(
+  sources: Sources,
+  policy: CompiledPolicy,
+  name: string,
+  under: string | undefined,
+): ReadonlyArray<SourceFile> | undefined {
+  const workspace = policy.workspaces.find((candidate) => candidate.name === name);
+  const prefix = under === undefined ? "" : `${under.replaceAll(/^\.\/|\/+$/g, "")}/`;
+  return workspace === undefined
+    ? undefined
+    : ownedFiles(
+        sources,
+        workspace.dir,
+        (relative) => relative.startsWith(prefix) && isCodeFile(relative),
+      );
+}
+
+function coverageTargets(
+  sources: Sources,
+  policy: CompiledPolicy,
+  coverage: E2eCoverageConfig,
+  usage: E2eUsage,
+): CoverageReport {
+  const findings: Array<PolicyFinding> = [];
+  const targets: Array<Target> = [];
+  const missing = (what: string, name: string): void => {
+    findings.push(
+      configFinding(`Starship.e2e coverage.${what} names ${name}, which no workspace resolves to`),
+    );
+  };
+  if (coverage.api !== undefined) {
+    const files = packageFiles(sources, policy, coverage.api.package, undefined);
+    if (files === undefined) {
+      missing("api", coverage.api.package);
+    }
+    for (const target of apiTargets(files ?? [])) {
+      targets.push({
+        id: target.id,
+        label: `${target.id} (${target.path})`,
+        file: target.file,
+        covered:
+          (target.member !== undefined && usage.members.has(target.member)) ||
+          pathCovered(target.path, usage.strings, "api"),
+      });
+    }
+  }
+  if (coverage.routes !== undefined) {
+    const dir = coverage.routes.dir ?? "src/routes";
+    const files = packageFiles(sources, policy, coverage.routes.package, dir);
+    if (files === undefined) {
+      missing("routes", coverage.routes.package);
+    }
+    for (const target of routeTargets(files ?? [])) {
+      targets.push({
+        id: target.path,
+        label: `route ${target.path}`,
+        file: target.file,
+        covered: pathCovered(target.path, usage.strings, "route"),
+      });
+    }
+  }
+  for (const union of coverage.unions ?? []) {
+    const files = packageFiles(sources, policy, union.package, undefined);
+    if (files === undefined) {
+      missing("unions", union.package);
+      continue;
+    }
+    const found = unionTargets(files, union.export);
+    if (found === undefined) {
+      findings.push(
+        configFinding(
+          `Starship.e2e coverage.unions names ${union.export}, which no production file of ${union.package} declares as a module-level const`,
+        ),
+      );
+    }
+    for (const tag of found?.tags ?? []) {
+      targets.push({
+        id: `${union.export}:${tag}`,
+        label: `${union.export} tag "${tag}"`,
+        file: found?.file ?? union.package,
+        covered: usage.strings.has(tag),
+      });
+    }
+  }
+  const unique = new Map(targets.map((target) => [target.id, target]));
+  return { targets: [...unique.values()], findings };
+}
+
+function judgeCoverage(
+  report: CoverageReport,
+  exempt: E2eCoverageConfig["exempt"],
+): ReadonlyArray<PolicyFinding> {
+  const exemptions = new Map((exempt ?? []).map((entry) => [entry.target, entry]));
+  const byId = new Map(report.targets.map((target) => [target.id, target]));
+  return [
+    ...report.findings,
+    ...report.targets.flatMap((target) =>
+      target.covered || exemptions.has(target.id)
+        ? []
+        : [
+            {
+              rule: "starship/e2e-uncovered",
+              file: target.file,
+              detail: `${target.label} has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.`,
+              meta: E2E_RULE_META["starship/e2e-uncovered"],
+            },
+          ],
+    ),
+    ...[...exemptions.keys()].flatMap((id) => {
+      const target = byId.get(id);
+      const reason =
+        target === undefined
+          ? "which matches no API endpoint, route, or union tag"
+          : target.covered
+            ? "which an E2E test now covers"
+            : undefined;
+      return reason === undefined
+        ? []
+        : [
+            {
+              rule: "starship/e2e-stale-exempt",
+              file: "starship.config.ts",
+              detail: `Starship.e2e coverage.exempt lists ${id}, ${reason}.`,
+              meta: E2E_RULE_META["starship/e2e-stale-exempt"],
+            },
+          ];
+    }),
+  ];
+}
+
+export function checkE2e(
+  root: string,
+  pack: E2ePack,
+  policy: CompiledPolicy,
+  files: ReadonlyArray<string>,
+): E2eReport {
+  const sources: Sources = {
+    root,
+    files,
+    dirs: policy.workspaces.map((workspace) => workspace.dir),
+  };
+  const workspaces = pack.workspaces.flatMap((name) => {
+    const found = policy.workspaces.find((workspace) => workspace.name === name);
+    return found === undefined ? [] : [found];
+  });
+  const unresolved = pack.workspaces
+    .filter((name) => !workspaces.some((workspace) => workspace.name === name))
+    .map((name) => configFinding(`Starship.e2e workspace ${name} resolves to no workspace`));
+  const scripts = workspaces.flatMap((workspace) => scriptFindings(root, workspace));
+  const coverage = pack.coverage;
+  if (coverage === undefined || coverage === false) {
+    return {
+      workspaces: workspaces.length,
+      targets: undefined,
+      covered: 0,
+      exempt: 0,
+      findings: [...unresolved, ...scripts],
+    };
+  }
+  const usage = collectUsage(
+    workspaces.flatMap((workspace) =>
+      ownedFiles(
+        sources,
+        workspace.dir,
+        (relative) => isE2eFile(relative) || isTestkitFile(relative),
+      ),
+    ),
+  );
+  const report = coverageTargets(sources, policy, coverage, usage);
+  return {
+    workspaces: workspaces.length,
+    targets: report.targets.length,
+    covered: report.targets.filter((target) => target.covered).length,
+    exempt: (coverage.exempt ?? []).length,
+    findings: [...unresolved, ...scripts, ...judgeCoverage(report, coverage.exempt)],
+  };
+}
+
+function indent(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => `  ${line}`)
+    .join("\n");
+}
+
+export function e2eSection(report: E2eReport): Section {
+  if (report.findings.length === 0) {
+    const coverage =
+      report.targets === undefined
+        ? "coverage off"
+        : `${report.covered}/${report.targets} target(s) covered, ${report.exempt} exempt`;
+    return {
+      lines: [`✓ e2e: ${report.workspaces} workspace(s), no retries, ${coverage}`],
+      failures: 0,
+    };
+  }
+  return {
+    lines: report.findings.map(
+      (finding) => `✗ e2e ${indent(formatCliFinding(finding)).trimStart()}`,
+    ),
+    failures: report.findings.length,
+  };
+}

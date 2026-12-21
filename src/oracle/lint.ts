@@ -1,14 +1,9 @@
 import { fileURLToPath } from "node:url";
-import type { OracleTestKind } from "./plugin.ts";
+import type { StarshipKind } from "../core/index.ts";
 
 export type { OracleFixSafety, OracleFixWay, OracleRuleId, OracleRuleMeta } from "./meta.ts";
 export { formatOracleMessage, ORACLE_RULE_META, oracleMessage } from "./meta.ts";
-export type { OracleTestKind } from "./plugin.ts";
-export {
-  DEFAULT_ORACLE_ONLY_KINDS,
-  DEFAULT_ORACLE_OR_SMOKE_KINDS,
-  DEFAULT_TEST_HARNESSES,
-} from "./plugin.ts";
+export { DEFAULT_TEST_HARNESSES } from "./plugin.ts";
 
 export type OracleJsPluginDescriptor = {
   readonly name: string;
@@ -18,15 +13,16 @@ export type OracleJsPluginDescriptor = {
 export type OracleWorkspaceOption = {
   readonly name: string;
   readonly dir: string;
-  readonly kind: OracleTestKind;
+  readonly kind: StarshipKind;
+  readonly db?: string;
+  readonly uiServerPaths?: ReadonlyArray<string>;
 };
 
 export type RequireOracleTestsOptions = {
   readonly root?: string;
   readonly workspaces?: ReadonlyArray<OracleWorkspaceOption>;
-  readonly oracleOnlyKinds?: ReadonlyArray<OracleTestKind>;
-  readonly oracleOrSmokeKinds?: ReadonlyArray<OracleTestKind>;
-  readonly frozen?: ReadonlyArray<string>;
+  readonly e2e?: ReadonlyArray<string>;
+  readonly harnesses?: ReadonlyArray<string>;
 };
 
 export type OracleLintOptions = {
@@ -59,7 +55,7 @@ export const ORACLE_RULES = {
   "oracle/pure-model": "error",
   "oracle/replayable-seed": "error",
   "oracle/probe-form": "error",
-  "oracle/require-oracle-tests": "off",
+  "oracle/require-oracle-tests": "error",
   "oracle/law-concise": "off",
   "oracle/no-fake-attribution": "off",
   "no-unused-expressions": ["error", { allowShortCircuit: true }],
@@ -70,31 +66,27 @@ export function createOracleJsPlugin(): OracleJsPluginDescriptor {
 }
 
 type MutableRequireOracleTestsOption = {
-  frozen: ReadonlyArray<string>;
   root?: string;
   workspaces?: ReadonlyArray<OracleWorkspaceOption>;
-  oracleOnlyKinds?: ReadonlyArray<OracleTestKind>;
-  oracleOrSmokeKinds?: ReadonlyArray<OracleTestKind>;
+  e2e?: ReadonlyArray<string>;
   harnesses?: ReadonlyArray<string>;
 };
 
 function requireOracleTestsEntry(
   options: RequireOracleTestsOptions,
-  harnesses: ReadonlyArray<string> | undefined,
+  testHarnesses: ReadonlyArray<string> | undefined,
 ): OracleRuleEntry {
-  const option: MutableRequireOracleTestsOption = { frozen: [...(options.frozen ?? [])] };
+  const option: MutableRequireOracleTestsOption = {};
   if (options.root !== undefined) {
     option.root = options.root;
   }
   if (options.workspaces !== undefined) {
     option.workspaces = [...options.workspaces];
   }
-  if (options.oracleOnlyKinds !== undefined) {
-    option.oracleOnlyKinds = [...options.oracleOnlyKinds];
+  if (options.e2e !== undefined) {
+    option.e2e = [...options.e2e];
   }
-  if (options.oracleOrSmokeKinds !== undefined) {
-    option.oracleOrSmokeKinds = [...options.oracleOrSmokeKinds];
-  }
+  const harnesses = options.harnesses ?? testHarnesses;
   if (harnesses !== undefined) {
     option.harnesses = [...harnesses];
   }

@@ -25,7 +25,7 @@ export default Starship.define({
           { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
           { name: "lint", paths: ["src/lint"], allowZones: ["core"], allowExternal: false },
           { name: "effect", paths: ["src/effect"], allowZones: [], allowExternal: false },
-          { name: "oracle", paths: ["src/oracle"], allowZones: [], allowExternal: false },
+          { name: "oracle", paths: ["src/oracle"], allowZones: ["core"], allowExternal: false },
           { name: "context", paths: ["src/context"], allowZones: ["core"], allowExternal: false },
           { name: "papercut", paths: ["src/papercut"], allowZones: [], allowExternal: false },
           { name: "sunset", paths: ["src/sunset"], allowZones: [], allowExternal: false },

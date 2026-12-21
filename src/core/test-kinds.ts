@@ -1,0 +1,184 @@
+import { matchGlobWithin } from "./glob.ts";
+import type { StarshipKind } from "./schema.ts";
+
+export const TEST_KINDS = ["oracle", "contract", "e2e"] as const;
+
+export type TestKind = (typeof TEST_KINDS)[number];
+
+export const SOURCE_EXTENSIONS: ReadonlyArray<string> = [
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mts",
+  "cts",
+  "mjs",
+  "cjs",
+];
+
+const anyCase = (word: string): string =>
+  word
+    .split("")
+    .map((char) => `[${char.toLowerCase()}${char.toUpperCase()}]`)
+    .join("");
+
+const EXTENSION_GLOB = `{${SOURCE_EXTENSIONS.map(anyCase).join(",")}}`;
+
+const kindGlob = (kind: TestKind): string =>
+  `**/*.${anyCase(kind)}.${anyCase("test")}.${EXTENSION_GLOB}`;
+
+export const TEST_FILES_GLOB = `**/*{.,_}{${anyCase("test")},${anyCase("spec")}}.${EXTENSION_GLOB}`;
+
+export const ORACLE_FILES_GLOB = kindGlob("oracle");
+
+export const CONTRACT_FILES_GLOB = kindGlob("contract");
+
+export const E2E_FILES_GLOB = kindGlob("e2e");
+
+export const TESTKIT_FILES_GLOB = `**/*.${anyCase("testkit")}.${EXTENSION_GLOB}`;
+
+const EXTENSION = "(?:[cm]?[jt]s|[jt]sx)";
+
+const kindPattern = (kind: TestKind): RegExp =>
+  new RegExp(`\\.${kind}\\.test\\.${EXTENSION}$`, "i");
+
+const KIND_PATTERNS: ReadonlyArray<readonly [TestKind, RegExp]> = TEST_KINDS.map((kind) => [
+  kind,
+  kindPattern(kind),
+]);
+
+const TEST_FILE_PATTERN = new RegExp(`[._](?:test|spec)\\.${EXTENSION}$`, "i");
+
+const TESTKIT_FILE_PATTERN = new RegExp(`\\.testkit\\.${EXTENSION}$`, "i");
+
+const SOURCE_FILE_PATTERN = new RegExp(`\\.${EXTENSION}$`, "i");
+
+const DECLARATION_FILE_PATTERN = new RegExp(`\\.d\\.${EXTENSION}$`, "i");
+
+export function isTestFile(path: string): boolean {
+  return TEST_FILE_PATTERN.test(path);
+}
+
+export function testKindOf(path: string): TestKind | "generic" | undefined {
+  return isTestFile(path)
+    ? (KIND_PATTERNS.find(([, pattern]) => pattern.test(path))?.[0] ?? "generic")
+    : undefined;
+}
+
+export function isOracleFile(path: string): boolean {
+  return testKindOf(path) === "oracle";
+}
+
+export function isContractFile(path: string): boolean {
+  return testKindOf(path) === "contract";
+}
+
+export function isE2eFile(path: string): boolean {
+  return testKindOf(path) === "e2e";
+}
+
+export function isTestkitFile(path: string): boolean {
+  return TESTKIT_FILE_PATTERN.test(path);
+}
+
+export function isTestSupportFile(path: string): boolean {
+  return isTestFile(path) || isTestkitFile(path);
+}
+
+export function isDeclarationFile(path: string): boolean {
+  return DECLARATION_FILE_PATTERN.test(path);
+}
+
+export function isSourceFile(path: string): boolean {
+  return SOURCE_FILE_PATTERN.test(path) && !isDeclarationFile(path);
+}
+
+export function isProductionFile(path: string): boolean {
+  return isSourceFile(path) && !isTestSupportFile(path);
+}
+
+export type TestPlacementInput = {
+  readonly kind: StarshipKind;
+  readonly fileRelative: string;
+  readonly uiServerPaths?: ReadonlyArray<string> | undefined;
+  readonly isE2eWorkspace?: boolean | undefined;
+};
+
+export type TestPlacementReason =
+  "generic-name" | "contract-disallowed" | "e2e-disallowed" | "non-e2e-in-e2e-workspace";
+
+export type TestPlacement =
+  | { readonly allowed: true }
+  | {
+      readonly allowed: false;
+      readonly reason: TestPlacementReason;
+      readonly detail: string;
+    };
+
+const ALLOWED: TestPlacement = { allowed: true };
+
+const ADAPTER_PATHS: ReadonlyArray<string> = ["src/repo", "src/http"];
+
+function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undefined {
+  switch (input.kind) {
+    case "app":
+      return input.uiServerPaths;
+    case "domain":
+    case "vendor":
+      return ADAPTER_PATHS;
+    case "shared":
+      return [];
+    case "platform":
+    case "tooling":
+      return undefined;
+  }
+}
+
+function contractPlacement(input: TestPlacementInput): TestPlacement {
+  const paths = contractPaths(input);
+  const file = input.fileRelative;
+  if (paths === undefined || paths.some((path) => matchGlobWithin(path, file))) {
+    return ALLOWED;
+  }
+  return {
+    allowed: false,
+    reason: "contract-disallowed",
+    detail:
+      paths.length === 0
+        ? `${file} is a contract test, and a ${input.kind} workspace holds oracle tests only`
+        : `${file} is a contract test outside ${paths.join(", ")}, where a ${input.kind} workspace keeps its contract tests`,
+  };
+}
+
+export function evaluateTestPlacement(input: TestPlacementInput): TestPlacement {
+  const kind = testKindOf(input.fileRelative);
+  const file = input.fileRelative;
+  if (kind === undefined || (input.isE2eWorkspace === true && kind === "e2e")) {
+    return ALLOWED;
+  }
+  if (input.isE2eWorkspace === true) {
+    return {
+      allowed: false,
+      reason: "non-e2e-in-e2e-workspace",
+      detail: `${file} is a ${kind} test in an E2E workspace, which holds *.e2e.test.* files only`,
+    };
+  }
+  switch (kind) {
+    case "generic":
+      return {
+        allowed: false,
+        reason: "generic-name",
+        detail: `${file} names no test kind: rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>`,
+      };
+    case "e2e":
+      return {
+        allowed: false,
+        reason: "e2e-disallowed",
+        detail: `${file} is an e2e test in a ${input.kind} workspace that Starship.e2e() does not list`,
+      };
+    case "oracle":
+      return ALLOWED;
+    case "contract":
+      return contractPlacement(input);
+  }
+}

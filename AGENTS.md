@@ -82,11 +82,13 @@ code, and the `oracles-*` skills for oracle work.
 
 ## Tests
 
-- Unit tests use `bun:test` (`*.test.ts`); `bun run test` skips oracle files.
+- Contract tests use `bun:test` (`*.contract.test.ts`), test helpers live in
+  `*.testkit.ts`, and `bun run test` skips oracle and E2E files.
 - Oracle files (`*.oracle.test.ts`) run only through `bun run oracle`, which
   fails on a failing oracle, a surviving mutant, or unowned code in `src/core`.
-- Never use `mock.module` or `vi.mock`, real timers, or shared state between
-  tests. Every test writes to its own temporary directory.
+- Never use `mock.module`, `vi.mock`, test doubles, snapshots, DOM renders,
+  real timers, or shared state between tests. Every test writes to its own
+  temporary directory.
 
 ## Dependencies and releases
 

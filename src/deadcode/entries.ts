@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { matchGlobWithin } from "../core/index.ts";
+import { isDeclarationFile, isSourceFile, isTestFile, matchGlobWithin } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import type { GraphEntry } from "./graph.ts";
 import type { Resolver } from "./resolve.ts";
@@ -21,12 +21,6 @@ type EntryInput = {
   readonly options: EntryOptions;
 };
 
-const TEST_FILE = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
-
-const SOURCE_EXTENSION = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-
-const DECLARATION_FILE = /\.d\.[cm]?ts$/;
-
 const CONFIG_FILE = /^[^/]+\.config\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
 const SCRIPTS_FILE = /^scripts\/[^/]+$/;
@@ -47,16 +41,8 @@ const TANSTACK_ROUTES = "src/routes/";
 
 const PATTERN_LITERAL = /[.+?^${}()|[\]\\]/g;
 
-export function isTestFile(file: string): boolean {
-  return TEST_FILE.test(file);
-}
-
-export function isSourceFile(file: string): boolean {
-  return SOURCE_EXTENSION.test(file);
-}
-
-export function isDeclarationFile(file: string): boolean {
-  return DECLARATION_FILE.test(file);
+export function isModuleFile(file: string): boolean {
+  return isSourceFile(file) || isDeclarationFile(file);
 }
 
 function entry(file: string | undefined, isPublic: boolean): ReadonlyArray<GraphEntry> {
@@ -92,7 +78,7 @@ function scriptEntries(
   return [...scripts.values()].flatMap((script) =>
     script.split(SCRIPT_SEPARATOR).flatMap((raw) => {
       const token = raw.replaceAll(/^["']+|["']+$/g, "");
-      if (!token.includes("/") && !isSourceFile(token)) {
+      if (!token.includes("/") && !isModuleFile(token)) {
         return [];
       }
       const hit = dirs

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
 import {
@@ -124,7 +124,7 @@ export const noAmbientEnv: RuleDefinition = {
     if (
       options === undefined ||
       current === undefined ||
-      (options.allowTests === true && isTestFile(file)) ||
+      (options.allowTests === true && isTestSupportFile(file)) ||
       (options.allow ?? []).some((selector) => selects(selector, current))
     ) {
       return {};

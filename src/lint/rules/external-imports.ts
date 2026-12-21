@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { formatOxlintMessage, matchPackagePattern } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
 import {
@@ -61,7 +61,7 @@ export const externalImports: RuleDefinition = {
     if (options === undefined || current === undefined) {
       return {};
     }
-    const inTest = isTestFile(file);
+    const inTest = isTestSupportFile(file);
     const bans = options.bans.filter(
       (ban) =>
         !(ban.allowTests === true && inTest) &&

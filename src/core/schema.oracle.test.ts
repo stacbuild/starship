@@ -7,9 +7,11 @@ import type {
   CustomRulesPack,
   DatabasePack,
   DeadCodePack,
+  E2ePack,
   EffectPack,
   ExternalImportsPack,
   FileSizePack,
+  IoWallsPack,
   LintBugsPack,
   OraclePack,
   OxlintPack,
@@ -33,14 +35,16 @@ import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
   statement:
-    "Starship.define accepts valid configs as plain data, round-tripping all pack builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when neither Starship.core() nor Starship.boundaries() is present, any pack or custom rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is outside app, a workspace duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict rule omits both kind and packages, maxStatementChars or any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses starship/ or denies an empty list, an externalImports ban lists no package, or an unknown key appears.",
+    "Starship.define accepts valid configs as plain data, round-tripping every builder, kind, zone, and allowedPaths. It throws SchemaError without Starship.core() or Starship.boundaries(), or when a pack or custom rule id repeats, db is off domain/vendor or lacks Starship.database(), ui is off app, a zone repeats or names an undeclared zone, allowedPaths or lock.exclude is empty, a strict rule selects nothing or a shared/domain/vendor kind or declared package, a statement limit, budget, or adapter cap is below 1, a budget has no paths, a custom rule uses starship/ or denies nothing, an externalImports ban lists no package, Starship.e2e names no workspace, an undeclared or non-tooling one, or an undeclared coverage package, or a key is unknown.",
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
 } satisfies OracleLaw;
 
 type PackMode = "absent" | "bare" | "full";
+
+type E2eMode = PackMode | "uncovered";
 
 type UiPlan = {
   readonly allowServer: boolean;
@@ -74,6 +78,8 @@ type PackPlan = {
   readonly rules: PackMode;
   readonly oxlint: PackMode;
   readonly externalImports: PackMode;
+  readonly ioWalls: PackMode;
+  readonly e2e: E2eMode;
 };
 
 const CORRUPTIONS = [
@@ -87,12 +93,22 @@ const CORRUPTIONS = [
   "dangling-deny-zone",
   "empty-allowed-paths",
   "strict-without-selector",
+  "strict-selects-always-strict-kind",
+  "strict-names-always-strict-package",
   "statement-limit-below-one",
   "lock-exclude-empty",
   "file-budget-below-one",
   "file-budget-without-paths",
   "branch-budget-below-one",
   "branch-budget-without-paths",
+  "adapter-cap-below-one",
+  "e2e-without-workspaces",
+  "e2e-workspace-undeclared",
+  "e2e-workspace-not-tooling",
+  "e2e-api-undeclared",
+  "e2e-routes-undeclared",
+  "e2e-unions-undeclared",
+  "excess-key-in-coverage",
   "duplicate-rule",
   "reserved-rule-id",
   "empty-deny",
@@ -165,6 +181,8 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
     rules: fc.constantFrom("absent", "full"),
     oxlint: modeArbitrary,
     externalImports: fc.constantFrom("absent", "full"),
+    ioWalls: modeArbitrary,
+    e2e: fc.constantFrom("absent", "bare", "uncovered", "full"),
   }),
   corruption: fc.oneof(
     { weight: 3, arbitrary: fc.constant(null) },
@@ -173,6 +191,12 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
 });
 
 const memberName = (index: number): string => `@acme/m${index}`;
+
+const VAULT = "@acme/vault";
+
+const E2E_WORKSPACE = "@acme/e2e";
+
+const GHOST = "@acme/ghost";
 
 const boundariesMode = (history: ConfigHistory): PackMode =>
   history.core ? history.packs.boundaries : "full";
@@ -243,10 +267,11 @@ const AMBIENT_FULL = {
 
 const ORACLE_FULL = {
   testHarnesses: ["@acme/testing"],
+  contractBoundaries: ["@acme/testing/postgres", "@acme/db/schema/*", "node:fs/promises", "pg"],
   strict: [
-    { kind: ["domain", "vendor"], exclude: ["src/repo/**", "./src/http/"] },
-    { packages: [memberName(0)] },
-    { kind: ["shared"], packages: [memberName(1)], exclude: ["src/legacy.ts"] },
+    { kind: ["platform", "tooling"], exclude: ["src/repo/**", "./src/http/"] },
+    { packages: [VAULT] },
+    { kind: ["app"], packages: [VAULT, "@acme/undeclared"], exclude: ["src/legacy.ts"] },
   ],
   lock: { file: "ops/oracles.lock", exclude: ["@acme/*", "tools-kit"] },
   maxStatementChars: 750,
@@ -305,6 +330,32 @@ const EXTERNAL_IMPORTS_FULL: ExternalImportsPack["bans"] = [
     allowTests: true,
   },
 ];
+
+const IO_WALLS_FULL = {
+  httpPackages: ["@acme/http", "@vendor/*"],
+  adapters: { maxBranches: 6, maxFileBranches: 12 },
+} satisfies Omit<IoWallsPack, "pack">;
+
+const E2E_BARE = { workspaces: [E2E_WORKSPACE] } satisfies Omit<E2ePack, "pack">;
+
+const E2E_UNCOVERED = {
+  workspaces: [E2E_WORKSPACE],
+  coverage: false,
+} satisfies Omit<E2ePack, "pack">;
+
+const E2E_FULL = {
+  workspaces: [E2E_WORKSPACE],
+  allowImports: ["@acme/db/schema/*", "@acme/db/runtime"],
+  coverage: {
+    api: { package: memberName(0) },
+    routes: { package: memberName(0), dir: "src/routes" },
+    unions: [{ package: memberName(0), export: "Job" }],
+    exempt: [{ target: "admin.event", why: "Admins reach it only by hand." }],
+  },
+} satisfies Omit<E2ePack, "pack">;
+
+const e2eOptions = (mode: Exclude<E2eMode, "absent">): Omit<E2ePack, "pack"> =>
+  mode === "bare" ? E2E_BARE : mode === "uncovered" ? E2E_UNCOVERED : E2E_FULL;
 
 const uiOf = (plan: UiPlan): UiWorkspaceConfig => ({
   serverPaths: ["src/server", "./src/api/"],
@@ -409,6 +460,12 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
     packs.externalImports === "absent"
       ? null
       : { pack: "externalImports", bans: EXTERNAL_IMPORTS_FULL },
+    packs.ioWalls === "absent"
+      ? null
+      : packs.ioWalls === "bare"
+        ? { pack: "ioWalls" }
+        : { pack: "ioWalls", ...IO_WALLS_FULL },
+    packs.e2e === "absent" ? null : { pack: "e2e", ...e2eOptions(packs.e2e) },
   ]);
 };
 
@@ -486,13 +543,23 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
         ? Starship.oxlint()
         : Starship.oxlint(OXLINT_FULL),
     packs.externalImports === "absent" ? null : Starship.externalImports(EXTERNAL_IMPORTS_FULL),
+    packs.ioWalls === "absent"
+      ? null
+      : packs.ioWalls === "bare"
+        ? Starship.ioWalls()
+        : Starship.ioWalls(IO_WALLS_FULL),
+    packs.e2e === "absent" ? null : Starship.e2e(e2eOptions(packs.e2e)),
   ]);
 };
 
 const plainConfig = (history: ConfigHistory): StarshipConfig => {
-  const packages = Object.fromEntries(
-    history.members.map((member, index) => [memberName(index), declarationOf(member, index)]),
-  );
+  const packages = {
+    ...Object.fromEntries(
+      history.members.map((member, index) => [memberName(index), declarationOf(member, index)]),
+    ),
+    [VAULT]: { kind: "platform" } satisfies WorkspaceDecl,
+    [E2E_WORKSPACE]: { kind: "tooling" } satisfies WorkspaceDecl,
+  };
   return {
     workspaces: history.globs
       ? { packages, globs: { "tools/**": { kind: "tooling" }, infra: { kind: "tooling" } } }
@@ -543,9 +610,19 @@ const corruptedInput = (
       Starship.thinShell({ budgets: [budget] }),
     ],
   });
-  const withOracle = (options: Omit<OraclePack, "pack">): StarshipConfigInput => ({
-    ...input,
+  const withOracle = (
+    options: Omit<OraclePack, "pack">,
+    base: StarshipConfigInput = input,
+  ): StarshipConfigInput => ({
+    ...base,
     packs: [...packs.filter((pack) => pack.pack !== "oracle"), Starship.oracle(options)],
+  });
+  const withE2e = (
+    options: Omit<E2ePack, "pack">,
+    base: StarshipConfigInput = input,
+  ): StarshipConfigInput => ({
+    ...base,
+    packs: [...packs.filter((pack) => pack.pack !== "e2e"), Starship.e2e(options)],
   });
   switch (corruption) {
     case null:
@@ -588,7 +665,14 @@ const corruptedInput = (
     case "empty-allowed-paths":
       return withPackage(withEmptyAllowedPaths({ kind: "shared", allowedPaths: ALLOWED_PATHS }));
     case "strict-without-selector":
-      return withOracle({ strict: [{ packages: [memberName(0)] }, { exclude: ["src/repo"] }] });
+      return withOracle({ strict: [{ packages: [VAULT] }, { exclude: ["src/repo"] }] });
+    case "strict-selects-always-strict-kind":
+      return withOracle({ strict: [{ kind: ["platform", "shared"], exclude: ["src/repo"] }] });
+    case "strict-names-always-strict-package":
+      return withOracle(
+        { strict: [{ packages: [VAULT, "@acme/bad"] }] },
+        withPackage({ kind: "vendor" }),
+      );
     case "statement-limit-below-one":
       return withOracle({ maxStatementChars: 0 });
     case "lock-exclude-empty":
@@ -601,6 +685,38 @@ const corruptedInput = (
       return withBranchBudget({ maxBranches: 0, paths: ["src/shell"] });
     case "branch-budget-without-paths":
       return withBranchBudget(withEmptyPaths({ maxBranches: 3, paths: ["src/shell"] }));
+    case "adapter-cap-below-one":
+      return {
+        ...input,
+        packs: [
+          ...packs.filter((pack) => pack.pack !== "ioWalls"),
+          Starship.ioWalls({ adapters: { maxBranches: 6, maxFileBranches: 0 } }),
+        ],
+      };
+    case "e2e-without-workspaces":
+      return withE2e(withEmptyWorkspaces(E2E_UNCOVERED));
+    case "e2e-workspace-undeclared":
+      return withE2e({ workspaces: [E2E_WORKSPACE, GHOST] });
+    case "e2e-workspace-not-tooling":
+      return withE2e({ workspaces: ["@acme/bad"] }, withPackage({ kind: "app" }));
+    case "e2e-api-undeclared":
+      return withE2e({ workspaces: [E2E_WORKSPACE], coverage: { api: { package: GHOST } } });
+    case "e2e-routes-undeclared":
+      return withE2e({
+        workspaces: [E2E_WORKSPACE],
+        coverage: { api: { package: memberName(0) }, routes: { package: GHOST } },
+      });
+    case "e2e-unions-undeclared":
+      return withE2e({
+        workspaces: [E2E_WORKSPACE],
+        coverage: {
+          routes: { package: memberName(0) },
+          unions: [
+            { package: memberName(0), export: "Job" },
+            { package: GHOST, export: "Event" },
+          ],
+        },
+      });
     case "duplicate-rule":
       return {
         ...input,
@@ -626,6 +742,11 @@ const corruptedInput = (
           ]),
         ],
       };
+    case "excess-key-in-coverage":
+      return withE2e({
+        workspaces: [E2E_WORKSPACE],
+        coverage: { api: withExtraKey({ package: memberName(0) }) },
+      });
     case "excess-key":
       return withExtraKey(input);
     case "excess-key-in-pack":
@@ -668,6 +789,11 @@ const withEmptyPackages = <T extends object>(value: T): T => {
   return emptied;
 };
 
+const withEmptyWorkspaces = <T extends object>(value: T): T => {
+  const emptied = { ...value, workspaces: [] };
+  return emptied;
+};
+
 const withEmptyAllowedPaths = <T extends object>(value: T): T => {
   const emptied = { ...value, allowedPaths: [] };
   return emptied;
@@ -692,6 +818,8 @@ const decide = (history: ConfigHistory): Decision => {
 const STATE_FULL = "accepted-every-pack-with-every-option";
 const STATE_MINIMAL = "accepted-core-only";
 const STATE_BOUNDARIES = "accepted-boundaries-only";
+const STATE_E2E_BARE = "accepted-e2e-without-coverage";
+const STATE_E2E_UNCOVERED = "accepted-e2e-with-coverage-off";
 const corruptionState = (corruption: Corruption): string => `rejected-${corruption}`;
 
 const FULL_PACKS: PackPlan = {
@@ -714,6 +842,8 @@ const FULL_PACKS: PackPlan = {
   rules: "full",
   oxlint: "full",
   externalImports: "full",
+  ioWalls: "full",
+  e2e: "full",
 };
 
 const NO_PACKS: PackPlan = {
@@ -736,6 +866,8 @@ const NO_PACKS: PackPlan = {
   rules: "absent",
   oxlint: "absent",
   externalImports: "absent",
+  ioWalls: "absent",
+  e2e: "absent",
 };
 
 const EVERY_KIND: ReadonlyArray<MemberPlan> = [
@@ -754,13 +886,21 @@ oracleProperty({
     "src/core/packs.ts",
     "src/core/starship.ts",
     "src/core/patterns.ts#PackagePattern",
+    "src/core/patterns.ts#ModulePattern",
   ],
   law: LAW,
   histories: {
     arbitrary: historyArbitrary,
     runs: 100,
     fixedSeeds: [1],
-    states: [STATE_FULL, STATE_MINIMAL, STATE_BOUNDARIES, ...CORRUPTIONS.map(corruptionState)],
+    states: [
+      STATE_FULL,
+      STATE_MINIMAL,
+      STATE_BOUNDARIES,
+      STATE_E2E_BARE,
+      STATE_E2E_UNCOVERED,
+      ...CORRUPTIONS.map(corruptionState),
+    ],
     constructed: [
       {
         name: "every kind with every pack and option decodes unchanged",
@@ -795,6 +935,17 @@ oracleProperty({
           corruption: null,
         }),
       },
+      ...(["bare", "uncovered"] as const).map((e2e) => ({
+        name: `an E2E pack ${e2e === "bare" ? "without coverage" : "with coverage off"} decodes unchanged`,
+        enters: [e2e === "bare" ? STATE_E2E_BARE : STATE_E2E_UNCOVERED],
+        build: (generated: ConfigHistory): ConfigHistory => ({
+          members: generated.members,
+          globs: generated.globs,
+          core: true,
+          packs: { ...NO_PACKS, e2e },
+          corruption: null,
+        }),
+      })),
       ...CORRUPTIONS.map((corruption) => ({
         name: `a config with ${corruption} is rejected`,
         enters: [corruptionState(corruption)],
@@ -820,7 +971,12 @@ oracleProperty({
     return differs("define", "decode", seen, expected) ?? pass;
   },
   reached: (history) => {
-    const hit: Array<string> = [];
+    const hit: Array<string> =
+      history.corruption === null && history.packs.e2e === "bare"
+        ? [STATE_E2E_BARE]
+        : history.corruption === null && history.packs.e2e === "uncovered"
+          ? [STATE_E2E_UNCOVERED]
+          : [];
     if (history.corruption !== null) {
       hit.push(corruptionState(history.corruption));
     } else if (

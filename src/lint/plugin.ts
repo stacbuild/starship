@@ -1,17 +1,23 @@
 import { allowedPaths } from "./rules/allowed-paths.ts";
 import type { RuleDefinition } from "./rules/ast.ts";
 import { boundaryImports } from "./rules/boundaries.ts";
+import { e2eNoBlindSleeps, e2eNoInternalImports, e2eNoRetries } from "./rules/e2e.ts";
 import { noAmbientEnv } from "./rules/env.ts";
 import { externalImports } from "./rules/external-imports.ts";
 import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
+import { adapterBranches, adapterIo, ioImports } from "./rules/io-walls.ts";
 import { noProseComments } from "./rules/prose.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
+import { contractBoundary, noTestImports } from "./rules/test-imports.ts";
 import {
+  noDomRenderTests,
   noInlineLintDisableInTests,
   noModuleMock,
   noRealTimersInTests,
+  noSnapshotTests,
   noSourceReadsInTests,
+  noTestDoubles,
 } from "./rules/tests.ts";
 import { thinShell } from "./rules/thin-shell.ts";
 import { validatorNotFunction } from "./rules/validator.ts";
@@ -57,6 +63,17 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-junk-drawer-files": noJunkDrawerFiles,
     "file-size": fileSize,
     "thin-shell": thinShell,
+    "io-imports": ioImports,
+    "adapter-io": adapterIo,
+    "adapter-branches": adapterBranches,
+    "no-test-doubles": noTestDoubles,
+    "no-snapshot-tests": noSnapshotTests,
+    "no-dom-render-tests": noDomRenderTests,
+    "contract-boundary": contractBoundary,
+    "no-test-imports": noTestImports,
+    "e2e-no-retries": e2eNoRetries,
+    "e2e-no-blind-sleeps": e2eNoBlindSleeps,
+    "e2e-no-internal-imports": e2eNoInternalImports,
   },
 };
 

@@ -10,7 +10,7 @@ import {
   run,
   scratchDirs,
   writeFiles,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import type { OracleSignal, OracleSignals } from "./runner.ts";
 
 const scratch = scratchDirs();

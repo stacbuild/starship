@@ -8,7 +8,7 @@ import {
   fixturePackage,
   run,
   scratchDirs,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import {
   GENERATED_CONFIG,
   TOOLCHAIN_MODULES,

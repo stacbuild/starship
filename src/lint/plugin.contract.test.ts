@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, Starship } from "../core/index.ts";
 import { Schema } from "effect";
+import { parseSync } from "oxc-parser";
 import { createStarshipOxlintConfig, toOxlintConfig } from "./config.ts";
 import {
   BUG_RULES,
@@ -14,12 +15,18 @@ import {
   UNTYPED_BUG_RULES,
 } from "./layers/upstream.ts";
 import { LINT_RULE_META } from "./meta.ts";
-import type { OxlintConfig } from "./oxlint-types.ts";
+import type { OxlintConfig, RuleEntry, RuleOptionValue } from "./oxlint-types.ts";
 import { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
 import { isOffLevel, levelOf } from "./rule-entries.ts";
 import { clearScopeCaches } from "./rules/scope.ts";
+import { fileBranchCounts, isAstNode } from "./rules/branches.ts";
+import {
+  DEFAULT_ADAPTER_MAX_BRANCHES,
+  DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
+  evaluateAdapterLocks,
+} from "./rules/io-walls.ts";
 import { doctorArgsOf, LINT_FLAGS } from "./runner.ts";
-import { TEST_FILES } from "./test-files.ts";
+import { TEST_FILES, TEST_SUPPORT_FILES, TESTKIT_FILES_GLOB } from "./test-files.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "config.ts");
 const CORE_MODULE = join(import.meta.dir, "../core/index.ts");
@@ -1503,17 +1510,33 @@ describe("pyramid lint layers", () => {
     expect(untyped.options?.typeAware).toBe(false);
   });
 
-  test("testing keeps every test rule, no-only-tests included, in the test-file override and adds testBlocks to the Effect test blocks", () => {
+  test("testing keeps every test rule, no-only-tests included, in the test-file overrides, puts the Starship test rules on testkits too, and adds testBlocks to the Effect test blocks", () => {
     const built = builtFor([Starship.boundaries(), Starship.testing({ testBlocks: ["it.prop"] })]);
     expect(bucketed(Object.keys(built.rules ?? {}), TESTING_RULES)).toEqual([]);
     const tests = (built.overrides ?? []).filter((override) =>
       TEST_FILES.every((glob) => override.files.includes(glob)),
     );
-    expect(tests).toHaveLength(1);
-    expect(bucketed(Object.keys(tests[0]?.rules ?? {}), TESTING_RULES)).toHaveLength(
-      TESTING_RULES.size,
+    expect(tests).toHaveLength(2);
+    expect(
+      bucketed(
+        tests.flatMap((override) => Object.keys(override.rules ?? {})),
+        TESTING_RULES,
+      ),
+    ).toHaveLength(TESTING_RULES.size);
+    const runner = tests.find((override) => !override.files.includes(TESTKIT_FILES_GLOB));
+    const support = tests.find((override) =>
+      TEST_SUPPORT_FILES.every((glob) => override.files.includes(glob)),
     );
-    expect(tests[0]?.rules?.["bun:test/expect-expect"]).toEqual([
+    expect(Object.keys(support?.rules ?? {}).toSorted((a, b) => a.localeCompare(b))).toEqual([
+      "starship/no-dom-render-tests",
+      "starship/no-inline-lint-disable-in-tests",
+      "starship/no-module-mock",
+      "starship/no-real-timers-in-tests",
+      "starship/no-snapshot-tests",
+      "starship/no-source-reads-in-tests",
+      "starship/no-test-doubles",
+    ]);
+    expect(runner?.rules?.["bun:test/expect-expect"]).toEqual([
       "error",
       { additionalTestBlockFunctions: ["it.effect", "it.scoped", "it.live", "it.prop"] },
     ]);
@@ -1566,5 +1589,902 @@ describe("pyramid lint layers", () => {
       "error",
       { additionalTestBlockFunctions: ["it.effect", "it.scoped", "it.live", "it.prop"] },
     ]);
+  });
+});
+
+const hitsOf = (dir: string, code: string): Readonly<Record<string, number>> =>
+  Object.fromEntries(ruleHits(lintJson(dir), code));
+
+const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+
+const DB_IMPORT = lines('import { DbClient } from "@example/db";', "export const db = DbClient;");
+
+const PURE = lines("export const total = (a: number): number => a + 1;");
+
+describe("I/O walls", () => {
+  test("io-imports keeps database imports in src/repo/ and HTTP in src/http/ of domain and vendor packages, keeps shared packages free of I/O, and passes type-only imports, HttpApi declarations, and bound fetch ports", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/stripe": { kind: "vendor" },
+            "@example/model": { kind: "shared" },
+            "@example/db": { kind: "platform" },
+            "@example/api": { kind: "app" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "database", package: "@example/db", banOrmInApps: ["orm"] },
+          { pack: "ioWalls", httpPackages: ["@example/http"] },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*"),
+      "packages/db/package.json": pkg("@example/db"),
+      "packages/db/src/client.ts": lines('import { Pool } from "pg";', "export const pool = Pool;"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/accounts.ts": DB_IMPORT,
+      "packages/orders/src/orm.ts": lines(
+        'import { table } from "orm/pg";',
+        "export const t = table;",
+      ),
+      "packages/orders/src/types-only.ts": lines(
+        'import type { Row } from "@example/db/schema/orders";',
+        'import { type Other } from "drizzle-orm";',
+        'export type { Pool } from "pg";',
+        "export type Both = Row | Other;",
+      ),
+      "packages/orders/src/repo/accounts.ts": lines(
+        'import { DbClient } from "@example/db";',
+        'import { eq } from "drizzle-orm";',
+        "export const db = [DbClient, eq];",
+      ),
+      "packages/orders/src/reexport.ts": 'export { sql } from "drizzle-orm";\n',
+      "packages/orders/src/star.ts": 'export * from "pg";\n',
+      "packages/orders/src/dynamic.ts": 'export const load = () => import("@effect/sql-pg");\n',
+      "packages/orders/src/client.ts": lines(
+        'import { HttpClient } from "effect/unstable/http";',
+        "export const client = HttpClient;",
+      ),
+      "packages/orders/src/api.ts": lines(
+        'import { HttpApiGroup } from "effect/unstable/httpapi";',
+        'import { group } from "effect/http-api";',
+        "export const api = [HttpApiGroup, group];",
+      ),
+      "packages/orders/src/fetcher.ts": 'export const get = () => fetch("https://example.com");\n',
+      "packages/orders/src/global.ts": 'export const get = () => globalThis.fetch("https://x");\n',
+      "packages/orders/src/port.ts": lines(
+        "export const get = (fetch: (url: string) => void) => fetch('https://example.com');",
+      ),
+      "packages/orders/src/socket.ts": 'export const open = () => new WebSocket("wss://x");\n',
+      "packages/orders/src/typed.ts": lines(
+        "export type Socket = WebSocket;",
+        "export type Fetch = typeof fetch;",
+        "export const settings = { fetch: 1 };",
+      ),
+      "packages/orders/src/http/client.ts": lines(
+        'import { HttpClient } from "effect/unstable/http";',
+        "export const client = HttpClient;",
+      ),
+      "packages/orders/src/http/db.ts": DB_IMPORT,
+      "packages/orders/src/fs.ts": lines(
+        'import { readFileSync } from "node:fs";',
+        "export const read = readFileSync;",
+      ),
+      "packages/orders/src/orders.test.ts": DB_IMPORT,
+      "packages/orders/src/world.testkit.ts": DB_IMPORT,
+      "packages/stripe/package.json": pkg("@example/stripe"),
+      "packages/stripe/src/sdk.ts": lines('import axios from "axios";', "export const a = axios;"),
+      "packages/stripe/src/platform.ts": lines(
+        'import { NodeHttpClient } from "@effect/platform-node";',
+        'import * as Fetch from "@effect/platform/FetchHttpClient";',
+        "export const clients = [NodeHttpClient, Fetch];",
+      ),
+      "packages/stripe/src/declarations.ts": lines(
+        'import { HttpApi } from "@effect/platform";',
+        'import * as Group from "@effect/platform/HttpApiGroup";',
+        "export const api = [HttpApi, Group];",
+      ),
+      "packages/stripe/src/own-http.ts": lines(
+        'import { send } from "@example/http/client";',
+        "export const s = send;",
+      ),
+      "packages/model/package.json": pkg("@example/model"),
+      "packages/model/src/index.ts": lines(
+        'import { readFileSync } from "node:fs";',
+        "export const read = readFileSync;",
+      ),
+      "packages/model/src/bun.ts": 'export { file } from "bun";\n',
+      "packages/model/src/cf.ts": lines(
+        'import { env } from "cloudflare:workers";',
+        "export const e = env;",
+      ),
+      "packages/model/src/db.ts": 'export type { Row } from "@example/db";\n',
+      "packages/model/src/schema.ts": lines(
+        'import { HttpApiEndpoint } from "effect/unstable/httpapi";',
+        "export const endpoint = HttpApiEndpoint;",
+      ),
+      "packages/model/src/http.ts": 'export const get = () => fetch("https://x");\n',
+      "apps/api/package.json": pkg("@example/api"),
+      "apps/api/src/main.ts": lines(
+        'import { Pool } from "pg";',
+        "export const main = [Pool, fetch];",
+      ),
+    });
+
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(io-imports)");
+    expect(Object.fromEntries(ruleHits(diags, "starship(io-imports)"))).toEqual({
+      "packages/orders/src/accounts.ts": 1,
+      "packages/orders/src/orm.ts": 1,
+      "packages/orders/src/reexport.ts": 1,
+      "packages/orders/src/star.ts": 1,
+      "packages/orders/src/dynamic.ts": 1,
+      "packages/orders/src/client.ts": 1,
+      "packages/orders/src/fetcher.ts": 1,
+      "packages/orders/src/global.ts": 1,
+      "packages/orders/src/socket.ts": 1,
+      "packages/orders/src/http/db.ts": 1,
+      "packages/stripe/src/sdk.ts": 1,
+      "packages/stripe/src/platform.ts": 2,
+      "packages/stripe/src/own-http.ts": 1,
+      "packages/model/src/index.ts": 1,
+      "packages/model/src/bun.ts": 1,
+      "packages/model/src/cf.ts": 1,
+      "packages/model/src/http.ts": 1,
+    });
+    const messageOf = (file: string): string | undefined =>
+      diags.find((diag) => diag.filename === file)?.message;
+    expect(messageOf("packages/orders/src/accounts.ts")).toContain(
+      'packages/orders/src/accounts.ts reaches the database ("@example/db"); in @example/orders (domain) only src/repo/** opens it.',
+    );
+    expect(messageOf("packages/orders/src/fetcher.ts")).toContain(
+      "packages/orders/src/fetcher.ts reaches HTTP (`fetch`); in @example/orders (domain) only src/http/** calls it.",
+    );
+    expect(messageOf("packages/model/src/index.ts")).toContain(
+      "@example/model (shared) must not reach other I/O",
+    );
+    expect(messageOf("packages/model/src/index.ts")).toContain(
+      "(run `starship explain starship/io-imports`)",
+    );
+  });
+
+  test("adapter-io and adapter-branches hold domain and vendor adapters to real I/O and to the ioWalls caps, skip tests, testkits, apps, and shared packages, and agree with evaluateAdapterLocks", () => {
+    const files = {
+      "packages/orders/src/repo/orders.ts": DB_IMPORT,
+      "packages/orders/src/repo/pure.ts": PURE,
+      "packages/orders/src/repo/typed.ts": 'export type { Row } from "@example/db";\n',
+      "packages/orders/src/repo/reexport.ts": 'export { DbClient } from "@example/db";\n',
+      "packages/orders/src/repo/busy.ts": lines(
+        DB_IMPORT,
+        "export function pick(a: number): number {",
+        "  if (a > 1) {",
+        "    return 1;",
+        "  }",
+        "  return a > 2 && a < 9 ? 2 : 3;",
+        "}",
+      ),
+      "packages/orders/src/repo/wide.ts": lines(
+        DB_IMPORT,
+        "export const flag = Math.random() > 0.5 ? 1 : 0;",
+        "export const a = (x: number) => (x > 0 ? 1 : x < 0 ? -1 : 0);",
+        "export const b = (x: number) => (x > 0 ? 1 : x < 0 ? -1 : 0);",
+        "export const c = (x: boolean, y: boolean) => x && y;",
+        "export const d = (x?: number) => x ?? 0;",
+      ),
+      "packages/stripe/src/http/client.ts": lines(
+        'import { HttpClient } from "effect/unstable/http";',
+        "export const client = HttpClient;",
+      ),
+      "packages/stripe/src/http/fetcher.ts": 'export const get = () => globalThis.fetch("x");\n',
+      "packages/stripe/src/http/parse.ts": PURE,
+      "packages/stripe/src/http/database.ts": DB_IMPORT,
+    };
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/stripe": { kind: "vendor" },
+            "@example/model": { kind: "shared" },
+            "@example/db": { kind: "platform" },
+            "@example/api": { kind: "app" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "database", package: "@example/db" },
+          { pack: "ioWalls", adapters: { maxBranches: 2, maxFileBranches: 4 } },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*"),
+      "packages/db/package.json": pkg("@example/db"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/stripe/package.json": pkg("@example/stripe"),
+      "packages/model/package.json": pkg("@example/model"),
+      "apps/api/package.json": pkg("@example/api"),
+      ...files,
+      "packages/stripe/src/http/client.test.ts": PURE,
+      "packages/stripe/src/http/world.testkit.ts": PURE,
+      "packages/model/src/http/pure.ts": PURE,
+      "apps/api/src/repo/pure.ts": PURE,
+    });
+
+    const diags = lintJson(dir);
+    const io = hitsFrom(diags, "starship(adapter-io)");
+    const branches = hitsFrom(diags, "starship(adapter-branches)");
+    expect(io).toEqual({
+      "packages/orders/src/repo/pure.ts": 1,
+      "packages/orders/src/repo/typed.ts": 1,
+      "packages/stripe/src/http/parse.ts": 1,
+      "packages/stripe/src/http/database.ts": 1,
+    });
+    expect(branches).toEqual({
+      "packages/orders/src/repo/busy.ts": 1,
+      "packages/orders/src/repo/wide.ts": 1,
+    });
+    const messages = diags
+      .filter((diag) => diag.code === "starship(adapter-branches)")
+      .map((diag) => diag.message);
+    expect(
+      messages.some((message) =>
+        message.includes(
+          "`pick` in adapter packages/orders/src/repo/busy.ts has 3 branch points, over the 2-branch adapter budget.",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      messages.some((message) =>
+        message.includes(
+          "Adapter packages/orders/src/repo/wide.ts has 6 branch points, over the 4-branch file budget.",
+        ),
+      ),
+    ).toBe(true);
+    expect(diags.find((diag) => diag.code === "starship(adapter-io)")?.message).toContain(
+      "(run `starship explain starship/adapter-io`)",
+    );
+
+    const caps = { databasePackage: "@example/db", maxBranches: 2, maxFileBranches: 4 };
+    for (const [path, source] of Object.entries(files)) {
+      const relative = path.split("/").slice(2).join("/");
+      const flagged = io[path] !== undefined || branches[path] !== undefined;
+      expect(evaluateAdapterLocks(source, relative, caps).passes, path).toBe(!flagged);
+    }
+  });
+
+  test("evaluateAdapterLocks gates the strict-ownership exclusion on adapter paths, required I/O, and the default caps of 6 per function and 12 per file", () => {
+    const sets = { databasePackage: "@example/db", httpPackages: ["@example/http"] };
+    const branchy = (count: number): string =>
+      lines(
+        DB_IMPORT,
+        "export function pick(a: number): number {",
+        ...Array.from({ length: count }, (_, index) => `  if (a === ${index}) return ${index};`),
+        "  return -1;",
+        "}",
+      );
+    const spread = (functions: number): string =>
+      lines(
+        DB_IMPORT,
+        ...Array.from(
+          { length: functions },
+          (_, index) => `export const f${index} = (x: number) => (x > ${index} ? 1 : 0);`,
+        ),
+      );
+    expect(evaluateAdapterLocks(DB_IMPORT, "src/repo/orders.ts", sets)).toEqual({
+      adapter: "repo",
+      passesB1: true,
+      passesB2: true,
+      passes: true,
+    });
+    expect(evaluateAdapterLocks(PURE, "src/repo/pure.ts", sets)).toEqual({
+      adapter: "repo",
+      passesB1: false,
+      passesB2: true,
+      passes: false,
+    });
+    expect(evaluateAdapterLocks(DB_IMPORT, "src/http/db.ts", sets).passesB1).toBe(false);
+    expect(
+      evaluateAdapterLocks('export const get = () => fetch("x");\n', "src/http/get.ts", sets)
+        .passes,
+    ).toBe(true);
+    expect(
+      evaluateAdapterLocks(
+        'import { send } from "@example/http";\nexport const s = send;\n',
+        "src/http/own.ts",
+        sets,
+      ).passes,
+    ).toBe(true);
+    expect(evaluateAdapterLocks(branchy(6), "src/repo/six.ts", sets).passesB2).toBe(true);
+    expect(evaluateAdapterLocks(branchy(7), "src/repo/seven.ts", sets).passesB2).toBe(false);
+    expect(evaluateAdapterLocks(spread(12), "src/repo/twelve.ts", sets).passesB2).toBe(true);
+    expect(evaluateAdapterLocks(spread(13), "src/repo/thirteen.ts", sets).passesB2).toBe(false);
+    expect(DEFAULT_ADAPTER_MAX_BRANCHES).toBe(6);
+    expect(DEFAULT_ADAPTER_MAX_FILE_BRANCHES).toBe(12);
+    for (const path of [
+      "src/orders.ts",
+      "src/repo/orders.test.ts",
+      "src/repo/orders.contract.test.ts",
+      "src/repo/orders.testkit.ts",
+      "src/repo/orders.d.ts",
+    ]) {
+      expect(evaluateAdapterLocks(DB_IMPORT, path, sets), path).toEqual({
+        adapter: undefined,
+        passesB1: false,
+        passesB2: false,
+        passes: false,
+      });
+    }
+    expect(evaluateAdapterLocks("export const = ;\n", "src/repo/broken.ts", sets).passes).toBe(
+      false,
+    );
+  });
+
+  test("fileBranchCounts counts every branch point once across top-level code and nested functions, which thin-shell counts on their own", () => {
+    const parsed = parseSync(
+      "counts.ts",
+      lines(
+        "export const top = Math.random() > 0.5 ? 1 : 0;",
+        "export function outer(a: number): number {",
+        "  const inner = (b: number) => (b > 1 || b < -1 ? 1 : 0);",
+        "  for (const x of [a]) {",
+        "    if (x) {",
+        "      return inner(x);",
+        "    }",
+        "  }",
+        "  return a ?? 0;",
+        "}",
+        "export class Box {",
+        "  open(flag: boolean) {",
+        "    switch (flag) {",
+        "      case true:",
+        "        return 1;",
+        "      default:",
+        "        return 0;",
+        "    }",
+        "  }",
+        "}",
+      ),
+      { preserveParens: false },
+    );
+    const program: unknown = parsed.program;
+    if (!isAstNode(program)) {
+      throw new Error("oxc-parser returned no program");
+    }
+    const counts = fileBranchCounts(program);
+    expect(counts.functions.map(({ name, count }) => [name, count])).toEqual([
+      ["outer", 2],
+      ["inner", 2],
+      ["open", 1],
+    ]);
+    expect(counts.total).toBe(6);
+  });
+});
+
+function optionsOf(entry: RuleEntry | undefined): RuleOptionValue | undefined {
+  return typeof entry === "object" ? entry[1] : undefined;
+}
+
+function hitsFrom(
+  diags: ReadonlyArray<DiagnosticSummary>,
+  code: string,
+): Readonly<Record<string, number>> {
+  return Object.fromEntries(ruleHits(diags, code));
+}
+
+describe("test kinds", () => {
+  test("no-test-doubles bans runner spies, mock functions, and call-recording matchers by import binding in tests and testkits, and lets Effect's Layer.mock and look-alike local imports pass", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": baseConfigSource(),
+      "tsconfig.json": TSCONFIG,
+      "doubles.test.ts": lines(
+        'import { expect, mock, spyOn, test } from "bun:test";',
+        'test("doubles", () => {',
+        "  const f = mock(() => 1);",
+        '  spyOn(console, "log");',
+        "  f();",
+        "  expect(f).toHaveBeenCalled();",
+        "  expect(f).toHaveBeenCalledTimes(1);",
+        "});",
+      ),
+      "vitest.test.ts": lines(
+        'import { expect, test, vi } from "vitest";',
+        'test("vi", () => {',
+        "  const f = vi.fn();",
+        '  vi.spyOn(Math, "random");',
+        "  f();",
+        "  expect(f).toBeCalledWith();",
+        "});",
+      ),
+      "global.test.ts": lines(
+        'import { expect, test } from "bun:test";',
+        'test("jest", () => {',
+        "  const f = jest.fn();",
+        "  f();",
+        "  expect(f).not.toHaveReturned();",
+        "});",
+      ),
+      "namespace.test.ts": lines(
+        'import * as bun from "bun:test";',
+        'bun.test("namespace", () => {',
+        '  bun.spyOn(Math, "max");',
+        "  bun.expect(1).toBe(1);",
+        "});",
+      ),
+      "layer.test.ts": lines(
+        'import { expect, test } from "bun:test";',
+        'import { Layer } from "effect";',
+        'import { fn, mock } from "./fakes.ts";',
+        "declare const Mailer: never;",
+        'test("layer mock", () => {',
+        "  const layer = Layer.mock(Mailer, {});",
+        "  expect([layer, fn(), mock()]).toBeDefined();",
+        "});",
+      ),
+      "fakes.ts": "export const fn = () => 1;\nexport const mock = () => 2;\n",
+      "world.testkit.ts": 'import { spyOn } from "bun:test";\nexport const spy = spyOn;\n',
+      "prod.ts": 'import { spyOn } from "bun:test";\nexport const spy = spyOn;\n',
+    });
+
+    expect(hitsOf(dir, "starship(no-test-doubles)")).toEqual({
+      "doubles.test.ts": 4,
+      "vitest.test.ts": 3,
+      "global.test.ts": 2,
+      "namespace.test.ts": 1,
+      "world.testkit.ts": 1,
+    });
+  });
+
+  test("no-snapshot-tests bans every snapshot matcher and serializer, and no-module-mock now covers doMock and testkits", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": baseConfigSource(),
+      "tsconfig.json": TSCONFIG,
+      "snapshot.test.ts": lines(
+        'import { expect, test } from "bun:test";',
+        'test("snapshots", () => {',
+        "  expect.addSnapshotSerializer({});",
+        "  expect({ a: 1 }).toMatchSnapshot();",
+        '  expect("x").toMatchInlineSnapshot();',
+        "  expect(() => 1).toThrowErrorMatchingSnapshot();",
+        "  expect(() => 1).toThrowErrorMatchingInlineSnapshot();",
+        "  expect(1).toBe(1);",
+        "});",
+      ),
+      "mocks.test.ts": lines(
+        'vi.doMock("./a.ts");',
+        'jest.doMock("./b.ts");',
+        'jest.mock("./c.ts");',
+      ),
+      "world.testkit.ts": lines(
+        'import { mock } from "bun:test";',
+        'mock.module("./a.ts", () => ({}));',
+        "export const later = setTimeout;",
+      ),
+    });
+
+    const diags = lintJson(dir);
+    expect(hitsFrom(diags, "starship(no-snapshot-tests)")).toEqual({ "snapshot.test.ts": 5 });
+    expect(hitsFrom(diags, "starship(no-module-mock)")).toEqual({
+      "mocks.test.ts": 3,
+      "world.testkit.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(no-real-timers-in-tests)")).toEqual({
+      "world.testkit.ts": 1,
+    });
+  });
+
+  test("no-dom-render-tests bans every DOM rendering module in tests and testkits", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": baseConfigSource(),
+      "tsconfig.json": TSCONFIG,
+      "markup.test.tsx": lines(
+        'import { expect, test } from "bun:test";',
+        'import { renderToStaticMarkup } from "react-dom/server";',
+        'import { renderToString } from "react-dom/server.edge";',
+        'import { act } from "react-dom/test-utils";',
+        'import { render } from "@testing-library/react";',
+        'import { JSDOM } from "jsdom";',
+        'import { Window } from "happy-dom";',
+        'import { GlobalRegistrator } from "@happy-dom/global-registrator";',
+        'import { parseHTML } from "linkedom";',
+        'import { createRoot } from "react-dom/client";',
+        'test("markup", async () => {',
+        '  const renderer = await import("react-test-renderer/shallow");',
+        "  expect([renderToStaticMarkup, renderToString, act, render, JSDOM, Window, GlobalRegistrator, parseHTML, createRoot, renderer]).toBeDefined();",
+        "});",
+      ),
+      "view.testkit.ts": 'export { renderToStaticMarkup } from "react-dom/server";\n',
+      "view.ts": 'export { renderToStaticMarkup } from "react-dom/server";\n',
+    });
+
+    expect(hitsOf(dir, "starship(no-dom-render-tests)")).toEqual({
+      "markup.test.tsx": 9,
+      "view.testkit.ts": 1,
+    });
+  });
+
+  test("contract-boundary requires each contract test outside tooling to reach a real boundary directly or through one testkit hop", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/stripe": { kind: "vendor" },
+            "@example/db": { kind: "platform" },
+            "@example/api": { kind: "app" },
+            "@example/tools": { kind: "tooling" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "database", package: "@example/db" },
+          { pack: "oracle", contractBoundaries: ["@example/testing/postgres"] },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*", "tools/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/total.ts": PURE,
+      "packages/orders/src/repo/db.contract.test.ts": DB_IMPORT,
+      "packages/orders/src/repo/pure.contract.test.ts": lines(
+        'import { total } from "../total.ts";',
+        "export const t = total;",
+      ),
+      "packages/orders/src/repo/typed.contract.test.ts":
+        'export type { Row } from "@example/db";\n',
+      "packages/orders/src/repo/hop.contract.test.ts": lines(
+        'import { world } from "./world.testkit.ts";',
+        "export const w = world;",
+      ),
+      "packages/orders/src/repo/world.testkit.ts": lines(
+        'import { Pool } from "pg";',
+        "export const world = Pool;",
+      ),
+      "packages/orders/src/repo/far.contract.test.ts": lines(
+        'import { near } from "./near.testkit";',
+        "export const n = near;",
+      ),
+      "packages/orders/src/repo/near.testkit.ts": lines(
+        'import { world } from "./world.testkit.ts";',
+        "export const near = world;",
+      ),
+      "packages/orders/src/repo/harness.contract.test.ts": lines(
+        'import { database } from "@example/testing/postgres/run";',
+        "export const d = database;",
+      ),
+      "packages/orders/src/http/fetch.contract.test.ts":
+        'export const go = () => fetch("http://localhost");\n',
+      "packages/orders/src/http/spawn.contract.test.ts":
+        'export const go = () => Bun.spawn(["ls"]);\n',
+      "packages/orders/src/http/files.contract.test.ts": lines(
+        'import { mkdtempSync } from "node:fs";',
+        "export const temp = mkdtempSync;",
+      ),
+      "packages/orders/src/total.oracle.test.ts": PURE,
+      "packages/orders/src/plain.test.ts": PURE,
+      "packages/stripe/package.json": pkg("@example/stripe"),
+      "packages/stripe/src/http/client.contract.test.ts": lines(
+        'import { HttpApiClient } from "effect/unstable/httpapi";',
+        "export const client = HttpApiClient;",
+      ),
+      "packages/db/package.json": pkg("@example/db"),
+      "packages/db/src/worker.contract.test.ts": lines(
+        'import { Miniflare } from "miniflare";',
+        "export const m = Miniflare;",
+      ),
+      "packages/db/src/sql.contract.test.ts": lines(
+        'import { SqlClient } from "effect/unstable/sql";',
+        "export const s = SqlClient;",
+      ),
+      "apps/api/package.json": pkg("@example/api"),
+      "apps/api/src/pure.contract.test.ts": PURE,
+      "tools/cli/package.json": pkg("@example/tools"),
+      "tools/cli/src/run.contract.test.ts": PURE,
+    });
+
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(contract-boundary)");
+    expect(hitsFrom(diags, "starship(contract-boundary)")).toEqual({
+      "packages/orders/src/repo/pure.contract.test.ts": 1,
+      "packages/orders/src/repo/typed.contract.test.ts": 1,
+      "packages/orders/src/repo/far.contract.test.ts": 1,
+      "packages/stripe/src/http/client.contract.test.ts": 1,
+      "apps/api/src/pure.contract.test.ts": 1,
+    });
+    expect(diags[0]?.message).toContain("(run `starship explain starship/contract-boundary`)");
+  });
+
+  test("no-test-imports keeps test files and testkits out of production code in every kind but tooling", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/model": { kind: "shared" },
+            "@example/api": { kind: "app" },
+            "@example/tools": { kind: "tooling" },
+          },
+        },
+        packs: [{ pack: "core" }],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*", "tools/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/world.testkit.ts": "export const world = 1;\n",
+      "packages/orders/src/orders.test.ts": "export const fixture = 1;\n",
+      "packages/orders/src/helper.contract.test.ts": "export const helper = 1;\n",
+      "packages/orders/src/orders.ts": lines(
+        'import { world } from "./world.testkit.ts";',
+        "export const orders = world;",
+      ),
+      "packages/orders/src/noext.ts": lines(
+        'import { world } from "./world.testkit";',
+        "export const value = world;",
+      ),
+      "packages/orders/src/dynamic.ts": 'export const load = () => import("./orders.test.ts");\n',
+      "packages/orders/src/reexport.ts": 'export { helper } from "./helper.contract.test.ts";\n',
+      "packages/orders/src/required.ts": 'export const w = require("./world.testkit.ts");\n',
+      "packages/orders/src/clean.ts": 'export { orders } from "./orders.ts";\n',
+      "packages/orders/src/uses.contract.test.ts": 'export { world } from "./world.testkit.ts";\n',
+      "packages/orders/src/chain.testkit.ts": 'export { world } from "./world.testkit.ts";\n',
+      "packages/model/package.json": pkg("@example/model"),
+      "packages/model/src/model.testkit.ts": "export const m = 1;\n",
+      "packages/model/src/model.ts": 'export { m } from "./model.testkit.ts";\n',
+      "apps/api/package.json": pkg("@example/api"),
+      "apps/api/src/main.ts": 'export { world } from "@example/orders/world.testkit.ts";\n',
+      "tools/cli/package.json": pkg("@example/tools"),
+      "tools/cli/src/world.testkit.ts": "export const world = 1;\n",
+      "tools/cli/src/run.ts": 'export { world } from "./world.testkit.ts";\n',
+    });
+
+    expect(hitsOf(dir, "starship(no-test-imports)")).toEqual({
+      "packages/orders/src/orders.ts": 1,
+      "packages/orders/src/noext.ts": 1,
+      "packages/orders/src/dynamic.ts": 1,
+      "packages/orders/src/reexport.ts": 1,
+      "packages/orders/src/required.ts": 1,
+      "packages/model/src/model.ts": 1,
+      "apps/api/src/main.ts": 1,
+    });
+  });
+
+  test("testkits share the test-file exemptions of file-size, allowed-paths, thin-shell, and no-junk-drawer-files", () => {
+    const branchy = lines(
+      "export const two = (x: boolean, y: boolean): number => (x ? 1 : y ? 2 : 3);",
+    );
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: { "@example/orders": { kind: "tooling", allowedPaths: ["src"] } },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "fileSize", budgets: [{ max: 3, paths: ["packages/*/src"] }] },
+          { pack: "thinShell", budgets: [{ maxBranches: 1, paths: ["packages/*/src/shell"] }] },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/big.ts": sourceLines(4),
+      "packages/orders/src/big.testkit.ts": sourceLines(4),
+      "packages/orders/fixtures/world.testkit.ts": "export const world = 1;\n",
+      "packages/orders/fixtures/stray.ts": "export const stray = 1;\n",
+      "packages/orders/src/shell/run.ts": branchy,
+      "packages/orders/src/shell/run.testkit.ts": branchy,
+      "packages/orders/src/utils.ts": "export const u = 1;\n",
+      "packages/orders/src/utils.testkit.ts": "export const u = 1;\n",
+    });
+
+    const diags = lintJson(dir);
+    expect(hitsFrom(diags, "starship(file-size)")).toEqual({ "packages/orders/src/big.ts": 1 });
+    expect(hitsFrom(diags, "starship(allowed-paths)")).toEqual({
+      "packages/orders/fixtures/stray.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
+      "packages/orders/src/shell/run.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(no-junk-drawer-files)")).toEqual({
+      "packages/orders/src/utils.ts": 1,
+    });
+  });
+});
+
+describe("E2E workspaces", () => {
+  test("an E2E workspace bans retries, blind sleeps, internal imports, and test doubles, and leaves real timers to bounded waits", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/e2e": { kind: "tooling" },
+            "@example/orders": { kind: "domain" },
+            "@example/model": { kind: "shared" },
+            "@example/db": { kind: "platform" },
+            "@example/api": { kind: "app" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "database", package: "@example/db" },
+          { pack: "e2e", workspaces: ["@example/e2e"], allowImports: ["@example/db/schema/*"] },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
+      "tooling/e2e/package.json": pkg("@example/e2e"),
+      "tooling/e2e/playwright.config.ts": "export default { retries: 2, use: { trace: 'on' } };\n",
+      "tooling/e2e/zero.ts": "export const config = { retries: 0, retry: 0 as const };\n",
+      "tooling/e2e/src/inside.testkit.ts": "export const inside = 1;\n",
+      "tooling/e2e/src/checkout.e2e.test.ts": lines(
+        'import { expect, test } from "@playwright/test";',
+        'import { setTimeout as wait } from "node:timers/promises";',
+        'import { Effect } from "effect";',
+        'import { orders } from "@example/orders";',
+        'import { api } from "@example/api";',
+        'import { model } from "@example/model";',
+        'import { tables } from "@example/db/schema/orders";',
+        'import { pool } from "@example/db/runtime";',
+        'import { outside } from "../../../packages/model/src/index.ts";',
+        'import { inside } from "./inside.testkit.ts";',
+        'test.describe.configure({ retries: 1, mode: "serial" });',
+        'test("checkout", async ({ page }) => {',
+        "  await page.waitForTimeout(500);",
+        "  await Bun.sleep(10);",
+        "  await new Promise((resolve) => setTimeout(resolve, 100));",
+        '  await Effect.runPromise(Effect.sleep("1 second"));',
+        "  await expect.poll(() => 1).toBe(1);",
+        '  await page.locator("x").waitFor();',
+        "  AbortSignal.timeout(100);",
+        "  expect([wait, orders, api, model, tables, pool, outside, inside]).toBeDefined();",
+        "});",
+      ),
+      "tooling/e2e/src/doubles.e2e.test.ts": lines(
+        'import { expect, spyOn, test } from "bun:test";',
+        'test("doubles", () => {',
+        '  spyOn(Math, "max");',
+        "  expect(1).toMatchSnapshot();",
+        "});",
+      ),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/orders.test.ts": lines(
+        "export const config = { retries: 3 };",
+        "export const page = { waitForTimeout: 1 };",
+        "export const later = setTimeout;",
+      ),
+      "packages/model/package.json": pkg("@example/model"),
+      "packages/db/package.json": pkg("@example/db"),
+      "apps/api/package.json": pkg("@example/api"),
+    });
+
+    const diags = lintJson(dir);
+    expect(hitsFrom(diags, "starship(e2e-no-retries)")).toEqual({
+      "tooling/e2e/playwright.config.ts": 1,
+      "tooling/e2e/src/checkout.e2e.test.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(e2e-no-blind-sleeps)")).toEqual({
+      "tooling/e2e/src/checkout.e2e.test.ts": 5,
+    });
+    expect(hitsFrom(diags, "starship(e2e-no-internal-imports)")).toEqual({
+      "tooling/e2e/src/checkout.e2e.test.ts": 4,
+    });
+    expect(hitsFrom(diags, "starship(no-real-timers-in-tests)")).toEqual({
+      "packages/orders/src/orders.test.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(no-test-doubles)")).toEqual({
+      "tooling/e2e/src/doubles.e2e.test.ts": 1,
+    });
+    expect(hitsFrom(diags, "starship(no-snapshot-tests)")).toEqual({
+      "tooling/e2e/src/doubles.e2e.test.ts": 1,
+    });
+    const internal = diags
+      .filter((diag) => diag.code === "starship(e2e-no-internal-imports)")
+      .map((diag) => diag.message);
+    expect(
+      internal.some((message) =>
+        message.includes('"@example/orders" reaches into @example/orders (domain)'),
+      ),
+    ).toBe(true);
+    expect(
+      internal.some((message) =>
+        message.includes(
+          '"../../../packages/model/src/index.ts" leaves the E2E workspace @example/e2e',
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  test("toOxlintConfig turns placement on, passes io-walls defaults and module sets, contract boundaries, and UI server paths, and scopes the E2E override to E2E workspace directories", () => {
+    const dir = scratchProject({
+      "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
+      "tooling/e2e/package.json": pkg("@example/e2e"),
+      "packages/db/package.json": pkg("@example/db"),
+      "apps/web/package.json": pkg("@example/web"),
+    });
+    const config = Starship.define({
+      workspaces: {
+        packages: {
+          "@example/e2e": { kind: "tooling" },
+          "@example/db": { kind: "platform" },
+          "@example/web": {
+            kind: "app",
+            ui: { serverPaths: ["src/server"], allowServer: [] },
+          },
+        },
+      },
+      packs: [
+        Starship.core(),
+        Starship.database({ package: "@example/db", banOrmInApps: ["orm"] }),
+        Starship.oracle({
+          testHarnesses: ["@example/testing"],
+          contractBoundaries: ["@example/testing/postgres"],
+        }),
+        Starship.ioWalls({ httpPackages: ["@example/http"], adapters: { maxFileBranches: 20 } }),
+        Starship.e2e({ workspaces: ["@example/e2e"], allowImports: ["@example/db/schema/*"] }),
+      ],
+    });
+    const built = toOxlintConfig(config, {
+      root: dir,
+      jsPlugins: [{ name: "oracle", specifier: "oracle-plugin" }],
+    });
+    const workspaces = [
+      { name: "@example/web", dir: "apps/web", kind: "app", uiServerPaths: ["src/server"] },
+      { name: "@example/db", dir: "packages/db", kind: "platform" },
+      { name: "@example/e2e", dir: "tooling/e2e", kind: "tooling" },
+    ];
+    const scope = { root: dir, workspaces };
+    expect(optionsOf(built.rules?.["oracle/require-oracle-tests"])).toEqual({
+      ...scope,
+      e2e: ["@example/e2e"],
+      harnesses: ["@example/testing"],
+    });
+    for (const rule of [
+      "starship/io-imports",
+      "starship/adapter-io",
+      "starship/adapter-branches",
+    ]) {
+      expect(optionsOf(built.rules?.[rule]), rule).toEqual({
+        ...scope,
+        databasePackage: "@example/db",
+        ormPackages: ["orm"],
+        httpPackages: ["@example/http"],
+        maxBranches: 6,
+        maxFileBranches: 20,
+      });
+    }
+    expect(optionsOf(built.rules?.["starship/contract-boundary"])).toEqual({
+      ...scope,
+      databasePackage: "@example/db",
+      ormPackages: ["orm"],
+      httpPackages: ["@example/http"],
+      contractBoundaries: ["@example/testing/postgres"],
+    });
+    expect(optionsOf(built.rules?.["starship/no-test-imports"])).toEqual(scope);
+    const e2e = (built.overrides ?? []).find((override) =>
+      Object.hasOwn(override.rules ?? {}, "starship/e2e-no-retries"),
+    );
+    expect(e2e?.files).toEqual(["tooling/e2e/**"]);
+    expect(e2e?.rules?.["starship/no-real-timers-in-tests"]).toBe("off");
+    expect(optionsOf(e2e?.rules?.["starship/e2e-no-internal-imports"])).toEqual({
+      ...scope,
+      e2eWorkspaces: ["@example/e2e"],
+      databasePackage: "@example/db",
+      allowImports: ["@example/db/schema/*"],
+    });
+
+    const plain = toOxlintConfig(
+      Starship.define({ workspaces: { packages: {} }, packs: [Starship.core()] }),
+      { root: dir },
+    );
+    expect(optionsOf(plain.rules?.["starship/adapter-branches"])).toMatchObject({
+      maxBranches: DEFAULT_ADAPTER_MAX_BRANCHES,
+      maxFileBranches: DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
+      ormPackages: [],
+      httpPackages: [],
+    });
+    expect(
+      (plain.overrides ?? []).some((override) =>
+        Object.hasOwn(override.rules ?? {}, "starship/e2e-no-retries"),
+      ),
+    ).toBe(false);
   });
 });
