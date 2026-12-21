@@ -11,9 +11,11 @@ import type {
   StarshipKind,
   ThinShellPack,
 } from "../../core/index.ts";
+import type { WorkspaceGuard } from "../guards.ts";
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
+import type { IoPackages } from "../rules/file-anatomy.ts";
 import {
   DEFAULT_ADAPTER_MAX_BRANCHES,
   DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
@@ -58,6 +60,7 @@ type PacksLayerOptions = {
   readonly discovered: ReadonlyArray<LintWorkspace>;
   readonly jsPluginNames: ReadonlySet<string>;
   readonly externalImports: ReadonlyArray<ExternalImportBan>;
+  readonly guards: ReadonlyArray<WorkspaceGuard>;
 };
 
 export function packOf<P extends Pack["pack"]>(
@@ -117,17 +120,28 @@ function oracleRules(
   };
 }
 
-function fileSizeRule(pack: FileSizePack, root: string): RuleEntry {
+function fileSizeRule(
+  pack: FileSizePack,
+  root: string,
+  io: IoPackages,
+  guards: ReadonlyArray<WorkspaceGuard>,
+): RuleEntry {
   return [
     "error",
     {
       root,
       budgets: pack.budgets.map((budget) => ({ max: budget.max, paths: [...budget.paths] })),
+      io: { db: [...io.db], http: [...io.http] },
+      guards: [...guards],
     },
   ];
 }
 
-function thinShellRule(pack: ThinShellPack, root: string): RuleEntry {
+function thinShellRule(
+  pack: ThinShellPack,
+  root: string,
+  guards: ReadonlyArray<WorkspaceGuard>,
+): RuleEntry {
   return [
     "error",
     {
@@ -136,6 +150,7 @@ function thinShellRule(pack: ThinShellPack, root: string): RuleEntry {
         maxBranches: budget.maxBranches,
         paths: [...budget.paths],
       })),
+      guards: [...guards],
     },
   ];
 }
@@ -174,23 +189,34 @@ function externalImportsRule(bans: ReadonlyArray<ExternalImportBan>, scope: Rule
       ];
 }
 
-function ioWallsRules(config: StarshipConfig, policy: CompiledPolicy, scope: RuleScope): RuleTable {
+function ioWallsRules(
+  config: StarshipConfig,
+  policy: CompiledPolicy,
+  scope: RuleScope,
+  guards: ReadonlyArray<WorkspaceGuard>,
+): RuleTable {
   const ioWalls = packOf(config, "ioWalls");
-  const options: RuleEntry = [
-    "error",
-    definedFields({
-      ...scope,
-      databasePackage: policy.database?.package,
-      ormPackages: [...policy.ormPackages],
-      httpPackages: [...(ioWalls?.httpPackages ?? [])],
-      maxBranches: ioWalls?.adapters?.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES,
-      maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
-    }),
-  ];
+  const fields = definedFields({
+    ...scope,
+    databasePackage: policy.database?.package,
+    ormPackages: [...policy.ormPackages],
+    httpPackages: [...(ioWalls?.httpPackages ?? [])],
+    maxBranches: ioWalls?.adapters?.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES,
+    maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
+  });
+  const options: RuleEntry = ["error", fields];
   return {
     "starship/io-imports": options,
     "starship/adapter-io": options,
-    "starship/adapter-branches": options,
+    "starship/adapter-branches": ["error", { ...fields, guards: [...guards] }],
+  };
+}
+
+function ioPackagesOf(config: StarshipConfig, policy: CompiledPolicy): IoPackages {
+  const database = policy.database?.package;
+  return {
+    db: [...(database === undefined ? [] : [database]), ...policy.ormPackages],
+    http: [...(packOf(config, "ioWalls")?.httpPackages ?? [])],
   };
 }
 
@@ -276,10 +302,14 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       ),
       "starship/no-ambient-env":
         ambientEnv === undefined ? "off" : ambientEnvRule(ambientEnv, scope),
-      "starship/file-size": fileSize === undefined ? "off" : fileSizeRule(fileSize, root),
-      "starship/thin-shell": thinShell === undefined ? "off" : thinShellRule(thinShell, root),
+      "starship/file-size":
+        fileSize === undefined
+          ? "off"
+          : fileSizeRule(fileSize, root, ioPackagesOf(config, policy), options.guards),
+      "starship/thin-shell":
+        thinShell === undefined ? "off" : thinShellRule(thinShell, root, options.guards),
     },
-    ioWallsRules(config, policy, scope),
+    ioWallsRules(config, policy, scope, options.guards),
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
     oracle === undefined ? none : oracleRules(oracle, scope, e2e?.workspaces ?? []),

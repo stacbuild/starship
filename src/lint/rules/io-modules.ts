@@ -291,7 +291,7 @@ function inPattern(node: AstNode, parent: AstNode, grandparent: AstNode | undefi
   }
 }
 
-function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
+export function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
   const parent = ancestors.at(-1);
   if (parent === undefined) {
     return false;
@@ -318,7 +318,7 @@ function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
   }
 }
 
-function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
+export function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
   const parent = ancestors.at(-1);
   if (parent === undefined) {
     return true;
@@ -339,7 +339,7 @@ function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean 
   }
 }
 
-const inTypeContext = (ancestors: ReadonlyArray<AstNode>): boolean =>
+export const inTypeContext = (ancestors: ReadonlyArray<AstNode>): boolean =>
   ancestors.some((ancestor) => TYPE_CONTEXTS.has(ancestor.type));
 
 function holderUse(node: AstNode, holder: string, member: string): GlobalUse | undefined {

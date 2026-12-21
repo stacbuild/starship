@@ -353,8 +353,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       the HTTP set, so pure code cannot hide in an adapter directory.
     - **Lock B2** (`starship/adapter-branches`): each adapter function has at
       most 6 branch points and each adapter file at most 12 (`if`, `?:`, a
-      `case` with a test, loops, `&&`, and `||`; never `??`; a nested
-      function counts on its own). `Starship.ioWalls({ adapters: {
+      `case` with a test, loops, `&&`, and `||`; a nested function counts on
+      its own). `Starship.ioWalls({ adapters: {
       maxBranches, maxFileBranches } })` tunes the caps. A decision past the
       cap moves into a pure module an oracle owns.
 

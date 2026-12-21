@@ -3,10 +3,11 @@ import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { Schema } from "effect";
 import { parseSync } from "oxc-parser";
+import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
-import { fileBranchCounts, isAstNode } from "./branches.ts";
+import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
 import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
 import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
 import {
@@ -43,6 +44,7 @@ const IoWallsOptions = Schema.Struct({
   httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   maxBranches: Schema.optionalKey(Schema.Int),
   maxFileBranches: Schema.optionalKey(Schema.Int),
+  ...GuardsField,
 });
 
 type IoWallsOptions = typeof IoWallsOptions.Type;
@@ -59,6 +61,7 @@ const IO_WALLS_SCHEMA = [
       httpPackages: { type: "array", items: { type: "string" } },
       maxBranches: { type: "integer" },
       maxFileBranches: { type: "integer" },
+      ...GUARDS_SCHEMA_PROPERTY,
     },
     additionalProperties: false,
   },
@@ -247,6 +250,13 @@ export const adapterBranches: RuleDefinition = {
   create(context) {
     return adapterRule((walled, _adapter, program) => {
       const meta = LINT_RULE_META["starship/adapter-branches"];
+      const message = (detail: string): string =>
+        withGuardNote(
+          formatOxlintMessage(detail, meta),
+          "starship/adapter-branches",
+          walled.options.guards,
+          walled.rel,
+        );
       const maxBranches = walled.options.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES;
       const maxFileBranches = walled.options.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES;
       const counts = fileBranchCounts(program);
@@ -254,9 +264,8 @@ export const adapterBranches: RuleDefinition = {
         if (fn.count > maxBranches) {
           context.report({
             node: fn.node,
-            message: formatOxlintMessage(
-              `\`${fn.name}\` in adapter ${walled.rel} has ${fn.count} branch points, over the ${maxBranches}-branch adapter budget.`,
-              meta,
+            message: message(
+              `\`${fn.name}\` in adapter ${walled.rel} has ${fn.count} branch points, over the ${maxBranches}-branch adapter budget. ${formatBranchSites(fn.sites)}`,
             ),
           });
         }
@@ -264,9 +273,8 @@ export const adapterBranches: RuleDefinition = {
       if (counts.total > maxFileBranches) {
         context.report({
           loc: FILE_START,
-          message: formatOxlintMessage(
+          message: message(
             `Adapter ${walled.rel} has ${counts.total} branch points, over the ${maxFileBranches}-branch file budget.`,
-            meta,
           ),
         });
       }

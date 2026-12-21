@@ -1,4 +1,5 @@
 import type { CompiledPolicy } from "../../core/index.ts";
+import type { WorkspaceGuard } from "../guards.ts";
 import { definedFields } from "../rule-entries.ts";
 import type { LintWorkspace } from "../workspaces.ts";
 import { resolvablePackageOptions } from "../workspaces.ts";
@@ -15,6 +16,7 @@ type BoundariesLayerOptions = {
   readonly discovered: ReadonlyArray<LintWorkspace>;
   readonly waivers: ReadonlyArray<ImportWaiverOption>;
   readonly quarantinePaths: ReadonlyArray<string>;
+  readonly guards: ReadonlyArray<WorkspaceGuard>;
 };
 
 function manifestPath(dir: string): string {
@@ -43,6 +45,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
             const from = manifests.get(waiver.manifest.replaceAll("\\", "/").replace(/^\.\//, ""));
             return from === undefined ? [] : [{ from, target: waiver.specifier }];
           }),
+          guards: [...options.guards],
         },
       ],
       "starship/import-zone": [

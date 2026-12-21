@@ -101,7 +101,7 @@ $ starship explain starship/kind-matrix
 starship/kind-matrix
   why: Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
   fix:
-    [safe] Move the code both packages need into a package of a lower kind.
+    [care] Move the code both packages need into a package of a lower kind.
     [care] Invert the dependency: the lower package declares a port and the app wires it.
     [person] Ask the owner whether the package has the right kind.
   example:

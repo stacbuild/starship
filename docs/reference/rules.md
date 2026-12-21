@@ -26,7 +26,7 @@ Dependencies point down app -> domain | vendor -> platform -> shared, so a chang
 
 Fixes:
 
-- `[safe]` Move the code both packages need into a package of a lower kind.
+- `[care]` Move the code both packages need into a package of a lower kind.
 - `[care]` Invert the dependency: the lower package declares a port and the app wires it.
 - `[person]` Ask the owner whether the package has the right kind.
 
@@ -221,8 +221,8 @@ Zones keep a package's internal layers apart, so a component never reaches into 
 
 Fixes:
 
-- `[safe]` Import the value through a zone this zone may use.
 - `[care]` Move the shared code into a zone both sides may import.
+- `[care]` Pass the value in from the caller, as a parameter, a prop, or a Layer, instead of importing it.
 - `[person]` Ask the owner to change the zone's allowZones or denyZones.
 
 Example:
@@ -238,8 +238,7 @@ A workspace that declares allowedPaths keeps each linted file under one of them,
 
 Fixes:
 
-- `[safe]` Move the file under a path the workspace's allowedPaths lists.
-- `[care]` Split the file so each part lands under the allowed path for its layer.
+- `[care]` Move the file under the allowed path of the layer it belongs to, and split it first when it holds code for more than one layer.
 - `[person]` Ask the owner to list the path, such as a root config file, in allowedPaths.
 
 Example:
@@ -821,8 +820,8 @@ A module named types, helpers, utils, common, misc, shared, or stuff, or a numbe
 
 Fixes:
 
-- `[safe]` Let TypeScript infer a type used once, and keep a named type beside the code that produces it.
-- `[care]` Name the module after the domain concept or role it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, and move each export to the module that owns its concept.
+- `[care]` Move each export to a module named after the concept it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, keep each type beside the code that produces it, and delete the grab bag.
+- `[person]` Ask the owner to record a sunset waiveLint entry while the exports move.
 
 Example:
 
@@ -837,9 +836,8 @@ A file over its budget holds more than one concern, so agents load code they do 
 
 Fixes:
 
-- `[safe]` Remove redundant manual types: declare concrete services as Context.Service\<Self>()(id, { make }), and let TypeScript infer query and helper return types.
-- `[care]` Separate I/O adapters (src/repo/, src/http/) from pure rules and parsers, so the pure logic sits where an oracle can own it.
-- `[care]` Split a module that holds several subdomains along its real domain nouns, with one HttpApiGroup per file. Never create types.ts, helpers.ts, or utils.ts.
+- `[care]` Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it.
+- `[care]` Split the remaining module along its domain nouns, one concept and one HttpApiGroup per file, named after what it owns, never types.ts, helpers.ts, utils.ts, or a -part2 file.
 - `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the split lands.
 
 Example:
@@ -855,8 +853,7 @@ A shell file orchestrates I/O: it calls ports, decodes results, and hands values
 
 Fixes:
 
-- `[care]` Extract the decision into a pure core function, own it with an oracle, and call it from the shell.
-- `[safe]` Write a default for an absent value with ??, which does not count as a branch.
+- `[care]` Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns.
 - `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the extraction lands.
 
 Example:
@@ -906,7 +903,6 @@ An adapter is excluded from strict oracle ownership, so every decision in it goe
 
 Fixes:
 
-- `[safe]` Write a default for an absent value with ??, which does not count as a branch.
 - `[care]` Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter.
 - `[care]` Split a fat adapter file along its tables or endpoints.
 - `[person]` Ask the owner to change Starship.ioWalls adapters caps, or to record a sunset waiveLint entry while the extraction lands.

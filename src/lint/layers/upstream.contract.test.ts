@@ -128,6 +128,7 @@ describe("upstream lint partition", () => {
           discovered: [],
           waivers: [],
           quarantinePaths: [],
+          guards: [],
         }),
       ),
     ];

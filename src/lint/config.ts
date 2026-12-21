@@ -14,6 +14,7 @@ import { testingLayer } from "./layers/testing.ts";
 import type { JsPlugin, OxlintConfig, OxlintOverride } from "./oxlint-types.ts";
 import type { RuleScope } from "./rule-entries.ts";
 import { decodeOxlintOverrides, decodeOxlintRules, definedFields } from "./rule-entries.ts";
+import { workspaceGuards } from "./guards.ts";
 import { discoverLintWorkspaces } from "./workspaces.ts";
 
 export type { ImportWaiverOption } from "./layers/boundaries.ts";
@@ -111,6 +112,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   const packRules = unwrap(decodeOxlintRules(oxlintPack?.rules ?? {}));
   const packOverrides = unwrap(decodeOxlintOverrides(oxlintPack?.overrides ?? []));
   const typeAware = pyramid.lintBugs !== undefined && pyramid.lintBugs.typeAware !== false;
+  const guards = workspaceGuards(root, config, policy);
   const reactHookFiles = policy.workspaces.flatMap((workspace) =>
     workspace.ui === undefined ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
   );
@@ -122,9 +124,10 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
         discovered,
         waivers: options.waivers ?? [],
         quarantinePaths: options.quarantinePaths ?? [],
+        guards,
       }),
     pyramid.lintBugs !== undefined && bugsLayer({ reactHookFiles, typeAware }),
-    pyramid.lintStyle !== undefined && styleLayer(),
+    pyramid.lintStyle !== undefined && styleLayer({ root, guards }),
     pyramid.testing !== undefined && testingLayer({ testBlocks: pyramid.testing.testBlocks ?? [] }),
     pyramid.prose !== undefined && proseLayer(pyramid.prose),
     packsLayer({
@@ -135,6 +138,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
       discovered,
       jsPluginNames: new Set((options.jsPlugins ?? []).map((plugin) => plugin.name)),
       externalImports: options.externalImports ?? [],
+      guards,
     }),
   ];
   return composeLayers({

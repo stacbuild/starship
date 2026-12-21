@@ -9,6 +9,8 @@ import {
   workspaceOf,
 } from "../../core/index.ts";
 import { Schema } from "effect";
+import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
+import { withKindMove } from "../kind-moves.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
@@ -28,6 +30,7 @@ const BoundaryOptions = Schema.Struct({
   root: Schema.String,
   policy: CompiledPolicySchema,
   waivers: Schema.optionalKey(Schema.Array(ImportWaiver)),
+  ...GuardsField,
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(BoundaryOptions));
@@ -67,6 +70,7 @@ export const boundaryImports: RuleDefinition = {
           root: { type: "string" },
           policy: { type: "object" },
           waivers: { type: "array", items: { type: "object" } },
+          ...GUARDS_SCHEMA_PROPERTY,
         },
         additionalProperties: false,
       },
@@ -91,6 +95,8 @@ export const boundaryImports: RuleDefinition = {
       target: waiver.target,
     }));
     const fromFileRelative = packageRelative(current, rel);
+    const guarded = (message: string): string =>
+      withGuardNote(message, "starship/boundary-imports", options.guards, rel);
 
     const checkImport = (node: AstNode, specifier: string): void => {
       const target = targetOf(options.policy, options.root, file, specifier);
@@ -107,15 +113,21 @@ export const boundaryImports: RuleDefinition = {
         targetPackage === undefined ? input : { ...input, targetPackage },
       );
       if (found !== undefined) {
-        context.report({ node, message: formatOxlintMessage(found.detail, found.meta) });
+        const meta =
+          target.workspace === undefined
+            ? found.meta
+            : withKindMove(found.meta, { from: current, to: target.workspace });
+        context.report({ node, message: guarded(formatOxlintMessage(found.detail, meta)) });
         return;
       }
       if (target.relative && targetPackage !== undefined && targetPackage !== current.name) {
         context.report({
           node,
-          message: formatOxlintMessage(
-            `Import ${targetPackage} by its package name, not by the relative path "${specifier}".`,
-            LINT_RULE_META["starship/boundary-imports"],
+          message: guarded(
+            formatOxlintMessage(
+              `Import ${targetPackage} by its package name, not by the relative path "${specifier}".`,
+              LINT_RULE_META["starship/boundary-imports"],
+            ),
           ),
         });
       }

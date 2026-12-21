@@ -144,12 +144,12 @@ export const LINT_RULE_META = {
     why: "A module named types, helpers, utils, common, misc, shared, or stuff, or a numbered part split, says nothing about what it owns, so unrelated code collects in it and every reader has to open it to find out.",
     ways: [
       {
-        safety: "safe",
-        text: "Let TypeScript infer a type used once, and keep a named type beside the code that produces it.",
+        safety: "care",
+        text: "Move each export to a module named after the concept it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, keep each type beside the code that produces it, and delete the grab bag.",
       },
       {
-        safety: "care",
-        text: "Name the module after the domain concept or role it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, and move each export to the module that owns its concept.",
+        safety: "person",
+        text: "Ask the owner to record a sunset waiveLint entry while the exports move.",
       },
     ],
     example: {
@@ -163,16 +163,12 @@ export const LINT_RULE_META = {
     why: "A file over its budget holds more than one concern, so agents load code they do not need and merges collide; the fileSize pack in starship.config.ts sets each path's budget in lines of code, without blank or comment-only lines.",
     ways: [
       {
-        safety: "safe",
-        text: "Remove redundant manual types: declare concrete services as Context.Service<Self>()(id, { make }), and let TypeScript infer query and helper return types.",
+        safety: "care",
+        text: "Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it.",
       },
       {
         safety: "care",
-        text: "Separate I/O adapters (src/repo/, src/http/) from pure rules and parsers, so the pure logic sits where an oracle can own it.",
-      },
-      {
-        safety: "care",
-        text: "Split a module that holds several subdomains along its real domain nouns, with one HttpApiGroup per file. Never create types.ts, helpers.ts, or utils.ts.",
+        text: "Split the remaining module along its domain nouns, one concept and one HttpApiGroup per file, named after what it owns, never types.ts, helpers.ts, utils.ts, or a -part2 file.",
       },
       {
         safety: "person",
@@ -191,11 +187,7 @@ export const LINT_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Extract the decision into a pure core function, own it with an oracle, and call it from the shell.",
-      },
-      {
-        safety: "safe",
-        text: "Write a default for an absent value with ??, which does not count as a branch.",
+        text: "Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns.",
       },
       {
         safety: "person",
@@ -258,10 +250,6 @@ export const LINT_RULE_META = {
     id: "starship/adapter-branches",
     why: "An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.",
     ways: [
-      {
-        safety: "safe",
-        text: "Write a default for an absent value with ??, which does not count as a branch.",
-      },
       {
         safety: "care",
         text: "Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter.",

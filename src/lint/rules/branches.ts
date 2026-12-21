@@ -7,17 +7,23 @@ export const FUNCTION_TYPES: ReadonlySet<string> = new Set([
   "ArrowFunctionExpression",
 ]);
 
-const LOOPS: ReadonlySet<string> = new Set([
-  "ForStatement",
-  "ForInStatement",
-  "ForOfStatement",
-  "WhileStatement",
-  "DoWhileStatement",
+const LOOP_KINDS: ReadonlyMap<string, string> = new Map([
+  ["ForStatement", "for"],
+  ["ForInStatement", "for...in"],
+  ["ForOfStatement", "for...of"],
+  ["WhileStatement", "while"],
+  ["DoWhileStatement", "do...while"],
 ]);
+
+export type BranchSite = {
+  readonly kind: string;
+  readonly line: number;
+};
 
 type FunctionBranches = {
   readonly name: string;
   readonly count: number;
+  readonly sites: ReadonlyArray<BranchSite>;
   readonly node: AstNode;
 };
 
@@ -64,25 +70,27 @@ export function walkAst(
   visit(root);
 }
 
-function isBranch(node: AstNode): boolean {
+function branchKind(node: AstNode): string | undefined {
   switch (node.type) {
     case "IfStatement":
+      return "if";
     case "ConditionalExpression":
-      return true;
+      return "?:";
     case "SwitchCase":
-      return node.test !== null && node.test !== undefined;
+      return node.test === null || node.test === undefined ? undefined : "case";
     case "LogicalExpression":
-      return node.operator === "&&" || node.operator === "||";
+      return node.operator === "&&" || node.operator === "||" ? node.operator : undefined;
     default:
-      return LOOPS.has(node.type);
+      return LOOP_KINDS.get(node.type);
   }
 }
 
-export function branchPoints(fn: AstNode): number {
-  let count = 0;
+export function branchSites(fn: AstNode): ReadonlyArray<BranchSite> {
+  const sites: Array<BranchSite> = [];
   const visit = (node: AstNode): void => {
-    if (isBranch(node)) {
-      count++;
+    const kind = branchKind(node);
+    if (kind !== undefined) {
+      sites.push({ kind, line: node.loc?.start.line ?? 0 });
     }
     for (const child of childNodes(node)) {
       if (!FUNCTION_TYPES.has(child.type)) {
@@ -95,7 +103,17 @@ export function branchPoints(fn: AstNode): number {
       visit(child);
     }
   }
-  return count;
+  return sites.toSorted((a, b) => a.line - b.line);
+}
+
+const MAX_LISTED_SITES = 8;
+
+export function formatBranchSites(sites: ReadonlyArray<BranchSite>): string {
+  const listed = sites
+    .slice(0, MAX_LISTED_SITES)
+    .map((site, index) => `${index === 0 ? "line " : ""}${site.line} (${site.kind})`);
+  const more = sites.length - MAX_LISTED_SITES;
+  return `Branch points: ${[...listed, ...(more > 0 ? [`and ${more} more`] : [])].join(", ")}.`;
 }
 
 function calledName(call: AstNode): string | undefined {
@@ -140,15 +158,17 @@ export function fileBranchCounts(program: AstNode): FileBranches {
   const functions: Array<FunctionBranches> = [];
   walkAst(program, (node, ancestors) => {
     if (FUNCTION_TYPES.has(node.type)) {
+      const sites = branchSites(node);
       functions.push({
         name: functionName(node, ancestors.at(-1)),
-        count: branchPoints(node),
+        count: sites.length,
+        sites,
         node,
       });
     }
   });
   return {
-    total: functions.reduce((sum, fn) => sum + fn.count, branchPoints(program)),
+    total: functions.reduce((sum, fn) => sum + fn.count, branchSites(program).length),
     functions,
   };
 }

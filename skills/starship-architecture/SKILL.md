@@ -78,16 +78,18 @@ importer (`starship check`, `deadcode` step):
 When a file passes its `fileSize` budget (`starship/file-size`), work down
 this list:
 
-1. Remove redundant manual types: infer concrete services with
-   `Context.Service<Self>()(id, { make })` (the `starship-effect` skill), and
-   infer query and helper return types.
-2. Separate I/O from logic: queries and row mapping in `src/repo/`, HTTP calls
-   and response decoding in `src/http/`, and rules, parsers, and calculations
-   in pure modules.
-3. Split a module that holds several subdomains along its domain nouns, with
-   one `HttpApiGroup` per file.
+1. Move I/O out of the file: queries and row mapping to `src/repo/`, HTTP
+   calls and response decoding to `src/http/`, and each `Context.Service` into
+   its own file, so the rules, parsers, and calculations left behind sit in
+   pure modules an oracle owns.
+2. Split the remaining module along its domain nouns, one concept and one
+   `HttpApiGroup` per file, each named after what it owns.
 
-Never split by size alone into `-part2` files or a grab-bag module.
+The finding names the seam it sees: the `Context.Service` classes to move
+apart, the I/O declarations mixed with pure ones and the adapter file they
+move to, or the groups of declarations that never reference each other. Never
+split by size alone into `-part2` files or a grab-bag module, and never golf
+lines to fit the budget.
 
 ## Keep I/O behind two walls
 
@@ -127,8 +129,8 @@ Put each piece where the walls expect it:
 
 When an adapter passes a B2 cap, extract the decision into a pure function an
 oracle owns and call it from the adapter, or split a fat file along its
-tables or endpoints. Write a default for an absent value with `??`, which does
-not count. The caps catch mass, not every decision: a branch on a domain value
+tables or endpoints. The finding lists each branch point by line and kind.
+The caps catch mass, not every decision: a branch on a domain value
 inside an adapter (a refusal reason, a status-to-reason map, a matching rule)
 is a decision even under the cap, so move it out too. Ask the owner before
 changing `Starship.ioWalls({ adapters: { maxBranches, maxFileBranches } })`.
@@ -154,8 +156,9 @@ cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 
 `Starship.thinShell({ budgets })` caps the branch points of each function
 under other I/O shell paths, such as an app's HTTP handlers
-(`starship/thin-shell`). It counts as B2 does (`if`, `?:`, a `case` with a
-test, loops, `&&`, `||`; never `??`; a nested function counts on its own).
+(`starship/thin-shell`). It counts as B2 does: `if`, `?:`, a `case` with a
+test, loops, `&&`, and `||`. The finding lists each branch point and names a
+pure `<name>Decision` function outside the shell paths to move them into.
 Paths are repository-relative, and the last budget whose paths match a file
 wins:
 
