@@ -6,7 +6,13 @@ import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, Starship } from "../core/index.ts";
 import { Schema } from "effect";
 import { createStarshipOxlintConfig, toOxlintConfig } from "./config.ts";
-import { BUG_RULES, STYLE_RULES, TESTING_RULES } from "./layers/upstream.ts";
+import {
+  BUG_RULES,
+  STYLE_RULES,
+  TESTING_RULES,
+  TYPE_AWARE_BUG_RULES,
+  UNTYPED_BUG_RULES,
+} from "./layers/upstream.ts";
 import { LINT_RULE_META } from "./meta.ts";
 import type { OxlintConfig } from "./oxlint-types.ts";
 import { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
@@ -1356,8 +1362,8 @@ const DoctorReport = Schema.Struct({
   }),
 });
 
-function doctorRules(dir: string): typeof DoctorReport.Type.rules {
-  const proc = Bun.spawnSync([process.execPath, ...doctorArgsOf(["."])], {
+function doctorRules(dir: string, typeAware = true): typeof DoctorReport.Type.rules {
+  const proc = Bun.spawnSync([process.execPath, ...doctorArgsOf(["."], typeAware)], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
@@ -1410,6 +1416,7 @@ describe("pyramid lint layers", () => {
   test("every rule a layer stack enables runs, so the computed plugins cover layer rules, overrides, and Starship.oxlint rules", () => {
     const stacks: ReadonlyArray<StarshipConfigInput["packs"]> = [
       [Starship.core()],
+      [Starship.core(), Starship.lintBugs({ typeAware: false })],
       [Starship.boundaries()],
       [Starship.boundaries(), Starship.lintBugs()],
       [Starship.boundaries(), Starship.lintStyle()],
@@ -1434,7 +1441,7 @@ describe("pyramid lint layers", () => {
         "oxlint.config.ts": starshipConfigSource(layerConfig(packs)),
       });
       const built = toOxlintConfig(Starship.define(layerConfig(packs)), { root: dir });
-      const ran = doctorRules(dir);
+      const ran = doctorRules(dir, built.options?.typeAware !== false);
       const label = packs.map((pack) => pack.pack).join("+");
       expect(ran.not_run, label).toEqual([]);
       expect(ran.native.length + Object.values(ran.javascript).flat().length, label).toBe(
@@ -1480,7 +1487,7 @@ describe("pyramid lint layers", () => {
     expect(builtFor([Starship.boundaries(), Starship.lintStyle()]).options?.typeAware).toBe(false);
   });
 
-  test("core holds every bucket's rules and no-prose-comments with type information, and lintBugs typeAware false keeps the bug rules without it", () => {
+  test("core holds every bucket's rules and no-prose-comments with type information, and lintBugs typeAware false keeps every bug rule that needs no types", () => {
     const core = builtFor([Starship.core()]);
     const names = ruleNames(core);
     for (const bucket of [BUG_RULES, STYLE_RULES, TESTING_RULES]) {
@@ -1491,7 +1498,8 @@ describe("pyramid lint layers", () => {
     expect(core.plugins).not.toContain("bun:test");
 
     const untyped = builtFor([Starship.core(), Starship.lintBugs({ typeAware: false })]);
-    expect(bucketed(ruleNames(untyped), BUG_RULES)).toHaveLength(BUG_RULES.size);
+    expect(bucketed(ruleNames(untyped), UNTYPED_BUG_RULES)).toHaveLength(UNTYPED_BUG_RULES.size);
+    expect(bucketed(ruleNames(untyped), TYPE_AWARE_BUG_RULES)).toEqual([]);
     expect(untyped.options?.typeAware).toBe(false);
   });
 
@@ -1542,7 +1550,8 @@ describe("pyramid lint layers", () => {
     expect(noBugs.options?.typeAware).toBe(false);
 
     const untyped = createStarshipOxlintConfig({ bugs: { typeAware: false } });
-    expect(bucketed(ruleNames(untyped), BUG_RULES)).toHaveLength(BUG_RULES.size);
+    expect(bucketed(ruleNames(untyped), UNTYPED_BUG_RULES)).toHaveLength(UNTYPED_BUG_RULES.size);
+    expect(bucketed(ruleNames(untyped), TYPE_AWARE_BUG_RULES)).toEqual([]);
     expect(untyped.options?.typeAware).toBe(false);
 
     const bare = createStarshipOxlintConfig({ style: false, testing: false });

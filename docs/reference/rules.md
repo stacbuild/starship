@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 65 rules, grouped below by the export that reports them.
+Starship ships 80 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -8,13 +8,15 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 | Module | Rules |
 | :--- | ---: |
-| `@stacbuild/starship/core` | 19 |
+| `@stacbuild/starship/core` | 24 |
 | `@stacbuild/starship/dag` | 5 |
-| `@stacbuild/starship/lint` | 14 |
+| `@stacbuild/starship/context` | 8 |
+| `@stacbuild/starship/deadcode` | 2 |
+| `@stacbuild/starship/lint` | 13 |
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 11 |
 | `@stacbuild/starship/oracle` | 9 |
-| `@stacbuild/starship/cli` | 6 |
+| `@stacbuild/starship/cli` | 7 |
 
 ## `@stacbuild/starship/core`
 
@@ -325,6 +327,87 @@ finding: production dependency cycle: @acme/a -> @acme/b -> @acme/a
 fixed:   @acme/a and @acme/b both depend on @acme/common.
 ```
 
+### `starship/shadowed-zone`
+
+A file belongs to the first zone in declaration order that holds it, so a zone path an earlier zone already holds never applies and its import rules silently do nothing.
+
+Fixes:
+
+- `[safe]` Move the more specific zone above the broader one.
+- `[care]` Merge the two zones into one zone with both paths.
+
+Example:
+
+```text
+finding: "@acme/app": zone "device" path "src/web/device" is never reached: zone "web" path "src/web" comes first
+fixed:   zone "device" is declared before zone "web" in starship.config.ts
+```
+
+### `starship/tsconfig-missing`
+
+Every workspace that holds TypeScript files has its own tsconfig.json, so those files typecheck under the strict floor instead of an editor's defaults.
+
+Fixes:
+
+- `[safe]` Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json.
+- `[care]` Extend the repository's shared base tsconfig if it keeps the floor.
+
+Example:
+
+```text
+finding: @acme/search holds TypeScript files but has no packages/search/tsconfig.json
+fixed:   packages/search/tsconfig.json extends "@stacbuild/starship/tsconfig.json"
+```
+
+### `starship/tsconfig-unresolved`
+
+A tsconfig whose extends chain cannot be read gives TypeScript options nobody can check, so the floor cannot vouch for it.
+
+Fixes:
+
+- `[safe]` Fix the extends path, or install the package it names.
+- `[care]` Break the extends cycle so each file extends a base, never itself.
+
+Example:
+
+```text
+finding: apps/web/tsconfig.json extends "@acme/tsconfig/base.json", which does not resolve
+fixed:   @acme/tsconfig is a devDependency of apps/web, so the extends target resolves
+```
+
+### `starship/tsconfig-floor`
+
+Strict type checking is the floor every workspace builds on, so a weakened flag lets unsound code typecheck where the rest of the repository rejects it.
+
+Fixes:
+
+- `[safe]` Remove the override, or set the flag to true.
+- `[care]` Fix the type errors the flag reports once it is on.
+- `[person]` Ask the owner to list the flag in Starship.tsconfig({ relax }) with a sunset.
+
+Example:
+
+```text
+finding: packages/legacy/tsconfig.json: noUncheckedIndexedAccess resolves to false, set in packages/legacy/tsconfig.json
+fixed:   the override is gone, so the flag resolves to true from @stacbuild/starship/tsconfig.json
+```
+
+### `starship/tsconfig-effect-plugin`
+
+With Starship.effect(), the Effect language service fails tsc on its suggestions in every tsconfig, so Effect diagnostics gate the build.
+
+Fixes:
+
+- `[safe]` Extend @stacbuild/starship/effect/tsconfig.json, which sets the plugin.
+- `[care]` Add the @effect/language-service plugin with ignoreEffectSuggestionsInTscExitCode false.
+
+Example:
+
+```text
+finding: apps/api/tsconfig.json: no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false
+fixed:   apps/api/tsconfig.json extends "@stacbuild/starship/effect/tsconfig.json"
+```
+
 ## `@stacbuild/starship/dag`
 
 ### `starship/config`
@@ -334,12 +417,12 @@ starship.config.ts is the one place that declares every workspace's kind, so eve
 Fixes:
 
 - `[safe]` Fix the error the message names in starship.config.ts.
-- `[care]` Create starship.config.ts at the repository root with Starship.define and Starship.core().
+- `[care]` Create starship.config.ts at the repository root with Starship.define and Starship.core() or Starship.boundaries().
 
 Example:
 
 ```text
-finding: starship.config.ts is invalid: packs must include Starship.core()
+finding: starship.config.ts is invalid: packs must include Starship.core() (every layer) or Starship.boundaries() (Layer 1)
 fixed:   packs: [Starship.core(), ...] in starship.config.ts
 ```
 
@@ -404,6 +487,170 @@ Example:
 ```text
 finding: ui.serverPaths entry "src/server" matches no file in apps/web
 fixed:   serverPaths: ["src/server.ts"]
+```
+
+## `@stacbuild/starship/context`
+
+### `starship/no-em-dash`
+
+The em-dash is a prose tell; plain punctuation reads the same and stays greppable. The prose check reads every text file git lists, so code, styles, SQL, and scripts follow the same rule as docs.
+
+Fixes:
+
+- `[safe]` Use a period, colon, comma, parentheses, or an ASCII hyphen.
+- `[care]` Write a data literal that must render the character as the escape `"\u2014"` or the HTML entity `&mdash;`.
+- `[person]` List a whole content tree such as `changes/**` in `Starship.prose({ exclude })` once its owner confirms the tree holds data rather than prose.
+
+Example:
+
+```text
+finding: "alpha \u2014 beta"
+fixed:   "alpha: beta"
+```
+
+### `starship/chat-residue`
+
+Chatbot openers and sign-offs carry no technical fact and mark a committed doc as pasted from an assistant.
+
+Fixes:
+
+- `[safe]` Delete the conversational filler and keep only technical facts.
+
+Example:
+
+```text
+finding: Great question! The worker retries twice.
+fixed:   The worker retries twice.
+```
+
+### `starship/placeholder-residue`
+
+A placeholder ships an unfinished doc as if it were finished.
+
+Fixes:
+
+- `[safe]` Delete the placeholder when the section reads complete without it.
+- `[care]` Replace the placeholder with the content it stands in for.
+
+Example:
+
+```text
+finding: [TODO: describe retries]
+fixed:   The worker retries a failed job twice.
+```
+
+### `starship/negative-parallelism`
+
+A contrast with a claim nobody made spends a sentence on rhetoric; the direct statement carries the same fact.
+
+Fixes:
+
+- `[safe]` State the direct positive fact once instead of staging a contrast.
+
+Example:
+
+```text
+finding: This design is not just fast for reads but reliable under load.
+fixed:   Reads return in 5 ms, and the queue retries failed writes.
+```
+
+### `starship/copula-inflation`
+
+Phrases like `serves as` and `plays a key role` dress up a plain is or has and hide what the code does.
+
+Fixes:
+
+- `[safe]` Use a plain verb such as `is`, `has`, `runs`, or `acts`.
+
+Example:
+
+```text
+finding: The adapter serves as the sole client.
+fixed:   The adapter is the only client.
+```
+
+### `starship/trailing-analysis`
+
+A trailing clause like `, ensuring consistency` asserts a benefit without showing how the code earns it.
+
+Fixes:
+
+- `[safe]` Drop the commentary tail.
+- `[care]` Split the claim into a concrete second sentence that names the mechanism.
+
+Example:
+
+```text
+finding: The worker retries failed jobs, ensuring eventual consistency.
+fixed:   The worker retries a failed job until it succeeds or lands in the dead-letter queue.
+```
+
+### `starship/throat-clearing`
+
+Transition openers such as `Moreover` delay the point and add no fact.
+
+Fixes:
+
+- `[safe]` Delete the transition phrase and lead with the concrete point.
+
+Example:
+
+```text
+finding: Moreover, the cache expires hourly.
+fixed:   The cache expires hourly.
+```
+
+### `starship/ai-hype-vocab`
+
+Hype words such as `seamless` and `cutting-edge` claim quality without naming a behavior a reader can check.
+
+Fixes:
+
+- `[safe]` Delete the hype word when the sentence still reads without it.
+- `[care]` Replace it with plain concrete words naming what the code actually does.
+
+Example:
+
+```text
+finding: A seamless Stripe integration.
+fixed:   Checkout creates a Stripe session and stores its id on the order.
+```
+
+## `@stacbuild/starship/deadcode`
+
+### `starship/dead-file`
+
+Every source file in a workspace is reachable from an entry (a package export, a bin, a script, a config, a test, or a file a tool loads by path), so code nothing runs never ships, rots, or misleads a reader.
+
+Fixes:
+
+- `[safe]` Delete the file.
+- `[care]` If a tool loads the file by a path Starship cannot see, add that path to Starship.deadCode({ entry }).
+- `[person]` Ask the owner for a sunset waiveLint entry while the file waits for its first caller.
+
+Example:
+
+```text
+finding: packages/orders/src/legacy.ts is reachable from no entry
+fixed:   packages/orders/src/legacy.ts is deleted
+```
+
+### `starship/unused-export`
+
+A module exports only what another reached module imports, so its public surface shows what callers rely on and a refactor never keeps an export alive for nobody.
+
+Fixes:
+
+- `[safe]` Drop the export keyword when the file still uses the name.
+- `[safe]` Delete the declaration when nothing uses it.
+- `[care]` If a tool reads the export by path, add the file to Starship.deadCode({ entry }) or ignore.
+- `[person]` Ask the owner for a sunset waiveLint entry while the export waits for its first caller.
+
+Example:
+
+```text
+finding: packages/orders/src/total.ts exports roundCents, which no reached module imports; drop the export keyword, since the file uses it
+fixed:   function roundCents is no longer exported
 ```
 
 ## `@stacbuild/starship/lint`
@@ -486,21 +733,6 @@ Example:
 ```text
 finding: import { legacy } from "./legacy.ts"
 fixed:   import { current } from "./current.ts"
-```
-
-### `starship/no-em-dash`
-
-The em-dash is a prose tell; plain punctuation reads the same and stays greppable.
-
-Fixes:
-
-- `[safe]` Use a period, colon, comma, parentheses, or an ASCII hyphen.
-
-Example:
-
-```text
-finding: "alpha \u2014 beta"
-fixed:   "alpha: beta"
 ```
 
 ### `starship/no-prose-comments`
@@ -1066,4 +1298,20 @@ Example:
 ```text
 finding: sunsets.yaml still contains unresolved placeholder __STARSHIP_SUNSETS_SCHEMA__
 fixed:   # yaml-language-server: $schema=./node_modules/@stacbuild/starship/schemas/sunsets.schema.json
+```
+
+### `starship/retired-lint-rule`
+
+A lint rule Starship retired no longer exists in its plugin, so an entry that names it configures nothing and stops bun lint from loading the generated config.
+
+Fixes:
+
+- `[safe]` Delete the starship/no-em-dash entry from Starship.oxlint rules and overrides and from each sunset waiveLint list; the prose check step reports em-dashes in every text file git lists.
+- `[care]` Exclude a whole content tree, such as changes/\*\*, with Starship.prose({ exclude }), and write a literal em-dash in data as the \\u2014 escape or &mdash;.
+
+Example:
+
+```text
+finding: Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash; em-dashes moved to the prose check step
+fixed:   Starship.prose({ exclude: ["changes/**"] })
 ```

@@ -208,6 +208,77 @@ describe("setup self-check and unified check command", () => {
     expect(missingPeers.findings[0]?.rule).toBe("starship/oracle-peers");
   });
 
+  test("flags the retired starship/no-em-dash rule in Starship.oxlint rules and overrides and in sunset waiveLint, and blocks lint only", () => {
+    const dir = makeRepo();
+    writeFileSync(
+      join(dir, "starship.config.ts"),
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({ workspaces: { packages: {} }, packs: [",
+        "  Starship.core(),",
+        "  Starship.sunsets(),",
+        '  Starship.oxlint({ rules: { "starship/no-em-dash": "off", "no-console": "off" }, overrides: [{ files: ["docs/**"], rules: { "starship/no-em-dash": "off" } }] }),',
+        "] });",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(dir, "legacy.md"), "# Legacy\n");
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      [
+        "- id: legacy-dashes",
+        "  paths: [legacy.md]",
+        "  reason: Imported notes keep their punctuation until rewritten.",
+        "  trigger: { kind: state, check: Notes rewritten }",
+        '  expires: "2026-07-01"',
+        "  remove: Rewrite legacy.md.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: legacy.md, rule: starship/no-em-dash }",
+        "",
+      ].join("\n"),
+    );
+
+    const report = checkSetup(dir);
+    expect(report).toMatchObject({ blocksAll: false, blocksLint: true, blocksOracle: false });
+    expect(
+      report.findings.map(({ rule, file, detail }) => ({
+        rule,
+        file,
+        detail: detail.split(";")[0],
+      })),
+    ).toEqual([
+      {
+        rule: "starship/retired-lint-rule",
+        file: "starship.config.ts",
+        detail: "Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash",
+      },
+      {
+        rule: "starship/retired-lint-rule",
+        file: "starship.config.ts",
+        detail:
+          "Starship.oxlint({ overrides }) entry 0 names the retired lint rule starship/no-em-dash",
+      },
+      {
+        rule: "starship/retired-lint-rule",
+        file: "sunsets.yaml",
+        detail:
+          "sunset legacy-dashes waiveLint for legacy.md names the retired lint rule starship/no-em-dash",
+      },
+    ]);
+    expect(report.findings[0]?.detail).toContain("Starship.prose({ exclude })");
+    expect(runCli(["explain", "starship/retired-lint-rule"], dir).stdout).toContain(
+      "why: A lint rule Starship retired no longer exists in its plugin",
+    );
+
+    const check = runCheck(dir, { today: "2026-06-01" });
+    expect(check.exitCode).toBe(2);
+    expect(check.stdout).toContain(
+      "✗ setup starship/retired-lint-rule: Starship.oxlint({ rules })",
+    );
+    expect(check.stdout).toContain("✓ dag:");
+  });
+
   test("parseCheckArgs parses --help, --fast, --only, and rejects invalid combinations", () => {
     expect(Result.getOrUndefined(parseCheckArgs(["--help"]))?.help).toBe(true);
     expect(Result.getOrUndefined(parseCheckArgs(["--fast"]))).toEqual({

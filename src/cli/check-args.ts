@@ -4,7 +4,10 @@ export const CHECK_STEPS = [
   "setup",
   "ledgers",
   "dag",
+  "tsconfig",
   "context",
+  "prose",
+  "deadcode",
   "lock",
   "lint",
   "oracle",
@@ -16,7 +19,10 @@ export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = [
   "setup",
   "ledgers",
   "dag",
+  "tsconfig",
   "context",
+  "prose",
+  "deadcode",
   "lock",
 ];
 

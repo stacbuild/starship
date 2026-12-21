@@ -136,7 +136,7 @@ export function memberAccess(
   return obj === undefined || prop === undefined ? undefined : { obj, prop };
 }
 
-export type ModuleSourceListeners = {
+type ModuleSourceListeners = {
   readonly ImportDeclaration: RuleListener;
   readonly ExportNamedDeclaration: RuleListener;
   readonly ExportAllDeclaration: RuleListener;

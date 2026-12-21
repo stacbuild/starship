@@ -5,8 +5,8 @@ jobs using `--fast`:
 
 | Command | Fails on |
 | :--- | :--- |
-| `starship check` | Setup, ledgers, DAG, context, prose, oracle lock, lint, and oracles (all enabled steps) |
-| `starship check --fast` | Setup, ledgers, DAG, context, prose, and oracle lock (uncached repo-wide checks) |
+| `starship check` | Setup, ledgers, DAG, tsconfig, context, prose, dead code, oracle lock, lint, and oracles (all enabled steps) |
+| `starship check --fast` | Setup, ledgers, DAG, tsconfig, context, prose, dead code, and oracle lock (uncached repo-wide checks) |
 | `starship lint` | Lint errors, rules or files Oxlint cannot run, `bunfig.toml` `[lint]` overrides, and unlinted test files |
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 

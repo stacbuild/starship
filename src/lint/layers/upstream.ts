@@ -187,6 +187,34 @@ export const BUG_RULES: ReadonlySet<string> = new Set([
   "valid-typeof",
 ]);
 
+export const TYPE_AWARE_BUG_RULES: ReadonlySet<string> = new Set([
+  "@typescript-eslint/no-array-delete",
+  "@typescript-eslint/no-duplicate-type-constituents",
+  "@typescript-eslint/no-for-in-array",
+  "@typescript-eslint/no-misused-promises",
+  "@typescript-eslint/no-misused-spread",
+  "@typescript-eslint/no-unsafe-unary-minus",
+  "@typescript-eslint/require-array-sort-compare",
+  "@typescript-eslint/return-await",
+  "typescript/await-thenable",
+  "typescript/no-floating-promises",
+  "typescript/no-unnecessary-type-assertion",
+  "typescript/no-unsafe-argument",
+  "typescript/no-unsafe-assignment",
+  "typescript/no-unsafe-call",
+  "typescript/no-unsafe-member-access",
+  "typescript/no-unsafe-return",
+  "typescript/no-unsafe-type-assertion",
+  "typescript/only-throw-error",
+  "typescript/switch-exhaustiveness-check",
+  "typescript/unbound-method",
+  "typescript/use-unknown-in-catch-callback-variable",
+]);
+
+export const UNTYPED_BUG_RULES: ReadonlySet<string> = new Set(
+  [...BUG_RULES].filter((name) => !TYPE_AWARE_BUG_RULES.has(name)),
+);
+
 export const STYLE_RULES: ReadonlySet<string> = new Set([
   "@nkzw/no-instanceof",
   "@typescript-eslint/array-type",

@@ -24,6 +24,7 @@ import {
 import { missingOraclePeers, oraclePeerInstalled, oraclePeersProblem } from "../oracle/peers.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkPlan, declaresOracle } from "./packs.ts";
+import { retiredLintRuleUses } from "./retired.ts";
 import {
   AGENTS_SKILLS_DIR,
   CLAUDE_SKILLS_DIR,
@@ -128,6 +129,25 @@ export const SETUP_RULE_META = {
       finding: "sunsets.yaml still contains unresolved placeholder __STARSHIP_SUNSETS_SCHEMA__",
       fixed:
         "# yaml-language-server: $schema=./node_modules/@stacbuild/starship/schemas/sunsets.schema.json",
+    },
+  },
+  "starship/retired-lint-rule": {
+    id: "starship/retired-lint-rule",
+    why: "A lint rule Starship retired no longer exists in its plugin, so an entry that names it configures nothing and stops bun lint from loading the generated config.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the starship/no-em-dash entry from Starship.oxlint rules and overrides and from each sunset waiveLint list; the prose check step reports em-dashes in every text file git lists.",
+      },
+      {
+        safety: "care",
+        text: "Exclude a whole content tree, such as changes/**, with Starship.prose({ exclude }), and write a literal em-dash in data as the \\u2014 escape or &mdash;.",
+      },
+    ],
+    example: {
+      finding:
+        "Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash; em-dashes moved to the prose check step",
+      fixed: 'Starship.prose({ exclude: ["changes/**"] })',
     },
   },
 } satisfies { readonly [id: string]: RuleMeta };
@@ -446,7 +466,15 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
     findings.push(...skillLinkFindings(root));
   }
 
-  findings.push(...ledgerPlaceholderFindings(root, config));
+  findings.push(
+    ...ledgerPlaceholderFindings(root, config),
+    ...retiredLintRuleUses(root, config).map((use): SetupFinding => ({
+      rule: "starship/retired-lint-rule",
+      ...use,
+      blocks: "lint",
+      meta: SETUP_RULE_META["starship/retired-lint-rule"],
+    })),
+  );
 
   return {
     config,

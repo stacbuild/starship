@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, and thin I/O adapters. Use when adding a package, directory, file, or type, when splitting a large file, and whenever a kind-matrix, import-zone, allowed-paths, file-size, or no-junk-drawer-files finding appears.
+description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, thin I/O adapters, tsconfigs, and dead code. Use when adding a package, directory, file, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -34,9 +34,16 @@ Inside one workspace:
   `denyZones` say which zones it may import. `starship lint` checks relative
   imports with `starship/import-zone`: search lint output for
   `starship(import-zone)` and run `starship explain starship/import-zone`.
+  A file belongs to the first zone that holds it, so declare a specific zone
+  before the broad zone that contains it; `starship check` reports a zone path
+  an earlier zone hides (`starship/shadowed-zone`).
 - `allowedPaths` lists the only paths a non-test file may live under
   (`starship/allowed-paths`). Ask the owner before adding a top-level
   directory to it.
+- Give a new workspace that holds TypeScript its own `tsconfig.json` that
+  extends `@stacbuild/starship/tsconfig.json`, the Effect preset, or the
+  repository's shared base (`starship/tsconfig-missing`). Never turn a strict
+  flag off in it (`starship/tsconfig-floor`).
 
 ## Name each file after what it owns
 
@@ -52,6 +59,19 @@ Inside one workspace:
   TypeScript merges, such as `declare global { namespace Cloudflare { interface
   Env { ... } } }`, keeps `interface`, with the rule off for that exact file in
   `Starship.oxlint({ overrides })` in `starship.config.ts`.
+
+## Export only what a caller imports
+
+Every source file is reachable from an entry, and every export has an
+importer (`starship check`, `deadcode` step):
+
+- Delete a file no entry reaches (`starship/dead-file`). When a tool loads it
+  by name, add its path to `Starship.deadCode({ entry })` instead.
+- Export a name only when another module imports it
+  (`starship/unused-export`). Drop the `export` keyword from a name only its
+  own file uses, and delete a name nothing uses.
+- A package's public surface is its `package.json` `exports`; everything else
+  stays internal to the package.
 
 ## Split along a real seam
 
@@ -116,6 +136,8 @@ id lists every rule.
 
 - `starship/kind-matrix`, `starship/domain-vendor-isolation`
 - `starship/boundary-imports` (lint: imports across workspaces)
-- `starship/import-zone`, `starship/allowed-paths`
+- `starship/import-zone`, `starship/shadowed-zone`, `starship/allowed-paths`
+- `starship/tsconfig-missing`, `starship/tsconfig-floor`
+- `starship/dead-file`, `starship/unused-export`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`
 - `typescript/consistent-type-definitions`

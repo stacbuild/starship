@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { PROSE_RULE_META } from "../context/index.ts";
 import type { CustomRule, RuleMeta, StarshipConfig } from "../core/index.ts";
 import {
   compilePolicy,
@@ -16,6 +17,7 @@ import {
   loadStarshipConfig,
   STARSHIP_CONFIG_FILE,
 } from "../dag/index.ts";
+import { DEADCODE_RULE_META } from "../deadcode/index.ts";
 import { EFFECT_RULE_META } from "../effect/index.ts";
 import { hasExplicitConfig, LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
 import { runStarshipLint } from "../lint/runner.ts";
@@ -71,7 +73,7 @@ const ROOT_MARKERS: ReadonlyArray<string> = [
   DEFAULT_PAPERCUTS_FILE,
 ];
 
-export function findRepoRoot(startDir: string): string {
+function findRepoRoot(startDir: string): string {
   let current = resolve(startDir);
   while (true) {
     if (ROOT_MARKERS.some((marker) => existsSync(join(current, marker)))) {
@@ -127,6 +129,8 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
   return [
     { title: "@stacbuild/starship/core", rules: Object.values(CORE_RULE_META) },
     { title: "@stacbuild/starship/dag", rules: Object.values(DAG_RULE_META) },
+    { title: "@stacbuild/starship/context", rules: Object.values(PROSE_RULE_META) },
+    { title: "@stacbuild/starship/deadcode", rules: Object.values(DEADCODE_RULE_META) },
     { title: "@stacbuild/starship/lint", rules: Object.values(LINT_RULE_META) },
     { title: "@stacbuild/starship/lint preset", rules: Object.values(PRESET_RULE_META) },
     { title: "@stacbuild/starship/effect", rules: Object.values(EFFECT_RULE_META) },
@@ -304,9 +308,10 @@ const USAGE = [
   "Commands:",
   "  check [--only <steps> | --fast] [--skip-commands] [--warn-due]",
   "                                        Verify Starship setup and run every enabled check end to end (`--fast` skips lint and oracle for parallel CI)",
+  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, lock, lint, oracle",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
-  "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --type-aware and --doctor verification",
+  "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
   "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",

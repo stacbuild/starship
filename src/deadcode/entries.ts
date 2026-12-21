@@ -4,13 +4,13 @@ import type { DiscoveredWorkspace } from "../dag/index.ts";
 import type { GraphEntry } from "./graph.ts";
 import type { Resolver } from "./resolve.ts";
 
-export type EntryOptions = {
+type EntryOptions = {
   readonly entry: ReadonlyArray<string>;
   readonly ignore: ReadonlyArray<string>;
   readonly packageExports: "public" | "internal";
 };
 
-export type EntryInput = {
+type EntryInput = {
   readonly files: ReadonlyArray<string>;
   readonly sources: ReadonlyArray<string>;
   readonly workspaces: ReadonlyArray<DiscoveredWorkspace>;

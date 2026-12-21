@@ -1,6 +1,13 @@
 import type { RuleEntry } from "../oxlint-types.ts";
 import type { LintLayer } from "./layer.ts";
-import { BUG_RULES, pickJsPlugins, pickOverrides, pickRules } from "./upstream.ts";
+import {
+  BUG_RULES,
+  pickJsPlugins,
+  pickOverrides,
+  pickRules,
+  TYPE_AWARE_BUG_RULES,
+  UNTYPED_BUG_RULES,
+} from "./upstream.ts";
 
 export const REACT_HOOK_RULES: ReadonlyArray<string> = [
   "react/rules-of-hooks",
@@ -11,20 +18,27 @@ export const DEFAULT_REACT_HOOK_FILES: ReadonlyArray<string> = ["**/*.tsx", "**/
 
 type BugsLayerOptions = {
   readonly reactHookFiles: ReadonlyArray<string>;
+  readonly typeAware: boolean;
 };
 
 export function bugsLayer(options: BugsLayerOptions): LintLayer {
-  const upstream = pickRules(BUG_RULES);
+  const names = options.typeAware ? BUG_RULES : UNTYPED_BUG_RULES;
+  const upstream = pickRules(names);
+  const own: ReadonlyArray<readonly [string, RuleEntry]> = [
+    ["typescript/await-thenable", "error"],
+    ["require-yield", "off"],
+    ["starship/validator-not-function", "error"],
+  ];
   return {
     rules: {
       ...upstream,
-      "typescript/await-thenable": "error",
-      "require-yield": "off",
-      "starship/validator-not-function": "error",
+      ...Object.fromEntries(
+        own.filter(([name]) => options.typeAware || !TYPE_AWARE_BUG_RULES.has(name)),
+      ),
       ...Object.fromEntries(REACT_HOOK_RULES.map((name): [string, RuleEntry] => [name, "off"])),
     },
     overrides: [
-      ...pickOverrides(BUG_RULES),
+      ...pickOverrides(names),
       {
         files: [...new Set([...DEFAULT_REACT_HOOK_FILES, ...options.reactHookFiles])],
         rules: Object.fromEntries(

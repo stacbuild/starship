@@ -4,14 +4,14 @@ import type { RuleSelector } from "../../core/index.ts";
 import { RuleSelector as RuleSelectorSchema, StarshipKind } from "../../core/index.ts";
 import { Option, Predicate, Schema } from "effect";
 
-export const ScopedWorkspace = Schema.Struct({
+const ScopedWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
 });
 
-export type ScopedWorkspace = typeof ScopedWorkspace.Type;
+type ScopedWorkspace = typeof ScopedWorkspace.Type;
 
 export const ScopeFields = {
   root: Schema.String,
@@ -48,7 +48,7 @@ function canonicalDir(dir: string): string {
   return canonical;
 }
 
-export function canonicalFile(path: string): string {
+function canonicalFile(path: string): string {
   const absolute = resolve(path);
   return join(canonicalDir(dirname(absolute)), basename(absolute));
 }

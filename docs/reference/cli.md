@@ -36,9 +36,28 @@ starship check [--only <steps> | --fast] [--skip-commands] [--warn-due]
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 when linting, oracle peer
 dependencies when running oracles, no stale standalone Oxlint configs, no `[lint]` section in
-`bunfig.toml`, linked Starship skills, and resolved ledger schema headers), then runs every enabled
-step in order: `ledgers` (`Starship.sunsets()`, `Starship.papercuts()`), `dag`, `context` (including
-template placeholder checks and prose), `lock` (`Starship.oracle({ lock })`), `lint`, and `oracle`.
+`bunfig.toml`, linked Starship skills, resolved ledger schema headers, and no retired lint rule
+such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`), then runs every
+enabled step in order:
+
+| Step | Enabled by | Checks |
+| :--- | :--- | :--- |
+| `ledgers` | `Starship.sunsets()`, `Starship.papercuts()` | The sunsets and papercuts ledgers |
+| `dag` | `Starship.boundaries()` or `Starship.core()` | The workspace DAG, custom rules on manifest edges, and shadowed zones |
+| `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | Every tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace resolves and meets the strict floor |
+| `context` | `Starship.context()` | Context-plane files, line caps, links, and template placeholders |
+| `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
+| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
+| `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
+| `lint` | always | `starship lint` |
+| `oracle` | `Starship.oracle()` | `starship oracle` |
+
+`tsconfig`, `prose`, and `deadcode` share one listing of the files git tracks (or, outside a git
+repository, a walk of the tree). The `context` step does not run the prose rules:
+`--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
+`waiveLint` names `starship/dead-file` or `starship/unused-export` for a path downgrades that
+`deadcode` finding to a `!` warning.
+
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
 setup or lint/oracle refusal errors, and `3` on an internal oracle gap-check error. A blocking
@@ -47,8 +66,8 @@ only `lint` or `oracle` respectively while still running unaffected steps.
 
 | Option | Effect |
 | :--- | :--- |
-| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `context`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
-| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `context`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
+| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
 
@@ -97,6 +116,10 @@ starship lint [bun lint arguments...]
 
 Runs the `bun lint` built into the Bun that runs Starship, with
 `--no-script --flavor=oxlint --type-aware --no-inline-config --all` and the given arguments. When
+the config compiled from `starship.config.ts` skips type information (no `Starship.lintBugs()`
+layer, or `Starship.lintBugs({ typeAware: false })`), it passes `--no-type-aware` instead, and the
+bug layer leaves out the rules that need types. An explicit `-c` config and the legacy and
+default configs keep `--type-aware`. When
 `starship.config.ts` exists and neither `-c` nor `--config` is passed, Starship compiles a JSON
 Oxlint config into `node_modules/.starship/`, auto-wiring `sunsets.yaml` waivers and the Effect and
 oracle plugins from the declared packs. Otherwise it uses the first legacy `oxlint.config.*` or
@@ -173,7 +196,8 @@ starship init [--force]
 ```
 
 Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts` (declaring every
-discovered workspace as kind `tooling`), `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`. Then it
+discovered workspace as kind `tooling`, with the seven pyramid packs listed one by one beside
+`sunsets`, `papercuts`, and `context`), `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`. Then it
 links each Starship skill into `.agents/skills/<name>` and `.claude/skills/<name>`. It skips files
 and links that exist; `--force` overwrites the files and relinks the skills. It never replaces a real directory with a link. When it creates a file, it
 ends by reminding you to run your formatter (for example `bun fmt`), since the templates follow

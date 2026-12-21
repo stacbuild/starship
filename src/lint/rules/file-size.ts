@@ -41,10 +41,7 @@ function blankComment(lines: Array<string>, comment: AstComment): void {
   }
 }
 
-export function codeLineNumbers(
-  text: string,
-  comments: ReadonlyArray<AstComment>,
-): ReadonlyArray<number> {
+function codeLineNumbers(text: string, comments: ReadonlyArray<AstComment>): ReadonlyArray<number> {
   const lines = text.split(LINE_BREAK);
   for (const comment of comments) {
     blankComment(lines, comment);

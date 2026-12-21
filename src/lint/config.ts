@@ -58,8 +58,9 @@ export type ToOxlintOptions = {
 
 export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}): OxlintConfig {
   const { bugs = true, style = true, testing = true } = options;
+  const typeAware = bugs !== false && (bugs === true || bugs.typeAware !== false);
   const layers: ReadonlyArray<LintLayer | false> = [
-    bugs !== false && bugsLayer({ reactHookFiles: options.reactHookFiles ?? [] }),
+    bugs !== false && bugsLayer({ reactHookFiles: options.reactHookFiles ?? [], typeAware }),
     style && styleLayer(),
     testing !== false &&
       testingLayer({ testBlocks: (testing === true ? undefined : testing.testBlocks) ?? [] }),
@@ -67,7 +68,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
   ];
   return composeLayers({
     layers: layers.filter((layer) => layer !== false),
-    typeAware: bugs !== false && (bugs === true || bugs.typeAware !== false),
+    typeAware,
     rules: [options.rules ?? {}],
     overrides: options.overrides,
     ignorePatterns: options.ignorePatterns,
@@ -103,6 +104,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   const oxlintPack = packOf(config, "oxlint");
   const packRules = unwrap(decodeOxlintRules(oxlintPack?.rules ?? {}));
   const packOverrides = unwrap(decodeOxlintOverrides(oxlintPack?.overrides ?? []));
+  const typeAware = pyramid.lintBugs !== undefined && pyramid.lintBugs.typeAware !== false;
   const reactHookFiles = policy.workspaces.flatMap((workspace) =>
     workspace.ui === undefined ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
   );
@@ -115,7 +117,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
         waivers: options.waivers ?? [],
         quarantinePaths: options.quarantinePaths ?? [],
       }),
-    pyramid.lintBugs !== undefined && bugsLayer({ reactHookFiles }),
+    pyramid.lintBugs !== undefined && bugsLayer({ reactHookFiles, typeAware }),
     pyramid.lintStyle !== undefined && styleLayer(),
     pyramid.testing !== undefined && testingLayer({ testBlocks: pyramid.testing.testBlocks ?? [] }),
     pyramid.prose !== undefined && proseLayer(pyramid.prose),
@@ -129,7 +131,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   ];
   return composeLayers({
     layers: layers.filter((layer) => layer !== false),
-    typeAware: pyramid.lintBugs !== undefined && pyramid.lintBugs.typeAware !== false,
+    typeAware,
     rules: [packRules, options.extraRules ?? {}],
     scope,
     overrides: [...packOverrides, ...(options.overrides ?? []), ...(options.lintOverrides ?? [])],

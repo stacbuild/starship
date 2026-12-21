@@ -3,7 +3,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { exportTargets, packageNameOf } from "../../core/index.ts";
 import { isRelativeSpecifier } from "./scope.ts";
 
-export type ResolvablePackage = {
+type ResolvablePackage = {
   readonly name: string;
   readonly dir: string;
   readonly exports: Readonly<Record<string, ReadonlyArray<string>>>;

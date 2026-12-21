@@ -166,11 +166,6 @@ export function memberName(node: AstNode | null | undefined): string | undefined
   return node.computed === true ? stringValue(node.property) : keyName(node.property);
 }
 
-export function identifierName(node: AstNode | null | undefined): string | undefined {
-  const inner = unwrap(node);
-  return inner?.type === "Identifier" ? inner.name : undefined;
-}
-
 export function programStatements(program: AstNode): ReadonlyArray<AstNode> {
   return list(program.body);
 }

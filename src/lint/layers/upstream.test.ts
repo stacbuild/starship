@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import cloudflarePreset from "@cloudflare/oxlint-config";
+import { Schema } from "effect";
 import { compilePolicy, Starship } from "../../core/index.ts";
 import type { OxlintConfig, OxlintOverride } from "../oxlint-types.ts";
 import { boundariesLayer } from "./boundaries.ts";
@@ -13,6 +14,8 @@ import {
   REPLACED_RULES,
   STYLE_RULES,
   TESTING_RULES,
+  TYPE_AWARE_BUG_RULES,
+  UNTYPED_BUG_RULES,
   UPSTREAM_OVERRIDES,
 } from "./upstream.ts";
 
@@ -39,6 +42,24 @@ const homesOf = (name: string): ReadonlyArray<string> =>
 
 const sorted = (names: Iterable<string>): ReadonlyArray<string> =>
   [...names].toSorted((a, b) => a.localeCompare(b));
+
+const BunRules = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    aliases: Schema.Array(Schema.String),
+    type_aware: Schema.Boolean,
+  }),
+);
+
+function typeAwareRuleNames(): ReadonlySet<string> {
+  const listed = Bun.spawnSync([process.execPath, "lint", "--no-script", "--rules", "-f", "json"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(listed.exitCode).toBe(0);
+  const rules = Schema.decodeSync(Schema.fromJsonString(BunRules))(listed.stdout.toString("utf8"));
+  return new Set(rules.flatMap((rule) => (rule.type_aware ? [rule.id, ...rule.aliases] : [])));
+}
 
 describe("upstream lint partition", () => {
   test("drops only Cloudflare's test-relaxation override, the one that switches no-explicit-any off in test files", () => {
@@ -71,8 +92,21 @@ describe("upstream lint partition", () => {
     }
   });
 
+  test("TYPE_AWARE_BUG_RULES holds exactly the bug rules that bun lint --rules marks type_aware, and style and testing hold none", () => {
+    const typeAware = typeAwareRuleNames();
+    expect(sorted([...BUG_RULES].filter((name) => typeAware.has(name)))).toEqual(
+      sorted(TYPE_AWARE_BUG_RULES),
+    );
+    expect([...STYLE_RULES, ...TESTING_RULES].filter((name) => typeAware.has(name))).toEqual([]);
+  });
+
   test("each layer emits exactly its bucket's rules, and boundaries and prose emit none of them", () => {
-    expect(sorted(layerNames(bugsLayer({ reactHookFiles: [] })))).toEqual(sorted(BUG_RULES));
+    expect(sorted(layerNames(bugsLayer({ reactHookFiles: [], typeAware: true })))).toEqual(
+      sorted(BUG_RULES),
+    );
+    expect(sorted(layerNames(bugsLayer({ reactHookFiles: [], typeAware: false })))).toEqual(
+      sorted(UNTYPED_BUG_RULES),
+    );
     expect(sorted(layerNames(styleLayer()))).toEqual(sorted(STYLE_RULES));
     expect(sorted(layerNames(testingLayer({ testBlocks: [] })))).toEqual(sorted(TESTING_RULES));
     const others = [

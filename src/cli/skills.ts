@@ -11,14 +11,14 @@ import {
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
-export const SKILLS_DIR = join(PACKAGE_ROOT, "skills");
+const SKILLS_DIR = join(PACKAGE_ROOT, "skills");
 
 export const AGENTS_SKILLS_DIR = ".agents/skills";
 export const CLAUDE_SKILLS_DIR = ".claude/skills";
 
 const INSTALLED_SKILLS_DIR = "node_modules/@stacbuild/starship/skills";
 
-export type StarshipSkill = {
+type StarshipSkill = {
   readonly name: string;
   readonly dir: string;
 };

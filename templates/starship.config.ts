@@ -4,5 +4,16 @@ export default Starship.define({
   workspaces: {
     packages: {},
   },
-  packs: [Starship.core(), Starship.sunsets(), Starship.papercuts(), Starship.context()],
+  packs: [
+    Starship.boundaries(),
+    Starship.tsconfig(),
+    Starship.lintBugs(),
+    Starship.lintStyle(),
+    Starship.deadCode(),
+    Starship.testing(),
+    Starship.prose(),
+    Starship.sunsets(),
+    Starship.papercuts(),
+    Starship.context(),
+  ],
 });

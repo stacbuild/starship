@@ -3,7 +3,7 @@ import type { Schema } from "effect";
 import type { OxlintOverrideConfig, RuleSelector } from "../core/index.ts";
 import type { OxlintOverride, RuleEntry, RuleLevel, RuleOptionValue } from "./oxlint-types.ts";
 
-export type RuleOptionObject = { readonly [key: string]: RuleOptionValue };
+type RuleOptionObject = { readonly [key: string]: RuleOptionValue };
 
 export type RuleScope = {
   readonly root: string;
@@ -39,11 +39,11 @@ export function isOffLevel(level: RuleLevel): boolean {
   return level === "off" || level === "allow" || level === 0;
 }
 
-export function isOptionObject(value: RuleOptionValue | undefined): value is RuleOptionObject {
+function isOptionObject(value: RuleOptionValue | undefined): value is RuleOptionObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function withRuleScope(entry: RuleEntry, scope: RuleScope): RuleEntry {
+function withRuleScope(entry: RuleEntry, scope: RuleScope): RuleEntry {
   if (typeof entry !== "object") {
     return isOffLevel(entry) ? entry : [entry, scope];
   }

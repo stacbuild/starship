@@ -4,7 +4,7 @@ import { exportTargets, packageNameOf } from "../core/index.ts";
 import { ownerDir } from "../dag/index.ts";
 import type { TsconfigPaths } from "../tsconfig/index.ts";
 
-export type ResolverWorkspace = {
+type ResolverWorkspace = {
   readonly name: string;
   readonly dir: string;
   readonly exports: PackageExports;
@@ -13,7 +13,7 @@ export type ResolverWorkspace = {
   readonly paths: TsconfigPaths | undefined;
 };
 
-export type Resolution = ReadonlyArray<string> | "external";
+type Resolution = ReadonlyArray<string> | "external";
 
 export type Resolver = {
   readonly workspaceOf: (file: string) => string | undefined;

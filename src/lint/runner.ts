@@ -17,6 +17,12 @@ export const LINT_FLAGS: ReadonlyArray<string> = [
   "--no-inline-config",
 ];
 
+export function lintFlagsOf(typeAware: boolean): ReadonlyArray<string> {
+  return typeAware
+    ? LINT_FLAGS
+    : LINT_FLAGS.map((flag) => (flag === "--type-aware" ? "--no-type-aware" : flag));
+}
+
 export const LEGACY_OXLINT_CONFIGS: ReadonlyArray<string> = [
   "oxlint.config.ts",
   "oxlint.config.mts",
@@ -253,12 +259,12 @@ function selectionArgsOf(args: ReadonlyArray<string>): Array<string> {
   return kept;
 }
 
-export function doctorArgsOf(args: ReadonlyArray<string>): Array<string> {
-  return ["lint", ...LINT_FLAGS, "--doctor", "--format=json", ...selectionArgsOf(args)];
+export function doctorArgsOf(args: ReadonlyArray<string>, typeAware = true): Array<string> {
+  return ["lint", ...lintFlagsOf(typeAware), "--doctor", "--format=json", ...selectionArgsOf(args)];
 }
 
-export function listFilesArgsOf(args: ReadonlyArray<string>): Array<string> {
-  return ["lint", ...LINT_FLAGS, "--list-files", ...selectionArgsOf(args)];
+export function listFilesArgsOf(args: ReadonlyArray<string>, typeAware = true): Array<string> {
+  return ["lint", ...lintFlagsOf(typeAware), "--list-files", ...selectionArgsOf(args)];
 }
 
 const PARTIAL_SELECTION = /^(?:--stdin|--staged|--changed)(?:=|$)/;
@@ -395,14 +401,16 @@ export async function runStarshipLint(
     });
     ownsFallback = true;
   }
-  const runCwd =
-    !hasExplicitConfig(args) && activeGenerated !== undefined ? activeGenerated.root : cwd;
+  const explicit = hasExplicitConfig(args);
+  const runCwd = !explicit && activeGenerated !== undefined ? activeGenerated.root : cwd;
+  const typeAware = explicit || activeGenerated?.typeAware !== false;
+  const flags = lintFlagsOf(typeAware);
   const effectiveArgs = withResolvedConfig(args, cwd, activeGenerated);
   try {
     if (
       effectiveArgs.some((arg) => arg === "--print-config" || arg.startsWith("--print-config="))
     ) {
-      const printed = Bun.spawn([bun, "lint", ...LINT_FLAGS, ...effectiveArgs], {
+      const printed = Bun.spawn([bun, "lint", ...flags, ...effectiveArgs], {
         cwd: runCwd,
         stdout: "inherit",
         stderr: "inherit",
@@ -410,17 +418,17 @@ export async function runStarshipLint(
       return await printed.exited;
     }
     const targets = lintTargetsOf(effectiveArgs);
-    const lint = Bun.spawn([bun, "lint", ...LINT_FLAGS, "--all", ...effectiveArgs], {
+    const lint = Bun.spawn([bun, "lint", ...flags, "--all", ...effectiveArgs], {
       cwd: runCwd,
       stdout: "inherit",
       stderr: "inherit",
     });
-    const doctor = Bun.spawn([bun, ...doctorArgsOf(effectiveArgs)], {
+    const doctor = Bun.spawn([bun, ...doctorArgsOf(effectiveArgs, typeAware)], {
       cwd: runCwd,
       stdout: "pipe",
       stderr: "pipe",
     });
-    const listed = Bun.spawn([bun, ...listFilesArgsOf(effectiveArgs)], {
+    const listed = Bun.spawn([bun, ...listFilesArgsOf(effectiveArgs, typeAware)], {
       cwd: runCwd,
       stdout: "pipe",
       stderr: "pipe",

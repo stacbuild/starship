@@ -62,6 +62,8 @@
     "./oracle/plugin": "./src/oracle/plugin.ts",
     "./oracle/files": "./src/oracle/files.ts",
     "./oracle/node-path-hook": "./src/oracle/node-path-hook.mjs",
+    "./tsconfig": "./src/tsconfig/index.ts",
+    "./deadcode": "./src/deadcode/index.ts",
     "./context": "./src/context/index.ts",
     "./papercut": "./src/papercut/index.ts",
     "./sunset": "./src/sunset/index.ts",

@@ -8,11 +8,12 @@ export const DAG_RULE_META = {
       { safety: "safe", text: "Fix the error the message names in starship.config.ts." },
       {
         safety: "care",
-        text: "Create starship.config.ts at the repository root with Starship.define and Starship.core().",
+        text: "Create starship.config.ts at the repository root with Starship.define and Starship.core() or Starship.boundaries().",
       },
     ],
     example: {
-      finding: "starship.config.ts is invalid: packs must include Starship.core()",
+      finding:
+        "starship.config.ts is invalid: packs must include Starship.core() (every layer) or Starship.boundaries() (Layer 1)",
       fixed: "packs: [Starship.core(), ...] in starship.config.ts",
     },
   },

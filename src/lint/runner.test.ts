@@ -9,6 +9,7 @@ import {
   hasExplicitConfig,
   LINT_FLAGS,
   lintTargetsOf,
+  listFilesArgsOf,
   runnableTestFiles,
   runStarshipLint,
   unlintedTestProblems,
@@ -253,6 +254,28 @@ describe("doctorArgsOf", () => {
       "other.config.ts",
       "--rule",
       "eqeqeq: error",
+      "src",
+    ]);
+  });
+
+  test("swaps --type-aware for --no-type-aware when the config skips type information", () => {
+    expect(doctorArgsOf(["src"], false)).toEqual([
+      "lint",
+      "--no-script",
+      "--flavor=oxlint",
+      "--no-type-aware",
+      "--no-inline-config",
+      "--doctor",
+      "--format=json",
+      "src",
+    ]);
+    expect(listFilesArgsOf(["--quiet", "src"], false)).toEqual([
+      "lint",
+      "--no-script",
+      "--flavor=oxlint",
+      "--no-type-aware",
+      "--no-inline-config",
+      "--list-files",
       "src",
     ]);
   });

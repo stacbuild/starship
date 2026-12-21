@@ -1,20 +1,29 @@
 import type { CheckContextOptions } from "../context/index.ts";
-import type { Pack, StarshipConfig } from "../core/index.ts";
+import type { DeadCodePack, Pack, ProsePack, StarshipConfig, TsconfigPack } from "../core/index.ts";
+import { packLayers } from "../core/index.ts";
 import type { OracleLockOptions } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE } from "../oracle/lock.ts";
 import { DEFAULT_PAPERCUTS_FILE } from "../papercut/index.ts";
 import { DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
 
-export type CheckPlan = {
+type CheckPlan = {
   readonly sunsets: string | undefined;
   readonly papercuts: string | undefined;
   readonly context: CheckContextOptions | undefined;
+  readonly boundaries: boolean;
+  readonly tsconfig: TsconfigPack | undefined;
+  readonly prose: ProsePack | undefined;
+  readonly deadCode: DeadCodePack | undefined;
 };
 
-export const DEFAULT_CHECK_PLAN: CheckPlan = {
+const DEFAULT_CHECK_PLAN: CheckPlan = {
   sunsets: DEFAULT_SUNSETS_FILE,
   papercuts: DEFAULT_PAPERCUTS_FILE,
   context: {},
+  boundaries: false,
+  tsconfig: undefined,
+  prose: undefined,
+  deadCode: undefined,
 };
 
 type PackOf<Tag extends Pack["pack"]> = Extract<Pack, { readonly pack: Tag }>;
@@ -30,6 +39,7 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
   if (config === undefined) {
     return DEFAULT_CHECK_PLAN;
   }
+  const layers = packLayers(config);
   const sunsets = packOf(config, "sunsets");
   const papercuts = packOf(config, "papercuts");
   const context = packOf(config, "context");
@@ -44,6 +54,10 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
             contextMapMaxLines: context.contextMapMaxLines,
             domainContextMaxLines: context.domainContextMaxLines,
           },
+    boundaries: layers.boundaries !== undefined,
+    tsconfig: layers.tsconfig,
+    prose: layers.prose,
+    deadCode: layers.deadCode,
   };
 }
 
@@ -56,11 +70,7 @@ export function declaresOracle(config: StarshipConfig | undefined): boolean {
 }
 
 export function sunsetsFileOf(config: StarshipConfig | undefined): string | undefined {
-  if (config === undefined) {
-    return undefined;
-  }
-  const sunsets = packOf(config, "sunsets");
-  return sunsets === undefined ? undefined : (sunsets.file ?? DEFAULT_SUNSETS_FILE);
+  return config === undefined ? undefined : checkPlan(config).sunsets;
 }
 
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {

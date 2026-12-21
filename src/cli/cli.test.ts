@@ -55,6 +55,7 @@ function makeInstalledRepo(): string {
 type WorkspaceManifest = {
   readonly name: string;
   readonly version?: string;
+  readonly exports?: string;
   readonly private?: boolean;
   readonly workspaces?: ReadonlyArray<string>;
   readonly dependencies?: Readonly<Record<string, string>>;
@@ -534,7 +535,9 @@ describe("@stacbuild/starship/cli", () => {
     const missing = runCheck(dir, { today: "2026-06-01" });
     expect(missing.exitCode).toBe(2);
     expect(missing.stdout).toContain("✗ setup starship/config: starship.config.ts is missing");
-    expect(missing.stdout).toContain("- skipped ledgers, dag, context, lock (setup failed)");
+    expect(missing.stdout).toContain(
+      "- skipped ledgers, dag, tsconfig, context, prose, deadcode, lock (setup failed)",
+    );
 
     const repo = makeTempDir();
     runInit(repo);
@@ -570,7 +573,7 @@ describe("@stacbuild/starship/cli", () => {
     runInit(repo);
     const withLock: StarshipConfigInput = {
       workspaces: { packages: { "@x/orders": { kind: "shared" }, "@x/kit": { kind: "tooling" } } },
-      packs: [{ pack: "core" }, { pack: "oracle", lock: { exclude: ["@x/kit"] } }],
+      packs: [{ pack: "boundaries" }, { pack: "oracle", lock: { exclude: ["@x/kit"] } }],
     };
     writeConfig(repo, withLock);
     writeWorkspace(repo, "package.json", { name: "root", workspaces: ["packages/*"] });
@@ -690,7 +693,7 @@ describe("@stacbuild/starship/cli", () => {
     writeFileSync(join(dir, "clean.ts"), "export const ok = 1;\n");
     expect(await runLint(["clean.ts"], dir)).toBe(0);
 
-    writeFileSync(join(dir, "bad.ts"), 'export const note = "bad \u2014 dash";\n');
+    writeFileSync(join(dir, "bad.ts"), "export const note = 1;\ndebugger;\n");
     expect(await runLint(["bad.ts"], dir)).toBe(1);
   });
 
@@ -735,10 +738,10 @@ describe("@stacbuild/starship/cli", () => {
     expect(unloadable.stderr).not.toContain("--doctor exited");
   });
 
-  test("check skips the sunsets, papercuts, context, and prose checks that starship.config.ts declares no pack for", () => {
+  test("check skips the sunsets, papercuts, tsconfig, context, prose, and deadcode checks that starship.config.ts declares no pack for", () => {
     const dir = makeTempDir();
     linkStarshipSkills(dir, true);
-    writeConfig(dir, { workspaces: { packages: {} }, packs: [{ pack: "core" }] });
+    writeConfig(dir, { workspaces: { packages: {} }, packs: [{ pack: "boundaries" }] });
     writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
     writeFileSync(
       join(dir, "README.md"),
@@ -765,7 +768,89 @@ describe("@stacbuild/starship/cli", () => {
     expect(failing.stdout).toContain("✗ sunset [sunsets.yaml]: missing");
     expect(failing.stdout).toContain("✗ papercut [papercuts.yaml]: missing");
     expect(failing.stdout).toContain("✗ context [AGENTS.md]: missing required context-plane file");
-    expect(failing.stdout).toContain("✗ prose [README.md:1] (no-em-dash)");
+    expect(failing.stdout).toContain("✗ prose [README.md:1] (starship/no-em-dash)");
+    expect(failing.stdout).toContain("  explain: starship explain starship/no-em-dash");
+    expect(failing.stdout).toContain("✓ tsconfig: 0 file(s) meet the floor");
+    expect(failing.stdout).toContain("✓ deadcode: 0 file(s) reachable, 0 unused export(s)");
+  });
+
+  test("--only=context runs the context step alone, --only=prose runs the prose step alone, and a step no pack enables is refused", () => {
+    const dir = makeTempDir();
+    linkStarshipSkills(dir, true);
+    writeConfig(dir, {
+      workspaces: { packages: {} },
+      packs: [{ pack: "boundaries" }, { pack: "prose" }, { pack: "context" }],
+    });
+    fillStarterDocs(dir);
+    writeFileSync(join(dir, "README.md"), "# Repo \u2014 draft\n");
+
+    const context = runCli(["check", "--only=context"], dir);
+    expect(context).toEqual({
+      exitCode: 0,
+      stdout: "✓ setup: valid\n✓ context: 4 file(s) valid\n",
+      stderr: "",
+    });
+    const prose = runCli(["check", "--only=prose"], dir);
+    expect(prose.exitCode).toBe(1);
+    expect(prose.stdout).toStartWith(
+      "✓ setup: valid\n✗ prose [README.md:1] (starship/no-em-dash): em-dash character is banned\n",
+    );
+    expect(prose.stdout).not.toContain("context");
+
+    const deadcode = runCli(["check", "--only=deadcode"], dir);
+    expect(deadcode.exitCode).toBe(1);
+    expect(deadcode.stderr).toBe(
+      'starship check: step "deadcode" is not enabled by starship.config.ts\n',
+    );
+  });
+
+  test("deadcode reports a file no entry reaches, and an active sunset whose waiveLint names the rule downgrades it to a warning", () => {
+    const dir = makeTempDir();
+    linkStarshipSkills(dir, true);
+    writeConfig(dir, {
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [{ pack: "boundaries" }, { pack: "deadCode" }, { pack: "sunsets" }],
+    });
+    writeWorkspace(dir, "package.json", { name: "acme", exports: "./src/index.ts" });
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/index.ts"), "export const answer = 42;\n");
+    writeFileSync(join(dir, "src/legacy.ts"), "export const old = 1;\n");
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+    const only = { today: "2026-06-01", steps: ["deadcode"], explicitOnly: ["deadcode"] } as const;
+
+    const dead = runCheck(dir, only);
+    expect(dead.exitCode).toBe(1);
+    expect(dead.stdout).toBe(
+      [
+        "✓ setup: valid",
+        "✗ deadcode [src/legacy.ts] (starship/dead-file): src/legacy.ts is reachable from no entry",
+        "  explain: starship explain starship/dead-file",
+        "",
+      ].join("\n"),
+    );
+
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      [
+        "- id: legacy-module",
+        "  paths: [src/legacy.ts]",
+        "  reason: The legacy module waits for its last caller to move.",
+        "  trigger: { kind: state, check: Caller moved }",
+        '  expires: "2026-07-01"',
+        "  remove: Delete src/legacy.ts.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: src/legacy.ts, rule: starship/dead-file }",
+      ].join("\n"),
+    );
+    const waived = runCheck(dir, only);
+    expect(waived.exitCode).toBe(0);
+    expect(waived.stdout).toContain("! deadcode [src/legacy.ts] (starship/dead-file)");
+    expect(waived.stdout).toContain("    sunset:  legacy-module (sunsets.yaml)");
+
+    const expired = runCheck(dir, { ...only, today: "2026-07-01" });
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stdout).toContain("✗ deadcode [src/legacy.ts] (starship/dead-file)");
   });
 
   test("check, dag, and papercut triage read the files Starship.sunsets({ file }) and Starship.papercuts({ file }) name", () => {
@@ -861,7 +946,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(binary.stdout.toString("utf8")).toBe(runCli(["--version"], dir).stdout);
   });
 
-  test("init followed by check passes in a fresh single-package repository", () => {
+  test("init followed by check passes in a fresh single-package repository once its tsconfig meets the floor and an entry reaches its source", () => {
     const dir = makeInstalledRepo();
     writeWorkspace(dir, "package.json", { name: "acme-app", version: "1.0.0" });
     mkdirSync(join(dir, "src"));
@@ -877,6 +962,24 @@ describe("@stacbuild/starship/cli", () => {
     });
 
     fillStarterDocs(dir);
+    const bare = runCli(["check"], dir);
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stdout).toContain(
+      "✗ tsconfig starship/tsconfig-missing: tsconfig.json: acme-app holds TypeScript files but has no tsconfig.json",
+    );
+    expect(bare.stdout).toContain(
+      "✗ deadcode [src/index.ts] (starship/dead-file): src/index.ts is reachable from no entry",
+    );
+
+    writeWorkspace(dir, "package.json", {
+      name: "acme-app",
+      version: "1.0.0",
+      exports: "./src/index.ts",
+    });
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "@stacbuild/starship/tsconfig.json", include: ["src"] }),
+    );
     const check = runCli(["check"], dir);
     expect(check.stderr).toBe("");
     expect(check.exitCode).toBe(0);
@@ -884,8 +987,10 @@ describe("@stacbuild/starship/cli", () => {
     expect(check.stdout).toContain("✓ sunsets.yaml: 0 active, none due");
     expect(check.stdout).toContain("✓ papercuts.yaml: 0 open, schema valid");
     expect(check.stdout).toContain("✓ dag: 1 workspace(s), 0 production edge(s), acyclic");
+    expect(check.stdout).toContain("✓ tsconfig: 1 file(s) meet the floor");
     expect(check.stdout).toContain("✓ context: 3 file(s) valid");
     expect(check.stdout).toContain("✓ prose: clean across");
+    expect(check.stdout).toContain("✓ deadcode: 2 file(s) reachable, 0 unused export(s)");
   });
 
   test("init followed by check passes in a fresh monorepo", () => {
