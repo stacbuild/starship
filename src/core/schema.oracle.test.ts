@@ -1,37 +1,43 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { OracleLaw } from "@stacbuild/starship/oracle";
 import { Schema } from "effect";
-import { Starship } from "./schema.ts";
 import type {
   AmbientEnvPack,
   ContextPack,
-  CustomRule,
   CustomRulesPack,
   DatabasePack,
+  DeadCodePack,
   EffectPack,
   ExternalImportsPack,
   FileSizePack,
+  LintBugsPack,
   OraclePack,
   OxlintPack,
   Pack,
   PapercutsPack,
-  RuleSelector,
-  StarshipConfig,
-  StarshipConfigInput,
-  StarshipKind,
+  ProsePack,
   SunsetsPack,
+  TestingPack,
   ThinShellPack,
+  TsconfigPack,
+} from "./packs.ts";
+import type {
+  CustomRule,
+  RuleSelector,
+  StarshipKind,
   UiWorkspaceConfig,
   WorkspaceDecl,
 } from "./schema.ts";
+import { Starship } from "./starship.ts";
+import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
   statement:
-    "Starship.define accepts valid configs as plain data, round-tripping all pack builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when Starship.core() is missing, any pack or custom rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is outside app, a workspace duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict rule omits both kind and packages, maxStatementChars or any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses starship/, or an unknown key appears.",
+    "Starship.define accepts valid configs as plain data, round-tripping all pack builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when neither Starship.core() nor Starship.boundaries() is present, any pack or custom rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is outside app, a workspace duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict rule omits both kind and packages, maxStatementChars or any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses starship/ or denies an empty list, an externalImports ban lists no package, or an unknown key appears.",
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans).",
   limits:
-    "Generated configs use a fixed vocabulary of package names, paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
+    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
 } satisfies OracleLaw;
 
 type PackMode = "absent" | "bare" | "full";
@@ -49,6 +55,13 @@ type MemberPlan = {
 };
 
 type PackPlan = {
+  readonly boundaries: PackMode;
+  readonly tsconfig: PackMode;
+  readonly lintBugs: PackMode;
+  readonly lintStyle: PackMode;
+  readonly deadCode: PackMode;
+  readonly testing: PackMode;
+  readonly prose: PackMode;
   readonly database: PackMode;
   readonly effect: PackMode;
   readonly ambientEnv: PackMode;
@@ -64,7 +77,7 @@ type PackPlan = {
 };
 
 const CORRUPTIONS = [
-  "missing-core",
+  "missing-foundation",
   "duplicate-pack",
   "db-on-shared",
   "ui-on-domain",
@@ -82,6 +95,8 @@ const CORRUPTIONS = [
   "branch-budget-without-paths",
   "duplicate-rule",
   "reserved-rule-id",
+  "empty-deny",
+  "empty-external-packages",
   "excess-key",
   "excess-key-in-pack",
   "excess-key-in-selector",
@@ -92,6 +107,7 @@ type Corruption = (typeof CORRUPTIONS)[number];
 type ConfigHistory = {
   readonly members: ReadonlyArray<MemberPlan>;
   readonly globs: boolean;
+  readonly core: boolean;
   readonly packs: PackPlan;
   readonly corruption: Corruption | null;
 };
@@ -128,7 +144,15 @@ const modeArbitrary: fc.Arbitrary<PackMode> = fc.constantFrom("absent", "bare", 
 const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
   members: fc.array(memberArbitrary, { minLength: 1, maxLength: 6 }),
   globs: fc.boolean(),
+  core: fc.boolean(),
   packs: fc.record({
+    boundaries: fc.constantFrom("absent", "full"),
+    tsconfig: modeArbitrary,
+    lintBugs: modeArbitrary,
+    lintStyle: fc.constantFrom("absent", "full"),
+    deadCode: modeArbitrary,
+    testing: modeArbitrary,
+    prose: modeArbitrary,
     database: modeArbitrary,
     effect: modeArbitrary,
     ambientEnv: modeArbitrary,
@@ -150,6 +174,9 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
 
 const memberName = (index: number): string => `@acme/m${index}`;
 
+const boundariesMode = (history: ConfigHistory): PackMode =>
+  history.core ? history.packs.boundaries : "full";
+
 const databaseMode = (history: ConfigHistory): PackMode =>
   history.packs.database === "absent" && history.members.some((member) => member.db)
     ? "bare"
@@ -164,14 +191,34 @@ const FULL_RULES: CustomRulesPack["rules"] = [
   {
     id: "acme/no-wire",
     from: { kind: ["platform", "vendor"] },
-    deny: "@acme/m0",
+    deny: ["@acme/m0", "@vitest/*", "node:*", { kind: ["app", "tooling"] }],
     why: "Wire types belong to apps.",
     ways: WAYS,
     example: { finding: "a imports wire", fixed: "a imports model" },
     allowTests: true,
   },
   { id: "acme/no-orm", from: "@acme/m1", deny: { kind: ["shared"] }, why: "Keep it.", ways: WAYS },
+  { id: "acme/no-bun", from: "@acme/m2", deny: "bun:test", why: "Use vitest.", ways: WAYS },
 ];
+
+const TSCONFIG_FULL = {
+  relax: ["noUncheckedIndexedAccess", "verbatimModuleSyntax"],
+  exclude: ["legacy/tsconfig.json", "./tools/"],
+} satisfies Omit<TsconfigPack, "pack">;
+
+const LINT_BUGS_FULL = { typeAware: false } satisfies Omit<LintBugsPack, "pack">;
+
+const DEAD_CODE_FULL = {
+  entry: ["scripts/seed.ts"],
+  ignore: ["templates/**", "./fixtures/"],
+  exports: false,
+  types: false,
+  packageExports: "internal",
+} satisfies Omit<DeadCodePack, "pack">;
+
+const TESTING_FULL = { testBlocks: ["it.prop", "effect"] } satisfies Omit<TestingPack, "pack">;
+
+const PROSE_FULL = { exclude: ["changes/**"], comments: false } satisfies Omit<ProsePack, "pack">;
 
 const DATABASE_BARE = { package: "@acme/db" } satisfies Omit<DatabasePack, "pack">;
 
@@ -247,7 +294,7 @@ const OXLINT_FULL = {
 
 const EXTERNAL_IMPORTS_FULL: ExternalImportsPack["bans"] = [
   {
-    packages: ["react", "@tanstack/*"],
+    packages: ["react", "@tanstack/*", "node:*", "bun:test"],
     from: { kind: ["domain", "vendor"] },
     why: "Domains stay transport-neutral.",
   },
@@ -290,7 +337,34 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
   const { packs } = history;
   const database = databaseMode(history);
   return present([
-    { pack: "core" },
+    history.core ? { pack: "core" } : null,
+    boundariesMode(history) === "absent" ? null : { pack: "boundaries" },
+    packs.tsconfig === "absent"
+      ? null
+      : packs.tsconfig === "bare"
+        ? { pack: "tsconfig" }
+        : { pack: "tsconfig", ...TSCONFIG_FULL },
+    packs.lintBugs === "absent"
+      ? null
+      : packs.lintBugs === "bare"
+        ? { pack: "lintBugs" }
+        : { pack: "lintBugs", ...LINT_BUGS_FULL },
+    packs.lintStyle === "absent" ? null : { pack: "lintStyle" },
+    packs.deadCode === "absent"
+      ? null
+      : packs.deadCode === "bare"
+        ? { pack: "deadCode" }
+        : { pack: "deadCode", ...DEAD_CODE_FULL },
+    packs.testing === "absent"
+      ? null
+      : packs.testing === "bare"
+        ? { pack: "testing" }
+        : { pack: "testing", ...TESTING_FULL },
+    packs.prose === "absent"
+      ? null
+      : packs.prose === "bare"
+        ? { pack: "prose" }
+        : { pack: "prose", ...PROSE_FULL },
     database === "absent"
       ? null
       : { pack: "database", ...(database === "bare" ? DATABASE_BARE : DATABASE_FULL) },
@@ -342,7 +416,34 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
   const { packs } = history;
   const database = databaseMode(history);
   return present([
-    Starship.core(),
+    history.core ? Starship.core() : null,
+    boundariesMode(history) === "absent" ? null : Starship.boundaries(),
+    packs.tsconfig === "absent"
+      ? null
+      : packs.tsconfig === "bare"
+        ? Starship.tsconfig()
+        : Starship.tsconfig(TSCONFIG_FULL),
+    packs.lintBugs === "absent"
+      ? null
+      : packs.lintBugs === "bare"
+        ? Starship.lintBugs()
+        : Starship.lintBugs(LINT_BUGS_FULL),
+    packs.lintStyle === "absent" ? null : Starship.lintStyle(),
+    packs.deadCode === "absent"
+      ? null
+      : packs.deadCode === "bare"
+        ? Starship.deadCode()
+        : Starship.deadCode(DEAD_CODE_FULL),
+    packs.testing === "absent"
+      ? null
+      : packs.testing === "bare"
+        ? Starship.testing()
+        : Starship.testing(TESTING_FULL),
+    packs.prose === "absent"
+      ? null
+      : packs.prose === "bare"
+        ? Starship.prose()
+        : Starship.prose(PROSE_FULL),
     database === "absent"
       ? null
       : Starship.database(database === "bare" ? DATABASE_BARE : DATABASE_FULL),
@@ -413,6 +514,8 @@ const ruleWithId = (id: string): CustomRule => ({
   ways: WAYS,
 });
 
+const isFoundation = (pack: Pack): boolean => pack.pack === "core" || pack.pack === "boundaries";
+
 const corruptedInput = (
   input: StarshipConfigInput,
   corruption: Corruption | null,
@@ -447,10 +550,10 @@ const corruptedInput = (
   switch (corruption) {
     case null:
       return input;
-    case "missing-core":
-      return { ...input, packs: packs.filter((pack) => pack.pack !== "core") };
+    case "missing-foundation":
+      return { ...input, packs: packs.filter((pack) => !isFoundation(pack)) };
     case "duplicate-pack":
-      return { ...input, packs: [...packs, Starship.core()] };
+      return { ...input, packs: [...packs, ...packs.filter(isFoundation).slice(0, 1)] };
     case "db-on-shared": {
       const shared = withPackage({ kind: "shared", db: "bad" });
       return packs.some((pack) => pack.pack === "database")
@@ -508,12 +611,27 @@ const corruptedInput = (
       };
     case "reserved-rule-id":
       return { ...input, packs: [...withoutRules, Starship.rules([ruleWithId("starship/mine")])] };
+    case "empty-deny":
+      return {
+        ...input,
+        packs: [...withoutRules, Starship.rules([withEmptyDeny(ruleWithId("acme/empty"))])],
+      };
+    case "empty-external-packages":
+      return {
+        ...input,
+        packs: [
+          ...packs.filter((pack) => pack.pack !== "externalImports"),
+          Starship.externalImports([
+            withEmptyPackages({ packages: ["react"], from: memberName(0), why: "Keep it." }),
+          ]),
+        ],
+      };
     case "excess-key":
       return withExtraKey(input);
     case "excess-key-in-pack":
       return {
         ...input,
-        packs: packs.map((pack) => (pack.pack === "core" ? withExtraKey(pack) : pack)),
+        packs: packs.map((pack) => (isFoundation(pack) ? withExtraKey(pack) : pack)),
       };
     case "excess-key-in-selector": {
       const selector: Exclude<RuleSelector, string> = withExtraKey({ kind: ["domain"] });
@@ -540,6 +658,16 @@ const withEmptyExclude = <T extends object>(value: T): T => {
   return emptied;
 };
 
+const withEmptyDeny = <T extends object>(value: T): T => {
+  const emptied = { ...value, deny: [] };
+  return emptied;
+};
+
+const withEmptyPackages = <T extends object>(value: T): T => {
+  const emptied = { ...value, packages: [] };
+  return emptied;
+};
+
 const withEmptyAllowedPaths = <T extends object>(value: T): T => {
   const emptied = { ...value, allowedPaths: [] };
   return emptied;
@@ -563,9 +691,17 @@ const decide = (history: ConfigHistory): Decision => {
 
 const STATE_FULL = "accepted-every-pack-with-every-option";
 const STATE_MINIMAL = "accepted-core-only";
+const STATE_BOUNDARIES = "accepted-boundaries-only";
 const corruptionState = (corruption: Corruption): string => `rejected-${corruption}`;
 
 const FULL_PACKS: PackPlan = {
+  boundaries: "full",
+  tsconfig: "full",
+  lintBugs: "full",
+  lintStyle: "full",
+  deadCode: "full",
+  testing: "full",
+  prose: "full",
   database: "full",
   effect: "full",
   ambientEnv: "full",
@@ -581,6 +717,13 @@ const FULL_PACKS: PackPlan = {
 };
 
 const NO_PACKS: PackPlan = {
+  boundaries: "absent",
+  tsconfig: "absent",
+  lintBugs: "absent",
+  lintStyle: "absent",
+  deadCode: "absent",
+  testing: "absent",
+  prose: "absent",
   database: "absent",
   effect: "absent",
   ambientEnv: "absent",
@@ -606,18 +749,29 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
 
 oracleProperty({
   id: "starship-config-decode",
-  owns: ["src/core/schema.ts"],
+  owns: [
+    "src/core/schema.ts",
+    "src/core/packs.ts",
+    "src/core/starship.ts",
+    "src/core/patterns.ts#PackagePattern",
+  ],
   law: LAW,
   histories: {
     arbitrary: historyArbitrary,
     runs: 100,
     fixedSeeds: [1],
-    states: [STATE_FULL, STATE_MINIMAL, ...CORRUPTIONS.map(corruptionState)],
+    states: [STATE_FULL, STATE_MINIMAL, STATE_BOUNDARIES, ...CORRUPTIONS.map(corruptionState)],
     constructed: [
       {
         name: "every kind with every pack and option decodes unchanged",
         enters: [STATE_FULL],
-        build: () => ({ members: EVERY_KIND, globs: true, packs: FULL_PACKS, corruption: null }),
+        build: () => ({
+          members: EVERY_KIND,
+          globs: true,
+          core: true,
+          packs: FULL_PACKS,
+          corruption: null,
+        }),
       },
       {
         name: "one shared package with only the core pack decodes unchanged",
@@ -625,6 +779,18 @@ oracleProperty({
         build: () => ({
           members: [{ kind: "shared", db: false, ui: null, zones: false, allowedPaths: false }],
           globs: false,
+          core: true,
+          packs: NO_PACKS,
+          corruption: null,
+        }),
+      },
+      {
+        name: "one shared package with only the boundaries pack decodes unchanged",
+        enters: [STATE_BOUNDARIES],
+        build: () => ({
+          members: [{ kind: "shared", db: false, ui: null, zones: false, allowedPaths: false }],
+          globs: false,
+          core: false,
           packs: NO_PACKS,
           corruption: null,
         }),
@@ -635,6 +801,7 @@ oracleProperty({
         build: (generated: ConfigHistory): ConfigHistory => ({
           members: EVERY_KIND,
           globs: generated.globs,
+          core: generated.core,
           packs: FULL_PACKS,
           corruption,
         }),
@@ -658,13 +825,14 @@ oracleProperty({
       hit.push(corruptionState(history.corruption));
     } else if (
       Object.values(history.packs).every((mode) => mode === "full") &&
+      history.core &&
       history.globs &&
       history.members.some((member) => member.zones && member.kind !== "app") &&
       history.members.some((member) => member.allowedPaths)
     ) {
       hit.push(STATE_FULL);
     } else if (plainPacks(history).length === 1) {
-      hit.push(STATE_MINIMAL);
+      hit.push(history.core ? STATE_MINIMAL : STATE_BOUNDARIES);
     }
     return hit;
   },

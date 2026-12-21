@@ -9,15 +9,48 @@ export {
   lookupRuleMeta,
 } from "./diagnostics.ts";
 export type { DependencyField, PolicyEdge, PolicyFinding } from "./diagnostics.ts";
-export { matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
+export { globCovers, matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
+export { packLayers, PYRAMID_TAGS } from "./layers.ts";
+export type { PackLayers, PyramidPack, PyramidTag } from "./layers.ts";
+export {
+  AmbientEnvPack,
+  BoundariesPack,
+  ContextPack,
+  CorePack,
+  CustomRulesPack,
+  DatabasePack,
+  DeadCodePack,
+  EffectPack,
+  EnvModule,
+  ExternalImportBanConfig,
+  ExternalImportsPack,
+  FileBudget,
+  FileSizePack,
+  LintBugsPack,
+  LintStylePack,
+  OracleLock,
+  OraclePack,
+  OracleStrictRule,
+  OxlintOverrideConfig,
+  OxlintPack,
+  Pack,
+  PapercutsPack,
+  ProsePack,
+  RelaxableFlag,
+  SunsetsPack,
+  TestingPack,
+  ThinShellBudget,
+  ThinShellPack,
+  TsconfigPack,
+} from "./packs.ts";
+export { exportTargets, matchPackagePattern, PackagePattern, packageNameOf } from "./patterns.ts";
+export type { PackageExports } from "./patterns.ts";
 export {
   compilePolicy,
   evaluateAllowedPath,
   evaluateDependency,
   evaluateImport,
   evaluateWorkspaces,
-  evaluateZoneImport,
-  packageNameOf,
   strictOwnershipOf,
   workspaceOf,
 } from "./policy.ts";
@@ -31,45 +64,23 @@ export type {
   WaiverRecord,
 } from "./policy.ts";
 export {
-  AmbientEnvPack,
   CompiledDatabase,
   CompiledPolicy,
   CompiledWorkspace,
-  ContextPack,
-  CorePack,
   CustomRule,
-  CustomRulesPack,
-  DatabasePack,
   DbSliceName,
-  EffectPack,
-  EnvModule,
-  ExternalImportBanConfig,
-  ExternalImportsPack,
-  FileBudget,
-  FileSizePack,
+  DenySelector,
   FixSafety,
   FixWay,
   ISOLATED_KINDS,
   KindSelector,
-  OracleLock,
-  OraclePack,
-  OracleStrictRule,
-  OxlintOverrideConfig,
-  OxlintPack,
-  Pack,
   PackageName,
-  PapercutsPack,
   RelativePath,
   RuleExample,
   RuleSelector,
-  Starship,
-  StarshipConfig,
   StarshipKind,
   Subpath,
   SubpathPrefix,
-  SunsetsPack,
-  ThinShellBudget,
-  ThinShellPack,
   UiWorkspaceConfig,
   UnresolvedWorkspace,
   WorkspaceDecl,
@@ -77,4 +88,15 @@ export {
   ZoneName,
   ZoneRule,
 } from "./schema.ts";
-export type { RuleMeta, StarshipConfigInput } from "./schema.ts";
+export type { RuleMeta } from "./schema.ts";
+export { Starship, StarshipConfig } from "./starship.ts";
+export type { StarshipConfigInput } from "./starship.ts";
+export {
+  evaluateTsconfigs,
+  RELAXABLE_TSCONFIG_FLAGS,
+  STRICT_SUB_FLAGS,
+  TSCONFIG_FLOOR_FLAGS,
+} from "./tsconfig.ts";
+export type { ResolvedTsconfig, TsconfigFloorOptions, TsconfigWorkspace } from "./tsconfig.ts";
+export { evaluateZoneImport, evaluateZones, shadowedZonePaths } from "./zones.ts";
+export type { ShadowedZonePath } from "./zones.ts";

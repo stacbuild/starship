@@ -21,6 +21,11 @@ export const CoreRuleId = Schema.Literals([
   "starship/unused-glob",
   "starship/ambiguous-glob",
   "starship/cycle",
+  "starship/shadowed-zone",
+  "starship/tsconfig-missing",
+  "starship/tsconfig-unresolved",
+  "starship/tsconfig-floor",
+  "starship/tsconfig-effect-plugin",
 ]);
 
 export type CoreRuleId = typeof CoreRuleId.Type;
@@ -305,6 +310,89 @@ export const CORE_RULE_META = {
     example: {
       finding: "production dependency cycle: @acme/a -> @acme/b -> @acme/a",
       fixed: "@acme/a and @acme/b both depend on @acme/common.",
+    },
+  },
+  "starship/shadowed-zone": {
+    id: "starship/shadowed-zone",
+    why: "A file belongs to the first zone in declaration order that holds it, so a zone path an earlier zone already holds never applies and its import rules silently do nothing.",
+    ways: [
+      { safety: "safe", text: "Move the more specific zone above the broader one." },
+      { safety: "care", text: "Merge the two zones into one zone with both paths." },
+    ],
+    example: {
+      finding:
+        '"@acme/app": zone "device" path "src/web/device" is never reached: zone "web" path "src/web" comes first',
+      fixed: 'zone "device" is declared before zone "web" in starship.config.ts',
+    },
+  },
+  "starship/tsconfig-missing": {
+    id: "starship/tsconfig-missing",
+    why: "Every workspace that holds TypeScript files has its own tsconfig.json, so those files typecheck under the strict floor instead of an editor's defaults.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json.",
+      },
+      {
+        safety: "care",
+        text: "Extend the repository's shared base tsconfig if it keeps the floor.",
+      },
+    ],
+    example: {
+      finding: "@acme/search holds TypeScript files but has no packages/search/tsconfig.json",
+      fixed: 'packages/search/tsconfig.json extends "@stacbuild/starship/tsconfig.json"',
+    },
+  },
+  "starship/tsconfig-unresolved": {
+    id: "starship/tsconfig-unresolved",
+    why: "A tsconfig whose extends chain cannot be read gives TypeScript options nobody can check, so the floor cannot vouch for it.",
+    ways: [
+      { safety: "safe", text: "Fix the extends path, or install the package it names." },
+      {
+        safety: "care",
+        text: "Break the extends cycle so each file extends a base, never itself.",
+      },
+    ],
+    example: {
+      finding: 'apps/web/tsconfig.json extends "@acme/tsconfig/base.json", which does not resolve',
+      fixed: "@acme/tsconfig is a devDependency of apps/web, so the extends target resolves",
+    },
+  },
+  "starship/tsconfig-floor": {
+    id: "starship/tsconfig-floor",
+    why: "Strict type checking is the floor every workspace builds on, so a weakened flag lets unsound code typecheck where the rest of the repository rejects it.",
+    ways: [
+      { safety: "safe", text: "Remove the override, or set the flag to true." },
+      { safety: "care", text: "Fix the type errors the flag reports once it is on." },
+      {
+        safety: "person",
+        text: "Ask the owner to list the flag in Starship.tsconfig({ relax }) with a sunset.",
+      },
+    ],
+    example: {
+      finding:
+        "packages/legacy/tsconfig.json: noUncheckedIndexedAccess resolves to false, set in packages/legacy/tsconfig.json",
+      fixed:
+        "the override is gone, so the flag resolves to true from @stacbuild/starship/tsconfig.json",
+    },
+  },
+  "starship/tsconfig-effect-plugin": {
+    id: "starship/tsconfig-effect-plugin",
+    why: "With Starship.effect(), the Effect language service fails tsc on its suggestions in every tsconfig, so Effect diagnostics gate the build.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Extend @stacbuild/starship/effect/tsconfig.json, which sets the plugin.",
+      },
+      {
+        safety: "care",
+        text: "Add the @effect/language-service plugin with ignoreEffectSuggestionsInTscExitCode false.",
+      },
+    ],
+    example: {
+      finding:
+        "apps/api/tsconfig.json: no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false",
+      fixed: 'apps/api/tsconfig.json extends "@stacbuild/starship/effect/tsconfig.json"',
     },
   },
 } satisfies { readonly [Id in CoreRuleId]: RuleMeta };

@@ -1,0 +1,378 @@
+import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
+import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
+import { exportTargets, matchPackagePattern } from "./patterns.ts";
+
+const LAW = {
+  statement:
+    "matchPackagePattern(pattern, specifier) holds exactly when the pattern matches packageNameOf(specifier), where * matches any run of characters other than / and every other character matches itself, so @scope/* matches every package of the scope and node:fs matches node:fs/promises; relative and absolute specifiers match no pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else the targets of every single-* key whose prefix and suffix bracket the subpath, with * replaced by the middle; without exports it returns main (else index) for the root and the subpath otherwise.",
+  authority:
+    "Starship M2 blueprint, section 1.3 (package patterns for custom rule deny lists and externalImports bans, and exportTargets shared by lint resolution and dead-code entries).",
+  limits:
+    "Patterns and specifiers come from a fixed vocabulary of package names, scope globs, node: and bun: modules, relative and absolute paths, and names with . + ? characters; exports maps hold up to five keys from a fixed pool with exact, single-*, and two-* keys.",
+} satisfies OracleLaw;
+
+const PATTERNS = [
+  "react",
+  "react-dom",
+  "@tanstack/*",
+  "@tanstack*",
+  "@vitest/expect",
+  "*",
+  "*-dom",
+  "*/*",
+  "node:*",
+  "node:fs",
+  "bun:test",
+  "lodash.merge",
+  "a+b",
+  "a?b",
+];
+
+const SPECIFIERS = [
+  "react",
+  "react/jsx-runtime",
+  "react-dom/client",
+  "@tanstack/react-query",
+  "@tanstack/react-query/devtools",
+  "@tanstack",
+  "@vitest/expect",
+  "@vitest/expect/sub",
+  "node:fs",
+  "node:fs/promises",
+  "fs",
+  "bun:test",
+  "bun:sqlite",
+  "lodash.merge",
+  "lodashxmerge",
+  "a+b",
+  "aab",
+  "a?b",
+  "axb",
+  "./local",
+  "../up/x",
+  "/abs/path",
+];
+
+const EXPORT_KEYS = [".", "./a", "./a/*", "./*.js", "./x*x", "./feat/*", "./*/*"];
+
+const TARGETS = ["./src/index.ts", "./src/*.ts", "./dist/*/*.js", "./lib/a.ts"];
+
+const SUBPATHS = ["", "/a", "/a/b", "/x.js", "/.js", "/xx", "/x", "/feat/y", "/q/*", "/a.", "/z"];
+
+type MatchQuery = {
+  readonly pattern: string;
+  readonly specifier: string;
+};
+
+type ExportsQuery = {
+  readonly entries: ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
+  readonly main: string | null;
+  readonly subpaths: ReadonlyArray<string>;
+};
+
+type SpecifierHistory = {
+  readonly matches: ReadonlyArray<MatchQuery>;
+  readonly exports: ExportsQuery;
+};
+
+type Expected = {
+  readonly matches: ReadonlyArray<boolean>;
+  readonly targets: ReadonlyArray<ReadonlyArray<string>>;
+};
+
+const attempt = <A>(run: () => A): A | "threw" => {
+  try {
+    return run();
+  } catch {
+    return "threw";
+  }
+};
+
+const observed = (
+  observations: ReadonlyArray<Observation>,
+  checkpoint: string,
+): Observation | undefined =>
+  observations.find((observation) => observation.checkpoint === checkpoint);
+
+const referenceName = (specifier: string): string =>
+  /^(?:@[^/]*\/)?[^/]*/.exec(specifier)?.[0] ?? "";
+
+const wildcard = (pattern: string, name: string): boolean => {
+  if (pattern === "") {
+    return name === "";
+  }
+  const head = pattern.charAt(0);
+  return head === "*"
+    ? wildcard(pattern.slice(1), name) ||
+        (name !== "" && name.charAt(0) !== "/" && wildcard(pattern, name.slice(1)))
+    : name !== "" && name.charAt(0) === head && wildcard(pattern.slice(1), name.slice(1));
+};
+
+const isPath = (specifier: string): boolean => /^[./]/.test(specifier);
+
+const referenceMatch = (query: MatchQuery): boolean =>
+  !isPath(query.specifier) && wildcard(query.pattern, referenceName(query.specifier));
+
+const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+const referenceTargets = (query: ExportsQuery, subpath: string): ReadonlyArray<string> => {
+  if (query.entries.length === 0) {
+    return [subpath === "" ? (query.main ?? "index") : subpath.slice(1)];
+  }
+  const key = subpath === "" ? "." : `.${subpath}`;
+  const exact = query.entries.find(([candidate]) => candidate === key);
+  if (exact !== undefined) {
+    return exact[1];
+  }
+  return query.entries.flatMap(([pattern, targets]) => {
+    const parts = pattern.split("*");
+    const [prefix, suffix] = parts;
+    if (parts.length !== 2 || prefix === undefined || suffix === undefined) {
+      return [];
+    }
+    const middle = new RegExp(`^${escaped(prefix)}(.*)${escaped(suffix)}$`).exec(key)?.[1];
+    return middle === undefined ? [] : targets.map((target) => target.split("*").join(middle));
+  });
+};
+
+const exportsRecord = (query: ExportsQuery): Readonly<Record<string, ReadonlyArray<string>>> =>
+  Object.fromEntries(query.entries);
+
+const STATE_SCOPE_GLOB = "scope-glob-matches-scoped-package";
+const STATE_STAR_STOPS = "star-stops-at-slash";
+const STATE_SCHEME_SUBMODULE = "scheme-pattern-matches-submodule";
+const STATE_SCHEME_BARE = "scheme-pattern-rejects-bare-builtin";
+const STATE_PATH_REJECTED = "relative-or-absolute-specifier-rejected";
+const STATE_LITERAL = "literal-character-matches-only-itself";
+const STATE_EXACT = "exports-exact-key";
+const STATE_STAR_KEY = "exports-star-key";
+const STATE_EMPTY_MIDDLE = "exports-star-key-with-empty-middle";
+const STATE_TWO_STARS = "exports-two-star-key-ignored";
+const STATE_NO_KEY = "exports-match-no-key";
+const STATE_ROOT_MAIN = "no-exports-root-main";
+const STATE_ROOT_INDEX = "no-exports-root-index";
+const STATE_SUBPATH = "no-exports-subpath";
+
+const matchStates = (query: MatchQuery): ReadonlyArray<string> => {
+  const name = referenceName(query.specifier);
+  const verdict = referenceMatch(query);
+  return [
+    verdict && query.pattern.endsWith("/*") && query.specifier.startsWith("@")
+      ? STATE_SCOPE_GLOB
+      : "",
+    !verdict && query.pattern.includes("*") && name.includes("/") && !query.pattern.includes("/")
+      ? STATE_STAR_STOPS
+      : "",
+    verdict && query.pattern.includes(":") && name !== query.specifier
+      ? STATE_SCHEME_SUBMODULE
+      : "",
+    !verdict && query.pattern.includes(":") && query.pattern.endsWith(`:${query.specifier}`)
+      ? STATE_SCHEME_BARE
+      : "",
+    isPath(query.specifier) && query.pattern === "*" ? STATE_PATH_REJECTED : "",
+    !verdict && /[.+?]/.test(query.pattern) && name.length === query.pattern.length
+      ? STATE_LITERAL
+      : "",
+  ].filter((state) => state !== "");
+};
+
+const exportsStates = (query: ExportsQuery): ReadonlyArray<string> =>
+  query.subpaths.flatMap((subpath) => {
+    if (query.entries.length === 0) {
+      return [
+        subpath !== "" ? STATE_SUBPATH : query.main === null ? STATE_ROOT_INDEX : STATE_ROOT_MAIN,
+      ];
+    }
+    const key = subpath === "" ? "." : `.${subpath}`;
+    if (query.entries.some(([candidate]) => candidate === key)) {
+      return [STATE_EXACT];
+    }
+    const targets = referenceTargets(query, subpath);
+    const starred = query.entries.filter(([pattern]) => pattern.split("*").length === 2);
+    const twoStars = query.entries.some(
+      ([pattern]) =>
+        pattern.split("*").length > 2 &&
+        key.startsWith(pattern.slice(0, pattern.indexOf("*"))) &&
+        key.endsWith(pattern.slice(pattern.lastIndexOf("*"))),
+    );
+    const empty = starred.some(([pattern]) => {
+      const [prefix = "", suffix = ""] = pattern.split("*");
+      return key === `${prefix}${suffix}`;
+    });
+    return [
+      targets.length > 0 ? STATE_STAR_KEY : STATE_NO_KEY,
+      empty ? STATE_EMPTY_MIDDLE : "",
+      twoStars ? STATE_TWO_STARS : "",
+    ].filter((state) => state !== "");
+  });
+
+const matchArbitrary: fc.Arbitrary<MatchQuery> = fc.record({
+  pattern: fc.constantFrom(...PATTERNS),
+  specifier: fc.constantFrom(...SPECIFIERS),
+});
+
+const exportsArbitrary: fc.Arbitrary<ExportsQuery> = fc.record({
+  entries: fc.uniqueArray(
+    fc.tuple(
+      fc.constantFrom(...EXPORT_KEYS),
+      fc.uniqueArray(fc.constantFrom(...TARGETS), { minLength: 1, maxLength: 2 }),
+    ),
+    { maxLength: 5, selector: ([key]) => key },
+  ),
+  main: fc.option(fc.constantFrom("./main.ts", "lib/entry.js"), { nil: null }),
+  subpaths: fc.array(fc.constantFrom(...SUBPATHS), { minLength: 1, maxLength: 8 }),
+});
+
+const SHOWCASE_MATCHES: ReadonlyArray<MatchQuery> = [
+  { pattern: "@tanstack/*", specifier: "@tanstack/react-query/devtools" },
+  { pattern: "@tanstack*", specifier: "@tanstack/react-query" },
+  { pattern: "node:fs", specifier: "node:fs/promises" },
+  { pattern: "node:fs", specifier: "fs" },
+  { pattern: "*", specifier: "./local" },
+  { pattern: "*", specifier: "/abs/path" },
+  { pattern: "lodash.merge", specifier: "lodashxmerge" },
+  { pattern: "a+b", specifier: "aab" },
+  { pattern: "a?b", specifier: "axb" },
+  { pattern: "a?b", specifier: "a?b" },
+  { pattern: "*/*", specifier: "@vitest/expect/sub" },
+];
+
+oracleProperty({
+  id: "module-specifiers",
+  owns: ["src/core/patterns.ts"],
+  law: LAW,
+  histories: {
+    arbitrary: fc.record({
+      matches: fc.array(matchArbitrary, { minLength: 1, maxLength: 12 }),
+      exports: exportsArbitrary,
+    }),
+    runs: 200,
+    fixedSeeds: [1],
+    states: [
+      STATE_SCOPE_GLOB,
+      STATE_STAR_STOPS,
+      STATE_SCHEME_SUBMODULE,
+      STATE_SCHEME_BARE,
+      STATE_PATH_REJECTED,
+      STATE_LITERAL,
+      STATE_EXACT,
+      STATE_STAR_KEY,
+      STATE_EMPTY_MIDDLE,
+      STATE_TWO_STARS,
+      STATE_NO_KEY,
+      STATE_ROOT_MAIN,
+      STATE_ROOT_INDEX,
+      STATE_SUBPATH,
+    ],
+    constructed: [
+      {
+        name: "every pattern verdict and every keyed export lookup",
+        enters: [
+          STATE_SCOPE_GLOB,
+          STATE_STAR_STOPS,
+          STATE_SCHEME_SUBMODULE,
+          STATE_SCHEME_BARE,
+          STATE_PATH_REJECTED,
+          STATE_LITERAL,
+          STATE_EXACT,
+          STATE_STAR_KEY,
+          STATE_EMPTY_MIDDLE,
+          STATE_TWO_STARS,
+          STATE_NO_KEY,
+        ],
+        build: () => ({
+          matches: SHOWCASE_MATCHES,
+          exports: {
+            entries: [
+              [".", ["./src/index.ts"]],
+              ["./*.js", ["./src/*.ts"]],
+              ["./*/*", ["./dist/*/*.js"]],
+              ["./feat/*", ["./dist/*/*.js", "./lib/a.ts"]],
+              ["./x*x", ["./src/*.ts"]],
+            ],
+            main: null,
+            subpaths: ["", "/x.js", "/.js", "/q/*", "/feat/y", "/z", "/x", "/a."],
+          },
+        }),
+      },
+      {
+        name: "a package without exports resolves main, index, and subpaths",
+        enters: [STATE_ROOT_MAIN, STATE_SUBPATH],
+        build: (generated: SpecifierHistory): SpecifierHistory => ({
+          matches: generated.matches,
+          exports: { entries: [], main: "./main.ts", subpaths: ["", "/a/b"] },
+        }),
+      },
+      {
+        name: "a package without exports or main resolves index",
+        enters: [STATE_ROOT_INDEX],
+        build: (generated: SpecifierHistory): SpecifierHistory => ({
+          matches: generated.matches,
+          exports: { entries: [], main: null, subpaths: [""] },
+        }),
+      },
+    ],
+  },
+  model: (history): Expected => ({
+    matches: history.matches.map(referenceMatch),
+    targets: history.exports.subpaths.map((subpath) => referenceTargets(history.exports, subpath)),
+  }),
+  driver: (history, observe) => {
+    observe(
+      "matches",
+      history.matches.map((query) =>
+        attempt(() => matchPackagePattern(query.pattern, query.specifier)),
+      ),
+    );
+    const exports = exportsRecord(history.exports);
+    const main = history.exports.main ?? undefined;
+    observe(
+      "targets",
+      history.exports.subpaths.map((subpath) =>
+        attempt(() => exportTargets(exports, main, subpath)),
+      ),
+    );
+  },
+  check: (_history, observations, expected) =>
+    differs(
+      "matches",
+      "pattern verdicts",
+      observed(observations, "matches")?.value,
+      expected.matches,
+    ) ??
+    differs(
+      "targets",
+      "export targets",
+      observed(observations, "targets")?.value,
+      expected.targets,
+    ) ??
+    pass,
+  reached: (history) => [
+    ...history.matches.flatMap(matchStates),
+    ...exportsStates(history.exports),
+  ],
+  calibrations: [
+    {
+      name: "letting a star cross the scope slash fails",
+      law: "pattern verdicts",
+      history: { constructed: "every pattern verdict and every keyed export lookup" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "matches"
+            ? { ...observation, value: SHOWCASE_MATCHES.map(() => true) }
+            : observation,
+        ),
+    },
+    {
+      name: "keeping the star in a matched target fails",
+      law: "export targets",
+      history: { constructed: "every pattern verdict and every keyed export lookup" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "targets"
+            ? { ...observation, value: [["./src/index.ts"], ["./src/*.ts"]] }
+            : observation,
+        ),
+    },
+  ],
+});
