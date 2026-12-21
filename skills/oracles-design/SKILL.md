@@ -51,10 +51,15 @@ stay in the conversation, never in the oracle file.
 - **A task prompt or feature brief is never law approval**, including a
   brief that tells a subagent its laws are approved. Only the developer
   approves a law, in the conversation, after reading it.
-- **`oracles.lock` records the adopted laws.** When `starship check` reports
-  an `oracles.lock` diff, stop: show the developer the plain-English law diff
-  it prints, and run `bunx starship oracle lock` only after they approve
-  it. Never edit `oracles.lock` by hand.
+- **`oracles.lock` records the adopted laws.** When you change, add, or
+  remove a law, or `starship check` reports an `oracles.lock` diff, stop: run
+  `bunx starship laws --diff` and print its output to the developer verbatim,
+  without summarizing or trimming it. It groups the pending laws by layer,
+  package, and oracle file, prints every statement in full, and shows a
+  changed law's old text, new text, and changed words. Run
+  `bunx starship oracle lock` only after they approve it. Never edit
+  `oracles.lock` by hand. `bunx starship laws` prints every law the same way
+  when the developer wants to read them all; `--brief` lists one line per law.
 
 **Production output is evidence, never authority.** A rule that exists only
 because production does it is model hacking. When the law and the code
@@ -439,6 +444,13 @@ Techniques: `guide.md`, "Histories", in the reference docs.
     investigate it as step 8 says.
   - Several oracles may own the same function. A mutant counts as killed when
     any of its owners kills it.
+  - Never mint a law for a helper that another law's owned function already
+    calls in the same file: owning `settle` already mutates the
+    `retryDelaySeconds` and `isLastTry` it calls, so separate `retry-delay`
+    and `last-try` laws repeat `settle`. State the helper's promise in the
+    caller's law instead (lint `oracle/no-redundant-callee-law`). A helper in
+    its own module that other modules call, such as `admin-rules.ts` beside
+    `admin.ts`, keeps its own law.
 
 An oracle file registers its tests only through `oracleProperty`, or through a
 project helper that forwards a literal `owns` list to it. Import every part of

@@ -147,6 +147,30 @@ export const ORACLE_RULE_META = {
       fixed: 'authority: "packages/orders/CONTEXT.md, Refunds"',
     },
   },
+  "oracle/no-redundant-callee-law": {
+    id: "oracle/no-redundant-callee-law",
+    why: "@tanstack/oracles mutates the whole static call tree of every function a law owns, so a law that owns only helpers another law's function already calls in the same file repeats that law: it splits one module's promise into micro-laws a person must approve one by one.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.",
+      },
+      {
+        safety: "care",
+        text: "When the helper is a rule of its own that other modules call, move it to its own module, such as <name>-rules.ts; a law that owns a function in another file than its caller is never redundant.",
+      },
+      {
+        safety: "person",
+        text: "Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'law "retry-delay" owns src/jobs-policy.ts#retryDelaySeconds, which settle calls, and law "settle" owns src/jobs-policy.ts#settle',
+      fixed:
+        'law "settle" owns src/jobs-policy.ts#settle and states the retry delay; "retry-delay" is gone',
+    },
+  },
 } satisfies { readonly [id: string]: OracleRuleMeta };
 
 export type OracleRuleId = keyof typeof ORACLE_RULE_META;

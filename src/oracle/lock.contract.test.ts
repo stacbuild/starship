@@ -10,6 +10,7 @@ import {
   formatOracleLock,
   parseOracleLock,
   wordDiff,
+  wordHunks,
   writeOracleLock,
 } from "./lock.ts";
 import { lines, scratchDirs, writeFiles } from "./runner.testkit.ts";
@@ -124,6 +125,26 @@ describe("extractOracleLaws", () => {
         statement: "For every paid order ships once.",
         limits: "Returns are outside the law.",
       },
+    ]);
+  });
+
+  test("records each law's file, line, and static owns list", () => {
+    const root = repo({
+      "packages/orders/src/refund.oracle.test.ts": lines(
+        IMPORT,
+        'const OWNS = ["src/refund.ts#refund"];',
+        'oracleProperty({ id: "a", owns: [...OWNS, "src/cap.ts"], law: { statement: "s" } });',
+        'oracleProperty({ id: "b", law: { statement: "s" } });',
+      ),
+    });
+    const found = extractOracleLaws(root, [ORDERS]);
+    expect(
+      Result.isSuccess(found)
+        ? found.success.map(({ id, file, line, owns }) => [id, file, line, owns])
+        : [],
+    ).toEqual([
+      ["a", "packages/orders/src/refund.oracle.test.ts", 3, ["src/refund.ts#refund", "src/cap.ts"]],
+      ["b", "packages/orders/src/refund.oracle.test.ts", 4, []],
     ]);
   });
 
@@ -313,6 +334,18 @@ describe("diffOracleLock", () => {
     expect(wordDiff("", "new words")).toBe("{+new words+}");
     expect(wordDiff("old", "")).toBe("[-old-]");
   });
+
+  test("keeps only the changed words and a few words of context around each change", () => {
+    const before = "a b c d e f g h i j k l m n o p";
+    expect(wordHunks(before, before.replace("b", "B").replace("o", "O"), 2)).toEqual([
+      "a [-b-] {+B+} c d",
+      "m n [-o-] {+O+} p",
+    ]);
+    expect(wordHunks(before, before.replace("e", "E").replace("h", "H"), 2)).toEqual([
+      "c d [-e-] {+E+} f g [-h-] {+H+} i j",
+    ]);
+    expect(wordHunks(before, before)).toEqual([]);
+  });
 });
 
 describe("checkOracleLock and writeOracleLock", () => {
@@ -362,6 +395,9 @@ describe("checkOracleLock and writeOracleLock", () => {
     expect(message).toContain("returns the paid amount at [-most-] {+least+} 3 times.");
     expect(message).toContain(
       "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
+    );
+    expect(message).toEndWith(
+      "For review, `bunx starship laws --diff` prints the same changes grouped by layer, package, and oracle file, with each statement in full.",
     );
   });
 

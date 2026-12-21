@@ -7,6 +7,7 @@ export type AstNode = {
   readonly raw?: string;
   readonly operator?: string;
   readonly computed?: boolean;
+  readonly static?: boolean;
   readonly optional?: boolean;
   readonly method?: boolean;
   readonly shorthand?: boolean;

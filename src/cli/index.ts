@@ -28,6 +28,8 @@ export {
   runOracleLock,
   runSchemas,
 } from "./commands.ts";
+export type { LawsArgs } from "./laws.ts";
+export { LAWS_USAGE, parseLawsArgs, runLaws } from "./laws.ts";
 export { generateLintConfig } from "./lint-config.ts";
 export type { NextCommandDeps, NextRun } from "./next.ts";
 export { runNextCommand } from "./next.ts";

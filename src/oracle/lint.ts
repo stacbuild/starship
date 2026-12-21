@@ -58,6 +58,7 @@ export const ORACLE_RULES = {
   "oracle/require-oracle-tests": "error",
   "oracle/law-concise": "off",
   "oracle/no-fake-attribution": "off",
+  "oracle/no-redundant-callee-law": "error",
   "no-unused-expressions": ["error", { allowShortCircuit: true }],
 } as const;
 

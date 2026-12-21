@@ -2322,6 +2322,57 @@ describe("test kinds", () => {
     expect(diags[0]?.message).toContain("(run `starship explain starship/contract-boundary`)");
   });
 
+  test("contract-boundary exempts platform and tooling contract tests and still fails domain, vendor, shared, and app ones that reach no boundary", () => {
+    const harness = lines(
+      'import { database } from "@example/testing/postgres";',
+      "export const d = database;",
+    );
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/stripe": { kind: "vendor" },
+            "@example/money": { kind: "shared" },
+            "@example/runtime": { kind: "platform" },
+            "@example/api": { kind: "app" },
+            "@example/tools": { kind: "tooling" },
+          },
+        },
+        packs: [{ pack: "core" }, { pack: "oracle", contractBoundaries: ["@example/testing/*"] }],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*", "tools/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/repo/pure.contract.test.ts": PURE,
+      "packages/orders/src/repo/harness.contract.test.ts": harness,
+      "packages/stripe/package.json": pkg("@example/stripe"),
+      "packages/stripe/src/http/pure.contract.test.ts": PURE,
+      "packages/stripe/src/http/harness.contract.test.ts": harness,
+      "packages/money/package.json": pkg("@example/money"),
+      "packages/money/src/pure.contract.test.ts": PURE,
+      "packages/runtime/package.json": pkg("@example/runtime"),
+      "packages/runtime/src/sdk.contract.test.ts": lines(
+        'import { layer } from "@example/sdk";',
+        "export const l = layer;",
+      ),
+      "packages/runtime/src/pure.contract.test.ts": PURE,
+      "apps/api/package.json": pkg("@example/api"),
+      "apps/api/src/pure.contract.test.ts": PURE,
+      "apps/api/src/harness.contract.test.ts": harness,
+      "tools/cli/package.json": pkg("@example/tools"),
+      "tools/cli/src/run.contract.test.ts": PURE,
+    });
+
+    const diags = lintJson(dir);
+    expect(hitsFrom(diags, "starship(contract-boundary)")).toEqual({
+      "packages/orders/src/repo/pure.contract.test.ts": 1,
+      "packages/stripe/src/http/pure.contract.test.ts": 1,
+      "packages/money/src/pure.contract.test.ts": 1,
+      "apps/api/src/pure.contract.test.ts": 1,
+    });
+  });
+
   test("no-test-imports keeps test files and testkits out of production code in every kind but tooling, also through a workspace package's exports", () => {
     const dir = scratchProject({
       "oxlint.config.ts": starshipConfigSource({

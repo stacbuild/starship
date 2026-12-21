@@ -1,0 +1,188 @@
+import { Result } from "effect";
+import { parseSync } from "oxc-parser";
+import type { AstNode } from "./ast.ts";
+import {
+  childNodes,
+  isAstNode,
+  keyName,
+  memberName,
+  programStatements,
+  single,
+  stringValue,
+  unwrap,
+} from "./ast.ts";
+import type { StaticLookup } from "./static-text.ts";
+import { findStaticProperty, staticStrings, staticText } from "./static-text.ts";
+
+const ORACLE_MODULES: ReadonlySet<string> = new Set([
+  "@stacbuild/starship/oracle",
+  "@tanstack/oracles",
+]);
+
+export type LawFields = {
+  readonly id: string;
+  readonly statement: string;
+  readonly limits: string | undefined;
+};
+
+type LawOwns = {
+  readonly id: string;
+  readonly owns: ReadonlyArray<string>;
+  readonly node: AstNode;
+};
+
+export function lineOf(text: string, node: AstNode): number {
+  const offset = node.start ?? 0;
+  let line = 1;
+  for (let index = 0; index < offset && index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) {
+      line++;
+    }
+  }
+  return line;
+}
+
+function topLevelConsts(program: AstNode): ReadonlyMap<string, AstNode> {
+  const consts = new Map<string, AstNode>();
+  for (const raw of programStatements(program)) {
+    const statement =
+      raw.type === "ExportNamedDeclaration" ? (single(raw.declaration) ?? raw) : raw;
+    if (statement.type !== "VariableDeclaration" || statement.kind !== "const") {
+      continue;
+    }
+    for (const declarator of statement.declarations ?? []) {
+      const init = single(declarator.init);
+      const name = declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
+      if (name !== undefined && init !== undefined) {
+        consts.set(name, init);
+      }
+    }
+  }
+  return consts;
+}
+
+export function constLookupOf(program: AstNode): StaticLookup {
+  const consts = topLevelConsts(program);
+  return (identifier) => consts.get(identifier.name ?? "");
+}
+
+type OracleBindings = {
+  readonly calls: ReadonlySet<string>;
+  readonly namespaces: ReadonlySet<string>;
+};
+
+function oracleBindings(program: AstNode): OracleBindings {
+  const calls = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const statement of programStatements(program)) {
+    if (
+      statement.type !== "ImportDeclaration" ||
+      statement.importKind === "type" ||
+      !ORACLE_MODULES.has(stringValue(statement.source) ?? "")
+    ) {
+      continue;
+    }
+    for (const specifier of statement.specifiers ?? []) {
+      const local = specifier?.local?.name;
+      if (local === undefined || specifier?.importKind === "type") {
+        continue;
+      }
+      if (specifier?.type === "ImportNamespaceSpecifier") {
+        namespaces.add(local);
+      } else if (
+        specifier?.type === "ImportSpecifier" &&
+        keyName(specifier.imported) === "oracleProperty"
+      ) {
+        calls.add(local);
+      }
+    }
+  }
+  return { calls, namespaces };
+}
+
+function isOraclePropertyCall(node: AstNode, bindings: OracleBindings): boolean {
+  if (node.type !== "CallExpression") {
+    return false;
+  }
+  const callee = unwrap(node.callee);
+  if (callee?.type === "Identifier") {
+    return bindings.calls.has(callee.name ?? "");
+  }
+  const object = unwrap(callee?.object);
+  return (
+    callee?.type === "MemberExpression" &&
+    memberName(callee) === "oracleProperty" &&
+    object?.type === "Identifier" &&
+    bindings.namespaces.has(object.name ?? "")
+  );
+}
+
+export function oraclePropertyCalls(program: AstNode): ReadonlyArray<AstNode> {
+  const bindings = oracleBindings(program);
+  const found: Array<AstNode> = [];
+  const visit = (node: AstNode): void => {
+    if (isOraclePropertyCall(node, bindings)) {
+      found.push(node);
+    }
+    for (const child of childNodes(node)) {
+      visit(child);
+    }
+  };
+  visit(program);
+  return found;
+}
+
+function lawIdOf(options: AstNode | null | undefined, lookup: StaticLookup): string | undefined {
+  const idProperty = findStaticProperty(options, "id", lookup);
+  return idProperty.kind === "found" ? staticText(idProperty.value, lookup) : undefined;
+}
+
+export function lawOwnsOf(call: AstNode, lookup: StaticLookup): ReadonlyArray<string> {
+  const owns = findStaticProperty(call.arguments?.[0], "owns", lookup);
+  return owns.kind === "found" ? (staticStrings(owns.value, lookup) ?? []) : [];
+}
+
+export function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> {
+  const options = call.arguments?.[0];
+  const id = lawIdOf(options, lookup);
+  if (id === undefined) {
+    return Result.fail("oracleProperty has no statically resolvable `id`");
+  }
+  const law = findStaticProperty(options, "law", lookup);
+  if (law.kind !== "found") {
+    return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law\``);
+  }
+  const statementProperty = findStaticProperty(law.value, "statement", lookup);
+  const statement =
+    statementProperty.kind === "found" ? staticText(statementProperty.value, lookup) : undefined;
+  if (statement === undefined) {
+    return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law.statement\``);
+  }
+  const limitsProperty = findStaticProperty(law.value, "limits", lookup);
+  if (limitsProperty.kind === "absent") {
+    return Result.succeed({ id, statement, limits: undefined });
+  }
+  const limits =
+    limitsProperty.kind === "found" ? staticText(limitsProperty.value, lookup) : undefined;
+  return limits === undefined
+    ? Result.fail(`oracleProperty "${id}" has a \`law.limits\` that is not statically resolvable`)
+    : Result.succeed({ id, statement, limits });
+}
+
+export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
+  const lookup = constLookupOf(program);
+  return oraclePropertyCalls(program).flatMap((node) => {
+    const id = lawIdOf(node.arguments?.[0], lookup);
+    return id === undefined ? [] : [{ id, owns: lawOwnsOf(node, lookup), node }];
+  });
+}
+
+export function parseProgram(file: string, text: string): AstNode | undefined {
+  try {
+    const parsed = parseSync(file, text);
+    const program: unknown = parsed.program;
+    return parsed.errors.length === 0 && isAstNode(program) ? program : undefined;
+  } catch {
+    return undefined;
+  }
+}

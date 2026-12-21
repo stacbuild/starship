@@ -215,6 +215,25 @@ export function staticText(
   return value === undefined ? undefined : String(value);
 }
 
+export function staticStrings(
+  node: AstNode | null | undefined,
+  lookup: StaticLookup,
+): ReadonlyArray<string> | undefined {
+  const items = staticArray(node, lookup, 0);
+  if (items === undefined) {
+    return undefined;
+  }
+  const strings: Array<string> = [];
+  for (const item of items) {
+    const value = staticScalar(item, lookup, 1);
+    if (typeof value !== "string") {
+      return undefined;
+    }
+    strings.push(value);
+  }
+  return strings;
+}
+
 export function normalizeLawText(text: string): string {
   return text.replaceAll(/\s+/g, " ").trim();
 }

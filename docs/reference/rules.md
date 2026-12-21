@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 93 rules, grouped below by the export that reports them.
+Starship ships 94 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -15,7 +15,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint` | 24 |
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 11 |
-| `@stacbuild/starship/oracle` | 9 |
+| `@stacbuild/starship/oracle` | 10 |
 | `@stacbuild/starship/cli` | 9 |
 
 ## `@stacbuild/starship/core`
@@ -964,7 +964,7 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, or app workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
@@ -1382,6 +1382,23 @@ Example:
 ```text
 finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"
 fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
+```
+
+### `oracle/no-redundant-callee-law`
+
+@tanstack/oracles mutates the whole static call tree of every function a law owns, so a law that owns only helpers another law's function already calls in the same file repeats that law: it splits one module's promise into micro-laws a person must approve one by one.
+
+Fixes:
+
+- `[safe]` Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.
+- `[care]` When the helper is a rule of its own that other modules call, move it to its own module, such as \<name>-rules.ts; a law that owns a function in another file than its caller is never redundant.
+- `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: law "retry-delay" owns src/jobs-policy.ts#retryDelaySeconds, which settle calls, and law "settle" owns src/jobs-policy.ts#settle
+fixed:   law "settle" owns src/jobs-policy.ts#settle and states the retry delay; "retry-delay" is gone
 ```
 
 ## `@stacbuild/starship/cli`

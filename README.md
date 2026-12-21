@@ -44,6 +44,7 @@ bunx starship check --fast # repo-wide checks only (when CI runs lint and oracle
 bunx starship lint         # Oxlint compiled automatically from starship.config.ts
 bunx starship oracle       # every *.oracle.test.ts file through the gap check
 bunx starship next         # the one next objective toward Full Starship; exit 0 when none is left
+bunx starship laws --diff  # the oracle laws that differ from oracles.lock, grouped for human review
 ```
 
 ```text

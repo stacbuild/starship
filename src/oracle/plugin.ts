@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { Option, Schema } from "effect";
 import { evaluateTestPlacement, StarshipKind } from "../core/index.ts";
@@ -24,6 +24,9 @@ import {
   isTestSupportFile,
 } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
+import { clearPackageCache, nearestPackage } from "./package-files.ts";
+import { clearRedundantLawCaches, noRedundantCalleeLaw } from "./redundant-laws.ts";
+import type { OracleLintPlugin, RuleContext, RuleDefinition } from "./rule.ts";
 import type { SymbolicValue } from "./scope.ts";
 import type { StaticLookup } from "./static-text.ts";
 import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
@@ -42,32 +45,13 @@ import {
 
 export type { AstNode } from "./ast.ts";
 
-export type RuleReport = {
-  readonly node: AstNode;
-  readonly message: string;
-};
-
-export type RuleContext = {
-  readonly filename: string;
-  readonly options?: ReadonlyArray<unknown>;
-  report(descriptor: RuleReport): void;
-};
-
-export type RuleListener = (node: AstNode) => void;
-
-export type RuleDefinition = {
-  readonly meta: {
-    readonly type: "problem" | "suggestion";
-    readonly docs: { readonly description: string };
-    readonly schema: ReadonlyArray<unknown>;
-  };
-  create(context: RuleContext): Record<string, RuleListener>;
-};
-
-export type OracleLintPlugin = {
-  readonly meta: { readonly name: string };
-  readonly rules: Readonly<Record<string, RuleDefinition>>;
-};
+export type {
+  OracleLintPlugin,
+  RuleContext,
+  RuleDefinition,
+  RuleListener,
+  RuleReport,
+} from "./rule.ts";
 
 const FACADE_PACKAGE = "@stacbuild/starship";
 
@@ -232,55 +216,7 @@ function isReference(node: AstNode): boolean {
   return true;
 }
 
-type PackageInfo = {
-  readonly dir: string;
-  readonly name?: string;
-};
-
-const packageCache = new Map<string, PackageInfo | undefined>();
-
-const PackageJson = Schema.Struct({
-  name: Schema.optionalKey(Schema.String),
-});
-
-const decodePackageJson = Schema.decodeUnknownOption(Schema.fromJsonString(PackageJson));
-
-function readPackage(dir: string): PackageInfo | undefined {
-  const path = join(dir, "package.json");
-  if (!existsSync(path)) {
-    return undefined;
-  }
-  const manifest = Option.getOrUndefined(decodePackageJson(readFileSync(path, "utf8")));
-  const name = manifest?.name;
-  if (name === undefined || name.length === 0) {
-    return undefined;
-  }
-  return { dir, name };
-}
-
-export function nearestPackage(filename: string): PackageInfo | undefined {
-  let dir = dirname(resolve(filename));
-  const visited: Array<string> = [];
-  while (true) {
-    if (packageCache.has(dir)) {
-      const cached = packageCache.get(dir);
-      for (const seen of visited) {
-        packageCache.set(seen, cached);
-      }
-      return cached;
-    }
-    visited.push(dir);
-    const found = readPackage(dir);
-    const parent = dirname(dir);
-    if (found !== undefined || parent === dir) {
-      for (const seen of visited) {
-        packageCache.set(seen, found);
-      }
-      return found;
-    }
-    dir = parent;
-  }
-}
+export { nearestPackage } from "./package-files.ts";
 
 function insideFacade(filename: string): boolean {
   const owner = nearestPackage(filename);
@@ -291,7 +227,8 @@ function insideFacade(filename: string): boolean {
 }
 
 export function clearOraclePluginCaches(): void {
-  packageCache.clear();
+  clearPackageCache();
+  clearRedundantLawCaches();
 }
 
 function findRepoRoot(filename: string): string {
@@ -1587,6 +1524,7 @@ export const oraclePlugin: OracleLintPlugin = {
     "require-oracle-tests": requireOracleTests,
     "law-concise": lawConcise,
     "no-fake-attribution": noFakeAttribution,
+    "no-redundant-callee-law": noRedundantCalleeLaw,
   },
 };
 

@@ -106,8 +106,10 @@ file, so a repository can turn the lock on before it writes its first oracle.
 
 A changed law changes what the code must do, so a person approves it:
 
-1. An agent proposes the law change in the oracle file and runs `starship check`.
-2. A person reads the printed diff and approves it.
+1. An agent proposes the law change in the oracle file, runs `starship check`, and prints
+   `starship laws --diff` verbatim.
+2. A person reads the pending laws (each statement in full, a changed one with its old text,
+   new text, and changed words) and approves them.
 3. With that approval, someone runs `starship oracle lock`, which rewrites the lock from the oracle
    files, and commits the lock with the oracle change.
 
