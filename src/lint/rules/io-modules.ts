@@ -1,6 +1,7 @@
 import { matchModulePattern, matchPackagePattern, packageNameOf } from "../../core/index.ts";
 import type { AstNode } from "./ast.ts";
-import { memberName, propertyName, stringLiteralValue } from "./ast.ts";
+import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
+import { declaringScope } from "./bindings.ts";
 import { FUNCTION_TYPES, walkAst } from "./branches.ts";
 
 export type IoSets = {
@@ -78,9 +79,15 @@ const PLATFORM_PACKAGE = /^@effect\/platform(?:-[a-z0-9-]+)?$/;
 
 const PLATFORM_HTTP_MODULE = /^(?!HttpApi)[A-Za-z]*Http[A-Za-z]*$/;
 
+const HTTP_API_MODULES: ReadonlyArray<string> = ["effect/http-api", "effect/unstable/httpapi"];
+
+const HTTP_API_CLIENT = "HttpApiClient";
+
 const HTTP_GLOBALS: ReadonlySet<string> = new Set(["fetch", "XMLHttpRequest", "WebSocket"]);
 
 const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
+
+const BUN = "Bun";
 
 export const BUN_IO_MEMBERS: ReadonlySet<string> = new Set([
   "spawn",
@@ -142,6 +149,9 @@ export function isDatabaseModule(sets: IoSets, specifier: string): boolean {
   );
 }
 
+const isPlatformHttpName = (name: string): boolean =>
+  name === HTTP_API_CLIENT || PLATFORM_HTTP_MODULE.test(name);
+
 function isPlatformHttp(use: Pick<ModuleUse, "specifier" | "names">): boolean {
   const name = packageNameOf(use.specifier);
   if (!PLATFORM_PACKAGE.test(name)) {
@@ -149,18 +159,28 @@ function isPlatformHttp(use: Pick<ModuleUse, "specifier" | "names">): boolean {
   }
   const [module] = use.specifier.slice(name.length + 1).split("/");
   if (module !== undefined && module !== "") {
-    return PLATFORM_HTTP_MODULE.test(module);
+    return isPlatformHttpName(module);
   }
-  return (
-    use.names === undefined || use.names.some((imported) => PLATFORM_HTTP_MODULE.test(imported))
-  );
+  return use.names === undefined || use.names.some(isPlatformHttpName);
+}
+
+function isHttpApiClient(use: Pick<ModuleUse, "specifier" | "names">): boolean {
+  const base = HTTP_API_MODULES.find((module) => matchModulePattern(module, use.specifier));
+  if (base === undefined) {
+    return false;
+  }
+  const [module] = use.specifier.slice(base.length + 1).split("/");
+  return module !== undefined && module !== ""
+    ? module === HTTP_API_CLIENT
+    : use.names?.includes(HTTP_API_CLIENT) === true;
 }
 
 export function isHttpModule(sets: IoSets, use: Pick<ModuleUse, "specifier" | "names">): boolean {
   return (
     anyModule(HTTP_MODULES, use.specifier) ||
     anyPackage([...HTTP_PACKAGES, ...(sets.httpPackages ?? [])], use.specifier) ||
-    isPlatformHttp(use)
+    isPlatformHttp(use) ||
+    isHttpApiClient(use)
   );
 }
 
@@ -182,7 +202,7 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
 }
 
 export function globalIoOf(use: GlobalUse): IoClass {
-  return use.name.startsWith("Bun.") ? "other I/O" : "HTTP";
+  return use.name.startsWith(`${BUN}.`) ? "other I/O" : "HTTP";
 }
 
 function allTyped(specifiers: ReadonlyArray<AstNode | null>, field: "importKind" | "exportKind") {
@@ -291,6 +311,8 @@ function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
       return parent.local === node;
     case "CatchClause":
       return parent.param === node;
+    case "TSParameterProperty":
+      return parent.parameter === node;
     default:
       return inPattern(node, parent, ancestors.at(-2));
   }
@@ -320,48 +342,98 @@ function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean 
 const inTypeContext = (ancestors: ReadonlyArray<AstNode>): boolean =>
   ancestors.some((ancestor) => TYPE_CONTEXTS.has(ancestor.type));
 
-function globalUseOf(node: AstNode, ancestors: ReadonlyArray<AstNode>): GlobalUse | undefined {
-  if (node.type === "Identifier") {
-    return node.name !== undefined &&
-      HTTP_GLOBALS.has(node.name) &&
-      !isBinding(node, ancestors) &&
-      isReference(node, ancestors)
-      ? { node, name: node.name }
-      : undefined;
-  }
-  if (node.type !== "MemberExpression" || node.object?.type !== "Identifier") {
-    return undefined;
-  }
-  const holder = node.object.name ?? "";
-  const member = memberName(node) ?? "";
+function holderUse(node: AstNode, holder: string, member: string): GlobalUse | undefined {
   if (GLOBAL_OBJECTS.has(holder) && HTTP_GLOBALS.has(member)) {
     return { node, name: `${holder}.${member}` };
   }
-  return holder === "Bun" && BUN_IO_MEMBERS.has(member)
-    ? { node, name: `Bun.${member}` }
+  return holder === BUN && BUN_IO_MEMBERS.has(member)
+    ? { node, name: `${BUN}.${member}` }
     : undefined;
+}
+
+function destructured(
+  pattern: AstNode | null | undefined,
+  source: AstNode | null | undefined,
+): ReadonlyArray<GlobalUse> {
+  const holder = unwrapTypeWrappers(source);
+  if (pattern?.type !== "ObjectPattern" || holder?.type !== "Identifier") {
+    return [];
+  }
+  return (pattern.properties ?? []).flatMap((property) => {
+    const key =
+      property?.type !== "Property"
+        ? undefined
+        : property.computed === true
+          ? stringLiteralValue(property.key)
+          : propertyName(property.key);
+    const use =
+      property === null || key === undefined
+        ? undefined
+        : holderUse(property, holder.name ?? "", key);
+    return use === undefined ? [] : [use];
+  });
+}
+
+function globalUsesOf(node: AstNode, ancestors: ReadonlyArray<AstNode>): ReadonlyArray<GlobalUse> {
+  switch (node.type) {
+    case "Identifier":
+      return node.name !== undefined &&
+        HTTP_GLOBALS.has(node.name) &&
+        !isBinding(node, ancestors) &&
+        isReference(node, ancestors)
+        ? [{ node, name: node.name }]
+        : [];
+    case "MemberExpression": {
+      const use =
+        node.object?.type === "Identifier"
+          ? holderUse(node, node.object.name ?? "", memberName(node) ?? "")
+          : undefined;
+      return use === undefined ? [] : [use];
+    }
+    case "VariableDeclarator":
+      return destructured(node.id, node.init);
+    case "AssignmentExpression":
+      return destructured(node.left, node.right);
+    default:
+      return [];
+  }
 }
 
 function rootName(use: GlobalUse): string {
   return use.name.split(".")[0] ?? use.name;
 }
 
+type GlobalCandidate = {
+  readonly use: GlobalUse;
+  readonly chain: ReadonlyArray<AstNode>;
+};
+
 export function scanIo(program: AstNode): IoScan {
   const modules: Array<ModuleUse> = [];
-  const globals: Array<GlobalUse> = [];
-  const bound = new Set<string>();
+  const candidates: Array<GlobalCandidate> = [];
+  const declared = new Map<AstNode, Set<string>>();
   walkAst(program, (node, ancestors) => {
     const module = moduleUseOf(node, ancestors.at(-1));
     if (module !== undefined) {
       modules.push(module);
     }
-    if (node.type === "Identifier" && node.name !== undefined && isBinding(node, ancestors)) {
-      bound.add(node.name);
+    const scope =
+      node.type === "Identifier" && node.name !== undefined && isBinding(node, ancestors)
+        ? declaringScope(node, ancestors)
+        : undefined;
+    if (scope !== undefined && node.name !== undefined) {
+      declared.set(scope, (declared.get(scope) ?? new Set()).add(node.name));
     }
-    const global = inTypeContext(ancestors) ? undefined : globalUseOf(node, ancestors);
-    if (global !== undefined) {
-      globals.push(global);
+    if (!inTypeContext(ancestors)) {
+      for (const use of globalUsesOf(node, ancestors)) {
+        candidates.push({ use, chain: [...ancestors] });
+      }
     }
   });
-  return { modules, globals: globals.filter((use) => !bound.has(rootName(use))) };
+  const shadowed = ({ use, chain }: GlobalCandidate): boolean =>
+    chain.some((scope) => declared.get(scope)?.has(rootName(use)) === true);
+  return {
+    modules,
+    globals: candidates.flatMap((candidate) => (shadowed(candidate) ? [] : [candidate.use])),
+  };
 }

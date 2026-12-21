@@ -7,7 +7,7 @@ import type {
   StarshipConfig,
   StrictOwnership,
 } from "../core/index.ts";
-import { isProductionFile, strictOwnershipOf } from "../core/index.ts";
+import { isProductionFile, matchGlob, matchGlobWithin, strictOwnershipOf } from "../core/index.ts";
 import { holds, listRepoFiles, ownerDir } from "../dag/index.ts";
 import type { AdapterLockOptions } from "../lint/index.ts";
 import { evaluateAdapterLocks } from "../lint/index.ts";
@@ -28,18 +28,31 @@ function workspaceRelative(dir: string, file: string): string {
   return dir === "." ? file : file.slice(dir.length + 1);
 }
 
+function globReaches(path: string, base: string, dir: string): boolean {
+  return base !== path && holds(base, dir);
+}
+
 export function ownershipWaiversOf(
   dir: string,
   dirs: ReadonlyArray<string>,
   waivers: ReadonlyArray<string>,
+  owned: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> {
   return waivers.flatMap((path) => {
     if (dir !== "." && (path === dir || dir.startsWith(`${path}/`))) {
       return ["**"];
     }
     const prefix = literalPrefix(path);
-    return holds(dir, path) && ownerDir(dirs, prefix.length === 0 ? "." : prefix) === dir
-      ? [workspaceRelative(dir, path)]
+    const base = prefix.length === 0 ? "." : prefix;
+    if (holds(dir, path) && ownerDir(dirs, base) === dir) {
+      return [workspaceRelative(dir, path)];
+    }
+    return globReaches(path, base, dir)
+      ? owned.flatMap((file) =>
+          matchGlob(path, file) || matchGlobWithin(path, file)
+            ? [workspaceRelative(dir, file)]
+            : [],
+        )
       : [];
   });
 }
@@ -89,6 +102,8 @@ function readOwnershipWaivers(
 const hasAdapters = (workspace: CompiledWorkspace): boolean =>
   workspace.kind === "domain" || workspace.kind === "vendor";
 
+const isGlob = (path: string): boolean => literalPrefix(path) !== path;
+
 export function strictPackagesOf(
   root: string,
   config: StarshipConfig,
@@ -106,18 +121,23 @@ export function strictPackagesOf(
     return Result.fail(waivers.failure);
   }
   const dirs = policy.workspaces.map((workspace) => workspace.dir);
-  const files = strict.some(({ workspace }) => hasAdapters(workspace)) ? listRepoFiles(root) : [];
+  const files =
+    strict.some(({ workspace }) => hasAdapters(workspace)) || waivers.success.some(isGlob)
+      ? listRepoFiles(root)
+      : [];
   const options = adapterOptions(config, policy);
   return Result.succeed(
     new Map(
       strict.map(({ workspace, ownership }) => {
-        const owned = hasAdapters(workspace)
-          ? files.filter((file) => ownerDir(dirs, file) === workspace.dir)
-          : [];
+        const owned = files.filter(
+          (file) =>
+            ownerDir(dirs, file) === workspace.dir &&
+            isProductionFile(workspaceRelative(workspace.dir, file)),
+        );
         const exclude = [
           ...ownership.exclude,
-          ...passingAdapters(root, workspace.dir, owned, options),
-          ...ownershipWaiversOf(workspace.dir, dirs, waivers.success),
+          ...(hasAdapters(workspace) ? passingAdapters(root, workspace.dir, owned, options) : []),
+          ...ownershipWaiversOf(workspace.dir, dirs, waivers.success, owned),
         ];
         return [workspace.name, { exclude: [...new Set(exclude)] }] as const;
       }),

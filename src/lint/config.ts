@@ -132,6 +132,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
       root,
       scope,
       policy,
+      discovered,
       jsPluginNames: new Set((options.jsPlugins ?? []).map((plugin) => plugin.name)),
       externalImports: options.externalImports ?? [],
     }),

@@ -131,7 +131,7 @@ const findingsOf = (report: ReturnType<typeof checkE2e>): ReadonlyArray<string> 
   report.findings.map((finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`);
 
 describe("starship check e2e", () => {
-  test("e2e-scripts rejects --retry, --retries, --rerun-each, and --repeat-each in an E2E workspace's scripts unless the value is 0", () => {
+  test("e2e-scripts rejects --retry, --retries, --rerun-each, and --repeat-each in an E2E workspace's scripts unless they run each test once", () => {
     const report = checked(
       {
         ...BASE_FILES,
@@ -139,7 +139,7 @@ describe("starship check e2e", () => {
           test: "bun test --retry 3 src",
           flaky: "bun test --rerun-each=5",
           pw: "playwright test --retries=2 --repeat-each 4",
-          once: "bun test --retry=0 && playwright test --retries 0",
+          once: "bun test --retry=0 && playwright test --retries 0 --repeat-each 1",
           bare: "bun test --retry",
           other: "bun test --retryable --rerun-eachx=2",
         }),
@@ -150,7 +150,7 @@ describe("starship check e2e", () => {
       'starship/e2e-no-retries packages/e2e/package.json: script "test" of E2E workspace @x/e2e passes --retry; E2E tests run once, so drop the flag or set it to 0.',
       'starship/e2e-no-retries packages/e2e/package.json: script "flaky" of E2E workspace @x/e2e passes --rerun-each; E2E tests run once, so drop the flag or set it to 0.',
       'starship/e2e-no-retries packages/e2e/package.json: script "pw" of E2E workspace @x/e2e passes --retries; E2E tests run once, so drop the flag or set it to 0.',
-      'starship/e2e-no-retries packages/e2e/package.json: script "pw" of E2E workspace @x/e2e passes --repeat-each; E2E tests run once, so drop the flag or set it to 0.',
+      'starship/e2e-no-retries packages/e2e/package.json: script "pw" of E2E workspace @x/e2e passes --repeat-each; E2E tests run once, so drop the flag or set it to 1.',
       'starship/e2e-no-retries packages/e2e/package.json: script "bare" of E2E workspace @x/e2e passes --retry; E2E tests run once, so drop the flag or set it to 0.',
     ]);
     expect(report.targets).toBeUndefined();
@@ -237,6 +237,35 @@ describe("starship check e2e", () => {
       lines: ["✓ e2e: 1 workspace(s), no retries, 2/3 target(s) covered, 1 exempt"],
       failures: 0,
     });
+  });
+
+  test("covers an endpoint of a topLevel group by any call ending in .<endpoint>(...) or by its path, not by a bare reference", () => {
+    const report = checked(
+      {
+        ...BASE_FILES,
+        "packages/e2e/package.json": manifest("@x/e2e"),
+        "packages/e2e/src/system.e2e.test.ts": lines(
+          "export {};",
+          "await client.health();",
+          "await client.system.version();",
+          'await fetch("/metrics");',
+          "export const later = client.status;",
+        ),
+        "packages/wire/src/system.ts": lines(
+          'import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+          'export class SystemGroup extends HttpApiGroup.make("system", { topLevel: true })',
+          '  .add(HttpApiEndpoint.get("health", "/health"))',
+          '  .add(HttpApiEndpoint.get("version", "/version"))',
+          '  .add(HttpApiEndpoint.get("metrics", "/metrics"))',
+          '  .add(HttpApiEndpoint.get("status", "/status")) {}',
+        ),
+      },
+      { workspaces: ["@x/e2e"], coverage: { api: { package: "@x/wire" } } },
+    );
+    expect(findingsOf(report)).toEqual([
+      "starship/e2e-uncovered packages/wire/src/system.ts: system.status (/status) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+    ]);
+    expect(report).toMatchObject({ targets: 4, covered: 3, exempt: 0 });
   });
 
   test("starship check runs the e2e step only when Starship.e2e() is declared", () => {

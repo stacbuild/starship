@@ -406,11 +406,18 @@ strict follows from their kind:
 | `platform`, `app`, `tooling` | when a `strict` rule selects it | the selecting rules' `exclude` paths |
 
 `starship oracle` evaluates Lock B1 and Lock B2 on every run with the predicate the lint rules use
-(`evaluateAdapterLocks`), so a stowaway or an over-cap adapter is owned even when lint is skipped. A
-`strict` rule that selects a `shared`, `domain`, or `vendor` workspace, by `kind` or by name, fails
-`Starship.define`. Stage a temporary exclusion for those kinds with a sunset `waiveOwnership`
-entry (see [sunsets](#sunsets-papercuts-and-context)), never with `exclude`. `--strict-ownership`
-makes every checked package strict.
+(`evaluateAdapterLocks`), so a stowaway or an over-cap adapter is owned even when lint is skipped.
+`Starship.define` rejects a `strict` rule whose `kind` lists `shared`, `domain`, or `vendor`, or
+whose `packages` names a package declared by name in `workspaces.packages` with one of those kinds.
+A package of those kinds that only a `workspaces.globs` entry declares passes `Starship.define` and
+is still strict by kind at run time. Stage a temporary exclusion for those kinds with a sunset
+`waiveOwnership` entry (see [sunsets](#sunsets-papercuts-and-context)), never with `exclude`. A
+`waiveOwnership` path may be a glob that spans workspaces, such as `packages/*/src/legacy/**`; each
+strict package leaves out its production files that the glob matches. `--strict-ownership` makes
+every checked package strict.
+
+A strict package with no `*.oracle.test.ts` file fails when it still has a production file under
+`src/` outside its exclusions, and is skipped when every production file is excluded.
 
 ### ioWalls
 
@@ -419,7 +426,7 @@ workspaces; `Starship.ioWalls(...)` only tunes them.
 
 | Rule | Lock | Reports |
 | :--- | :--- | :--- |
-| `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import. |
+| `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
 | `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total, counted as `thinShell` counts them. |
 
@@ -431,8 +438,10 @@ workspaces; `Starship.ioWalls(...)` only tunes them.
   `@planetscale/database`.
 - **HTTP set:** `effect/http`, `effect/unstable/http`, the HTTP modules of `@effect/platform*`,
   `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `node:http`, `node:https`,
-  `node:http2`, and `httpPackages`. HTTP API declarations (`effect/unstable/httpapi` and the
-  `HttpApi*` modules) are not transport, so a `shared` wire package may import them.
+  `node:http2`, `httpPackages`, and the `HttpApiClient` module of `effect/http-api`,
+  `effect/unstable/httpapi`, and `@effect/platform*` (as a subpath or a named import). The other
+  HTTP API declarations (`HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `HttpApiError`,
+  `HttpApiSchema`) are not transport, so a `shared` wire package may import them.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
@@ -449,8 +458,9 @@ Starship.ioWalls({
 
 ### e2e
 
-Declares the workspaces that hold E2E tests. Each must be declared in `workspaces` with kind
-`tooling`, and every test file in it is a `*.e2e.test.*` file.
+Declares the workspaces that hold E2E tests. `Starship.define` requires each one to be declared
+by name in `workspaces.packages` with kind `"tooling"`; a `workspaces.globs` entry does not count.
+Every test file in it is a `*.e2e.test.*` file.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
@@ -483,12 +493,13 @@ With a `coverage` object it also fails on every target no E2E file or E2E testki
 | `unions` | The tags of the `Schema.TaggedStruct` members of the named module-level export, such as a queue job union; opt-in, since a browser cannot reach them | `<export>:<tag>` |
 
 An API target counts as reached when an E2E file or E2E testkit holds a typed client call chain
-ending in `<group>.<endpoint>`, or a string or template literal that matches its path (`:param`
-and `$param` match one segment, and the query string is ignored); a route target, when a literal
-matches its path; a union tag, when a string literal equals it. `exempt` lists target ids left
-out on purpose, each with its `why`; an entry whose target is gone or already covered fails as
-`starship/e2e-stale-exempt`. Without `coverage`, or with `coverage: false`, the step checks the
-scripts only.
+ending in `<group>.<endpoint>` (for a group made with `{ topLevel: true }`, any call ending in
+`.<endpoint>(...)`, such as `client.health()`), or a string or template literal that matches its
+path (`:param` and `$param` match one segment, and the query string is ignored); a route target,
+when a literal matches its path; a union tag, when a string literal equals it. `exempt` lists
+target ids left out on purpose, each with its `why`; an entry whose target is gone or already
+covered fails as `starship/e2e-stale-exempt`. Without `coverage`, or with `coverage: false`, the
+step checks the scripts only.
 
 ```ts
 Starship.e2e({

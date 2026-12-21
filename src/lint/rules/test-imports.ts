@@ -16,7 +16,7 @@ import { moduleSourceListeners } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
 import type { IoScan, IoSets, ModuleUse } from "./io-modules.ts";
 import { BUN_IO_MEMBERS, isDatabaseModule, isHttpModule, scanIo } from "./io-modules.ts";
-import { fileCandidates } from "./resolve.ts";
+import { fileCandidates, ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -40,7 +40,12 @@ type ContractOptions = typeof ContractOptions.Type;
 
 const contractOptionsOf = cachedOptions(Schema.decodeUnknownOption(ContractOptions));
 
-const scopeOptionsOf = cachedOptions(Schema.decodeUnknownOption(Schema.Struct(ScopeFields)));
+const TestImportOptions = Schema.Struct({
+  ...ScopeFields,
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+});
+
+const testImportOptionsOf = cachedOptions(Schema.decodeUnknownOption(TestImportOptions));
 
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
 
@@ -165,18 +170,23 @@ export const noTestImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow production files of app, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require.",
+        "Disallow production files of app, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require, including through a workspace package's exports.",
     },
     schema: [
       {
         type: "object",
-        properties: SCOPE_SCHEMA_PROPERTIES,
+        properties: {
+          ...SCOPE_SCHEMA_PROPERTIES,
+          packages: { type: "array", items: { type: "object" } },
+        },
         additionalProperties: false,
       },
     ],
   },
   create(context) {
-    const options = isLintedFile(context.filename) ? scopeOptionsOf(context.options) : undefined;
+    const options = isLintedFile(context.filename)
+      ? testImportOptionsOf(context.options)
+      : undefined;
     const file = resolve(context.filename);
     const rel =
       options === undefined || !isProductionFile(file)
@@ -186,18 +196,23 @@ export const noTestImports: RuleDefinition = {
       options === undefined || rel === undefined
         ? undefined
         : owningWorkspace(options.workspaces, rel);
-    if (workspace === undefined || workspace.kind === "tooling") {
+    if (options === undefined || workspace === undefined || workspace.kind === "tooling") {
       return {};
     }
+    const packages = options.packages ?? [];
     return moduleSourceListeners((node, specifier) => {
-      const [target] = isRelativeSpecifier(specifier)
-        ? fileCandidates(resolve(dirname(file), specifier))
-        : [specifier];
-      if (isTestSupportFile(specifier) || (target !== undefined && isTestSupportFile(target))) {
+      const target = isTestSupportFile(specifier)
+        ? undefined
+        : resolveModuleFiles(file, specifier, packages, options.root).find(isTestSupportFile);
+      const through =
+        target === undefined || isRelativeSpecifier(specifier)
+          ? ""
+          : ` (it resolves to ${repoRelative(options.root, target) ?? target})`;
+      if (isTestSupportFile(specifier) || target !== undefined) {
         context.report({
           node,
           message: formatOxlintMessage(
-            `${rel} is production code in ${describeWorkspace(workspace)} and must not import the test support module "${specifier}".`,
+            `${rel} is production code in ${describeWorkspace(workspace)} and must not import the test support module "${specifier}"${through}.`,
             LINT_RULE_META["starship/no-test-imports"],
           ),
         });

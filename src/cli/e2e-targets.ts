@@ -1,6 +1,6 @@
 import { parseSync } from "oxc-parser";
 import type { AstNode } from "../lint/rules/ast.ts";
-import { memberAccess, memberName, stringLiteralValue } from "../lint/rules/ast.ts";
+import { memberAccess, memberName, propertyName, stringLiteralValue } from "../lint/rules/ast.ts";
 import { childNodes, isAstNode, walkAst } from "../lint/rules/branches.ts";
 
 const PATH_PARAM = "\u0000";
@@ -12,12 +12,14 @@ export type SourceFile = {
 
 export type E2eUsage = {
   readonly members: ReadonlySet<string>;
+  readonly calls: ReadonlySet<string>;
   readonly strings: ReadonlySet<string>;
 };
 
 type ApiTarget = {
   readonly id: string;
   readonly member: string | undefined;
+  readonly call: string | undefined;
   readonly path: string;
   readonly file: string;
 };
@@ -64,6 +66,7 @@ function templatePattern(node: AstNode): string | undefined {
 
 export function collectUsage(files: ReadonlyArray<SourceFile>): E2eUsage {
   const members = new Set<string>();
+  const calls = new Set<string>();
   const strings = new Set<string>();
   for (const file of files) {
     const program = parseProgram(file);
@@ -84,9 +87,16 @@ export function collectUsage(files: ReadonlyArray<SourceFile>): E2eUsage {
       if (groupName !== undefined && endpoint !== undefined) {
         members.add(`${groupName}.${endpoint}`);
       }
+      const called =
+        node.type === "CallExpression" && node.callee?.type === "MemberExpression"
+          ? memberName(node.callee)
+          : undefined;
+      if (called !== undefined) {
+        calls.add(called);
+      }
     });
   }
-  return { members, strings };
+  return { members, calls, strings };
 }
 
 function topLevelDeclarators(program: AstNode): ReadonlyArray<AstNode> {
@@ -150,6 +160,23 @@ function isCallOf(node: AstNode, obj: string, props: ReadonlySet<string>): boole
 
 const MAKE: ReadonlySet<string> = new Set(["make"]);
 
+function isTopLevel(options: AstNode | null | undefined): boolean {
+  return (
+    options?.type === "ObjectExpression" &&
+    (options.properties ?? []).some((property) => {
+      const value =
+        property !== null && typeof property.value === "object" ? property.value : undefined;
+      return (
+        property?.type === "Property" &&
+        property.computed !== true &&
+        propertyName(property.key) === "topLevel" &&
+        value?.type === "Literal" &&
+        value.value === true
+      );
+    })
+  );
+}
+
 function endpointArguments(node: AstNode): ReadonlyArray<AstNode | null> | undefined {
   if (isCallOf(node, "HttpApiEndpoint", ENDPOINT_METHODS)) {
     return callArguments(node);
@@ -167,10 +194,13 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
       return [];
     }
     let group: string | undefined;
+    let topLevel = false;
     const endpoints: Array<{ readonly name: string; readonly path: string }> = [];
     walkAst(scope.program, (node) => {
       if (group === undefined && isCallOf(node, "HttpApiGroup", MAKE)) {
-        group = stringOf(scope, callArguments(node)[0]);
+        const [name, options] = callArguments(node);
+        group = stringOf(scope, name);
+        topLevel = isTopLevel(options);
       }
       const args = endpointArguments(node);
       const name = args === undefined ? undefined : stringOf(scope, args[0]);
@@ -181,7 +211,8 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
     });
     return endpoints.map(({ name, path }) => ({
       id: group === undefined ? name : `${group}.${name}`,
-      member: group === undefined ? undefined : `${group}.${name}`,
+      member: group === undefined || topLevel ? undefined : `${group}.${name}`,
+      call: topLevel ? name : undefined,
       path,
       file: file.file,
     }));

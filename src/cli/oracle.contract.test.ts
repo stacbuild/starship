@@ -654,6 +654,61 @@ describe("strict ownership from starship.config.ts", () => {
     expect(ownershipWaiversOf("packages/other", ["packages/other"], waivers)).toEqual(["**"]);
   });
 
+  test("maps a waiver glob that spans workspaces onto the production files it matches in each strict workspace", () => {
+    const dirs = [".", "packages/orders", "packages/orders/tools", "packages/stripe"];
+    const owned = [
+      "packages/orders/src/legacy.ts",
+      "packages/orders/src/orders.ts",
+      "packages/orders/src/repo/db.ts",
+    ];
+    expect(
+      ownershipWaiversOf("packages/orders", dirs, ["packages/*/src/legacy.ts"], owned),
+    ).toEqual(["src/legacy.ts"]);
+    expect(ownershipWaiversOf("packages/orders", dirs, ["packages/*/src/**"], owned)).toEqual([
+      "src/legacy.ts",
+      "src/orders.ts",
+      "src/repo/db.ts",
+    ]);
+    expect(ownershipWaiversOf("packages/orders", dirs, ["**/repo"], owned)).toEqual([
+      "src/repo/db.ts",
+    ]);
+    expect(
+      ownershipWaiversOf(
+        "packages/orders/tools",
+        dirs,
+        ["packages/*/src/**"],
+        ["packages/orders/tools/src/run.ts"],
+      ),
+    ).toEqual([]);
+
+    const root = strictRepo(STRICT_CONFIG, {
+      "sunsets.yaml": lines(
+        "- id: legacy-oracles",
+        "  paths: [packages]",
+        "  reason: The legacy modules have no oracles yet.",
+        "  trigger: { kind: state, check: Oracles own the legacy modules }",
+        '  expires: "2099-01-01"',
+        "  remove: Write the oracles.",
+        "  owner: alice",
+        "  waiveOwnership:",
+        "    - { path: packages/*/src/legacy.ts }",
+        "    - { path: packages/*/src/http/** }",
+      ),
+      "packages/orders/src/legacy.ts": STOWAWAY,
+      "packages/orders/src/orders.ts": STOWAWAY,
+      "packages/orders/src/http/parse.ts": STOWAWAY,
+      "packages/orders/src/legacy.contract.test.ts": PLAIN_TEST,
+      "packages/stripe/src/http/client.ts": HTTP_ADAPTER,
+      "packages/model/src/legacy.ts": STOWAWAY,
+    });
+    expect(strictEntries(root)).toEqual([
+      ["@example/http", { exclude: ["src/client.ts"] }],
+      ["@example/model", { exclude: ["src/legacy.ts"] }],
+      ["@example/orders", { exclude: ["src/legacy.ts", "src/http/parse.ts"] }],
+      ["@example/stripe", { exclude: ["src/http/client.ts"] }],
+    ]);
+  });
+
   test("refuses to run on a config that fails to load or a sunsets ledger it cannot read, instead of running without their exclusions", async () => {
     const root = strictRepo({
       ...STRICT_CONFIG,

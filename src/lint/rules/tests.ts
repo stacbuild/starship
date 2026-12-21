@@ -299,6 +299,7 @@ const SPY_MATCHERS: ReadonlySet<string> = new Set([
 const SNAPSHOT_MATCHERS: ReadonlySet<string> = new Set([
   "toMatchSnapshot",
   "toMatchInlineSnapshot",
+  "toMatchFileSnapshot",
   "toThrowErrorMatchingSnapshot",
   "toThrowErrorMatchingInlineSnapshot",
 ]);
@@ -306,6 +307,8 @@ const SNAPSHOT_MATCHERS: ReadonlySet<string> = new Set([
 const DOM_RENDER_MODULES: ReadonlyArray<string> = [
   "react-dom/server",
   "react-dom/server.*",
+  "react-dom/static",
+  "react-dom/static.*",
   "react-dom/test-utils",
   "react-test-renderer",
   "jsdom",
@@ -382,7 +385,7 @@ export const noSnapshotTests: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow snapshot assertions in tests and testkits: toMatchSnapshot, toMatchInlineSnapshot, toThrowErrorMatchingSnapshot, toThrowErrorMatchingInlineSnapshot, and expect.addSnapshotSerializer.",
+        "Disallow snapshot assertions in tests and testkits: toMatchSnapshot, toMatchInlineSnapshot, toMatchFileSnapshot, toThrowErrorMatchingSnapshot, toThrowErrorMatchingInlineSnapshot, and expect.addSnapshotSerializer.",
     },
     schema: [],
   },
@@ -417,7 +420,7 @@ export const noDomRenderTests: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow DOM rendering in tests and testkits: imports of react-dom/server, react-dom/test-utils, react-test-renderer, @testing-library/*, jsdom, happy-dom, @happy-dom/*, and linkedom.",
+        "Disallow DOM rendering in tests and testkits: imports of react-dom/server, react-dom/static, react-dom/test-utils, react-test-renderer, @testing-library/*, jsdom, happy-dom, @happy-dom/*, and linkedom.",
     },
     schema: [],
   },

@@ -112,18 +112,20 @@ function scriptFindings(root: string, workspace: CompiledWorkspace): ReadonlyArr
     onSome: (manifest) => manifest.scripts ?? {},
   });
   return Object.entries(scripts).flatMap(([name, script]) =>
-    [...script.matchAll(RETRY_FLAG)].flatMap((match) =>
-      (match[2] ?? match[3]) === "0"
+    [...script.matchAll(RETRY_FLAG)].flatMap((match) => {
+      const flag = match[1] ?? "";
+      const allowed = flag === "repeat-each" ? "1" : "0";
+      return (match[2] ?? match[3]) === allowed
         ? []
         : [
             {
               rule: "starship/e2e-no-retries",
               file,
-              detail: `script "${name}" of E2E workspace ${workspace.name} passes --${match[1] ?? ""}; E2E tests run once, so drop the flag or set it to 0.`,
+              detail: `script "${name}" of E2E workspace ${workspace.name} passes --${flag}; E2E tests run once, so drop the flag or set it to ${allowed}.`,
               meta: LINT_RULE_META["starship/e2e-no-retries"],
             },
-          ],
-    ),
+          ];
+    }),
   );
 }
 
@@ -191,6 +193,7 @@ function coverageTargets(
         file: target.file,
         covered:
           (target.member !== undefined && usage.members.has(target.member)) ||
+          (target.call !== undefined && usage.calls.has(target.call)) ||
           pathCovered(target.path, usage.strings, "api"),
       });
     }

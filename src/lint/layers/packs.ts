@@ -18,6 +18,8 @@ import {
   DEFAULT_ADAPTER_MAX_BRANCHES,
   DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
 } from "../rules/io-walls.ts";
+import type { LintWorkspace } from "../workspaces.ts";
+import { resolvablePackageOptions } from "../workspaces.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
 
 export const EFFECT_PLUGIN_NAME = "starship-effect";
@@ -53,6 +55,7 @@ type PacksLayerOptions = {
   readonly root: string;
   readonly scope: RuleScope;
   readonly policy: CompiledPolicy;
+  readonly discovered: ReadonlyArray<LintWorkspace>;
   readonly jsPluginNames: ReadonlySet<string>;
   readonly externalImports: ReadonlyArray<ExternalImportBan>;
 };
@@ -195,9 +198,13 @@ function testKindRules(
   config: StarshipConfig,
   policy: CompiledPolicy,
   scope: RuleScope,
+  discovered: ReadonlyArray<LintWorkspace>,
 ): RuleTable {
   return {
-    "starship/no-test-imports": ["error", scope],
+    "starship/no-test-imports": [
+      "error",
+      { ...scope, packages: resolvablePackageOptions(discovered) },
+    ],
     "starship/contract-boundary": [
       "error",
       definedFields({
@@ -273,7 +280,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       "starship/thin-shell": thinShell === undefined ? "off" : thinShellRule(thinShell, root),
     },
     ioWallsRules(config, policy, scope),
-    testKindRules(config, policy, scope),
+    testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
     oracle === undefined ? none : oracleRules(oracle, scope, e2e?.workspaces ?? []),
   ];

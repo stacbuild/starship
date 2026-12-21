@@ -13,6 +13,7 @@ import {
   memberName,
   moduleSourceListeners,
   propertyName,
+  stringLiteralValue,
   unwrapTypeWrappers,
 } from "./ast.ts";
 import { childNodes, FUNCTION_TYPES, isAstNode } from "./branches.ts";
@@ -27,13 +28,22 @@ import {
   ScopeFields,
 } from "./scope.ts";
 
-const RETRY_KEYS: ReadonlySet<string> = new Set(["retries", "retry", "repeats"]);
+const RUN_ONCE: ReadonlyMap<string, number> = new Map([
+  ["retries", 0],
+  ["retry", 0],
+  ["repeats", 0],
+  ["repeatEach", 1],
+]);
 
 const SLEEP_MODULES: ReadonlySet<string> = new Set(["timers/promises", "node:timers/promises"]);
 
+const EFFECT_SLEEPS: ReadonlySet<string> = new Set(["sleep", "delay"]);
+
+const EFFECT_MODULE = "effect/Effect";
+
 const SLEEP_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["Bun", new Set(["sleep", "sleepSync"])],
-  ["Effect", new Set(["sleep"])],
+  ["Effect", EFFECT_SLEEPS],
 ]);
 
 const TIMER_HOLDERS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
@@ -49,9 +59,9 @@ const E2eImportOptions = Schema.Struct({
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(E2eImportOptions));
 
-function isZero(node: AstNode | null | undefined): boolean {
+function isLiteral(node: AstNode | null | undefined, expected: number): boolean {
   const value = unwrapTypeWrappers(node);
-  return value?.type === "Literal" && value.value === 0;
+  return value?.type === "Literal" && value.value === expected;
 }
 
 export const e2eNoRetries: RuleDefinition = {
@@ -59,7 +69,7 @@ export const e2eNoRetries: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow retries in E2E workspaces: any retries, retry, or repeats object property whose value is not the literal 0, in Playwright config, test.describe.configure, test.use, or anywhere else.",
+        "Disallow retries in E2E workspaces: any retries, retry, or repeats object property whose value is not the literal 0, or repeatEach property whose value is not the literal 1, in Playwright config, test.describe.configure, test.use, or anywhere else.",
     },
     schema: [],
   },
@@ -67,16 +77,19 @@ export const e2eNoRetries: RuleDefinition = {
     return {
       Property(node) {
         const key = node.computed === true ? undefined : propertyName(node.key);
+        const once = key === undefined ? undefined : RUN_ONCE.get(key);
         if (
           node.parent?.type === "ObjectExpression" &&
-          key !== undefined &&
-          RETRY_KEYS.has(key) &&
-          !isZero(node.value !== null && typeof node.value === "object" ? node.value : undefined)
+          once !== undefined &&
+          !isLiteral(
+            node.value !== null && typeof node.value === "object" ? node.value : undefined,
+            once,
+          )
         ) {
           context.report({
             node,
             message: formatOxlintMessage(
-              `E2E tests run once: \`${key}\` must be 0.`,
+              `E2E tests run once: \`${key}\` must be ${once}.`,
               LINT_RULE_META["starship/e2e-no-retries"],
             ),
           });
@@ -120,12 +133,34 @@ function isSleepPromise(node: AstNode): boolean {
   );
 }
 
+type NamedImport = {
+  readonly local: string;
+  readonly imported: string;
+};
+
+function namedImports(program: AstNode, module: string): ReadonlyArray<NamedImport> {
+  return childNodes(program).flatMap((statement) =>
+    statement.type === "ImportDeclaration" &&
+    statement.importKind !== "type" &&
+    stringLiteralValue(statement.source) === module
+      ? (statement.specifiers ?? []).flatMap((specifier): ReadonlyArray<NamedImport> => {
+          const imported =
+            specifier?.type === "ImportSpecifier" && specifier.importKind !== "type"
+              ? propertyName(specifier.imported)
+              : undefined;
+          const local = specifier?.local?.name;
+          return imported === undefined || local === undefined ? [] : [{ local, imported }];
+        })
+      : [],
+  );
+}
+
 export const e2eNoBlindSleeps: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow blind sleeps in E2E workspaces: *.waitForTimeout(), Bun.sleep, Bun.sleepSync, Effect.sleep, timers/promises, and new Promise((r) => setTimeout(r, n)). expect.poll, toPass, locator.waitFor(), and AbortSignal.timeout stay legal.",
+        "Disallow blind sleeps in E2E workspaces: *.waitForTimeout(), Bun.sleep, Bun.sleepSync, Effect.sleep and Effect.delay (also as named imports from effect/Effect), timers/promises, and new Promise((r) => setTimeout(r, n)). expect.poll, toPass, locator.waitFor(), and AbortSignal.timeout stay legal.",
     },
     schema: [],
   },
@@ -139,12 +174,28 @@ export const e2eNoBlindSleeps: RuleDefinition = {
         ),
       });
     };
+    const effectSleeps = new Map<string, string>();
     return {
       ...moduleSourceListeners((node, specifier) => {
         if (SLEEP_MODULES.has(specifier)) {
           report(node, specifier);
         }
       }),
+      Program(node) {
+        for (const { local, imported } of namedImports(node, EFFECT_MODULE)) {
+          if (EFFECT_SLEEPS.has(imported)) {
+            effectSleeps.set(local, imported);
+          }
+        }
+      },
+      CallExpression(node) {
+        const callee = unwrapTypeWrappers(node.callee);
+        const imported =
+          callee?.type === "Identifier" ? effectSleeps.get(callee.name ?? "") : undefined;
+        if (imported !== undefined) {
+          report(node, `${imported} from ${EFFECT_MODULE}`);
+        }
+      },
       MemberExpression(node) {
         const member = memberAccess(node);
         const name = memberName(node);

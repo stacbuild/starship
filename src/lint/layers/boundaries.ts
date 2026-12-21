@@ -1,6 +1,7 @@
 import type { CompiledPolicy } from "../../core/index.ts";
 import { definedFields } from "../rule-entries.ts";
 import type { LintWorkspace } from "../workspaces.ts";
+import { resolvablePackageOptions } from "../workspaces.ts";
 import type { LintLayer } from "./layer.ts";
 
 export type ImportWaiverOption = {
@@ -30,16 +31,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
         {
           root,
           paths: [...options.quarantinePaths],
-          packages: discovered.map(({ name, dir, exports, main }) =>
-            definedFields({
-              name,
-              dir,
-              exports: Object.fromEntries(
-                Object.entries(exports).map(([key, targets]) => [key, [...targets]]),
-              ),
-              main,
-            }),
-          ),
+          packages: resolvablePackageOptions(discovered),
         },
       ],
       "starship/boundary-imports": [

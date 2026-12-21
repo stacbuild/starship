@@ -14,8 +14,9 @@ import {
   scratchDirs,
   writeFiles,
 } from "./runner.testkit.ts";
+import { ownedSources, ownsDeclared } from "./owns.ts";
 import type { StrictOwnership } from "./runner.ts";
-import { defaultSources, ownedSources, ownsDeclared } from "./runner.ts";
+import { defaultSources } from "./runner.ts";
 
 const scratch = scratchDirs();
 
@@ -260,6 +261,81 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
     expect(flagged.exitCode).toBe(1);
     expect(flagged.report).toMatchObject({ strictOwnership: true, strictExclude: [], unowned: 4 });
     expect(flagged.report?.problems.join("\n")).toContain("--strict-ownership: 4 mutant(s)");
+  });
+});
+
+function oracleless(root: string): string {
+  return fixturePackage(join(root, "adult"), "@fixture/adult", {
+    "src/adult.ts": ADULT,
+    "src/adapters/http.ts": HTTP,
+    "src/adult.contract.test.ts": "export {};\n",
+    "src/ages.testkit.ts": "export const AGES = [0, 18];\n",
+    "src/types.d.ts": "export type Age = number;\n",
+  });
+}
+
+describe("strict ownership of a package with no oracle files", () => {
+  test("fails a strict package whose production files no oracle file owns, in JSON and in text", async () => {
+    const root = scratch.make();
+    const pkg = oracleless(root);
+    const strictPackages = new Map([["@fixture/adult", { exclude: ["src/adapters"] }]]);
+
+    const json = capture();
+    const result = await run(root, { cwd: pkg, io: json.io, json: true, strictPackages });
+    expect(result.exitCode).toBe(1);
+    const parsed: unknown = JSON.parse(json.stdout());
+    expect(parsed).toMatchObject({
+      exitCode: 1,
+      packages: [
+        {
+          name: "@fixture/adult",
+          status: "failed",
+          exitCode: 1,
+          oracleFiles: [],
+          sources: ["src/adult.ts"],
+          strictOwnership: true,
+          strictExclude: ["src/adapters"],
+          problems: [
+            "strict ownership (Starship.oracle strict in starship.config.ts): 1 production file(s) and no *.oracle.test.ts file, so no oracle owns src/adult.ts. Write an oracle file that owns them, remove the dead code, or add the files to the rule's exclude",
+          ],
+        },
+      ],
+    });
+
+    const text = capture();
+    const flagged = await run(root, { cwd: pkg, io: text.io, strictOwnership: true });
+    expect(flagged.exitCode).toBe(1);
+    expect(text.stdout()).toBe(
+      lines(
+        "✗ starship oracle @fixture/adult: failed, no *.oracle.test.ts files, 2 production file(s) no oracle owns; strict ownership",
+        "    --strict-ownership: 2 production file(s) and no *.oracle.test.ts file, so no oracle owns src/adapters/http.ts, src/adult.ts. Write an oracle file that owns them, or remove the dead code",
+      ),
+    );
+  });
+
+  test("skips a strict package once its exclude covers every production file, and a lenient one always", async () => {
+    const root = scratch.make();
+    const pkg = oracleless(root);
+    const covered = new Map([["@fixture/adult", { exclude: ["src/adapters", "./src/adult.ts"] }]]);
+    const output = capture();
+    const excluded = await run(root, { cwd: pkg, io: output.io, strictPackages: covered });
+    expect(excluded.exitCode).toBe(0);
+    expect(excluded.packages[0]).toMatchObject({
+      status: "skipped",
+      strictOwnership: true,
+      strictExclude: ["src/adapters", "./src/adult.ts"],
+      problems: [],
+    });
+    expect(output.stdout()).toBe(
+      lines(
+        "- starship oracle @fixture/adult: no *.oracle.test.ts files, nothing to check",
+        "starship oracle: no *.oracle.test.ts files found, nothing to check",
+      ),
+    );
+
+    const lenient = await run(root, { cwd: pkg, io: capture().io });
+    expect(lenient.exitCode).toBe(0);
+    expect(lenient.packages[0]).toMatchObject({ status: "skipped", strictOwnership: false });
   });
 });
 

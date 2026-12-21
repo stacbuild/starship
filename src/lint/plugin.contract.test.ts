@@ -1750,6 +1750,122 @@ describe("I/O walls", () => {
     );
   });
 
+  test("io-imports resolves fetch, globalThis, and Bun through the lexical scope chain, catches destructured globals, and counts HttpApiClient as HTTP while HttpApi declarations pass", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@example/orders": { kind: "domain" },
+            "@example/model": { kind: "shared" },
+          },
+        },
+        packs: [{ pack: "core" }, { pack: "ioWalls" }],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/src/sibling.ts": lines(
+        "type F = (url: string) => void;",
+        'export const a = (fetch: F) => fetch("x");',
+        'export const b = () => fetch("https://real");',
+      ),
+      "packages/orders/src/port-only.ts": lines(
+        "type F = (url: string) => void;",
+        'export const a = (fetch: F) => fetch("x");',
+      ),
+      "packages/orders/src/block.ts": lines(
+        "type F = (url: string) => void;",
+        "export function go(f: F): void {",
+        "  {",
+        "    const fetch = f;",
+        '    fetch("x");',
+        "  }",
+        '  fetch("https://real");',
+        "}",
+      ),
+      "packages/orders/src/shadowed.ts": lines(
+        "type F = (url: string) => void;",
+        "export function hoisted(f: F, on: boolean): void {",
+        "  if (on) {",
+        "    var fetch = f;",
+        "  }",
+        '  fetch("x");',
+        "}",
+        "export function caught(): void {",
+        "  try {",
+        '    throw new Error("x");',
+        "  } catch (fetch) {",
+        "    void fetch;",
+        "  }",
+        "}",
+        "export class Gateway {",
+        "  constructor(private readonly fetch: F) {}",
+        "  get(): void {",
+        '    this.fetch("x");',
+        "  }",
+        "}",
+        'export const local = (globalThis: { fetch: F }) => globalThis.fetch("x");',
+        "export const fromLocal = (window: { fetch: F }) => {",
+        "  const { fetch } = window;",
+        '  fetch("x");',
+        "};",
+      ),
+      "packages/orders/src/destructured.ts": lines(
+        "const { fetch } = globalThis;",
+        "const { fetch: get } = window;",
+        'export const both = [fetch("x"), get("y")];',
+      ),
+      "packages/orders/src/api-client.ts": lines(
+        'import { HttpApiClient } from "effect/unstable/httpapi";',
+        "export const client = HttpApiClient;",
+      ),
+      "packages/orders/src/platform-client.ts": lines(
+        'import * as Client from "@effect/platform/HttpApiClient";',
+        'import { HttpApiClient } from "@effect/platform";',
+        "export const clients = [Client, HttpApiClient];",
+      ),
+      "packages/orders/src/api-client-module.ts": lines(
+        'import * as Client from "effect/http-api/HttpApiClient";',
+        "export const client = Client;",
+      ),
+      "packages/model/package.json": pkg("@example/model"),
+      "packages/model/src/spawn.ts": lines(
+        "const { spawn } = Bun;",
+        'export const run = () => spawn(["ls"]);',
+      ),
+      "packages/model/src/api.ts": lines(
+        'import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+        'import { HttpApi, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi";',
+        "export const api = [HttpApiEndpoint, HttpApiGroup, HttpApi, HttpApiError, HttpApiSchema];",
+      ),
+    });
+
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(io-imports)");
+    expect(hitsFrom(diags, "starship(io-imports)")).toEqual({
+      "packages/orders/src/sibling.ts": 1,
+      "packages/orders/src/block.ts": 1,
+      "packages/orders/src/destructured.ts": 2,
+      "packages/orders/src/api-client.ts": 1,
+      "packages/orders/src/platform-client.ts": 2,
+      "packages/orders/src/api-client-module.ts": 1,
+      "packages/model/src/spawn.ts": 1,
+    });
+    const messagesOf = (file: string): ReadonlyArray<string> =>
+      diags.filter((diag) => diag.filename === file).map((diag) => diag.message);
+    expect(messagesOf("packages/orders/src/destructured.ts").join("\n")).toContain(
+      "reaches HTTP (`globalThis.fetch`)",
+    );
+    expect(messagesOf("packages/orders/src/destructured.ts").join("\n")).toContain(
+      "reaches HTTP (`window.fetch`)",
+    );
+    expect(messagesOf("packages/model/src/spawn.ts")[0]).toContain(
+      "@example/model (shared) must not reach other I/O (`Bun.spawn` in packages/model/src/spawn.ts)",
+    );
+    expect(messagesOf("packages/orders/src/api-client.ts")[0]).toContain(
+      'reaches HTTP ("effect/unstable/httpapi")',
+    );
+  });
+
   test("adapter-io and adapter-branches hold domain and vendor adapters to real I/O and to the ioWalls caps, skip tests, testkits, apps, and shared packages, and agree with evaluateAdapterLocks", () => {
     const files = {
       "packages/orders/src/repo/orders.ts": DB_IMPORT,
@@ -2046,6 +2162,7 @@ describe("test kinds", () => {
         "  expect.addSnapshotSerializer({});",
         "  expect({ a: 1 }).toMatchSnapshot();",
         '  expect("x").toMatchInlineSnapshot();',
+        '  expect("x").toMatchFileSnapshot("./x.txt");',
         "  expect(() => 1).toThrowErrorMatchingSnapshot();",
         "  expect(() => 1).toThrowErrorMatchingInlineSnapshot();",
         "  expect(1).toBe(1);",
@@ -2064,7 +2181,7 @@ describe("test kinds", () => {
     });
 
     const diags = lintJson(dir);
-    expect(hitsFrom(diags, "starship(no-snapshot-tests)")).toEqual({ "snapshot.test.ts": 5 });
+    expect(hitsFrom(diags, "starship(no-snapshot-tests)")).toEqual({ "snapshot.test.ts": 6 });
     expect(hitsFrom(diags, "starship(no-module-mock)")).toEqual({
       "mocks.test.ts": 3,
       "world.testkit.ts": 1,
@@ -2082,6 +2199,8 @@ describe("test kinds", () => {
         'import { expect, test } from "bun:test";',
         'import { renderToStaticMarkup } from "react-dom/server";',
         'import { renderToString } from "react-dom/server.edge";',
+        'import { prerender } from "react-dom/static";',
+        'import { prerenderToNodeStream } from "react-dom/static.node";',
         'import { act } from "react-dom/test-utils";',
         'import { render } from "@testing-library/react";',
         'import { JSDOM } from "jsdom";',
@@ -2091,7 +2210,7 @@ describe("test kinds", () => {
         'import { createRoot } from "react-dom/client";',
         'test("markup", async () => {',
         '  const renderer = await import("react-test-renderer/shallow");',
-        "  expect([renderToStaticMarkup, renderToString, act, render, JSDOM, Window, GlobalRegistrator, parseHTML, createRoot, renderer]).toBeDefined();",
+        "  expect([renderToStaticMarkup, renderToString, prerender, prerenderToNodeStream, act, render, JSDOM, Window, GlobalRegistrator, parseHTML, createRoot, renderer]).toBeDefined();",
         "});",
       ),
       "view.testkit.ts": 'export { renderToStaticMarkup } from "react-dom/server";\n',
@@ -2099,7 +2218,7 @@ describe("test kinds", () => {
     });
 
     expect(hitsOf(dir, "starship(no-dom-render-tests)")).toEqual({
-      "markup.test.tsx": 9,
+      "markup.test.tsx": 11,
       "view.testkit.ts": 1,
     });
   });
@@ -2165,6 +2284,10 @@ describe("test kinds", () => {
       "packages/orders/src/plain.test.ts": PURE,
       "packages/stripe/package.json": pkg("@example/stripe"),
       "packages/stripe/src/http/client.contract.test.ts": lines(
+        'import { HttpApiGroup } from "effect/unstable/httpapi";',
+        "export const group = HttpApiGroup;",
+      ),
+      "packages/stripe/src/http/api-client.contract.test.ts": lines(
         'import { HttpApiClient } from "effect/unstable/httpapi";',
         "export const client = HttpApiClient;",
       ),
@@ -2194,12 +2317,13 @@ describe("test kinds", () => {
     expect(diags[0]?.message).toContain("(run `starship explain starship/contract-boundary`)");
   });
 
-  test("no-test-imports keeps test files and testkits out of production code in every kind but tooling", () => {
+  test("no-test-imports keeps test files and testkits out of production code in every kind but tooling, also through a workspace package's exports", () => {
     const dir = scratchProject({
       "oxlint.config.ts": starshipConfigSource({
         workspaces: {
           packages: {
             "@example/orders": { kind: "domain" },
+            "@example/market": { kind: "domain" },
             "@example/model": { kind: "shared" },
             "@example/api": { kind: "app" },
             "@example/tools": { kind: "tooling" },
@@ -2230,14 +2354,32 @@ describe("test kinds", () => {
       "packages/model/package.json": pkg("@example/model"),
       "packages/model/src/model.testkit.ts": "export const m = 1;\n",
       "packages/model/src/model.ts": 'export { m } from "./model.testkit.ts";\n',
+      "packages/market/package.json": pkg("@example/market", {
+        exports: {
+          ".": "./src/index.ts",
+          "./testing": { types: "./src/world.testkit.ts", default: "./src/world.testkit.ts" },
+          "./fixtures/*": "./src/*.testkit.ts",
+        },
+      }),
+      "packages/market/src/index.ts": "export const market = 1;\n",
+      "packages/market/src/world.testkit.ts": "export const world = 1;\n",
+      "packages/market/src/seed.testkit.ts": "export const seed = 1;\n",
       "apps/api/package.json": pkg("@example/api"),
       "apps/api/src/main.ts": 'export { world } from "@example/orders/world.testkit.ts";\n',
+      "apps/api/src/exported.ts": lines(
+        'import { world } from "@example/market/testing";',
+        'import { seed } from "@example/market/fixtures/seed";',
+        'import { market } from "@example/market";',
+        "export const all = [world, seed, market];",
+      ),
       "tools/cli/package.json": pkg("@example/tools"),
       "tools/cli/src/world.testkit.ts": "export const world = 1;\n",
       "tools/cli/src/run.ts": 'export { world } from "./world.testkit.ts";\n',
+      "tools/cli/src/exported.ts": 'export { world } from "@example/market/testing";\n',
     });
 
-    expect(hitsOf(dir, "starship(no-test-imports)")).toEqual({
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(no-test-imports)");
+    expect(hitsFrom(diags, "starship(no-test-imports)")).toEqual({
       "packages/orders/src/orders.ts": 1,
       "packages/orders/src/noext.ts": 1,
       "packages/orders/src/dynamic.ts": 1,
@@ -2245,7 +2387,17 @@ describe("test kinds", () => {
       "packages/orders/src/required.ts": 1,
       "packages/model/src/model.ts": 1,
       "apps/api/src/main.ts": 1,
+      "apps/api/src/exported.ts": 2,
     });
+    const exported = diags
+      .filter((diag) => diag.filename === "apps/api/src/exported.ts")
+      .map((diag) => diag.message);
+    expect(exported[0]).toContain(
+      'apps/api/src/exported.ts is production code in @example/api (app) and must not import the test support module "@example/market/testing" (it resolves to packages/market/src/world.testkit.ts).',
+    );
+    expect(exported[1]).toContain(
+      'must not import the test support module "@example/market/fixtures/seed" (it resolves to packages/market/src/seed.testkit.ts).',
+    );
   });
 
   test("testkits share the test-file exemptions of file-size, allowed-paths, thin-shell, and no-junk-drawer-files", () => {
@@ -2313,7 +2465,30 @@ describe("E2E workspaces", () => {
       "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
       "tooling/e2e/package.json": pkg("@example/e2e"),
       "tooling/e2e/playwright.config.ts": "export default { retries: 2, use: { trace: 'on' } };\n",
-      "tooling/e2e/zero.ts": "export const config = { retries: 0, retry: 0 as const };\n",
+      "tooling/e2e/zero.ts":
+        "export const config = { retries: 0, retry: 0 as const, repeats: 0, repeatEach: 1 };\n",
+      "tooling/e2e/playwright.repeat.config.ts": lines(
+        "export default {",
+        "  projects: [{ name: 'a', repeatEach: 3 }, { name: 'b', repeatEach: 0 }],",
+        "};",
+      ),
+      "tooling/e2e/src/effect.e2e.test.ts": lines(
+        'import { delay as later, sleep } from "effect/Effect";',
+        'import type { sleep as typed } from "effect/Effect";',
+        'import { Effect, Schedule } from "effect";',
+        "type Nap = typeof typed;",
+        "export const waits = [",
+        '  sleep("1 second"),',
+        '  later("1 second"),',
+        '  Effect.delay("1 second"),',
+        '  Effect.retry(Effect.void, Schedule.spaced("1 second")),',
+        "];",
+        "export type { Nap };",
+      ),
+      "tooling/e2e/src/local.e2e.test.ts": lines(
+        "const sleep = (ms: number): number => ms;",
+        "export const waited = sleep(1);",
+      ),
       "tooling/e2e/src/inside.testkit.ts": "export const inside = 1;\n",
       "tooling/e2e/src/checkout.e2e.test.ts": lines(
         'import { expect, test } from "@playwright/test";',
@@ -2359,10 +2534,17 @@ describe("E2E workspaces", () => {
     const diags = lintJson(dir);
     expect(hitsFrom(diags, "starship(e2e-no-retries)")).toEqual({
       "tooling/e2e/playwright.config.ts": 1,
+      "tooling/e2e/playwright.repeat.config.ts": 2,
       "tooling/e2e/src/checkout.e2e.test.ts": 1,
     });
+    expect(
+      diags
+        .filter((diag) => diag.filename === "tooling/e2e/playwright.repeat.config.ts")
+        .every((diag) => diag.message.includes("`repeatEach` must be 1.")),
+    ).toBe(true);
     expect(hitsFrom(diags, "starship(e2e-no-blind-sleeps)")).toEqual({
       "tooling/e2e/src/checkout.e2e.test.ts": 5,
+      "tooling/e2e/src/effect.e2e.test.ts": 3,
     });
     expect(hitsFrom(diags, "starship(e2e-no-internal-imports)")).toEqual({
       "tooling/e2e/src/checkout.e2e.test.ts": 4,
@@ -2458,7 +2640,14 @@ describe("E2E workspaces", () => {
       httpPackages: ["@example/http"],
       contractBoundaries: ["@example/testing/postgres"],
     });
-    expect(optionsOf(built.rules?.["starship/no-test-imports"])).toEqual(scope);
+    expect(optionsOf(built.rules?.["starship/no-test-imports"])).toEqual({
+      ...scope,
+      packages: [
+        { name: "@example/web", dir: "apps/web", exports: {} },
+        { name: "@example/db", dir: "packages/db", exports: {} },
+        { name: "@example/e2e", dir: "tooling/e2e", exports: {} },
+      ],
+    });
     const e2e = (built.overrides ?? []).find((override) =>
       Object.hasOwn(override.rules ?? {}, "starship/e2e-no-retries"),
     );
