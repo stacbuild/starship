@@ -12,6 +12,7 @@ import {
   CORE_RULE_META,
   evaluateDependency,
   evaluateWorkspaces,
+  evaluateZones,
 } from "../core/index.ts";
 import { Result } from "effect";
 import { loadStarshipConfig, STARSHIP_CONFIG_FILE } from "./config.ts";
@@ -144,7 +145,9 @@ export function checkDag(root: string, config?: StarshipConfig): DagReport {
 
   if (policy !== undefined) {
     findings.push(
-      ...evaluateWorkspaces(policy).map((finding) => fromPolicy(finding, STARSHIP_CONFIG_FILE)),
+      ...[...evaluateWorkspaces(policy), ...evaluateZones(policy)].map((finding) =>
+        fromPolicy(finding, STARSHIP_CONFIG_FILE),
+      ),
     );
     for (const workspace of policy.workspaces) {
       for (const detail of serverPathsProblems(root, workspace, workspace.ui?.serverPaths ?? [])) {

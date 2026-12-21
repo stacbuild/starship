@@ -2,7 +2,17 @@ import { Starship } from "@stacbuild/starship";
 
 const CORE = "core";
 
-const LIBRARIES = ["dag", "lint", "effect", "oracle", "context", "papercut", "sunset"];
+const LIBRARIES = [
+  "dag",
+  "lint",
+  "effect",
+  "oracle",
+  "context",
+  "papercut",
+  "sunset",
+  "tsconfig",
+  "deadcode",
+];
 
 export default Starship.define({
   workspaces: {
@@ -20,6 +30,18 @@ export default Starship.define({
           { name: "papercut", paths: ["src/papercut"], allowZones: [], allowExternal: false },
           { name: "sunset", paths: ["src/sunset"], allowZones: [], allowExternal: false },
           {
+            name: "tsconfig",
+            paths: ["src/tsconfig"],
+            allowZones: ["core", "dag"],
+            allowExternal: false,
+          },
+          {
+            name: "deadcode",
+            paths: ["src/deadcode"],
+            allowZones: ["core", "dag", "tsconfig"],
+            allowExternal: false,
+          },
+          {
             name: "cli",
             paths: ["src/cli"],
             allowZones: [CORE, ...LIBRARIES],
@@ -31,6 +53,7 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
+    Starship.deadCode({ ignore: ["templates/**"] }),
     Starship.effect(),
     Starship.oracle({
       lock: { file: "oracles.lock" },

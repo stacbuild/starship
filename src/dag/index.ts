@@ -7,6 +7,7 @@ export {
 } from "./check.ts";
 export { loadStarshipConfig, STARSHIP_CONFIG_FILE } from "./config.ts";
 export { findCycles, MAX_REPORTED_CYCLES, type CycleSearch } from "./cycles.ts";
+export { holds, listRepoFiles, ownerDir } from "./files.ts";
 export { formatDag, mermaidLabel, summarizeDag, type DagFormat } from "./format.ts";
 export { DAG_RULE_META, type DagRuleId } from "./meta.ts";
 export {

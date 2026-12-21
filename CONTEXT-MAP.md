@@ -12,10 +12,12 @@ into zones, one per module under `src/`.
 
 | Module | May import | Owns |
 | :--- | :--- | :--- |
-| [`src/core`](src/core/) | nothing | `starship.config.ts` schema and builders, `compilePolicy`, every policy evaluator, rule metadata and formatters |
-| [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, manifest edge checks, cycle search, `starship dag` output |
-| [`src/lint`](src/lint/) | `core` | Oxlint preset, `toOxlintConfig`, the Starship JS plugin rules, the `bun lint` runner |
-| [`src/context`](src/context/) | `core` | context-plane file checks and the prose linter |
+| [`src/core`](src/core/) | nothing | `starship.config.ts` schema, packs, and builders, `packLayers`, `compilePolicy`, every policy evaluator (zones, package patterns, tsconfig floor), rule metadata and formatters |
+| [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, the shared tracked-file listing, manifest edge checks, cycle search, `starship dag` output |
+| [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules, the `bun lint` runner |
+| [`src/context`](src/context/) | `core` | context-plane file checks and the prose check over every text file |
+| [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
+| [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
 | [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock, oracle Oxlint rules |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
@@ -33,16 +35,16 @@ so they stay free of `core`. `src/core` also has its own
 | [skills/](skills/) | agent skills `starship init` links into host repositories |
 | [templates/](templates/) | starter files `starship init` copies |
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
-| [tsconfig/](tsconfig/) | the `@effect/tsgo` base tsconfig behind `@stacbuild/starship/effect/tsconfig.json` |
+| [tsconfig/](tsconfig/) | the strict presets behind `@stacbuild/starship/tsconfig.json` and the `@effect/tsgo` presets behind `@stacbuild/starship/effect/tsconfig.json`, which extend them |
 | [docs/](docs/) | getting started, the adoption and CI guides, the CLI, config, exports, and rules references (`bun run docs:rules` generates the rules page), the manifesto, and its influences |
 | `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts); gitignored |
 
 ## Verification
 
 - `*.test.ts`: `bun:test` unit tests, run by `bun run test`.
-- `*.oracle.test.ts`: self-oracles in `src/core`, `src/dag`, and
-  `src/sunset`, run by `bun run oracle`. Strict ownership covers `src/core`;
-  [oracles.lock](oracles.lock) records every law.
+- `*.oracle.test.ts`: self-oracles in `src/core`, `src/dag`, `src/deadcode`,
+  and `src/sunset`, run by `bun run oracle`. Strict ownership covers
+  `src/core`; [oracles.lock](oracles.lock) records every law.
 
 ## Context plane files
 

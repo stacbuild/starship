@@ -46,10 +46,10 @@ code, and the `oracles-*` skills for oracle work.
 
 ## Architecture
 
-- **One package, nine modules:** `src/<module>/` for `core`, `dag`, `lint`,
-  `effect`, `oracle`, `context`, `papercut`, `sunset`, and `cli`. Modules
-  import each other by relative path (`../core/index.ts`); the `zones` in
-  [starship.config.ts](starship.config.ts) enforce the graph in
+- **One package, eleven modules:** `src/<module>/` for `core`, `dag`, `lint`,
+  `effect`, `oracle`, `context`, `tsconfig`, `deadcode`, `papercut`, `sunset`,
+  and `cli`. Modules import each other by relative path (`../core/index.ts`);
+  the `zones` in [starship.config.ts](starship.config.ts) enforce the graph in
   [CONTEXT-MAP.md](CONTEXT-MAP.md).
 - **Public surface:** every subpath in `package.json` `exports` is public API.
   Docs, skills, templates, and messages name `@stacbuild/starship` or

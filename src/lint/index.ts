@@ -45,6 +45,7 @@ export {
   hasExplicitConfig,
   LEGACY_OXLINT_CONFIGS,
   LINT_FLAGS,
+  lintFlagsOf,
   lintTargetsOf,
   listFilesArgsOf,
   MIN_BUN_VERSION,

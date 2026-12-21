@@ -1,9 +1,9 @@
 import { Result } from "effect";
 import type { Schema } from "effect";
-import type { OxlintOverrideConfig } from "../core/index.ts";
+import type { OxlintOverrideConfig, RuleSelector } from "../core/index.ts";
 import type { OxlintOverride, RuleEntry, RuleLevel, RuleOptionValue } from "./oxlint-types.ts";
 
-export type RuleOptionObject = { readonly [key: string]: RuleOptionValue };
+type RuleOptionObject = { readonly [key: string]: RuleOptionValue };
 
 export type RuleScope = {
   readonly root: string;
@@ -17,15 +17,33 @@ type MutableOxlintOverride = {
   env?: NonNullable<OxlintOverride["env"]>;
 };
 
+export function definedFields(
+  fields: Readonly<Record<string, RuleOptionValue | undefined>>,
+): RuleOptionObject {
+  return Object.fromEntries(
+    Object.entries(fields).filter(
+      (entry): entry is [string, RuleOptionValue] => entry[1] !== undefined,
+    ),
+  );
+}
+
+export function selectorOption(selector: RuleSelector): RuleOptionValue {
+  return typeof selector === "string" ? selector : { kind: [...selector.kind] };
+}
+
+export function levelOf(entry: RuleEntry): RuleLevel {
+  return typeof entry === "object" ? entry[0] : entry;
+}
+
 export function isOffLevel(level: RuleLevel): boolean {
   return level === "off" || level === "allow" || level === 0;
 }
 
-export function isOptionObject(value: RuleOptionValue | undefined): value is RuleOptionObject {
+function isOptionObject(value: RuleOptionValue | undefined): value is RuleOptionObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function withRuleScope(entry: RuleEntry, scope: RuleScope): RuleEntry {
+function withRuleScope(entry: RuleEntry, scope: RuleScope): RuleEntry {
   if (typeof entry !== "object") {
     return isOffLevel(entry) ? entry : [entry, scope];
   }

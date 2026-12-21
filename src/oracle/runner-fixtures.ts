@@ -8,7 +8,7 @@ const STARSHIP_PACKAGE = resolve(import.meta.dir, "../..");
 
 export const E2E_TIMEOUT_MS = 45_000;
 
-export type Scratch = {
+type Scratch = {
   readonly make: () => string;
   readonly dispose: () => void;
 };
@@ -57,7 +57,7 @@ export function fixturePackage(
   return dir;
 }
 
-export type Captured = {
+type Captured = {
   readonly io: OracleIo;
   readonly stdout: () => string;
 };
@@ -92,7 +92,7 @@ export function run(
   });
 }
 
-export const FAKE_NODE = [
+const FAKE_NODE = [
   "#!/bin/sh",
   String.raw`printf "%s\n" "$@" > "$FAKE_ARGS"`,
   'out=""',
@@ -129,7 +129,7 @@ export const ADULT = lines(
   "}",
 );
 
-export type AdultOracleOptions = {
+type AdultOracleOptions = {
   readonly minorAge?: number;
   readonly corrupt?: string;
   readonly id?: string;

@@ -43,6 +43,22 @@ function fixture(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
+function floatingRepo(packs: string): string {
+  return fixture({
+    "package.json": JSON.stringify({ name: "acme", private: true }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+    }),
+    "starship.config.ts": [
+      'import { Starship } from "@stacbuild/starship";',
+      `export default Starship.define({ workspaces: { packages: { acme: { kind: "tooling" } } }, packs: [${packs}] });`,
+      "",
+    ].join("\n"),
+    "src/floating.ts":
+      "declare function later(): Promise<number>;\nexport function run(): void {\n  later();\n}\n",
+  });
+}
+
 describe("generated Oxlint config from starship.config.ts", () => {
   test("applies overrides, wildcard ignores, sunset waivers, UI hooks, and externalImports from root and nested workspaces", async () => {
     const tsconfig = JSON.stringify({
@@ -93,10 +109,10 @@ describe("generated Oxlint config from starship.config.ts", () => {
       "apps/web/tsconfig.json": tsconfig,
       "apps/web/src/server/ok.ts": "export const ok = 1;\n",
       "apps/web/src/legacy.ts": "console.log('waived');\n",
-      "apps/web/src/routeTree.gen.ts": 'export const bad = "em \u2014 dash";\n',
-      "apps/web/src/a.gen.ts": 'export const bad = "em \u2014 dash";\n',
-      "apps/web/gen/skip.ts": 'export const bad = "em \u2014 dash";\n',
-      "apps/web/legacy/deep/skip.ts": 'export const bad = "em \u2014 dash";\n',
+      "apps/web/src/routeTree.gen.ts": "export const bad = 1;\ndebugger;\n",
+      "apps/web/src/a.gen.ts": "export const bad = 1;\ndebugger;\n",
+      "apps/web/gen/skip.ts": "export const bad = 1;\ndebugger;\n",
+      "apps/web/legacy/deep/skip.ts": "export const bad = 1;\ndebugger;\n",
       "packages/model/package.json": JSON.stringify({ name: "@acme/model" }),
       "packages/model/tsconfig.json": tsconfig,
       "packages/model/src/index.ts": "export const value = 1;\n",
@@ -116,13 +132,13 @@ describe("generated Oxlint config from starship.config.ts", () => {
     ).toBe(0);
     expect(await runLint(["--cache-strategy", "content"], join(dir, "apps/web"))).toBe(0);
 
-    writeFileSync(join(dir, "apps/api/src/bad.ts"), 'export const s = "bad \u2014 dash";\n');
+    writeFileSync(join(dir, "apps/api/src/bad.ts"), "export const s = 1;\ndebugger;\n");
     expect(
       await runLint(["--cache", "--cache-location", ".eslintcache"], join(dir, "apps/web")),
     ).toBe(0);
     rmSync(join(dir, "apps/api/src/bad.ts"));
 
-    writeFileSync(join(dir, "apps/web/src/skip.ts"), 'export const s = "bad \u2014 dash";\n');
+    writeFileSync(join(dir, "apps/web/src/skip.ts"), "export const s = 1;\ndebugger;\n");
     expect(await runLint(["--ignore-pattern", "src/skip.ts"], join(dir, "apps/web"))).toBe(0);
     rmSync(join(dir, "apps/web/src/skip.ts"));
 
@@ -139,6 +155,23 @@ describe("generated Oxlint config from starship.config.ts", () => {
 
     writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
     expect(await runLint(["."], dir)).toBe(2);
+  });
+
+  test("Starship.lintBugs({ typeAware: false }) lints without type information, keeps the untyped bug rules, and passes the --doctor check", async () => {
+    const untyped = floatingRepo("Starship.core(), Starship.lintBugs({ typeAware: false })");
+    const config = Starship.define({
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [Starship.core(), Starship.lintBugs({ typeAware: false })],
+    });
+    expect(Result.getOrUndefined(generateLintConfig(untyped, config))?.typeAware).toBe(false);
+    expect(await runLint(["."], untyped)).toBe(0);
+    writeFileSync(join(untyped, "src/debug.ts"), "export const x = 1;\ndebugger;\n");
+    expect(await runLint(["."], untyped)).toBe(1);
+
+    const typed = floatingRepo("Starship.core()");
+    const core = Starship.define({ workspaces: { packages: {} }, packs: [Starship.core()] });
+    expect(Result.getOrUndefined(generateLintConfig(typed, core))?.typeAware).toBe(true);
+    expect(await runLint(["."], typed)).toBe(1);
   });
 
   test("generateLintConfig fails cleanly when node_modules/.starship is read-only", () => {
@@ -222,7 +255,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
     writeFileSync(join(withModules, "ok.ts"), "export const ok = 1;\n");
     writeFileSync(
       join(withModules, "node_modules/fake-dep/bad.ts"),
-      'export const bad = "em \u2014 dash";\n',
+      "export const bad = 1;\ndebugger;\n",
     );
     expect(await runLint(["."], withModules)).toBe(0);
     expect(existsSync(join(withModules, GENERATED_LINT_DIR))).toBe(true);
@@ -259,5 +292,52 @@ describe("generated Oxlint config from starship.config.ts", () => {
     expect(remaining).not.toContain("oxlint-0000000000000000.json");
     expect(remaining).not.toContain(".oxlint-1-deadbeef.tmp");
     expect(remaining).toContain("custom.json");
+  });
+
+  test("sunset waiveLint for dead-code rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {
+    const tsconfig = JSON.stringify({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+    });
+    const dir = fixture({
+      "package.json": JSON.stringify({ name: "acme", private: true }),
+      "tsconfig.json": tsconfig,
+      "starship.config.ts": [
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({",
+        '  workspaces: { packages: { acme: { kind: "tooling" } } },',
+        "  packs: [Starship.boundaries(), Starship.deadCode(), Starship.sunsets()],",
+        "});",
+        "",
+      ].join("\n"),
+      "sunsets.yaml": [
+        "- id: legacy-file",
+        "  paths: [src/legacy.ts]",
+        "  reason: Kept during migration.",
+        "  trigger: { kind: state, check: Callers moved }",
+        '  expires: "2099-01-01"',
+        "  remove: Delete src/legacy.ts.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: src/legacy.ts, rule: starship/dead-file }",
+        "    - { path: src/legacy.ts, rule: starship/unused-export }",
+        "",
+      ].join("\n"),
+      "src/legacy.ts": "export const legacy = 1;\n",
+    });
+
+    expect(await runLint(["."], dir)).toBe(0);
+
+    const retiredConfig = Starship.define({
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [
+        Starship.boundaries(),
+        Starship.oxlint({ rules: { "starship/no-em-dash": "error" } }),
+      ],
+    });
+    const retired = generateLintConfig(dir, retiredConfig);
+    expect(Result.isFailure(retired)).toBe(true);
+    expect(Result.isFailure(retired) ? retired.failure : "").toContain(
+      "retired lint rule starship/no-em-dash",
+    );
   });
 });

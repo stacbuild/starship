@@ -24,6 +24,7 @@ export type GeneratedLintConfig = {
   readonly root: string;
   readonly configPath: string;
   readonly ignoreFlags: ReadonlyArray<string>;
+  readonly typeAware?: boolean;
   readonly cleanup?: () => void;
 };
 
@@ -88,6 +89,7 @@ export function writeLintConfigCache(
   const body = `${JSON.stringify(relocated.config, null, 2)}\n`;
   const hash = createHash("sha256").update(body).digest("hex").slice(0, 16);
   const fileName = `oxlint-${hash}.json`;
+  const typeAware = config.options?.typeAware !== false;
 
   if (options.allowTempFallback === true && !existsSync(join(root, "node_modules"))) {
     const tempDir = mkdtempSync(join(tmpdir(), "starship-lint-"));
@@ -98,6 +100,7 @@ export function writeLintConfigCache(
       root,
       configPath,
       ignoreFlags: relocated.ignoreFlags,
+      typeAware,
       cleanup: () => {
         rmSync(tempDir, { recursive: true, force: true });
       },
@@ -110,5 +113,5 @@ export function writeLintConfigCache(
   if (wrote) {
     pruneLintConfigCache(dir, fileName, options.maxAgeMs);
   }
-  return { root, configPath, ignoreFlags: relocated.ignoreFlags };
+  return { root, configPath, ignoreFlags: relocated.ignoreFlags, typeAware };
 }

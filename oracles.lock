@@ -17,6 +17,25 @@ allowed-paths:
     One workspace with up to three allowed paths from a fixed pool of a file, a
     directory, and globs; files come from a fixed pool of package-relative paths.
 
+dead-code-graph:
+  package: "@stacbuild/starship"
+  statement: >-
+    findDeadCode(modules, entries, options) lists as dead exactly the reportable files
+    no chain of import, re-export, dynamic-import, or path-reference edges reaches from
+    an entry. It lists as unused exactly the exports of reached, reportable, non-public
+    modules that no reached module imports by name or default, loads through a namespace
+    or dynamic import, or re-exports by name or through export * from a module whose
+    matching export is itself used or public, following cycles; type exports appear only
+    when options.types holds. Every export of a public entry counts as used.
+  limits: >-
+    Histories hold up to five modules over six files (the sixth is never a module, as a
+    JSON or CSS target is not), export names a, b, and default, edges and re-exports
+    naming any of them or * for a namespace or dynamic load (no name marks a load-only
+    path reference), and up to three entries. The check holds both lists to module order
+    and, within a module, export order, the order checkDeadCode passes them in. The law
+    does not establish how checkDeadCode scans source text, resolves specifiers, or
+    chooses entries.
+
 dependency-edges:
   package: "@stacbuild/starship"
   statement: >-
@@ -30,8 +49,9 @@ dependency-edges:
     sources pass; only an exact active dag-edge waiver suppresses a finding.
     JSON-round-tripped policies evaluate identically.
   limits: >-
-    Up to six declared packages, one database package, two custom rules, and four
-    waivers; dependency specs are names, not resolved paths.
+    Up to six declared packages, one database package, two custom rules whose deny is
+    one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
+    and four waivers; dependency specs are names, not resolved paths.
 
 dependency-resolution:
   package: "@stacbuild/starship"
@@ -92,8 +112,39 @@ import-boundaries:
     suppresses a finding. JSON-round-tripped policies evaluate identically.
   limits: >-
     Up to six declared packages, one database package with default or custom prefix and
-    runtime subpath, and a fixed vocabulary of files, subpaths, and external specifiers;
-    relative specifiers stand for cross-package paths.
+    runtime subpath, two custom rules whose deny is one selector or a list of exact
+    names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files,
+    subpaths, and external specifiers; relative specifiers stand for cross-package
+    paths.
+
+module-specifiers:
+  package: "@stacbuild/starship"
+  statement: >-
+    matchPackagePattern(pattern, specifier) holds exactly when the pattern matches
+    packageNameOf(specifier), where * matches any run of characters other than / and
+    every other character matches itself, so @scope/* matches every package of the scope
+    and node:fs matches node:fs/promises; relative and absolute specifiers match no
+    pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else
+    the targets of every single-* key whose prefix and suffix bracket the subpath, with
+    * replaced by the middle; without exports it returns main (else index) for the root
+    and the subpath otherwise.
+  limits: >-
+    Patterns and specifiers come from a fixed vocabulary of package names, scope globs,
+    node: and bun: modules, relative and absolute paths, and names with . + ?
+    characters; exports maps hold up to five keys from a fixed pool with exact,
+    single-*, and two-* keys.
+
+pack-layers:
+  package: "@stacbuild/starship"
+  statement: >-
+    packLayers(config) returns, for each pyramid tag (boundaries, tsconfig, lintBugs,
+    lintStyle, testing, prose, deadCode), the pack the config declares under that tag;
+    when it declares none there and declares Starship.core(), that tag's builder
+    default; otherwise nothing. Packs outside the pyramid never change the result, and
+    JSON-round-tripped configs resolve identically.
+  limits: >-
+    One shared workspace; each pyramid pack is absent, built bare, or built with a fixed
+    set of options; up to five packs outside the pyramid; pack order varies by rotation.
 
 rule-diagnostics:
   package: "@stacbuild/starship"
@@ -115,16 +166,18 @@ starship-config-decode:
   statement: >-
     Starship.define accepts valid configs as plain data, round-tripping all pack
     builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when
-    Starship.core() is missing, any pack or custom rule id repeats, db is outside
-    domain/vendor or lacks Starship.database(), ui is outside app, a workspace
-    duplicates or references an undeclared zone, allowedPaths is empty, an oracle strict
-    rule omits both kind and packages, maxStatementChars or any fileSize/thinShell
-    budget is below 1 or has empty paths, lock.exclude is empty, a custom rule uses
-    starship/, or an unknown key appears.
+    neither Starship.core() nor Starship.boundaries() is present, any pack or custom
+    rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is
+    outside app, a workspace duplicates or references an undeclared zone, allowedPaths
+    is empty, an oracle strict rule omits both kind and packages, maxStatementChars or
+    any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty,
+    a custom rule uses starship/ or denies an empty list, an externalImports ban lists
+    no package, or an unknown key appears.
   limits: >-
-    Generated configs use a fixed vocabulary of package names, paths, and pack options;
-    regular-expression patterns on names and paths are Effect Schema's own checks and
-    are exercised only by these names.
+    Generated configs use a fixed vocabulary of package names, package patterns (exact
+    names, scope globs, node:/bun: modules), paths, and pack options; regular-expression
+    patterns on names and paths are Effect Schema's own checks and are exercised only by
+    these names.
 
 strict-ownership:
   package: "@stacbuild/starship"
@@ -174,6 +227,24 @@ sunset-verdicts:
     trailing `**`, satisfaction ignores the range, and the law does not establish how
     the Bun shell lists files, reads versions, or spawns commands.
 
+tsconfig-floor:
+  package: "@stacbuild/starship"
+  statement: >-
+    evaluateTsconfigs reports tsconfig-missing for each workspace with a TypeScript file
+    and no tsconfig.json, tsconfig-unresolved for each checked tsconfig whose extends
+    chain cannot be read, and for every other one a tsconfig-floor finding per floor
+    flag (strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes,
+    verbatimModuleSyntax, isolatedModules, noImplicitOverride,
+    noFallthroughCasesInSwitch) not resolved to true unless relax lists it, and per
+    strict sub-flag resolved to false; with the Effect pack, tsconfig-effect-plugin when
+    no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to
+    false. Each finding names the file and the chain file that set the value.
+  limits: >-
+    Up to three workspaces with up to two resolved tsconfigs each; option values are
+    true, false, the string true, or unset; plugins come from a fixed pool of lists and
+    non-lists; origins are known for every set option or for none. The law judges
+    resolved options as given, not how the resolver merges an extends chain.
+
 workspace-coverage:
   package: "@stacbuild/starship"
   statement: >-
@@ -200,3 +271,19 @@ zone-imports:
   limits: >-
     Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone
     paths are literal directories.
+
+zone-shadowing:
+  package: "@stacbuild/starship"
+  statement: >-
+    shadowedZonePaths(zones) reports, in declaration order, each path P of a zone for
+    which an earlier zone has a path Q with globCovers(Q, P), naming both zones and
+    paths and taking the first such Q. globCovers(Q, P) holds only when every file
+    matchGlobWithin(P, file) accepts, matchGlobWithin(Q, file) accepts too, and it holds
+    exactly when matchGlobWithin(Q, P) does for a P without * or ?. evaluateZones turns
+    each report into a starship/shadowed-zone finding on starship.config.ts with its
+    metadata; zones without overlap yield none.
+  limits: >-
+    Up to ten glob pairs come from a fixed pool of literal paths and *, ?, and ** globs;
+    soundness is judged on every file of up to three segments over a five-segment
+    alphabet. Zone tables hold up to four zones of up to two paths; only the first
+    zone's paths use wildcards, so every later path is literal.

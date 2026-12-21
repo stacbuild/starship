@@ -3,12 +3,12 @@ export type DependencyTarget =
   | { readonly kind: "missing"; readonly name: string }
   | { readonly kind: "external" };
 
-export type DependencySpec = {
+type DependencySpec = {
   readonly name: string;
   readonly spec: string;
 };
 
-export type WorkspaceLookup = {
+type WorkspaceLookup = {
   readonly names: ReadonlySet<string>;
   readonly byCanonicalDir: ReadonlyMap<string, string>;
   readonly canonicalize: (path: string) => string | undefined;

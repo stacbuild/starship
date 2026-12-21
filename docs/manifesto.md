@@ -319,15 +319,21 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     budget names. Shells such as `src/http/` and `src/repo/` sit outside strict
     oracle ownership, so a decision there is one no oracle checks; the rule
     pushes it into a pure module an oracle owns.
-  - **Effect hygiene, per-kind boundaries, sunset quarantine, zero prose
-    comments, and banned em-dashes** enforced in the same fast pass.
+  - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
+    comments** enforced in the same fast pass; the `prose` check step bans
+    em-dashes in every text file git lists, code included.
+  - **A strict tsconfig floor and no dead code:** `starship check` holds every
+    workspace tsconfig to the strict flags and reports files no entry reaches
+    and exports no module imports.
 
 **Modules that enforce Pillar 3:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (Oxlint type-aware runner
-with `--doctor`, strict prod+test preset, test-integrity rules,
-`no-prose-comments`, `no-em-dash`, `no-junk-drawer-files`, `file-size`,
-`thin-shell`, and sunset quarantine) together with
+with `--doctor`, the bug, style, and test-integrity layers,
+`no-prose-comments`, `no-junk-drawer-files`, `file-size`, `thin-shell`, and
+sunset quarantine) together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
-(Effect lint rules and `@effect/tsgo`).
+(Effect lint rules and `@effect/tsgo`), [`@stacbuild/starship/tsconfig`](reference/exports.md#tsconfig)
+(the strict presets and floor), and [`@stacbuild/starship/deadcode`](reference/exports.md#deadcode)
+(dead files and unused exports).
 
 ---
 
@@ -488,10 +494,11 @@ directly in the lint error message:
 | **Work history / "why we changed X"** | **Git history and the PR and agent session records the host keeps** | Queried on demand; never pollutes live code |
 
 **Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (`no-prose-comments` +
-`no-em-dash` + `quarantine: true` import blocker), [`@stacbuild/starship/context`](reference/exports.md#context) (starter templates,
+`quarantine: true` import blocker), [`@stacbuild/starship/context`](reference/exports.md#context) (starter templates,
 `writing` skill for docs & chat, and `starship check` for required files, line
 caps, live relative links, a map row and `CONTEXT.md` for every `domain` and
-stateful `vendor`, and mechanical prose linting), [`@stacbuild/starship/sunset`](reference/exports.md#sunset) (`sunsets.yaml` Effect Schema
+stateful `vendor`, and mechanical prose linting, with `no-em-dash` over every
+text file git lists), [`@stacbuild/starship/sunset`](reference/exports.md#sunset) (`sunsets.yaml` Effect Schema
 + generated JSON Schema, `sunsets` skill, uncached CI trigger/expiry/orphan
 checker), [`@stacbuild/starship/papercut`](reference/exports.md#papercut) (`papercuts.yaml` Effect Schema + generated JSON
 Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](reference/exports.md#cli)

@@ -2,21 +2,18 @@ import { Predicate } from "effect";
 import { CORE_RULE_META, customRuleMeta } from "./diagnostics.ts";
 import type { CoreRuleId, DependencyField, PolicyFinding } from "./diagnostics.ts";
 import { matchGlob, matchGlobWithin } from "./glob.ts";
+import type { CustomRulesPack, DatabasePack, EffectPack, OraclePack, Pack } from "./packs.ts";
+import { matchPackagePattern, packageNameOf } from "./patterns.ts";
 import { ISOLATED_KINDS } from "./schema.ts";
 import type {
   CompiledDatabase,
   CompiledPolicy,
   CompiledWorkspace,
-  CustomRulesPack,
-  DatabasePack,
-  EffectPack,
-  OraclePack,
-  Pack,
+  CustomRule,
   RuleSelector,
-  StarshipConfig,
   StarshipKind,
-  ZoneRule,
 } from "./schema.ts";
+import type { StarshipConfig } from "./starship.ts";
 
 export type DiscoveredWorkspaceSummary = {
   readonly name: string;
@@ -84,10 +81,6 @@ function finding(rule: CoreRuleId, detail: string, file?: string): PolicyFinding
   return file === undefined
     ? { rule, detail, meta: CORE_RULE_META[rule] }
     : { rule, file, detail, meta: CORE_RULE_META[rule] };
-}
-
-export function packageNameOf(specifier: string): string {
-  return specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 }
 
 function compileDatabase(
@@ -243,6 +236,15 @@ function selects(selector: RuleSelector, name: string, kind: StarshipKind | unde
     : kind !== undefined && selector.kind.includes(kind);
 }
 
+function denies(deny: CustomRule["deny"], target: string, kind: StarshipKind | undefined): boolean {
+  const selectors = Predicate.isString(deny) || "kind" in deny ? [deny] : deny;
+  return selectors.some((selector) =>
+    Predicate.isString(selector)
+      ? matchPackagePattern(selector, target)
+      : selects(selector, target, kind),
+  );
+}
+
 function waived(
   waivers: ReadonlyArray<WaiverRecord> = [],
   kind: WaiverRecord["kind"],
@@ -316,7 +318,7 @@ function customFinding(
     (candidate) =>
       !(dev && candidate.allowTests === true) &&
       selects(candidate.from, from.name, from.kind) &&
-      selects(candidate.deny, target, targetKind),
+      denies(candidate.deny, target, targetKind),
   );
   return rule === undefined
     ? undefined
@@ -437,33 +439,6 @@ export function evaluateImport(
   return found === undefined || waived(input.waivers, "import", input.fromPackage, input.specifier)
     ? undefined
     : found;
-}
-
-function zoneOf(zones: ReadonlyArray<ZoneRule>, file: string): ZoneRule | undefined {
-  return zones.find((zone) => zone.paths.some((path) => matchGlobWithin(path, file)));
-}
-
-export function evaluateZoneImport(
-  zones: ReadonlyArray<ZoneRule>,
-  fromFileRelative: string,
-  toFileRelative: string,
-): PolicyFinding | undefined {
-  const from = zoneOf(zones, fromFileRelative);
-  const to = zoneOf(zones, toFileRelative);
-  if (from === undefined || from === to) {
-    return undefined;
-  }
-  const blocked =
-    to === undefined
-      ? from.allowExternal === false
-      : (from.denyZones ?? []).includes(to.name) ||
-        (from.allowZones !== undefined && !from.allowZones.includes(to.name));
-  return blocked
-    ? finding(
-        "starship/import-zone",
-        `${fromFileRelative} in zone "${from.name}" must not import ${toFileRelative}`,
-      )
-    : undefined;
 }
 
 export function strictOwnershipOf(

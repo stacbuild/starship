@@ -10,7 +10,7 @@ import {
   walk,
 } from "./ast.ts";
 
-export type Declaration =
+type Declaration =
   | {
       readonly kind: "import";
       readonly node: AstNode;

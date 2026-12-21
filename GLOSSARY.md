@@ -11,13 +11,27 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   `shared`, or `tooling`. `starship.config.ts` declares it; the kind matrix
   decides which kinds may depend on which.
 - **Pack:** a plain-data block in `starship.config.ts` that switches on a
-  group of checks (`core`, `database`, `effect`, `ambientEnv`, `oracle`,
-  `sunsets`, `papercuts`, `context`, `fileSize`, `thinShell`, `rules`).
+  group of checks (`core`, the pyramid packs, `database`, `effect`,
+  `ambientEnv`, `oracle`, `sunsets`, `papercuts`, `context`, `fileSize`,
+  `thinShell`, `rules`, `oxlint`, `externalImports`).
+- **Pyramid pack:** one of the seven rungs of the policy, each owning a
+  disjoint set of lint rules or one check step: `boundaries`, `tsconfig`,
+  `lintBugs`, `lintStyle`, `deadCode`, `testing`, and `prose`. `core` stands
+  for all seven at their defaults.
+- **Rung:** the part of the policy one pyramid pack owns; a repository adopts
+  Starship one rung at a time.
 - **Policy:** the result of `compilePolicy`: declared workspaces matched to
   discovered ones, which every check reads.
 - **Zone:** a named set of paths inside one workspace with `allowZones` or
   `denyZones` for relative imports between zones.
 - **Allowed paths:** the only paths a workspace's non-test files may live in.
+- **Shadowed zone path:** a zone path an earlier zone already holds entirely,
+  so the later zone never applies to its files.
+- **Package pattern:** an exact package name, a `*` glob that stops at `/`
+  (`@vitest/*`), or a `node:` or `bun:` module, matched against the package
+  name of an import specifier as written.
+- **Tsconfig floor:** the strict compiler flags every workspace tsconfig keeps
+  after its `extends` chain resolves.
 - **Module:** one directory under `src/` of this package, published as a
   subpath export.
 
@@ -26,6 +40,14 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Finding:** one rule violation with its rule id, file, and detail.
 - **Rule metadata:** a rule's reason, fixes ranked `[safe]`, `[care]`, and
   `[person]`, and an example, printed by `starship explain`.
+- **Entry:** a file the dead-code check starts from: a package export, bin,
+  script, config, test, or a file a tool loads by path.
+- **Dead file:** a workspace source file no chain of imports reaches from an
+  entry.
+- **Unused export:** an export of a reached, non-public module that no reached
+  module imports.
+- **Retired rule:** a lint rule Starship removed; `starship check` flags a
+  config or sunset that still names it.
 
 ## Oracles
 

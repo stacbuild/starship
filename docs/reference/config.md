@@ -5,8 +5,8 @@ A repository declares its architecture once, in a root `starship.config.ts` that
 `node_modules/.starship/`. No `package.json` carries a `"starship"` block, and no separate
 `oxlint.config.ts` is needed.
 
-The shapes below are the input types of the Effect Schemas in `src/core/schema.ts` and
-`src/lint/config.ts`. `Starship.define` decodes the input at load time and rejects unknown keys.
+The shapes below are the input types of the Effect Schemas in `src/core/schema.ts`,
+`src/core/packs.ts`, and `src/lint/config.ts`. `Starship.define` decodes the input at load time and rejects unknown keys.
 
 ## starship.config.ts
 
@@ -43,11 +43,14 @@ leading `/`, no drive letter, and no `..` segment. A path may be a file, a direc
 
 `Starship.define` fails when:
 
-- `packs` lacks `Starship.core()`, or names a pack more than once;
+- `packs` holds neither `Starship.core()` nor `Starship.boundaries()`, or names a pack more than
+  once;
 - a workspace declares `db` without `Starship.database()` in `packs`;
 - `db` sits on a kind other than `domain` or `vendor`, or `ui` on a kind other than `app`;
 - a zone name repeats, or `allowZones` or `denyZones` names an undeclared zone;
-- a custom rule id repeats, or an oracle `strict` rule names neither `kind` nor `packages`.
+- a custom rule id repeats, starts with `starship/`, or denies an empty list;
+- an `externalImports` ban lists no package, or a package pattern is malformed;
+- an oracle `strict` rule names neither `kind` nor `packages`.
 
 ## Workspaces
 
@@ -74,7 +77,7 @@ type ZoneRule = {
 | `kind` | The workspace's layer. Dependencies point down: `app` -> `domain` or `vendor` -> `platform` -> `shared`; `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On a browser `app`: browser files import only `shared` packages, and files under `serverPaths` may also import the packages `allowServer` lists. |
-| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). |
+| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
 Discovery reads the root `package.json` `"workspaces"` field. Every discovered workspace must
@@ -104,13 +107,41 @@ export default Starship.define({
 });
 ```
 
+## Precedence
+
+Zones and budgets resolve overlapping paths in opposite directions:
+
+| Setting | Which entry applies to a file | Order to declare |
+| :--- | :--- | :--- |
+| `zones` | The first zone, in declaration order, whose paths hold the file | Specific before broad. `starship check` reports a zone path that an earlier zone already holds entirely (`starship/shadowed-zone`). |
+| `fileSize`, `thinShell` budgets | The last budget whose paths match the file | Broad first, exceptions after it |
+
+```ts
+zones: [
+  { name: "device", paths: ["src/web/device"], allowZones: [] },
+  { name: "web", paths: ["src/web"], allowZones: ["device"] },
+],
+```
+
+Declared the other way round, `web` would hold every file under `src/web/device`, and the
+`device` zone would never apply.
+
 ## Packs
 
-Packs are plain data; each appears at most once. `Starship.core()` is required.
+Packs are plain data; each appears at most once. `packs` holds `Starship.core()`, which turns on
+every pyramid rung, or `Starship.boundaries()`, the first rung, and the other rungs the repository
+is ready for.
 
 | Builder | Input type |
 | :--- | :--- |
 | `Starship.core()` | none |
+| `Starship.boundaries()` | none |
+| `Starship.tsconfig(options?)` | `{ relax?: ReadonlyArray<RelaxableFlag>; exclude?: ReadonlyArray<RelativePath> }` |
+| `Starship.lintBugs(options?)` | `{ typeAware?: boolean }` |
+| `Starship.lintStyle()` | none |
+| `Starship.deadCode(options?)` | `{ entry?: ReadonlyArray<RelativePath>; ignore?: ReadonlyArray<RelativePath>; exports?: boolean; types?: boolean; packageExports?: "public" \| "internal" }` |
+| `Starship.testing(options?)` | `{ testBlocks?: ReadonlyArray<string> }` |
+| `Starship.prose(options?)` | `{ exclude?: ReadonlyArray<RelativePath>; comments?: boolean }` |
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInApps?: ReadonlyArray<PackageName> }` |
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
 | `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector> }` |
@@ -121,9 +152,19 @@ Packs are plain data; each appears at most once. `Starship.core()` is required.
 | `Starship.papercuts(options?)` | `{ file?: RelativePath }` |
 | `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainContextMaxLines?: number }` |
 | `Starship.rules(rules)` | `[CustomRule, ...CustomRule[]]` |
+| `Starship.oxlint(options?)` | `{ ignorePatterns?: ReadonlyArray<RelativePath>; rules?: Record<string, RuleEntry>; overrides?: ReadonlyArray<OxlintOverride> }` |
+| `Starship.externalImports(bans)` | `ReadonlyArray<{ packages: [PackagePattern, ...PackagePattern[]]; from: RuleSelector; why: string; allowTests?: boolean }>` |
 
 ```ts
 type RuleSelector = PackageName | { readonly kind: [Kind, ...Kind[]] };
+
+type RelaxableFlag =
+  | "noUncheckedIndexedAccess"
+  | "exactOptionalPropertyTypes"
+  | "verbatimModuleSyntax"
+  | "isolatedModules"
+  | "noImplicitOverride"
+  | "noFallthroughCasesInSwitch";
 
 type OracleStrictRule = {
   readonly kind?: [Kind, ...Kind[]];
@@ -134,12 +175,122 @@ type OracleStrictRule = {
 
 Every number is a positive integer.
 
+### Pyramid packs
+
+The seven pyramid packs each own one rung of the policy: a disjoint set of lint rules or one
+`starship check` step. `packLayers(config)` resolves them for every consumer.
+
+| Pack | Owns | Defaults |
+| :--- | :--- | :--- |
+| `boundaries` | The `dag` step (kind matrix, cycles, isolation, coverage, db rules, UI server paths, custom rules on manifest edges, shadowed zones) and the lint rules `starship/boundary-imports`, `import-zone`, `allowed-paths`, and `no-quarantined-imports` | none |
+| `tsconfig` | The `tsconfig` step | `relax: []`, `exclude: []` |
+| `lintBugs` | The bug lint rules: correctness, soundness bans (`no-explicit-any`, `no-non-null-assertion`, `no-unsafe-*`), `eqeqeq`, React correctness and the hook rules, and every rule that needs type information | `typeAware: true` |
+| `lintStyle` | The style lint rules, including `typescript/consistent-type-definitions` and `starship/no-junk-drawer-files`. None needs type information. | none |
+| `deadCode` | The `deadcode` step | `entry: []`, `ignore: []`, `exports: true`, `types: true`, `packageExports: "public"` |
+| `testing` | The test-integrity rules in the test-file override | `testBlocks: []` |
+| `prose` | The `prose` step and the lint rule `starship/no-prose-comments` | `exclude: []`, `comments: true` |
+
+Every config also gets the lint base: `categories: { correctness: "off" }`, the upstream `env`,
+`reportUnusedDisableDirectives: "error"`, the ignore patterns, and the `starship` JS plugin.
+Starship computes the native `plugins` list from every enabled rule, including `Starship.oxlint`
+rules and overrides, so a rule never sits in a plugin the config leaves out.
+
 ### core
 
-Required, with no options. The core policy always applies: the kind matrix, acyclicity, `domain`
-and `vendor` isolation, browser-safe `shared` packages, the raw `fetch` ban in domains, and
-workspace coverage in `starship check`, plus import boundaries, zero prose comments, and test
-integrity in lint.
+`Starship.core()` takes no options and stands for every pyramid pack at its defaults, so a config
+that names it keeps up with rungs a later Starship version adds. An explicit pyramid pack beside it
+replaces that one rung's defaults:
+
+```ts
+packs: [Starship.core(), Starship.deadCode({ exports: false })],
+```
+
+### boundaries
+
+The first rung, with no options. It is the only pyramid pack `Starship.define` accepts in place of
+`Starship.core()`, since the `workspaces` table already declares the kinds it enforces. With only
+`boundaries`, `starship lint` runs the boundary rules and skips type information.
+
+### tsconfig
+
+Turns on the `tsconfig` step. It checks every tracked `tsconfig.json` and `tsconfig.*.json` under a
+declared workspace, nested ones included, minus `exclude`:
+
+| Rule | Reports |
+| :--- | :--- |
+| `starship/tsconfig-missing` | A declared workspace holds a `.ts`, `.tsx`, `.mts`, or `.cts` file and no `tsconfig.json`. |
+| `starship/tsconfig-unresolved` | A tsconfig or a file its `extends` chain names cannot be read, parsed, or resolved, or the chain cycles. |
+| `starship/tsconfig-floor` | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `noImplicitOverride`, or `noFallthroughCasesInSwitch` does not resolve to `true` and `relax` does not list it, or a strict sub-flag such as `strictNullChecks` resolves to `false`. |
+| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: no `@effect/language-service` plugin sets `ignoreEffectSuggestionsInTscExitCode: false`. |
+
+`extends` may be a string or an array; package specifiers resolve through `exports`.
+`compilerOptions` merge child over parent, and each finding names the file in the chain that set
+the value. `strict` and its sub-flags never relax; record each relaxed flag in `sunsets.yaml`
+with the trigger that removes it. Target, lib, module, paths, and emit settings stay the host's.
+
+### lintBugs
+
+Turns on the bug rules and type information (`starship lint --type-aware`). With
+`typeAware: false`, the layer leaves out every rule that needs types and `starship lint` passes
+`--no-type-aware`; a type-aware rule added through `Starship.oxlint` then needs `typeAware` on.
+
+### lintStyle
+
+Turns on the style rules, with no options.
+
+### deadCode
+
+Turns on the `deadcode` step over every tracked source file in a declared workspace, minus tests,
+`.d.ts` files, and `ignore`:
+
+| Rule | Reports |
+| :--- | :--- |
+| `starship/dead-file` | A file no chain of imports, re-exports, dynamic imports, or path references reaches from an entry. |
+| `starship/unused-export` | An export of a reached, non-public file that no reached module imports. |
+
+Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
+targets, files the root and workspace `scripts` name, `<workspace>/scripts/*`, `*.config.*` files
+and `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, files a tool loads
+by path, and the `entry` paths. Every export of a package entry point, a config file, a path-loaded
+file, or an `ignore` path counts as used. Add `entry` for Vite `index.html` script entrypoints,
+`bunfig.toml` `[test] preload` files, or source entrypoints when `package.json` points only at an
+untracked `dist/` build output.
+
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `entry` | `[]` | More entry paths, such as a file a tool loads by name. |
+| `ignore` | `[]` | Paths never reported, such as templates and fixtures. |
+| `exports` | `true` | `false` reports dead files only. |
+| `types` | `true` | `false` leaves type-only exports out. |
+| `packageExports` | `"public"` | `"internal"` stops counting package `exports` targets as public, so their unused exports are reported too. |
+
+A non-literal `import()` in a workspace's production code turns off dead-file findings there and
+prints a note. An active sunset whose `waiveLint` names either rule for a path downgrades the
+finding to a warning.
+
+### testing
+
+Turns on the test-integrity rules in test files: no module mocks, real timers, source reads, inline
+lint disables, focused or skipped tests, or tests without an assertion. `testBlocks` adds the
+repository's own test helpers to `it.effect`, `it.scoped`, and `it.live`, the blocks that count as
+tests for `expect-expect`.
+
+### prose
+
+Turns on the `prose` step and `starship/no-prose-comments`. The step reads every text file git
+lists, skipping binary files, symlinks, lockfiles, `.git`, `node_modules`, `.turbo`, `.output`,
+`.wrangler`, `.next`, `dist`, `build`, `coverage`, and the linked skill directories. It reports
+each em-dash (`starship/no-em-dash`) in any of those files and the markdown prose rules in `.md`
+and `.mdx` files.
+
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `exclude` | `[]` | Paths added to the defaults, such as `changes/**`. The prose step skips them and `no-prose-comments` is off under them. |
+| `comments` | `true` | `false` leaves `starship/no-prose-comments` out of lint. |
+
+The em-dash lint rule `starship/no-em-dash` is retired. `starship check` reports a
+`Starship.oxlint` rule or override, or a sunset `waiveLint` entry, that still names it
+(`starship/retired-lint-rule`).
 
 ### database
 
@@ -207,7 +358,7 @@ whose paths match a file wins, so list the general budget first and its exceptio
 | :--- | :--- | :--- |
 | `sunsets` | Schema, orphaned paths, satisfied triggers, and passed `expires` dates in the ledger | `file`, default `sunsets.yaml` |
 | `papercuts` | Schema and unique ids in the ledger; entries older than 30 days warn | `file`, default `papercuts.yaml` |
-| `context` | Required context files, line caps, live links, a `CONTEXT.md` and map row per `domain` and stateful `vendor`, and the prose rules | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainContextMaxLines` (300) |
+| `context` | Required context files, line caps, live links, template placeholders, and a `CONTEXT.md` and map row per `domain` and stateful `vendor`. The prose rules belong to the `prose` step. | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainContextMaxLines` (300) |
 
 When `starship.config.ts` is missing or invalid, `starship check` fails immediately during setup
 with exit code 2 and skips the remaining steps.
@@ -221,18 +372,24 @@ manifest edges and `starship/boundary-imports` to imports, and `starship explain
 type CustomRule = {
   readonly id: string;
   readonly from: RuleSelector;
-  readonly deny: RuleSelector;
+  readonly deny: DenySelector | [DenySelector, ...DenySelector[]];
   readonly why: string;
   readonly ways: [FixWay, ...FixWay[]];
   readonly example?: { readonly finding: string; readonly fixed: string };
   readonly allowTests?: boolean;
 };
 
+type DenySelector = PackagePattern | { readonly kind: [Kind, ...Kind[]] };
+
 type FixWay = { readonly safety: "safe" | "care" | "person"; readonly text: string };
 ```
 
-`id` has the form `<scope>/<name>` in lowercase and never starts with `starship/`. `deny` may name
-an external package. `allowTests: true` exempts `devDependencies` and test files.
+`id` has the form `<scope>/<name>` in lowercase and never starts with `starship/`. `deny` takes one
+selector or a non-empty list. A `PackagePattern` is an exact package name (`@acme/legacy`), a glob
+where `*` matches any run of characters other than `/` (`@vitest/*`), or a `node:` or `bun:`
+module (`node:*`, `bun:test`). It matches the package name of an import specifier as written, so
+`node:fs` matches `node:fs/promises` but never a bare `fs`. `allowTests: true` exempts
+`devDependencies` and test files.
 
 ```ts
 Starship.rules([
@@ -270,7 +427,8 @@ Starship.oxlint({
 
 ### externalImports
 
-Bans named external packages from selected workspaces (`starship/external-imports`):
+Bans external packages from selected workspaces (`starship/external-imports`). `packages` takes
+package patterns, as [custom rules](#rules) do, and `why` must not be empty:
 
 ```ts
 Starship.externalImports([
@@ -278,6 +436,12 @@ Starship.externalImports([
     packages: ["react", "@tanstack/*"],
     from: { kind: ["domain", "vendor"] },
     why: "domain and vendor packages stay transport-neutral",
+  },
+  {
+    packages: ["node:*", "bun:*"],
+    from: { kind: ["shared"] },
+    why: "shared packages run in the browser",
+    allowTests: true,
   },
 ]),
 ```

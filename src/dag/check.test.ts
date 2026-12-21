@@ -76,6 +76,14 @@ const serverPathsConfig = (serverPaths: readonly [string, ...Array<string>]): St
     packs: [Starship.core()],
   });
 
+const zoned = (
+  zones: ReadonlyArray<{ readonly name: string; readonly paths: readonly [string] }>,
+): StarshipConfig =>
+  Starship.define({
+    workspaces: { packages: { "@x/web": { kind: "app", zones } } },
+    packs: [Starship.core()],
+  });
+
 function rulesOf(findings: ReadonlyArray<DagFinding>): ReadonlyArray<string> {
   return findings.map((finding) => `${finding.rule} ${finding.file}`);
 }
@@ -405,6 +413,27 @@ describe("checkDag over starship.config.ts", () => {
       ["starship/kind-matrix", "@x/api"],
     ]);
     expect(report.findings[1]?.detail).toContain('"@x/gone"');
+  });
+
+  test("reports a zone path that a broader zone declared before it already holds, and passes the specific-first order", () => {
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "apps/web/package.json": pkg("@x/web"),
+    });
+    const device = { name: "device", paths: ["src/web/device"] } as const;
+    const web = { name: "web", paths: ["src/web"] } as const;
+
+    const shadowed = checkDag(repo, zoned([web, device]));
+    expect(shadowed.findings).toEqual([
+      {
+        rule: "starship/shadowed-zone",
+        file: "starship.config.ts",
+        detail:
+          '"@x/web": zone "device" path "src/web/device" is never reached: zone "web" path "src/web" comes first and holds every file it holds',
+        meta: CORE_RULE_META["starship/shadowed-zone"],
+      },
+    ]);
+    expect(checkDag(repo, zoned([device, web])).findings).toEqual([]);
   });
 
   test("finds production cycles through aliased dependencies", () => {

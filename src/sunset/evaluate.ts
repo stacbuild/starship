@@ -72,7 +72,7 @@ const EXPIRY_HANDOFF =
 const TRIGGER_HANDOFF =
   "Hand this back to the human owner to decide (retire now using `remove`, or adjust the trigger if the condition changed). Extending `expires` alone does not clear a satisfied trigger.";
 
-export function isValidCalendarDate(date: string): boolean {
+function isValidCalendarDate(date: string): boolean {
   const time = Date.parse(`${date}T00:00:00Z`);
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === date;
 }

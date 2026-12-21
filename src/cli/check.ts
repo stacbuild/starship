@@ -1,18 +1,17 @@
-import type { ContextReport, ProseReport } from "../context/index.ts";
 import { checkContext, checkProse } from "../context/index.ts";
 import type { StarshipConfig } from "../core/index.ts";
-import { formatCliFinding } from "../core/index.ts";
-import type { DagFinding, DagFormat, DagReport } from "../dag/index.ts";
+import type { DagFinding, DagFormat } from "../dag/index.ts";
 import {
   checkDag,
   discoverWorkspaces,
   formatDag,
+  listRepoFiles,
   loadStarshipConfig,
-  summarizeDag,
 } from "../dag/index.ts";
+import type { DeadCodeWaiver } from "../deadcode/index.ts";
+import { checkDeadCode } from "../deadcode/index.ts";
 import type { LockWorkspace, OracleLockOptions } from "../oracle/lock.ts";
 import { checkOracleLock } from "../oracle/lock.ts";
-import type { PapercutsReport } from "../papercut/index.ts";
 import { checkPapercuts, DEFAULT_PAPERCUTS_FILE, triagePapercuts } from "../papercut/index.ts";
 import type {
   CheckSunsetsOptions,
@@ -21,16 +20,30 @@ import type {
   SunsetsReport,
 } from "../sunset/index.ts";
 import { activeSunsets, checkSunsets, DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
+import { checkTsconfigs } from "../tsconfig/index.ts";
 import { Result } from "effect";
 import type { CheckStep } from "./check-args.ts";
 import { FAST_CHECK_STEPS } from "./check-args.ts";
 import { checkPlan, declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
-import type { SetupFinding, SetupReport } from "./setup.ts";
+import type { DagVerdict, Section } from "./sections.ts";
+import {
+  contextSection,
+  dagLines,
+  dagSection,
+  deadCodeSection,
+  papercutSection,
+  proseSection,
+  setupLines,
+  setupSection,
+  sunsetSection,
+  tsconfigSection,
+} from "./sections.ts";
 import { checkSetup } from "./setup.ts";
 
 export { CHECK_STEPS, FAST_CHECK_STEPS, parseCheckArgs, shouldWarnDue } from "./check-args.ts";
 export type { CheckStep, ParsedCheckArgs } from "./check-args.ts";
+export type { DagVerdict } from "./sections.ts";
 
 export type RunCheckOptions = {
   readonly today?: string | undefined;
@@ -46,26 +59,16 @@ export type RunCheckOptions = {
   readonly peerInstalled?: ((name: string) => boolean) | undefined;
 };
 
-export type RunDagOptions = {
+type RunDagOptions = {
   readonly today?: string;
   readonly runCommands?: boolean;
 };
 
-export type DagVerdict = {
-  readonly finding: DagFinding;
-  readonly level: "fail" | "warn";
-  readonly sunset?: string;
-  readonly inactive?: { readonly sunset: string; readonly detail: string };
-};
-
-type Section = {
-  readonly lines: ReadonlyArray<string>;
-  readonly failures: number;
-};
-
 const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] };
 
-export function todayIsoDate(): string {
+const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "prose", "deadcode"];
+
+function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
@@ -110,45 +113,14 @@ export function judgeDagFindings(
   });
 }
 
-function indent(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => `  ${line}`)
-    .join("\n");
-}
-
-function setupLines(findings: ReadonlyArray<SetupFinding>): ReadonlyArray<string> {
-  return findings.map((finding) => `✗ setup ${indent(formatCliFinding(finding)).trimStart()}`);
-}
-
-function setupSection(report: SetupReport): Section {
-  if (report.findings.length === 0) {
-    return { lines: ["✓ setup: valid"], failures: 0 };
-  }
-  return {
-    lines: setupLines(report.findings),
-    failures: report.findings.length,
-  };
-}
-
-function dagLines(verdicts: ReadonlyArray<DagVerdict>, sunsetsFile: string): ReadonlyArray<string> {
-  return verdicts.flatMap((verdict) => {
-    const { finding } = verdict;
-    if (verdict.sunset !== undefined) {
-      return [
-        `! dag [${finding.file}] (${finding.rule}): ${finding.detail}`,
-        `    sunset:  ${verdict.sunset} (${sunsetsFile})`,
-      ];
-    }
-    return [
-      `✗ dag ${indent(formatCliFinding(finding)).trimStart()}`,
-      ...(verdict.inactive === undefined
-        ? []
-        : [
-            `    sunset:  ${verdict.inactive.sunset} no longer waives this: ${verdict.inactive.detail}`,
-          ]),
-    ];
-  });
+function deadCodeWaivers(sunsets: SunsetEvaluation | undefined): ReadonlyArray<DeadCodeWaiver> {
+  return (sunsets?.active ?? []).flatMap((entry) =>
+    (entry.waiveLint ?? []).map((waiver) => ({
+      path: normalizeRepoPath(waiver.path),
+      rule: waiver.rule,
+      sunset: entry.id,
+    })),
+  );
 }
 
 export function lockWorkspaces(root: string): ReadonlyArray<LockWorkspace> {
@@ -173,81 +145,6 @@ function sunsetOptions(file: string, today: string, options: RunCheckOptions): C
   return sunsetsOptions;
 }
 
-function sunsetSection(file: string, sunsets: SunsetEvaluation): Section {
-  if (sunsets.findings.length === 0) {
-    return { lines: [`✓ ${file}: ${sunsets.count} active, none due`], failures: 0 };
-  }
-  return {
-    lines: sunsets.findings.flatMap((finding) => [
-      `${finding.level === "fail" ? "✗" : "!"} sunset [${finding.id}]: ${finding.detail}`,
-      ...(finding.owner === undefined ? [] : [`    owner:   ${finding.owner}`]),
-      ...(finding.reason === undefined ? [] : [`    reason:  ${finding.reason}`]),
-      ...(finding.remove === undefined ? [] : [`    remove:  ${finding.remove}`]),
-      ...(finding.handoff === undefined ? [] : [`    action:  ${finding.handoff}`]),
-    ]),
-    failures: sunsets.findings.filter((finding) => finding.level === "fail").length,
-  };
-}
-
-function papercutSection(file: string, papercuts: PapercutsReport): Section {
-  if (papercuts.findings.length === 0) {
-    return { lines: [`✓ ${file}: ${papercuts.count} open, schema valid`], failures: 0 };
-  }
-  return {
-    lines: papercuts.findings.flatMap((finding) => [
-      `${finding.level === "fail" ? "✗" : "!"} papercut [${finding.id}]: ${finding.detail}`,
-      ...(finding.fix === undefined ? [] : [`    fix:     ${finding.fix}`]),
-    ]),
-    failures: papercuts.findings.filter((finding) => finding.level === "fail").length,
-  };
-}
-
-function dagSection(
-  dag: DagReport,
-  verdicts: ReadonlyArray<DagVerdict>,
-  sunsetsFile: string,
-): Section {
-  const failures = verdicts.filter((verdict) => verdict.level === "fail").length;
-  return {
-    lines: [
-      ...(failures === 0 ? [`✓ dag: ${summarizeDag(dag)}`] : []),
-      ...dagLines(verdicts, sunsetsFile),
-    ],
-    failures,
-  };
-}
-
-function contextSection(context: ContextReport): Section {
-  if (context.findings.length === 0) {
-    return { lines: [`✓ context: ${context.checkedFiles.length} file(s) valid`], failures: 0 };
-  }
-  return {
-    lines: context.findings.flatMap((finding) => [
-      `${finding.level === "fail" ? "✗" : "!"} context [${finding.file}]: ${finding.detail}`,
-      ...(finding.fix === undefined ? [] : [`    fix:     ${finding.fix}`]),
-    ]),
-    failures: context.findings.filter((finding) => finding.level === "fail").length,
-  };
-}
-
-function proseSection(prose: ProseReport): Section {
-  if (prose.findings.length === 0) {
-    return {
-      lines: [
-        `✓ prose: clean across ${prose.scannedFiles} file(s) (${prose.markdownFiles} markdown)`,
-      ],
-      failures: 0,
-    };
-  }
-  return {
-    lines: prose.findings.flatMap((finding) => [
-      `✗ prose [${finding.file}:${finding.line}] (${finding.rule}): ${finding.detail}`,
-      `    fix:     ${finding.fix}`,
-    ]),
-    failures: prose.findings.length,
-  };
-}
-
 function lockSection(root: string, lock: OracleLockOptions): Section {
   const checked = checkOracleLock(root, lockWorkspaces(root), lock);
   return checked.status === "locked"
@@ -257,18 +154,21 @@ function lockSection(root: string, lock: OracleLockOptions): Section {
 
 export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep> {
   const plan = checkPlan(config);
-  const steps = new Set<CheckStep>(["setup", "dag", "lint"]);
-  if (plan.sunsets !== undefined || plan.papercuts !== undefined) {
-    steps.add("ledgers");
-  }
-  if (plan.context !== undefined) {
-    steps.add("context");
-  }
-  if (oracleLockOf(config) !== undefined) {
-    steps.add("lock");
-  }
-  if (declaresOracle(config)) {
-    steps.add("oracle");
+  const steps = new Set<CheckStep>(["setup", "lint"]);
+  const gates: ReadonlyArray<readonly [CheckStep, boolean]> = [
+    ["ledgers", plan.sunsets !== undefined || plan.papercuts !== undefined],
+    ["dag", plan.boundaries],
+    ["tsconfig", plan.tsconfig !== undefined],
+    ["context", plan.context !== undefined],
+    ["prose", plan.prose !== undefined],
+    ["deadcode", plan.deadCode !== undefined],
+    ["lock", oracleLockOf(config) !== undefined],
+    ["oracle", declaresOracle(config)],
+  ];
+  for (const [step, enabled] of gates) {
+    if (enabled) {
+      steps.add(step);
+    }
   }
   return steps;
 }
@@ -341,7 +241,8 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
   }
 
   const plan = checkPlan(config);
-  const needSunsets = plan.sunsets !== undefined && (wants.has("ledgers") || wants.has("dag"));
+  const runs = (step: CheckStep): boolean => wants.has(step) && enabled.has(step);
+  const needSunsets = wants.has("ledgers") || wants.has("dag") || runs("deadcode");
   const sunsets =
     needSunsets && plan.sunsets !== undefined
       ? {
@@ -349,30 +250,41 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
           report: checkSunsets(root, sunsetOptions(plan.sunsets, today, options)),
         }
       : undefined;
-  const dag = wants.has("dag") || wants.has("context") ? checkDag(root, config) : undefined;
-  const lock = wants.has("lock") ? oracleLockOf(config) : undefined;
+  const sunsetsFile = sunsets?.file ?? DEFAULT_SUNSETS_FILE;
+  const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
+  const files = FILE_STEPS.some(runs) ? listRepoFiles(root) : [];
+  const lock = runs("lock") ? oracleLockOf(config) : undefined;
 
   const sections: ReadonlyArray<Section> = [
     setupSection(setup),
-    ...(wants.has("ledgers") && sunsets !== undefined
+    ...(runs("ledgers") && sunsets !== undefined
       ? [sunsetSection(sunsets.file, sunsets.report)]
       : []),
-    ...(wants.has("ledgers") && plan.papercuts !== undefined
+    ...(runs("ledgers") && plan.papercuts !== undefined
       ? [papercutSection(plan.papercuts, checkPapercuts(root, { today, file: plan.papercuts }))]
       : []),
-    ...(wants.has("dag") && dag !== undefined
+    ...(runs("dag") && dag !== undefined
       ? [
           dagSection(
             dag,
             judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS),
-            sunsets?.file ?? DEFAULT_SUNSETS_FILE,
+            sunsetsFile,
           ),
         ]
       : []),
-    ...(wants.has("context") && plan.context !== undefined && dag !== undefined
+    ...(runs("tsconfig") ? [tsconfigSection(checkTsconfigs(root, config, { files }))] : []),
+    ...(runs("context") && plan.context !== undefined && dag !== undefined
+      ? [contextSection(checkContext(root, dag.policy ?? { workspaces: [] }, plan.context))]
+      : []),
+    ...(runs("prose")
+      ? [proseSection(checkProse(root, { exclude: plan.prose?.exclude, files }))]
+      : []),
+    ...(runs("deadcode")
       ? [
-          contextSection(checkContext(root, dag.policy ?? { workspaces: [] }, plan.context)),
-          proseSection(checkProse(root)),
+          deadCodeSection(
+            checkDeadCode(root, config, { files, waivers: deadCodeWaivers(sunsets?.report) }),
+            sunsetsFile,
+          ),
         ]
       : []),
     ...(lock === undefined ? [] : [lockSection(root, lock)]),

@@ -23,7 +23,7 @@ const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
 
 const PART_SPLIT = /(?:^|[-_.])part[-_]?\d+$/i;
 
-export function junkDrawerStem(filename: string): string | undefined {
+function junkDrawerStem(filename: string): string | undefined {
   const name = basename(filename);
   if (!SOURCE_EXTENSION.test(name) || DECLARATION_FILE.test(name) || isTestFile(name)) {
     return undefined;

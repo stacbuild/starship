@@ -23,7 +23,7 @@ bunx starship init
 
 | File | Contents |
 | :--- | :--- |
-| `starship.config.ts` | Every discovered workspace, declared as kind `tooling`, and the `core`, `sunsets`, `papercuts`, and `context` packs |
+| `starship.config.ts` | Every discovered workspace, declared as kind `tooling`; the seven pyramid packs (`boundaries`, `tsconfig`, `lintBugs`, `lintStyle`, `deadCode`, `testing`, `prose`); and the `sunsets`, `papercuts`, and `context` packs |
 | `AGENTS.md`, `CONTEXT-MAP.md`, `GLOSSARY.md` | Context-plane starters that `Starship.context()` checks |
 | `sunsets.yaml`, `papercuts.yaml` | Empty ledgers with their schema comments |
 
@@ -81,6 +81,10 @@ export default Starship.define({
 Every discovered workspace must match one declaration, and every declaration must match a
 workspace, so a renamed or deleted package fails `starship check` until the config follows.
 
+`Starship.core()` turns on all seven pyramid packs at their defaults. The config `init` writes
+lists them one by one instead, so you can drop a rung you are not ready for and add it back
+later; the [adoption guide](guides/adopt-incrementally.md) walks the rungs in order.
+
 ### Single-package repository
 
 A root `package.json` without `"workspaces"` is one workspace at directory `.`. Declare it by its
@@ -114,7 +118,9 @@ Here `src/http` may import `src/orders`, and `src/orders` imports no other zone.
 
 Starship compiles its Oxlint config internally from `starship.config.ts` into
 `node_modules/.starship/` (auto-wiring `sunsets.yaml` waivers and quarantine plus the Effect and
-oracle plugins whenever their packs are declared). No `oxlint.config.ts` file is needed.
+oracle plugins whenever their packs are declared). No `oxlint.config.ts` file is needed. The
+`boundaries`, `lintBugs`, `lintStyle`, `testing`, and `prose` packs choose which rule sets the
+config holds, and `lintBugs` turns on type information.
 
 To add ignore patterns, file overrides, or external package bans, add `Starship.oxlint(...)` and
 `Starship.externalImports(...)` to `packs`:
@@ -155,7 +161,10 @@ Run `bunx starship lint --print-config <file>` to inspect the compiled Oxlint co
 
 ## First passing check
 
-Replace the starter `<...>` placeholders in `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`, then run:
+Replace the starter `<...>` placeholders in `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`.
+Give each workspace that holds TypeScript a `tsconfig.json` that extends
+`@stacbuild/starship/tsconfig.json` (or `@stacbuild/starship/effect/tsconfig.json`) and lists its
+runtime `types` (for example `"types": ["bun"]`), then run:
 
 ```sh
 bunx starship check
@@ -168,8 +177,10 @@ A clean `starship check` verifies Starship setup and runs every enabled check en
 ✓ sunsets.yaml: 0 active, none due
 ✓ papercuts.yaml: 0 open, schema valid
 ✓ dag: 2 workspace(s), 1 production edge(s), acyclic
+✓ tsconfig: 2 file(s) meet the floor
 ✓ context: 3 file(s) valid
 ✓ prose: clean across 12 file(s) (3 markdown)
+✓ deadcode: 6 file(s) reachable, 0 unused export(s)
 ```
 
 ## Fix a finding
@@ -219,7 +230,8 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
 | Layout and boundaries | The config schema and packs, the DAG check, `starship dag`, `starship explain`, per-kind lint rules, and zones | The directory layout and the kinds it declares |
 | Tests and oracles | Test-integrity lint rules, the oracle runtime and `oracle/*` rules, `starship oracle`, and the oracle lock | Running `bun test`, test databases, and writing the oracle files |
 | E2E and smoke checks | The verification layers and bans in the [manifesto](manifesto.md) | E2E suites, PR previews, and post-deploy smoke checks |
-| Context, prose, and ledgers | Context checks, the prose linter, ledger schemas, starter templates, and skills | Its docs, vocabulary, active sunsets, and papercuts |
+| TypeScript and dead code | The strict tsconfig presets, the tsconfig floor check, and the dead-code check | Its tsconfigs beyond the floor, entry points, and the code it deletes |
+| Context, prose, and ledgers | Context checks, the prose check, ledger schemas, starter templates, and skills | Its docs, vocabulary, active sunsets, and papercuts |
 
 ## Troubleshooting
 
@@ -234,5 +246,10 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
   prints.
 - **`starship check` fails on `starship/config`.** `starship.config.ts` is missing or fails its
   schema; the message names the field.
+- **`starship check` reports `starship/retired-lint-rule`.** `Starship.oxlint` or a sunset
+  `waiveLint` still names `starship/no-em-dash`. Delete the entry; the `prose` step reports
+  em-dashes, and `Starship.prose({ exclude })` takes whole content trees out of it.
+- **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
+  to `Starship.deadCode({ entry })`.
 
 Next: [adopt modules one at a time](guides/adopt-incrementally.md) and [set up CI](guides/ci.md).

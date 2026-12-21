@@ -134,7 +134,7 @@ function resolveReference(node: AstNode, lookup: StaticLookup, depth: number): A
   return key === undefined ? undefined : staticProperty(node.object, key, lookup, depth + 1);
 }
 
-export function staticObject(
+function staticObject(
   node: AstNode | null | undefined,
   lookup: StaticLookup,
   depth = 0,
@@ -153,7 +153,7 @@ export function staticObject(
   return undefined;
 }
 
-export type StaticProperty =
+type StaticProperty =
   | { readonly kind: "absent" }
   | { readonly kind: "unknown" }
   | { readonly kind: "found"; readonly value: AstNode };

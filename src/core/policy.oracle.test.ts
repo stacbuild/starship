@@ -4,29 +4,30 @@ import { Result, Schema } from "effect";
 import { CORE_RULE_META } from "./diagnostics.ts";
 import type { CoreRuleId, DependencyField, PolicyEdge } from "./diagnostics.ts";
 import { matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
+import type { OracleStrictRule, Pack } from "./packs.ts";
 import {
   compilePolicy,
   evaluateAllowedPath,
   evaluateDependency,
   evaluateImport,
   evaluateWorkspaces,
-  evaluateZoneImport,
   strictOwnershipOf,
   workspaceOf,
 } from "./policy.ts";
 import type { DiscoveredWorkspaceSummary, WaiverRecord } from "./policy.ts";
-import { CompiledPolicy, Starship } from "./schema.ts";
+import { CompiledPolicy } from "./schema.ts";
 import type {
   CustomRule,
-  OracleStrictRule,
-  Pack,
+  DenySelector,
   RuleMeta,
   RuleSelector,
-  StarshipConfig,
   StarshipKind,
   WorkspaceDecl,
   ZoneRule,
 } from "./schema.ts";
+import { Starship } from "./starship.ts";
+import type { StarshipConfig } from "./starship.ts";
+import { evaluateZoneImport } from "./zones.ts";
 
 type Kind = StarshipKind;
 
@@ -186,7 +187,11 @@ const STATE_EMPTY_PATH = "empty-path";
 
 oracleProperty({
   id: "glob-matching",
-  owns: ["src/core/glob.ts"],
+  owns: [
+    "src/core/glob.ts#matchGlob",
+    "src/core/glob.ts#matchGlobWithin",
+    "src/core/glob.ts#pathSegments",
+  ],
   law: GLOB_LAW,
   histories: {
     arbitrary: fc.record({
@@ -452,7 +457,7 @@ const OPEN_ZONE: ZonePlan = { allowZones: null, denyZones: [], allowExternal: nu
 
 oracleProperty({
   id: "zone-imports",
-  owns: ["src/core/policy.ts#evaluateZoneImport"],
+  owns: ["src/core/zones.ts#evaluateZoneImport"],
   law: ZONE_LAW,
   histories: {
     arbitrary: fc.record({
@@ -773,9 +778,17 @@ type MemberPlan = {
 type SelectorPlan =
   { readonly name: string } | { readonly first: Kind; readonly rest: ReadonlyArray<Kind> };
 
+type DenyItemPlan = SelectorPlan | { readonly pattern: string };
+
+type DenyPlan =
+  | DenyItemPlan
+  | {
+      readonly list: { readonly first: DenyItemPlan; readonly rest: ReadonlyArray<DenyItemPlan> };
+    };
+
 type RulePlan = {
   readonly from: SelectorPlan;
-  readonly deny: SelectorPlan;
+  readonly deny: DenyPlan;
   readonly allowTests: boolean;
   readonly example: boolean;
 };
@@ -823,9 +836,37 @@ const selectorArbitrary: fc.Arbitrary<SelectorPlan> = fc.oneof(
   }),
 );
 
+const DENY_PATTERNS = [
+  "@acme/*",
+  "@orm/*",
+  "orm-*",
+  "*-pad",
+  "*",
+  "@ext/kit",
+  "@ext/*",
+  "node:*",
+  "node:fs",
+  "bun:*",
+];
+
+const denyItemArbitrary: fc.Arbitrary<DenyItemPlan> = fc.oneof(
+  selectorArbitrary,
+  fc.record({ pattern: fc.constantFrom(...DENY_PATTERNS) }),
+);
+
+const denyArbitrary: fc.Arbitrary<DenyPlan> = fc.oneof(
+  denyItemArbitrary,
+  fc.record({
+    list: fc.record({
+      first: denyItemArbitrary,
+      rest: fc.array(denyItemArbitrary, { maxLength: 2 }),
+    }),
+  }),
+);
+
 const ruleArbitrary: fc.Arbitrary<RulePlan> = fc.record({
   from: selectorArbitrary,
-  deny: selectorArbitrary,
+  deny: denyArbitrary,
   allowTests: fc.boolean(),
   example: fc.boolean(),
 });
@@ -844,11 +885,21 @@ const ruleId = (index: number): string => `acme/rule-${index}`;
 const selectorOf = (plan: SelectorPlan): RuleSelector =>
   "name" in plan ? plan.name : { kind: [plan.first, ...plan.rest] };
 
+const denyItemOf = (plan: DenyItemPlan): DenySelector =>
+  "pattern" in plan ? plan.pattern : selectorOf(plan);
+
+const denyOf = (plan: DenyPlan): CustomRule["deny"] => {
+  if (!("list" in plan)) {
+    return denyItemOf(plan);
+  }
+  return [denyItemOf(plan.list.first), ...plan.list.rest.map(denyItemOf)];
+};
+
 const ruleOf = (plan: RulePlan, index: number): CustomRule => {
   const base: CustomRule = {
     id: ruleId(index),
     from: selectorOf(plan.from),
-    deny: selectorOf(plan.deny),
+    deny: denyOf(plan.deny),
     why: "Keep these packages apart.",
     ways: RULE_WAYS,
     allowTests: plan.allowTests,
@@ -865,6 +916,22 @@ const modelSelects = (plan: SelectorPlan, name: string, kind: Kind | undefined):
   "name" in plan
     ? plan.name === name
     : kind !== undefined && (plan.first === kind || plan.rest.includes(kind));
+
+const wildcard = (pattern: string, name: string): boolean => {
+  if (pattern === "") {
+    return name === "";
+  }
+  const [head, rest] = [pattern.charAt(0), pattern.slice(1)];
+  return head === "*"
+    ? wildcard(rest, name) ||
+        (name !== "" && name.charAt(0) !== "/" && wildcard(pattern, name.slice(1)))
+    : name.charAt(0) === head && wildcard(rest, name.slice(1));
+};
+
+const modelDenies = (plan: DenyPlan, name: string, kind: Kind | undefined): boolean =>
+  ("list" in plan ? [plan.list.first, ...plan.list.rest] : [plan]).some((item) =>
+    "pattern" in item ? wildcard(item.pattern, name) : modelSelects(item, name, kind),
+  );
 
 const DB_WORKSPACE: ModelWorkspace = {
   name: DB_PACKAGE,
@@ -928,7 +995,7 @@ const firstRule = (
     (rule) =>
       !(dev && rule.allowTests) &&
       modelSelects(rule.from, from.name, from.kind) &&
-      modelSelects(rule.deny, target, targetKind),
+      modelDenies(rule.deny, target, targetKind),
   );
 
 type DatabasePlan = {
@@ -1031,7 +1098,7 @@ const DEPENDENCY_LAW = {
   authority:
     "Starship v2 blueprint, sections 1.1 (six kinds, downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1.",
   limits:
-    "Up to six declared packages, one database package, two custom rules, and four waivers; dependency specs are names, not resolved paths.",
+    "Up to six declared packages, one database package, two custom rules whose deny is one selector or a list of exact names, scope globs, node:/bun: modules, and kinds, and four waivers; dependency specs are names, not resolved paths.",
 } satisfies OracleLaw;
 
 type DependencyQuery = {
@@ -1101,6 +1168,8 @@ const STATE_DEP_UI_ALLOWED = "ui-app-edge-in-allow-server-accepted";
 const STATE_DEP_DB_OWNER = "database-edge-without-db-rejected";
 const STATE_DEP_CUSTOM_KIND = "custom-kind-selector-hit";
 const STATE_DEP_CUSTOM_NAME = "custom-name-selector-hit";
+const STATE_DEP_CUSTOM_PATTERN = "custom-pattern-selector-hit";
+const STATE_DEP_CUSTOM_LIST = "custom-deny-list-hit";
 const STATE_DEP_ALLOW_TESTS = "custom-rule-exempts-dev-edge";
 const STATE_DEP_WAIVED = "active-waiver-suppresses-finding";
 const STATE_DEP_INACTIVE = "inactive-waiver-changes-nothing";
@@ -1141,7 +1210,15 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
     }
     const custom = history.rules.find((_rule, index) => ruleId(index) === rule);
     if (custom !== undefined) {
-      hit.push("name" in custom.deny ? STATE_DEP_CUSTOM_NAME : STATE_DEP_CUSTOM_KIND);
+      hit.push(
+        "list" in custom.deny
+          ? STATE_DEP_CUSTOM_LIST
+          : "pattern" in custom.deny
+            ? STATE_DEP_CUSTOM_PATTERN
+            : "name" in custom.deny
+              ? STATE_DEP_CUSTOM_NAME
+              : STATE_DEP_CUSTOM_KIND,
+      );
     }
     if (
       dev &&
@@ -1150,7 +1227,7 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
         (candidate) =>
           candidate.allowTests &&
           modelSelects(candidate.from, from.name, from.kind) &&
-          modelSelects(candidate.deny, query.to, to?.kind),
+          modelDenies(candidate.deny, query.to, to?.kind),
       )
     ) {
       hit.push(STATE_DEP_ALLOW_TESTS);
@@ -1260,6 +1337,8 @@ oracleProperty({
       STATE_DEP_DB_OWNER,
       STATE_DEP_CUSTOM_KIND,
       STATE_DEP_CUSTOM_NAME,
+      STATE_DEP_CUSTOM_PATTERN,
+      STATE_DEP_CUSTOM_LIST,
       STATE_DEP_ALLOW_TESTS,
       STATE_DEP_WAIVED,
       STATE_DEP_INACTIVE,
@@ -1315,6 +1394,37 @@ oracleProperty({
             { from: p(3), to: p(4), field: "dependencies" },
             { from: p(1), to: "left-pad", field: "dependencies" },
             { from: p(3), to: p(4), field: "devDependencies" },
+          ],
+          waivers: [],
+        }),
+      },
+      {
+        name: "custom rules deny a scope glob inside a list and an unscoped glob",
+        enters: [STATE_DEP_CUSTOM_LIST, STATE_DEP_CUSTOM_PATTERN],
+        build: () => ({
+          members: SHOWCASE_MEMBERS,
+          database: true,
+          rules: [
+            {
+              from: { name: p(0) },
+              deny: {
+                list: { first: { first: "shared", rest: [] }, rest: [{ pattern: "@acme/*" }] },
+              },
+              allowTests: false,
+              example: true,
+            },
+            {
+              from: { first: "domain", rest: [] },
+              deny: { pattern: "orm-*" },
+              allowTests: true,
+              example: false,
+            },
+          ],
+          queries: [
+            { from: p(0), to: p(1), field: "dependencies" },
+            { from: p(1), to: "orm-kit", field: "dependencies" },
+            { from: p(1), to: "@orm/core", field: "dependencies" },
+            { from: p(1), to: "orm-kit", field: "devDependencies" },
           ],
           waivers: [],
         }),
@@ -1443,7 +1553,7 @@ const IMPORT_LAW = {
   authority:
     "Starship v2 blueprint, sections 1.1 (UI apps, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInApps; effect hosts; rules; active sunset waivers only), approved for SV1.",
   limits:
-    "Up to six declared packages, one database package with default or custom prefix and runtime subpath, and a fixed vocabulary of files, subpaths, and external specifiers; relative specifiers stand for cross-package paths.",
+    "Up to six declared packages, one database package with default or custom prefix and runtime subpath, two custom rules whose deny is one selector or a list of exact names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files, subpaths, and external specifiers; relative specifiers stand for cross-package paths.",
 } satisfies OracleLaw;
 
 type ImportTarget =
@@ -1645,6 +1755,7 @@ const STATE_IMPORT_RUNTIME_HOST = "runtime-import-from-host-accepted";
 const STATE_IMPORT_RUNTIME_TEST = "runtime-import-from-test-accepted";
 const STATE_IMPORT_SELF = "self-import-ignored";
 const STATE_IMPORT_CUSTOM = "custom-rule-on-external-package";
+const STATE_IMPORT_CUSTOM_RUNTIME = "custom-pattern-denies-runtime-module";
 const STATE_IMPORT_WAIVED = "active-import-waiver-suppresses-finding";
 
 const importStates = (history: ImportHistory): ReadonlyArray<string> => {
@@ -1693,6 +1804,7 @@ const importStates = (history: ImportHistory): ReadonlyArray<string> => {
         : "",
       from !== undefined && targetPackage === query.from ? STATE_IMPORT_SELF : "",
       rule?.startsWith("acme/") === true && targetPackage === undefined ? STATE_IMPORT_CUSTOM : "",
+      rule?.startsWith("acme/") === true && runtimeModule ? STATE_IMPORT_CUSTOM_RUNTIME : "",
       outcome.base !== undefined && outcome.waived === undefined ? STATE_IMPORT_WAIVED : "",
     ];
     return states.filter((state) => state !== "");
@@ -1714,7 +1826,7 @@ const importQuery = (
 
 oracleProperty({
   id: "import-boundaries",
-  owns: ["src/core/policy.ts#evaluateImport", "src/core/policy.ts#packageNameOf"],
+  owns: ["src/core/policy.ts#evaluateImport", "src/core/patterns.ts#packageNameOf"],
   law: IMPORT_LAW,
   histories: {
     arbitrary: fc.record({
@@ -1741,6 +1853,7 @@ oracleProperty({
       STATE_IMPORT_RUNTIME_TEST,
       STATE_IMPORT_SELF,
       STATE_IMPORT_CUSTOM,
+      STATE_IMPORT_CUSTOM_RUNTIME,
       STATE_IMPORT_WAIVED,
     ],
     constructed: [
@@ -1760,6 +1873,7 @@ oracleProperty({
           STATE_IMPORT_RUNTIME_TEST,
           STATE_IMPORT_SELF,
           STATE_IMPORT_CUSTOM,
+          STATE_IMPORT_CUSTOM_RUNTIME,
           STATE_IMPORT_WAIVED,
         ],
         build: () => ({
@@ -1772,6 +1886,12 @@ oracleProperty({
               deny: { name: "left-pad" },
               allowTests: false,
               example: true,
+            },
+            {
+              from: { first: "domain", rest: [] },
+              deny: { list: { first: { pattern: "@ext/*" }, rest: [{ pattern: "node:*" }] } },
+              allowTests: true,
+              example: false,
             },
           ],
           queries: [
@@ -1788,6 +1908,8 @@ oracleProperty({
             importQuery(p(1), workspaceTarget(DB_PACKAGE, "/runtime"), "src/index.ts", true),
             importQuery(p(2), workspaceTarget(p(2), "/x")),
             importQuery(p(1), { external: "left-pad" }),
+            importQuery(p(1), { external: "node:fs" }),
+            importQuery(p(1), { external: "@ext/kit/x" }, "src/index.ts", true),
           ],
           waivers: [{ query: 0, active: true, kind: "import", variant: "exact" }],
         }),

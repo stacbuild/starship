@@ -6,10 +6,10 @@ export {
   type ContextFinding,
   type ContextReport,
 } from "./check.ts";
+export { PROSE_RULE_META, type ProseRuleId } from "./meta.ts";
 export {
   checkProse,
   type CheckProseOptions,
   type ProseFinding,
   type ProseReport,
-  type ProseRuleId,
 } from "./prose.ts";

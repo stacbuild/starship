@@ -25,6 +25,8 @@ the Starship skills into `.agents/skills/` and `.claude/skills/`.
 ## Quick start
 
 `init` declares every workspace as `tooling`. Give each its kind: `app`, `domain`, `vendor`, `platform`, `shared`, or `tooling`.
+`Starship.core()` turns on all seven pyramid packs (`boundaries`, `tsconfig`, `lintBugs`, `lintStyle`, `deadCode`,
+`testing`, `prose`); start from `Starship.boundaries()` to [adopt them one rung at a time](docs/guides/adopt-incrementally.md).
 
 ```ts
 // starship.config.ts
@@ -37,7 +39,7 @@ export default Starship.define({
 ```
 
 ```sh
-bunx starship check        # setup, ledgers, DAG, context, prose, lock, lint, and oracles
+bunx starship check        # setup, ledgers, DAG, tsconfig, context, prose, dead code, lock, lint, and oracles
 bunx starship check --fast # repo-wide checks only (when CI runs lint and oracle per workspace)
 bunx starship lint         # Oxlint compiled automatically from starship.config.ts
 bunx starship oracle       # every *.oracle.test.ts file through the gap check
@@ -70,14 +72,16 @@ edit oracles.lock to make a check pass.
 
 ## What Starship checks
 
-| Module | What it enforces ([all 27 exports](docs/reference/exports.md)) |
+| Module | What it enforces ([all 31 exports](docs/reference/exports.md)) |
 | :--- | :--- |
 | [`core`](docs/reference/exports.md#core) | The config schema, packs, policy evaluators, and rule metadata |
 | [`dag`](docs/reference/exports.md#dag) | Declared workspaces, kind boundaries, and an acyclic dependency graph |
-| [`lint`](docs/reference/exports.md#lint) | Import boundaries, zones, test integrity, file size, and thin shells |
+| [`lint`](docs/reference/exports.md#lint) | Import boundaries, zones, bug and style rules, test integrity, file size, and thin shells |
+| [`tsconfig`](docs/reference/exports.md#tsconfig) | Strict tsconfig presets and the floor every workspace tsconfig keeps |
+| [`deadcode`](docs/reference/exports.md#deadcode) | Source files no entry reaches and exports no module imports |
 | [`effect`](docs/reference/exports.md#effect) | Effect services, typed errors, and determinism in business code |
 | [`oracle`](docs/reference/exports.md#oracle) | Oracle laws, mutation gap checks, and the human-approved law lock |
-| [`context`](docs/reference/exports.md#context) | Context-doc line caps, live links, and mechanical prose rules |
+| [`context`](docs/reference/exports.md#context) | Context-doc line caps, live links, em-dashes in every text file, and mechanical prose rules |
 | [`sunset`](docs/reference/exports.md#sunset) | Temporary workarounds with retirement triggers and expiry dates |
 | [`papercut`](docs/reference/exports.md#papercut) | A schema-checked ledger of repository friction for triage |
 | [`cli`](docs/reference/exports.md#cli) | The `starship` binary that runs every check |
