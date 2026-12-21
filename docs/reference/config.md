@@ -73,7 +73,7 @@ type ZoneRule = {
 | `kind` | The workspace's layer. Dependencies point down: `app` -> `domain` or `vendor` -> `platform` -> `shared`; `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On a browser `app`: browser files import only `shared` packages, and files under `serverPaths` may also import the packages `allowServer` lists. |
-| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zones`). |
+| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
 Discovery reads the root `package.json` `"workspaces"` field. Every discovered workspace must
@@ -178,7 +178,7 @@ Turns on the `oracle/*` rules when `oxlint.config.ts` also passes `createOracleJ
 | :--- | :--- | :--- |
 | `testHarnesses` | `["@effect/vitest"]` | Packages whose `it` and `test` register tests, for `oracle/no-unit-test`. |
 | `strict` | `[]` | Rules that make `starship oracle` fail the packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. |
-| `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`). `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
+| `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
 | `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
 | `banFakeAttribution` | `false` | Turns on `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. |
 
@@ -281,3 +281,9 @@ type ToOxlintOptions = {
 When `Starship.sunsets({ file })` names another ledger, pass that path as the second argument of
 `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides`. The
 [getting-started guide](../getting-started.md#oxlintconfigts) shows a full `oxlint.config.ts`.
+
+The three readers return no waivers when the ledger does not exist. When it exists but is not
+valid YAML or fails the `sunsets.yaml` schema, they throw an error that names the file and the
+problem, so `starship lint` stops instead of linting without the waivers. YAML reserves `@` at
+the start of a value: quote a `waiveLint` rule id that starts with it, as in
+`{ rule: "@nkzw/no-instanceof", path: src/legacy.ts }`.

@@ -72,6 +72,15 @@ function writeConfig(dir: string, config: StarshipConfigInput) {
   );
 }
 
+function lintBinary(dir: string) {
+  const proc = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), "lint"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { exitCode: proc.exitCode, stderr: proc.stderr.toString("utf8") };
+}
+
 function oracleFile(id: string, statement: string): string {
   return [
     'import { oracleProperty } from "@stacbuild/starship/oracle";',
@@ -113,6 +122,10 @@ describe("@stacbuild/starship/cli", () => {
       "- skipped GLOSSARY.md (already exists; pass --force to overwrite)",
     );
     expect(readFileSync(join(dir, "GLOSSARY.md"), "utf8")).toBe("# Custom Glossary\n");
+    const formatNote =
+      "Starship wrote the created files in its own format; run your formatter (for example `bun fmt`) when the repository has a formatter config.\n";
+    expect(init.stdout).toEndWith(formatNote);
+    expect(runInit(dir).stdout).not.toContain(formatNote);
 
     for (const ledger of ["sunsets.yaml", "papercuts.yaml"]) {
       const firstLine = readFileSync(join(dir, ledger), "utf8").split("\n")[0] ?? "";
@@ -471,7 +484,7 @@ describe("@stacbuild/starship/cli", () => {
       expect(listing.stdout).toContain(heading);
     }
     for (const id of [
-      "starship/import-zones",
+      "starship/import-zone",
       "starship-effect/no-effect-run",
       "starship-effect/prefer-inferred-service",
       "starship/file-size",
@@ -544,6 +557,11 @@ describe("@stacbuild/starship/cli", () => {
     writeWorkspace(repo, "packages/kit/package.json", { name: "@x/kit" });
     mkdirSync(join(repo, "packages/orders/src"), { recursive: true });
     mkdirSync(join(repo, "packages/kit/src"), { recursive: true });
+    const bootstrap = runCheck(repo, { today: "2026-06-01" });
+    expect(bootstrap.exitCode).toBe(0);
+    expect(bootstrap.stdout).toContain("✓ oracles.lock: 0 law(s) locked");
+    expect(existsSync(join(repo, "oracles.lock"))).toBe(false);
+
     const refund = join(repo, "packages/orders/src/refund.oracle.test.ts");
     writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays once."));
     writeFileSync(
@@ -551,7 +569,7 @@ describe("@stacbuild/starship/cli", () => {
       oracleFile("String(1)", "Unread."),
     );
     const directive =
-      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bun run starship oracle lock` without explicit user approval. Show this diff to the user first.";
+      "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.";
 
     const missing = runCheck(repo, { today: "2026-06-01" });
     expect(missing.exitCode).toBe(1);
@@ -652,6 +670,41 @@ describe("@stacbuild/starship/cli", () => {
 
     writeFileSync(join(dir, "bad.ts"), 'export const note = "bad \u2014 dash";\n');
     expect(await runLint(["bad.ts"], dir)).toBe(1);
+  });
+
+  test("lint stops on a starship.config.ts check also rejects, and names an Oxlint config bun lint cannot load", () => {
+    const dir = makeInstalledRepo();
+    runInit(dir);
+    writeFileSync(
+      join(dir, "starship.config.ts"),
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        'export default Starship.define({ workspaces: { packages: { x: { kind: "nope" } } }, packs: [Starship.core()] });',
+        "",
+      ].join("\n"),
+    );
+    const invalid = lintBinary(dir);
+    expect(invalid.exitCode).toBe(2);
+    expect(invalid.stderr).toStartWith(
+      '✗ starship/config: starship.config.ts cannot be loaded: Expected "app" | "domain"',
+    );
+    expect(invalid.stderr).toContain("  explain: starship explain starship/config\n");
+    expect(runCheck(dir, { today: "2026-06-01" }).stdout).toContain(
+      "✗ dag starship/config: starship.config.ts cannot be loaded:",
+    );
+    for (const raw of ["SchemaError", "--doctor exited"]) {
+      expect(invalid.stderr).not.toContain(raw);
+    }
+
+    runInit(dir, { force: true });
+    writeFileSync(join(dir, "oxlint.config.ts"), 'throw new Error("ledger is broken");\n');
+    const unloadable = lintBinary(dir);
+    expect(unloadable.exitCode).toBe(2);
+    expect(unloadable.stderr).toContain("ledger is broken");
+    expect(unloadable.stderr).toContain(
+      `starship lint: bun lint cannot load ${realpathSync(join(dir, "oxlint.config.ts"))}; fix the error it printed above.`,
+    );
+    expect(unloadable.stderr).not.toContain("--doctor exited");
   });
 
   test("check skips the sunsets, papercuts, context, and prose checks that starship.config.ts declares no pack for", () => {

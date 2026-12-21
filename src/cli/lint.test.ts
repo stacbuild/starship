@@ -312,7 +312,9 @@ describe("starship lint with @stacbuild/starship/effect", () => {
     expect(services[0]?.message).toContain("`Concrete` spells out its service shape");
     const groups = on.filter((diag) => diag.code === codes[1]);
     expect(groups.map((diag) => diag.filename)).toEqual(["packages/orders/api.ts"]);
-    expect(groups[0]?.message).toContain("`HttpApiGroup.make` 2 times");
+    expect(groups[0]?.message).toContain(
+      "This file calls `HttpApiGroup.make` 2 times (orders, refunds); keep one group per file.",
+    );
 
     const off = lintJson(
       scratchProject({

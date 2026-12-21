@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 60 rules, grouped below by the export that reports them.
+Starship ships 59 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -10,7 +10,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | :--- | ---: |
 | `@stacbuild/starship/core` | 19 |
 | `@stacbuild/starship/dag` | 5 |
-| `@stacbuild/starship/lint` | 15 |
+| `@stacbuild/starship/lint` | 14 |
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 11 |
 | `@stacbuild/starship/oracle` | 9 |
@@ -534,22 +534,6 @@ finding: import { billing } from "../../billing/src/index.ts"
 fixed:   import { billing } from "@acme/billing"
 ```
 
-### `starship/import-zones`
-
-A workspace's zones keep its internal layers apart; the rule applies each zone's allowZones, denyZones, and allowExternal to relative imports inside the workspace.
-
-Fixes:
-
-- `[safe]` Import the value through a zone this zone may use.
-- `[person]` Ask the owner to change the zone in starship.config.ts.
-
-Example:
-
-```text
-finding: src/components/cart.tsx in zone "components" imports src/server/db.ts
-fixed:   src/components/cart.tsx receives the data as a prop from its route
-```
-
 ### `starship/validator-not-function`
 
 A server function's validator is the only check on untrusted client input; a raw function only asserts the type, while a Standard Schema decodes the value and rejects bad input at the boundary.
@@ -848,7 +832,7 @@ fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds,
 
 ### `oracle/no-direct-tanstack`
 
-@stacbuild/starship/oracle pins the oracle runtime, fast-check, and Vitest that the gap check and lint rules expect, so every oracle file imports them through it.
+@stacbuild/starship/oracle wraps the oracle runtime, fast-check, and Vitest in the versions its peer dependencies allow and the gap check and lint rules expect, so every oracle file imports them through it.
 
 Fixes:
 

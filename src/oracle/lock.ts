@@ -19,7 +19,7 @@ import { findStaticProperty, normalizeLawText, staticText } from "./static-text.
 
 export const DEFAULT_ORACLE_LOCK_FILE = "oracles.lock";
 
-export const ORACLE_LOCK_COMMAND = "bun run starship oracle lock";
+export const ORACLE_LOCK_COMMAND = "bunx starship oracle lock";
 
 export type LockedLaw = {
   readonly id: string;
@@ -555,7 +555,7 @@ export function checkOracleLock(
     };
   }
   const diff = diffOracleLock(locked.success, laws);
-  if (!missing && isEmptyDiff(diff)) {
+  if (isEmptyDiff(diff)) {
     return { status: "locked", file, count: laws.length };
   }
   const where = new Map(laws.map((law) => [law.id, `${law.file}:${law.line}`]));

@@ -1,11 +1,29 @@
 import { effectMessage } from "./meta.ts";
-import type { RuleDefinition } from "./rule.ts";
+import type { AstNode, RuleDefinition } from "./rule.ts";
 import { memberAccess, TEST_FILE_PATTERN } from "./rule.ts";
 
-const GROUP_CONSTRUCTORS: ReadonlySet<string> = new Set([
-  "HttpApiGroup.make",
-  "HttpApiBuilder.group",
+const NAME_ARGUMENT: ReadonlyMap<string, number> = new Map([
+  ["HttpApiGroup.make", 0],
+  ["HttpApiBuilder.group", 1],
 ]);
+
+type GroupCall = {
+  readonly node: AstNode;
+  readonly name: string | undefined;
+};
+
+function groupName(node: AstNode, index: number): string | undefined {
+  const argument = node.arguments?.[index];
+  return argument?.type === "Literal" && typeof argument.value === "string"
+    ? argument.value
+    : undefined;
+}
+
+function describeCalls(constructor: string, calls: ReadonlyArray<GroupCall>): string {
+  const names = calls.flatMap((call) => (call.name === undefined ? [] : [call.name]));
+  const named = names.length === calls.length ? ` (${names.join(", ")})` : "";
+  return `\`${constructor}\` ${calls.length} times${named}`;
+}
 
 export const oneHttpApiGroup: RuleDefinition = {
   meta: {
@@ -20,25 +38,33 @@ export const oneHttpApiGroup: RuleDefinition = {
     if (TEST_FILE_PATTERN.test(context.filename)) {
       return {};
     }
-    const seen = new Map<string, number>();
+    const seen = new Map<string, Array<GroupCall>>();
     return {
       CallExpression(node) {
         const member = memberAccess(node.callee);
         const constructor = member === undefined ? "" : `${member.obj}.${member.prop}`;
-        if (!GROUP_CONSTRUCTORS.has(constructor)) {
+        const index = NAME_ARGUMENT.get(constructor);
+        if (index === undefined) {
           return;
         }
-        const count = (seen.get(constructor) ?? 0) + 1;
-        seen.set(constructor, count);
-        if (count > 1) {
-          context.report({
-            node,
-            message: effectMessage(
-              `This file calls \`${constructor}\` ${count} times; keep one group per file.`,
-              "starship-effect/one-http-api-group",
-            ),
-          });
+        seen.set(constructor, [
+          ...(seen.get(constructor) ?? []),
+          { node, name: groupName(node, index) },
+        ]);
+      },
+      "Program:exit"() {
+        const repeated = [...seen].filter(([, calls]) => calls.length > 1);
+        const extra = repeated[0]?.[1][1];
+        if (extra === undefined) {
+          return;
         }
+        context.report({
+          node: extra.node,
+          message: effectMessage(
+            `This file calls ${repeated.map(([constructor, calls]) => describeCalls(constructor, calls)).join(" and ")}; keep one group per file.`,
+            "starship-effect/one-http-api-group",
+          ),
+        });
       },
     };
   },

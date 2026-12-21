@@ -47,6 +47,10 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
   };
 }
 
+export function declaresOracle(config: StarshipConfig | undefined): boolean {
+  return config !== undefined && packOf(config, "oracle") !== undefined;
+}
+
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {
   const lock = config === undefined ? undefined : packOf(config, "oracle")?.lock;
   return lock === undefined

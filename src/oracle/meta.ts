@@ -15,7 +15,7 @@ export type OracleRuleMeta = {
 export const ORACLE_RULE_META = {
   "oracle/no-direct-tanstack": {
     id: "oracle/no-direct-tanstack",
-    why: "@stacbuild/starship/oracle pins the oracle runtime, fast-check, and Vitest that the gap check and lint rules expect, so every oracle file imports them through it.",
+    why: "@stacbuild/starship/oracle wraps the oracle runtime, fast-check, and Vitest in the versions its peer dependencies allow and the gap check and lint rules expect, so every oracle file imports them through it.",
     ways: [{ safety: "safe", text: "Import the same names from @stacbuild/starship/oracle." }],
     example: {
       finding: 'import fc from "fast-check"',

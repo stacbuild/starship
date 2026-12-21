@@ -8,7 +8,7 @@ into zones, one per module under `src/`.
 ## Module graph
 
 `core` is the leaf. Each module may import only the zones listed; lint
-(`starship/import-zones`) rejects every other relative import between them.
+(`starship/import-zone`) rejects every other relative import between them.
 
 | Module | May import | Owns |
 | :--- | :--- | :--- |
@@ -17,7 +17,7 @@ into zones, one per module under `src/`.
 | [`src/lint`](src/lint/) | `core` | Oxlint preset, `toOxlintConfig`, the Starship JS plugin rules, the `bun lint` runner |
 | [`src/context`](src/context/) | `core` | context-plane file checks and the prose linter |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
-| [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, Vitest config, gap runner, law lock, oracle Oxlint rules |
+| [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock, oracle Oxlint rules |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
 | [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint waivers and quarantines |
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check`, skill links, and command output |

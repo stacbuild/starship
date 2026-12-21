@@ -53,7 +53,7 @@ stay in the conversation, never in the oracle file.
   approves a law, in the conversation, after reading it.
 - **`oracles.lock` records the adopted laws.** When `starship check` reports
   an `oracles.lock` diff, stop: show the developer the plain-English law diff
-  it prints, and run `bun run starship oracle lock` only after they approve
+  it prints, and run `bunx starship oracle lock` only after they approve
   it. Never edit `oracles.lock` by hand.
 
 **Production output is evidence, never authority.** A rule that exists only

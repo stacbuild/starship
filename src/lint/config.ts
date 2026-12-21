@@ -119,7 +119,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
   rules.set("starship/no-em-dash", "error");
   rules.set("starship/no-prose-comments", options.noProseComments === true ? "error" : "off");
   rules.set("starship/boundary-imports", "off");
-  rules.set("starship/import-zones", "off");
+  rules.set("starship/import-zone", "off");
   rules.set("starship/allowed-paths", "off");
   rules.set("starship/validator-not-function", "error");
   rules.set("starship/external-imports", "off");
@@ -397,7 +397,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
           }),
         },
       ],
-      "starship/import-zones": [
+      "starship/import-zone": [
         "error",
         {
           root: options.root,

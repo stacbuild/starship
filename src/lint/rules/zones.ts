@@ -26,7 +26,7 @@ const ZoneOptions = Schema.Struct({
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ZoneOptions));
 
-export const importZones: RuleDefinition = {
+export const importZone: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {

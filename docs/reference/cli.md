@@ -116,7 +116,10 @@ starship oracle [package...] [options]
 Runs every `*.oracle.test.ts` file of each package through `oracle-gaps`, the gap check of
 `@tanstack/oracles`. A package is a directory or a package name. Without one, it checks the package
 that holds the working directory, or every workspace package from the workspace root. It needs
-Node 22.15.0 or later.
+Node 22.15.0 or later, and the optional peer dependencies `@tanstack/oracles`, `vitest`,
+`fast-check`, and `esbuild`. Once `starship.config.ts` declares `Starship.oracle()` or a package
+holds an oracle file, a missing peer refuses the run with the `bun add` command that installs all
+four.
 
 | Option | Effect |
 | :--- | :--- |
@@ -164,7 +167,9 @@ Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts`
 discovered workspace as kind `tooling`), `oxlint.config.ts`, `AGENTS.md`, `CONTEXT-MAP.md`, and
 `GLOSSARY.md`. Then it links each Starship skill into `.agents/skills/<name>` and
 `.claude/skills/<name>`. It skips files and links that exist; `--force` overwrites the files and
-relinks the skills. It never replaces a real directory with a link.
+relinks the skills. It never replaces a real directory with a link. When it creates a file, it
+ends by reminding you to run your formatter (for example `bun fmt`), since the templates follow
+Starship's format rather than the repository's formatter config.
 
 ## schemas
 

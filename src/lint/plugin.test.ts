@@ -330,7 +330,10 @@ describe("starship lint plugin rules", () => {
     expect(Object.keys(LINT_RULE_META).toSorted((a, b) => a.localeCompare(b))).toEqual(
       ids.filter((id) => !coreIds.has(id)),
     );
-    expect(ids.filter((id) => coreIds.has(id))).toEqual(["starship/allowed-paths"]);
+    expect(ids.filter((id) => coreIds.has(id))).toEqual([
+      "starship/allowed-paths",
+      "starship/import-zone",
+    ]);
     for (const [id, meta] of Object.entries(LINT_RULE_META)) {
       expect(meta.id).toBe(id);
     }
@@ -631,7 +634,7 @@ describe("starship lint plugin rules", () => {
     expect(hits.get(`${base}/orders/index.ts`)).toBe(1);
   });
 
-  test("import-zones applies any workspace's zones to relative imports inside that workspace only", () => {
+  test("import-zone applies any workspace's zones to relative imports inside that workspace only", () => {
     const dir = scratchProject({
       "oxlint.config.ts": starshipConfigSource(
         CORE_ONLY({
@@ -681,8 +684,8 @@ describe("starship lint plugin rules", () => {
       "apps/web/src/routes/util.ts": 'export { util } from "../util.ts";\n',
     });
 
-    const diags = lintJson(dir).filter((diag) => diag.code === "starship(import-zones)");
-    const hits = ruleHits(diags, "starship(import-zones)");
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(import-zone)");
+    const hits = ruleHits(diags, "starship(import-zone)");
     for (const file of [
       "apps/web/src/components/cart.ts",
       "apps/web/src/components/util.ts",
@@ -727,7 +730,7 @@ describe("starship lint plugin rules", () => {
     });
 
     const diags = lintJson(dir);
-    const zones = ruleHits(diags, "starship(import-zones)");
+    const zones = ruleHits(diags, "starship(import-zone)");
     expect([...zones]).toEqual([["src/core/a.ts", 1]]);
     const paths = ruleHits(diags, "starship(allowed-paths)");
     expect([...paths]).toEqual([["stray/x.ts", 1]]);

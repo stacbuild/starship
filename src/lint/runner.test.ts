@@ -12,6 +12,7 @@ import {
   runnableTestFiles,
   runStarshipLint,
   unlintedTestProblems,
+  unloadableConfig,
 } from "./runner.ts";
 
 const DEFAULT_CONFIG = join(import.meta.dir, "oxlint.config.ts");
@@ -277,6 +278,22 @@ describe("lintTargetsOf", () => {
     expect(lintTargetsOf(["-c", "x.config.ts"])).toEqual(["."]);
     expect(lintTargetsOf(["--staged"])).toBeUndefined();
     expect(lintTargetsOf(["--changed=main", "src"])).toBeUndefined();
+  });
+});
+
+describe("unloadableConfig", () => {
+  test("names the config bun lint cannot load, and nothing for any other failure", () => {
+    expect(
+      unloadableConfig(
+        [
+          "error: Cannot load the configuration file /repo/oxlint.config.ts:",
+          "error: sunsets.yaml is invalid",
+          "",
+          "Bun v1.5.0 (macOS arm64)",
+        ].join("\n"),
+      ),
+    ).toBe("/repo/oxlint.config.ts");
+    expect(unloadableConfig("error: unknown rule linebreak-style\n")).toBeUndefined();
   });
 });
 

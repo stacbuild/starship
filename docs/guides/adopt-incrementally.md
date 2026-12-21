@@ -46,9 +46,13 @@ when the fix needs its own PR. `starship dag` prints the graph as you go.
 
 `Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
 `GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines) and
-a map row, that relative links in those files, `README.md`, and `docs/**/*.md` resolve, that no
-tracked text file holds an em-dash, and that Markdown passes the other prose rules. Raise a cap with `agentsMaxLines`,
-`contextMapMaxLines`, or `domainContextMaxLines` while you trim, then lower it again.
+a map row, that relative links in those files, `README.md`, and `docs/**/*.md` resolve, and that
+Markdown passes the other prose rules. The em-dash check reads each file git does not ignore,
+outside `dist`, `build`, `coverage`, and the linked skill directories, that ends in `.md`, `.mdx`,
+`.yaml`, `.yml`, `.json`, `.txt`, `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, or `.cjs`.
+It skips every other file, such as `.css` and `.html`.
+Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainContextMaxLines` while you
+trim, then lower it again.
 
 ## 5. Lint
 

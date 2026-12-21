@@ -263,7 +263,43 @@ describe("@stacbuild/starship/sunset", () => {
     expect(checkSunsets(badRule, { today: "2026-06-01" }).findings[0]?.detail).toContain(
       "schema mismatch",
     );
-    expect(sunsetLintOverrides(badRule)).toEqual([]);
+    expect(() => sunsetLintOverrides(badRule)).toThrow(
+      /^sunsets\.yaml is invalid, so Starship cannot read its lint waivers: schema mismatch: /,
+    );
+  });
+
+  test("every lint reader throws on a ledger that is not YAML or fails the schema, and reads no ledger as none", () => {
+    const unquoted = makeRepo({
+      "src/a.ts": "",
+      "sunsets.yaml": lintEntry("at-rule", "src/a.ts", [
+        "{ rule: @nkzw/no-instanceof, path: src/a.ts }",
+      ]).join("\n"),
+    });
+    expect(checkSunsets(unquoted, { today: "2026-06-01" }).findings[0]?.detail).toContain(
+      "invalid YAML",
+    );
+    for (const read of [sunsetLintOverrides, sunsetImportWaivers, quarantinedPaths]) {
+      expect(() => read(unquoted)).toThrow(
+        /^sunsets\.yaml is invalid, so Starship cannot read its lint waivers: invalid YAML: .+ \(quote rule ids that start with @, such as "@nkzw\/no-instanceof"\)/,
+      );
+    }
+
+    const quoted = makeRepo({
+      "src/a.ts": "",
+      "ops/sunsets.yaml": lintEntry("at-rule", "src/a.ts", [
+        '{ rule: "@nkzw/no-instanceof", path: src/a.ts }',
+      ]).join("\n"),
+      "ops/empty.yaml": "",
+    });
+    expect(sunsetLintOverrides(quoted, "ops/sunsets.yaml")).toEqual([
+      { files: ["src/a.ts", "src/a.ts/**"], rules: { "@nkzw/no-instanceof": "off" } },
+    ]);
+    expect(() => quarantinedPaths(quoted, "ops/empty.yaml")).toThrow(
+      /^ops\/empty\.yaml is invalid/,
+    );
+    for (const read of [sunsetLintOverrides, sunsetImportWaivers, quarantinedPaths]) {
+      expect(read(quoted)).toEqual([]);
+    }
   });
 
   test("rejects truncated zero-byte ledger and excess unknown properties", () => {

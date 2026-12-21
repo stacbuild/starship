@@ -32,6 +32,9 @@ const INIT_KIND = "tooling";
 
 const EMPTY_PACKAGES = "    packages: {},\n";
 
+const FORMAT_NOTE =
+  "Starship wrote the created files in its own format; run your formatter (for example `bun fmt`) when the repository has a formatter config.";
+
 function relativeSchemaUrl(fromFile: string, schemaPath: string): string {
   const rel = relative(dirname(fromFile), schemaPath).replaceAll("\\", "/");
   return rel.startsWith(".") ? rel : `./${rel}`;
@@ -90,6 +93,7 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
 
 export function runInit(root: string, options: RunInitOptions = {}): CliResult {
   const lines: Array<string> = [];
+  let created = 0;
   for (const target of TEMPLATE_TARGETS) {
     const destPath = join(root, target.dest);
     if (existsSync(destPath) && options.force !== true) {
@@ -103,10 +107,14 @@ export function runInit(root: string, options: RunInitOptions = {}): CliResult {
       destPath,
     });
     writeFileSync(destPath, rendered.content);
+    created++;
     lines.push(
       `✓ created ${target.dest}${rendered.note === undefined ? "" : ` (${rendered.note})`}`,
     );
   }
   lines.push(...linkStarshipSkills(root, options.force === true));
+  if (created > 0) {
+    lines.push(FORMAT_NOTE);
+  }
   return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
 }

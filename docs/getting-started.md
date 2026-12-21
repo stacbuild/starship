@@ -8,6 +8,8 @@ only in how you declare workspaces.
 
 - Bun 1.5.0 or later. `starship lint` runs the `bun lint` built into Bun.
 - Node 22.15.0 or later, only for `starship oracle`.
+- `@tanstack/oracles`, `vitest`, `fast-check`, and `esbuild`, only for `Starship.oracle()`
+  (see [Oracles](#oracles)).
 - `@types/bun` and a `tsconfig.json` that includes `oxlint.config.ts`, so type-aware lint can
   type `import.meta.dir`.
 - `@effect/tsgo`, only when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
@@ -202,6 +204,22 @@ Lint findings print the first fix inline and end with the same pointer, such as
 ``(run `starship explain starship/kind-matrix`)``. Run `starship explain <rule-id>` and work down
 the fixes: a `[safe]` fix is small and local, a `[care]` fix changes structure and needs review,
 and a `[person]` fix needs a human decision. Never turn a rule off to pass.
+
+## Oracles
+
+`Starship.oracle()` turns on the oracle rules, and `starship oracle` runs the `*.oracle.test.ts`
+files through the gap check. The oracle toolchain, `@tanstack/oracles`, `vitest`, `fast-check`,
+and `esbuild`, is an optional peer dependency of `@stacbuild/starship`: a repository without
+oracles never installs it, and `starship check`, `lint`, `dag`, `explain`, and `init` run without
+it. After you add `Starship.oracle()` to `packs`, run `starship oracle`:
+
+```sh
+bunx starship oracle
+```
+
+While a peer is missing, it exits 2 and prints the `bun add --dev --exact` command that installs
+all four in the versions Starship is tested with. Run that command in each `package.json` that
+declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest of the setup.
 
 ## Starship and the host repository
 

@@ -13,6 +13,8 @@ import {
 
 const scratch = scratchDirs();
 
+const withoutEsbuild = (name: string): boolean => name !== "esbuild";
+
 afterEach(() => {
   scratch.dispose();
 });
@@ -72,6 +74,29 @@ describe("runOracle refuses a package or fails its oracle before judging mutants
     expect(result.exitCode).toBe(2);
     expect(result.packages[0]?.status).toBe("refused");
     expect(result.packages[0]?.problems[0]).toContain("no source to mutate");
+  });
+
+  test("refuses to run oracle files without the oracle peers, naming the install command, and checks a package without oracle files anyway", async () => {
+    const root = scratch.make();
+    const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+      "src/adult.ts": ADULT,
+      "src/adult.oracle.test.ts": adultOracle(),
+    });
+    const said: Array<string> = [];
+    const refused = await run(root, {
+      cwd: pkg,
+      io: capture((text) => said.push(text)).io,
+      peerInstalled: withoutEsbuild,
+    });
+    expect(refused).toEqual({ exitCode: 2, packages: [] });
+    expect(said.join("")).toContain("starship oracle: esbuild is not installed.");
+    expect(said.join("")).toContain("  bun add --dev --exact @tanstack/oracles@");
+
+    const plain = fixturePackage(join(root, "plain"), "@fixture/plain", { "src/adult.ts": ADULT });
+    const captured = capture();
+    const skipped = await run(root, { cwd: plain, io: captured.io, peerInstalled: () => false });
+    expect(skipped.exitCode).toBe(0);
+    expect(captured.stdout()).toContain("no *.oracle.test.ts files found, nothing to check");
   });
 
   test("refuses a target that is neither a package directory nor a workspace package name", async () => {
