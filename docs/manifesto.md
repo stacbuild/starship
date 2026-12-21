@@ -457,11 +457,15 @@ that cannot rename every file in one PR stages the rest with a sunset
      at a glance, and `Starship.oracle({ banFakeAttribution: true })` turns on
      `oracle/no-fake-attribution`, which rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
-     cannot prove who approved a law.
+     cannot prove who approved a law. `oracle/no-redundant-callee-law`
+     rejects a law that owns only helpers another law's owned function
+     already calls in the same file: the gap check mutates that caller's
+     whole call tree, so the helper law repeats it.
    - **The law lock:** with `Starship.oracle({ lock: {} })`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle
-     file's laws differ from it. Only `starship oracle lock`, run with a
+     file's laws differ from it, and `starship laws --diff` prints the
+     pending laws by layer and package, each statement in full. Only `starship oracle lock`, run with a
      human's explicit approval of that diff, rewrites the lock, so every
      change to what the code must do reaches a person.
    - **Independent model:** a pure function, reference structure, transition
@@ -510,13 +514,14 @@ that cannot rename every file in one PR stages the rest with a sunset
      local server, a CLI against the file system and a child process. Every
      other boundary stays an Effect `Layer` fake.
    - `starship/contract-boundary` requires each contract file in an `app`,
-     `platform`, `domain`, or `vendor` workspace to value-import a boundary
+     `domain`, `vendor`, or `shared` workspace to value-import a boundary
      module (the database or HTTP set, `node:fs`, `node:child_process`,
      `node:net`, Bun I/O, `cloudflare:test`, `miniflare`, `wrangler`, or a
      harness listed in `Starship.oracle({ contractBoundaries })`), directly
      or through one testkit it imports. A contract file with no boundary is
-     an oracle in disguise: its rules belong in laws. `tooling` is exempt,
-     since its boundary is the toolchain itself.
+     an oracle in disguise: its rules belong in laws. `platform` and
+     `tooling` are exempt, since their boundary is an SDK, a host runtime,
+     or the toolchain itself.
 3. **Real-runtime E2E (`*.e2e.test.*` in a `tooling` workspace that
    `Starship.e2e({ workspaces })` lists, e.g. `tooling/e2e`):**
    - Runs a real browser or device (`e2e`, Playwright, `agent-device`) against a

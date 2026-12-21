@@ -228,8 +228,9 @@ whose laws stay out of the lock. Do not write the lock now: step 7 writes it
 once the developer approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
-The rules. With `Starship.oracle()` and the plugin, the first seven are
-errors; the last two are opt-in:
+The rules. With `Starship.oracle()` and the plugin, all but
+`oracle/law-concise` and `oracle/no-fake-attribution` are errors; those two are
+opt-in:
 
 | Rule | Applies to | Rejects |
 | :--- | :--- | :--- |
@@ -242,6 +243,7 @@ errors; the last two are opt-in:
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
 | `oracle/law-concise` | oracle files, opt-in through `maxStatementChars` | a `law.statement` longer than that many characters |
 | `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
+| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through a function it owns in the same source file, since the gap check mutates that caller's whole call tree |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
@@ -275,8 +277,9 @@ that registers a test fails. A production file outside `tooling` and the
 nothing, passes. Two lint rules run beside it: `starship/no-test-imports`
 fails a production file outside `tooling` that imports a test file or a
 testkit, and `starship/contract-boundary` fails a contract test in an `app`,
-`platform`, `domain`, or `vendor` workspace that reaches no real boundary,
-directly or through one testkit it imports. Name a repository's own boundary
+`domain`, `vendor`, or `shared` workspace that reaches no real boundary,
+directly or through one testkit it imports; `platform` and `tooling` are
+exempt. Name a repository's own boundary
 harness, such as a Postgres test package, in
 `Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
 
@@ -319,8 +322,8 @@ authority, make the oracle fail on a bug before fixing production, and never
 weaken or quarantine an oracle. Run oracles only through `starship oracle`
 (never Vitest alone); green is not done until it reports no gaps, and there
 are no equivalent mutants. `oracles.lock` holds the approved laws: never edit
-it or run `starship oracle lock` without explicit user approval, and show the
-user the law diff `starship check` prints first. Skills: `oracles-explore`
+it or run `starship oracle lock` without explicit user approval, and first print
+`bunx starship laws --diff` to the user verbatim. Skills: `oracles-explore`
 (find where an oracle helps), `oracles-design` (before changing an oracle or
 the code it owns), `oracles-review`, and `oracles-evaluate-review`.
 ```
@@ -359,10 +362,13 @@ the `owns` entries name, so a helper in another file that the owned function
 calls is mutated and judged too; it never mutates a test file or a testkit. A
 function no oracle owns is reported as unowned: a warning by default, and a
 failure under `--strict-ownership` or in a strict package (step 3). A
-module-level `Schema.*` definition and an abstract port with an empty body and
-no `make`,
-`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so
-neither counts as unowned.
+module-level `Schema.*` or `effect/http-api` contract definition (`HttpApi`,
+`HttpApiEndpoint`, `HttpApiGroup`, `HttpApiMiddleware`, `HttpApiSchema`,
+`HttpApiSecurity`), a tagged error class carrying only
+`override readonly [ErrorReporter.ignore] = <boolean>`, and an abstract port
+with an empty body and no `make`,
+`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so none
+counts as unowned.
 
 In an oracle file, only `oracleProperty` registers tests. A plain test there
 is not a kill, and lint rejects it. The driver records production errors as
@@ -388,11 +394,12 @@ oracle files pass` or `baseline <k> of <n> oracle files failed (provisional)`,
 then one `gap` line per mutant no law noticed, and one `done` line. Then it
 prints its own verdict per package, with each failure classed as `law`,
 `calibration`, `reach`, or `load`, and each gap. A mutant of a declarative
-Effect Schema binding (a module-level `Schema.*` definition with no function
-in it) only fails the module's load, so oracle-gaps lists it as a
-`setup-error` gap and Starship does not count it. The verdict prints how many
-it set aside beside the gap count, such as `0 gap(s) (15 schema setup error(s)
-filtered)`, and `--json` reports it as `schemaSetupErrors`.
+Effect binding (a module-level `Schema.*` or `effect/http-api` contract
+definition with no function in it, or a tagged error carrying only
+`[ErrorReporter.ignore]`) only fails the module's load, so oracle-gaps lists it
+as a `setup-error` gap and Starship does not count it. The verdict prints how
+many it set aside beside the gap count, such as `0 gap(s) (15 schema setup
+error(s) filtered)`, and `--json` reports it as `schemaSetupErrors`.
 
 It exits:
 
@@ -467,9 +474,10 @@ the developer the evidence, record it with the `log-papercut` skill, and go
 on. Do not rewrite production or the oracle to make it go away.
 
 **Lock the laws.** Once the oracle passes, run `starship check`: with
-`lock: {}` it fails and prints every new law. Show that diff to the
-developer. Only after they approve it, run `starship oracle lock` from the
-repository root, and commit `oracles.lock` with the oracle file.
+`lock: {}` it fails and prints every new law. Run `bunx starship laws --diff`
+and print its output to the developer verbatim. Only after they approve it,
+run `starship oracle lock` from the repository root, and commit
+`oracles.lock` with the oracle file.
 `starship check` passes once the lock matches.
 
 ## 8. Report

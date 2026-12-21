@@ -355,6 +355,10 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
 | `banFakeAttribution` | `false` | Turns on `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. |
 
+`oracle/no-redundant-callee-law` is an error whenever `Starship.oracle()` is in `packs`: a law
+fails when every function its `owns` names is reached, in the same source file, from a function
+another law of the package owns, since the gap check already mutates that caller's call tree.
+
 #### Test kinds
 
 `oracle/require-oracle-tests` is an error whenever `Starship.oracle()` is in `packs`, and takes no
@@ -385,8 +389,9 @@ It also fails a testkit that registers a test, and a production file outside `to
 `@jest/globals`, `@fast-check/vitest`) or registers a `test`, `it`, or `describe`. Two companion
 rules run in every config: `starship/no-test-imports` fails a production file outside `tooling`
 that imports a test file or a testkit, and `starship/contract-boundary` fails a contract file in an
-`app`, `platform`, `domain`, or `vendor` workspace that value-imports no boundary module, directly
-or through one relative testkit import. The boundary modules are the database and HTTP sets of
+`app`, `domain`, `vendor`, or `shared` workspace that value-imports no boundary module, directly
+or through one relative testkit import. `platform` and `tooling` workspaces are exempt: their
+boundary is an SDK, a host runtime, or the toolchain. The boundary modules are the database and HTTP sets of
 [ioWalls](#iowalls), `node:fs`, `node:net`, `node:child_process`, `node:http`, `node:https`, Bun
 I/O (`Bun.spawn`, `Bun.file`, `Bun.write`, `Bun.serve`, `Bun.$`), `cloudflare:test`, `miniflare`,
 `wrangler`, `@alchemy.run/*`, and `contractBoundaries`.

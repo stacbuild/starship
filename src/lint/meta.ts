@@ -325,7 +325,7 @@ export const LINT_RULE_META = {
   },
   "starship/contract-boundary": {
     id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise.",
+    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, or app workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
     ways: [
       {
         safety: "safe",

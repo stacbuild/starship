@@ -49,7 +49,7 @@ const testImportOptionsOf = cachedOptions(Schema.decodeUnknownOption(TestImportO
 
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
 
-const CONTRACT_KINDS: ReadonlySet<StarshipKind> = new Set(["app", "platform", "domain", "vendor"]);
+const CONTRACT_KINDS: ReadonlySet<StarshipKind> = new Set(["app", "domain", "vendor", "shared"]);
 
 const BOUNDARY_MODULES: ReadonlyArray<string> = [
   "node:child_process",
@@ -113,7 +113,7 @@ export const contractBoundary: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in an app, platform, domain, or vendor workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one relative testkit import.",
+        "Require each *.contract.test.* file in an app, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one relative testkit import. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {

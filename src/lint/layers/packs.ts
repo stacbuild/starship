@@ -116,6 +116,7 @@ function oracleRules(
     ],
     "oracle/law-concise": maxChars === undefined ? "off" : ["error", { maxChars }],
     "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
+    "oracle/no-redundant-callee-law": "error",
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }

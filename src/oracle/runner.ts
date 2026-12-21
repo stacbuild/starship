@@ -2,11 +2,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -14,26 +12,15 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, Result, Schema } from "effect";
-import { parseSync } from "oxc-parser";
-import type { AstNode } from "./ast.ts";
-import {
-  isAstNode,
-  keyName,
-  list,
-  memberName,
-  programStatements,
-  stringValue,
-  unwrap,
-} from "./ast.ts";
-import { isOracleFile, isProductionFile } from "./files.ts";
+import { declarativeBindings } from "./declarative.ts";
+import { isProductionFile } from "./files.ts";
 import { ownedSources } from "./owns.ts";
+import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
-import {
-  SKIPPED_DIRS,
-  createOracleVitestConfig,
-  exactIncludes,
-  renderOracleVitestConfig,
-} from "./vitest.ts";
+import { createOracleVitestConfig, exactIncludes, renderOracleVitestConfig } from "./vitest.ts";
+
+export { declarativeBindings } from "./declarative.ts";
+export { discoverOracleFiles } from "./package-files.ts";
 
 export type OracleIo = {
   readonly stdout: (text: string) => void;
@@ -336,10 +323,6 @@ function workspacePatterns(manifest: PackageManifest | undefined): ReadonlyArray
   return isPatternList(workspaces) ? workspaces : (workspaces.packages ?? []);
 }
 
-function isDirectory(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-}
-
 function canonicalPath(path: string): string | undefined {
   try {
     return realpathSync(path);
@@ -435,38 +418,6 @@ export function workspacePackageDirs(root: string): ReadonlyArray<string> {
   return [...byCanonical.values()]
     .map((packageJson) => join(root, dirname(packageJson)))
     .toSorted((a, b) => a.localeCompare(b));
-}
-
-function walkPackage(
-  packageDir: string,
-  start: string,
-  keep: (name: string) => boolean,
-): ReadonlyArray<string> {
-  const found: Array<string> = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          !entry.name.startsWith(".") &&
-          !SKIPPED_DIRS.includes(entry.name) &&
-          !existsSync(join(full, "package.json"))
-        ) {
-          walk(full);
-        }
-      } else if (entry.isFile() && keep(entry.name)) {
-        found.push(relative(packageDir, full).replaceAll("\\", "/"));
-      }
-    }
-  };
-  if (isDirectory(start)) {
-    walk(start);
-  }
-  return found.toSorted((a, b) => a.localeCompare(b));
-}
-
-export function discoverOracleFiles(packageDir: string): ReadonlyArray<string> {
-  return walkPackage(packageDir, packageDir, isOracleFile);
 }
 
 export function productionSources(packageDir: string): ReadonlyArray<string> {
@@ -846,236 +797,6 @@ export type OracleOwnership = {
   readonly functions: ReadonlyArray<string>;
   readonly excluded: number;
 };
-
-function importedEffectModule(program: AstNode, module: string): ReadonlySet<string> {
-  const names = new Set<string>();
-  const subpath = `effect/${module}`;
-  for (const statement of programStatements(program)) {
-    if (statement.type !== "ImportDeclaration") {
-      continue;
-    }
-    const source = stringValue(statement.source);
-    if (source !== "effect" && source !== subpath) {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      const local = specifier?.local?.name;
-      if (
-        local !== undefined &&
-        ((specifier?.type === "ImportSpecifier" && keyName(specifier.imported) === module) ||
-          (specifier?.type === "ImportNamespaceSpecifier" && source === subpath))
-      ) {
-        names.add(local);
-      }
-    }
-  }
-  return names;
-}
-
-function importedValueNames(program: AstNode): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const statement of programStatements(program)) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      const local = specifier?.local?.name;
-      if (local !== undefined && specifier?.importKind !== "type") {
-        names.add(local);
-      }
-    }
-  }
-  return names;
-}
-
-type DeclarativeScope = {
-  readonly schemaNames: ReadonlySet<string>;
-  readonly contextNames: ReadonlySet<string>;
-  readonly imported: ReadonlySet<string>;
-  readonly declared: ReadonlySet<string>;
-};
-
-const SCHEMA_METHODS = new Set(["pipe", "check", "annotate"]);
-
-function memberRoot(node: AstNode | null | undefined): AstNode | undefined {
-  let current = unwrap(node);
-  while (current?.type === "MemberExpression") {
-    current = unwrap(current.object);
-  }
-  return current;
-}
-
-function isSchemaCallee(
-  node: AstNode | null | undefined,
-  scope: DeclarativeScope,
-  inSchemaCall: boolean,
-): boolean {
-  const inner = unwrap(node);
-  if (inner?.type === "CallExpression") {
-    return isDeclarativeNode(inner, scope, inSchemaCall);
-  }
-  const root = memberRoot(inner);
-  if (root?.type === "Identifier" && scope.schemaNames.has(root.name ?? "")) {
-    return true;
-  }
-  if (inner?.type !== "MemberExpression") {
-    return false;
-  }
-  return (
-    (root?.type === "CallExpression" || SCHEMA_METHODS.has(keyName(inner.property) ?? "")) &&
-    isDeclarativeNode(inner.object, scope, inSchemaCall)
-  );
-}
-
-function isDeclarativeNode(
-  node: AstNode | null | undefined,
-  scope: DeclarativeScope,
-  inSchemaCall: boolean,
-): boolean {
-  const inner = unwrap(node);
-  if (inner === undefined) {
-    return false;
-  }
-  const declarative = (child: AstNode | null | undefined): boolean =>
-    isDeclarativeNode(child, scope, inSchemaCall);
-  switch (inner.type) {
-    case "Literal":
-      return true;
-    case "Identifier":
-      return (
-        inner.name !== undefined &&
-        (scope.schemaNames.has(inner.name) ||
-          scope.declared.has(inner.name) ||
-          (inSchemaCall && scope.imported.has(inner.name)))
-      );
-    case "TemplateLiteral":
-      return (inner.expressions ?? []).every(declarative);
-    case "UnaryExpression":
-      return (
-        (inner.operator === "-" || inner.operator === "+" || inner.operator === "!") &&
-        declarative(inner.argument)
-      );
-    case "MemberExpression":
-      return declarative(inner.object);
-    case "ArrayExpression":
-      return (inner.elements ?? []).every((element) => element === null || declarative(element));
-    case "SpreadElement":
-      return declarative(inner.argument);
-    case "ObjectExpression":
-      return (inner.properties ?? []).every((prop) => {
-        if (prop === null) {
-          return false;
-        }
-        if (prop.type === "SpreadElement") {
-          return declarative(prop.argument);
-        }
-        return (
-          prop.type === "Property" &&
-          prop.method !== true &&
-          prop.kind === "init" &&
-          declarative(typeof prop.value === "object" ? prop.value : undefined)
-        );
-      });
-    case "CallExpression":
-      return (
-        isSchemaCallee(inner.callee, scope, inSchemaCall) &&
-        (inner.arguments ?? []).every((arg) => isDeclarativeNode(arg, scope, true))
-      );
-    default:
-      return false;
-  }
-}
-
-function isAbstractPort(superClass: AstNode | null | undefined, scope: DeclarativeScope): boolean {
-  const named = unwrap(superClass);
-  const factory = named?.type === "CallExpression" ? unwrap(named.callee) : undefined;
-  const service = factory?.type === "CallExpression" ? unwrap(factory.callee) : undefined;
-  const context = service?.type === "MemberExpression" ? unwrap(service.object) : undefined;
-  const id = named?.arguments ?? [];
-  return (
-    factory?.arguments?.length === 0 &&
-    memberName(service) === "Service" &&
-    context?.type === "Identifier" &&
-    scope.contextNames.has(context.name ?? "") &&
-    id.length === 1 &&
-    stringValue(id[0]) !== undefined
-  );
-}
-
-function isDeclarativeClass(node: AstNode, scope: DeclarativeScope): boolean {
-  const members = isAstNode(node.body) ? list(node.body.body) : [];
-  return (
-    node.type === "ClassDeclaration" &&
-    members.length === 0 &&
-    (isDeclarativeNode(node.superClass, scope, false) || isAbstractPort(node.superClass, scope))
-  );
-}
-
-function isFunctionValue(node: AstNode | null | undefined): boolean {
-  const inner = unwrap(node);
-  return inner?.type === "ArrowFunctionExpression" || inner?.type === "FunctionExpression";
-}
-
-export function declarativeBindings(filePath: string, code: string): ReadonlySet<string> {
-  const parsed = parseSync(filePath, code);
-  if (parsed.errors.length > 0 || !isAstNode(parsed.program)) {
-    return new Set();
-  }
-  const program = parsed.program;
-  const declared = new Set<string>();
-  const scope: DeclarativeScope = {
-    schemaNames: importedEffectModule(program, "Schema"),
-    contextNames: importedEffectModule(program, "Context"),
-    imported: importedValueNames(program),
-    declared,
-  };
-  let allTopLevelDeclarative = true;
-  for (const raw of programStatements(program)) {
-    const statement =
-      raw.type === "ExportNamedDeclaration" &&
-      raw.declaration !== null &&
-      raw.declaration !== undefined
-        ? raw.declaration
-        : raw;
-    if (
-      statement.type === "ImportDeclaration" ||
-      statement.type === "ExportAllDeclaration" ||
-      statement.type === "ExportNamedDeclaration" ||
-      statement.type === "TSTypeAliasDeclaration" ||
-      statement.type === "TSInterfaceDeclaration"
-    ) {
-      continue;
-    }
-    if (statement.type === "FunctionDeclaration" || statement.type === "TSDeclareFunction") {
-      continue;
-    }
-    if (statement.type === "VariableDeclaration") {
-      for (const declarator of statement.declarations ?? []) {
-        const name = declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
-        if (name !== undefined && isDeclarativeNode(declarator.init, scope, false)) {
-          declared.add(name);
-        } else if (name === undefined || !isFunctionValue(declarator.init)) {
-          allTopLevelDeclarative = false;
-        }
-      }
-      continue;
-    }
-    if (statement.type === "ClassDeclaration") {
-      const name = statement.id?.type === "Identifier" ? statement.id.name : undefined;
-      if (name !== undefined && isDeclarativeClass(statement, scope)) {
-        declared.add(name);
-      } else {
-        allTopLevelDeclarative = false;
-      }
-      continue;
-    }
-    allTopLevelDeclarative = false;
-  }
-  if (allTopLevelDeclarative) {
-    declared.add("<module>");
-  }
-  return declared;
-}
 
 function declarativeSetFor(
   packageDir: string,

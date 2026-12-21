@@ -213,6 +213,77 @@ describe("declarativeBindings", () => {
     );
     expect(sorted(bindings)).toEqual([]);
   });
+
+  test("counts effect/http-api declarations and ErrorReporter.ignore tagged errors as declarative, never HttpApiBuilder or handlers", () => {
+    const api = declarativeBindings(
+      "src/wire.ts",
+      lines(
+        'import { ErrorReporter, Schema } from "effect";',
+        'import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";',
+        'import { Pulse } from "./pulses.ts";',
+        'export class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {',
+        "  override readonly [ErrorReporter.ignore] = true;",
+        "}",
+        'export class Session extends HttpApiMiddleware.Service<Session>()("@x/Session", {',
+        "  security: { bearer: HttpApiSecurity.bearer },",
+        "  error: [Missing],",
+        "}) {}",
+        'export class ItemsGroup extends HttpApiGroup.make("items")',
+        '  .add(HttpApiEndpoint.post("create", "/items", { success: Pulse.pipe(HttpApiSchema.status(201)), error: [Missing] }))',
+        "  .middleware(Session) {}",
+        'export class Api extends HttpApi.make("app").add(ItemsGroup) {}',
+      ),
+    );
+    expect(sorted(api)).toEqual(["<module>", "Api", "ItemsGroup", "Missing", "Session"]);
+
+    const nonDeclarative = declarativeBindings(
+      "src/handlers.ts",
+      lines(
+        'import { ErrorReporter, Schema } from "effect";',
+        'import { HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+        'import * as Http from "effect/http-api";',
+        'import { Api, Missing } from "./wire.ts";',
+        "export const Live = HttpApiBuilder.api(Api);",
+        "export const NsLive = Http.HttpApiBuilder.api(Api);",
+        'export class FilteredGroup extends HttpApiGroup.make("f")',
+        '  .add(HttpApiEndpoint.post("add", "/add", { payload: Schema.String.pipe(Schema.filter((s) => s.length > 0)) })) {}',
+        'export class BadError extends Schema.TaggedError<BadError>()("BadError", {}) {',
+        "  override readonly [ErrorReporter.ignore] = Boolean(Missing);",
+        "}",
+        'export class StaticIgnore extends Schema.TaggedError<StaticIgnore>()("StaticIgnore", {}) {',
+        "  static readonly [ErrorReporter.ignore] = true;",
+        "}",
+        'export class WithMethod extends Schema.TaggedError<WithMethod>()("WithMethod", {}) {',
+        "  override readonly [ErrorReporter.ignore] = true;",
+        "  reason() { return 'no'; }",
+        "}",
+        'export class DecoratedMember extends Schema.TaggedError<DecoratedMember>()("DecoratedMember", {}) {',
+        "  @((t: unknown) => t) readonly [ErrorReporter.ignore] = true;",
+        "}",
+        "@((t: unknown) => t)",
+        'export class DecoratedClass extends Schema.TaggedError<DecoratedClass>()("DecoratedClass", {}) {}',
+        'export class ComputedKey extends HttpApiGroup.make("c")',
+        '  .add(HttpApiEndpoint.get("x", "/x", { [(() => "success")()]: Schema.String })) {}',
+        'export const ComputedMember = Http.HttpApiGroup[(() => "make")()]("m");',
+      ),
+    );
+    expect(sorted(nonDeclarative)).toEqual([]);
+
+    const mixed = declarativeBindings(
+      "src/mixed-wire.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+        "const check = (s: string) => s.length > 0;",
+        "export const Validated = Schema.String.pipe(Schema.filter(check));",
+        'export class Group extends HttpApiGroup.make("g")',
+        '  .add(HttpApiEndpoint.post("add", "/add", { payload: Validated })) {}',
+        'export class BadGroup extends HttpApiGroup.make("b")',
+        '  .add(HttpApiEndpoint.post("add", "/add", { payload: Schema.String.pipe(Schema.filter(check)) })) {}',
+      ),
+    );
+    expect(sorted(mixed)).toEqual(["Group"]);
+  });
 });
 
 const SCHEMAS = lines(

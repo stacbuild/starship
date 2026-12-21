@@ -1,7 +1,7 @@
 # CLI reference
 
 The `starship` binary runs from the repository root or any directory below it. `check`, `next`,
-`dag`, `explain`, `oracle lock`, and `papercut triage` find the root by walking up to the first
+`dag`, `explain`, `laws`, `oracle lock`, and `papercut triage` find the root by walking up to the first
 directory that holds `.git`, `starship.config.ts`, `sunsets.yaml`, or `papercuts.yaml`. `init` writes into
 the working directory, and `lint` and `oracle` start from it.
 
@@ -18,6 +18,7 @@ starship <command> [options]
 | [`lint`](#lint) | Run Oxlint with the Starship policy |
 | [`oracle`](#oracle) | Run oracle files through the gap check |
 | [`oracle lock`](#oracle-lock) | Write every oracle law into the lock file |
+| [`laws`](#laws) | Print every oracle law by layer and package, with its lock status |
 | [`init`](#init) | Scaffold the config, docs, ledgers, and skill links |
 | [`schemas`](#schemas) | Generate or verify the ledger JSON Schemas |
 | [`papercut triage`](#papercut-triage) | Group open papercuts by area |
@@ -284,6 +285,39 @@ Writes every law (`id`, package, `statement`, and `limits`) of every oracle file
 when the config sets no `lock`, or when an oracle file cannot be read. Run it only with explicit
 human approval: `starship check` compares the oracle files with this file, so a lock run approves
 every law change since the last one. See [CI](../guides/ci.md#the-oracle-lock).
+
+## laws
+
+```text
+starship laws [--diff] [--brief | --full | --json] [--package <name>]...
+```
+
+Prints every oracle law grouped by layer (`DOMAIN`, `VENDOR`, `SHARED`, `PLATFORM`, `APP`,
+`TOOLING`, then `UNDECLARED` for a package `starship.config.ts` does not declare), then by package,
+then by oracle file (its name without `.oracle.test.<ext>`). It reads the laws statically, as
+`starship oracle lock` does, so it runs no oracle. Each law prints its id without the
+`<package>-` prefix, its owns count, a `[NEW]`, `[CHANGED]`, or `[REMOVED]` badge against the lock
+file, and its full `statement` wrapped at 96 columns. A changed law prints the locked text after
+`-`, the new text after `+`, and a `words:` line with each changed word and a few words around it;
+the same holds for changed `limits`. A removed law prints its locked statement under
+`(no longer in an oracle file)`. When a law is pending, the output ends with the lock directive.
+
+| Option | Effect |
+| :--- | :--- |
+| `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ. Fails when the config sets no `Starship.oracle({ lock })`. |
+| `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
+| `--full` | Also print each law's `limits`, `owns` entries, and `file:line`. |
+| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
+| `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. |
+
+Without a `lock` in `Starship.oracle()`, every law prints with no badge and the header says
+`no lock file`. Laws of packages the lock's `exclude` names are left out, as they are from the lock.
+
+When you present law changes for approval, run `bunx starship laws --diff` and show its output to
+the person verbatim; `starship check` points at this command when the lock differs.
+
+Exit codes: 0 when the laws print; 1 on an unknown or conflicting option, a `--package` no workspace
+matches, `--diff` without a lock, or a config, oracle file, or lock file that cannot be read.
 
 ## init
 

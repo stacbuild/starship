@@ -184,10 +184,14 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | `<name>.e2e.test.ts` | a running stack, driven from outside | only an E2E workspace `Starship.e2e` lists |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
-A generic name such as `orders.test.ts` fails. Outside `tooling`, a contract
-test reaches a real boundary itself or through one testkit it imports
-(`starship/contract-boundary`); one that reaches none states laws in an oracle
-file instead. A testkit registers no test, and no production file outside
+A generic name such as `orders.test.ts` fails. In `domain`, `vendor`,
+`shared`, and `app` workspaces, a contract test reaches a real boundary itself
+or through one testkit it imports (`starship/contract-boundary`); one that
+reaches none states laws in an oracle file instead. `platform` and `tooling`
+contract tests are exempt, since their boundary is an SDK, a host runtime, or
+the toolchain; the test-kind bans (`starship/no-module-mock`,
+`starship/no-dom-render-tests`, `starship/no-real-timers-in-tests`) and
+`oracle/require-oracle-tests` still apply to them. A testkit registers no test, and no production file outside
 `tooling` imports a test file or a testkit (`starship/no-test-imports`): move
 a value both sides need into a production module. Test files and testkits are
 exempt from `fileSize` budgets, `allowedPaths`, and

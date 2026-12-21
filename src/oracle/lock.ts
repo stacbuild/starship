@@ -2,24 +2,17 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Result, Schema } from "effect";
 import { parseSync } from "oxc-parser";
-import type { AstNode } from "./ast.ts";
-import {
-  childNodes,
-  isAstNode,
-  keyName,
-  memberName,
-  programStatements,
-  single,
-  stringValue,
-  unwrap,
-} from "./ast.ts";
-import { discoverOracleFiles } from "./runner.ts";
-import type { StaticLookup } from "./static-text.ts";
-import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
+import { isAstNode } from "./ast.ts";
+import type { LawFields } from "./law-calls.ts";
+import { constLookupOf, lawFields, lawOwnsOf, lineOf, oraclePropertyCalls } from "./law-calls.ts";
+import { discoverOracleFiles } from "./package-files.ts";
+import { normalizeLawText } from "./static-text.ts";
 
 export const DEFAULT_ORACLE_LOCK_FILE = "oracles.lock";
 
 export const ORACLE_LOCK_COMMAND = "bunx starship oracle lock";
+
+export const ORACLE_LAWS_DIFF_COMMAND = "bunx starship laws --diff";
 
 export type LockedLaw = {
   readonly id: string;
@@ -31,6 +24,7 @@ export type LockedLaw = {
 export type OracleLawRecord = LockedLaw & {
   readonly file: string;
   readonly line: number;
+  readonly owns: ReadonlyArray<string>;
 };
 
 export type LockWorkspace = {
@@ -70,11 +64,6 @@ export type OracleLockCheck =
       readonly message: string;
     };
 
-const ORACLE_MODULES: ReadonlySet<string> = new Set([
-  "@stacbuild/starship/oracle",
-  "@tanstack/oracles",
-]);
-
 const LOCK_HEADER: ReadonlyArray<string> = [
   "# Human-reviewed oracle laws.",
   "# Checked by starship check. Updated only by starship oracle lock.",
@@ -109,141 +98,16 @@ const LockFile = Schema.Record(Schema.String, LockEntry);
 
 const decodeLockFile = Schema.decodeUnknownResult(LockFile, { onExcessProperty: "error" });
 
-function lineOf(text: string, node: AstNode): number {
-  const offset = node.start ?? 0;
-  let line = 1;
-  for (let index = 0; index < offset && index < text.length; index++) {
-    if (text.charCodeAt(index) === 10) {
-      line++;
-    }
-  }
-  return line;
-}
-
-function topLevelConsts(program: AstNode): ReadonlyMap<string, AstNode> {
-  const consts = new Map<string, AstNode>();
-  for (const raw of programStatements(program)) {
-    const statement =
-      raw.type === "ExportNamedDeclaration" ? (single(raw.declaration) ?? raw) : raw;
-    if (statement.type !== "VariableDeclaration" || statement.kind !== "const") {
-      continue;
-    }
-    for (const declarator of statement.declarations ?? []) {
-      const init = single(declarator.init);
-      const name = declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
-      if (name !== undefined && init !== undefined) {
-        consts.set(name, init);
-      }
-    }
-  }
-  return consts;
-}
-
-type OracleBindings = {
-  readonly calls: ReadonlySet<string>;
-  readonly namespaces: ReadonlySet<string>;
-};
-
-function oracleBindings(program: AstNode): OracleBindings {
-  const calls = new Set<string>();
-  const namespaces = new Set<string>();
-  for (const statement of programStatements(program)) {
-    if (
-      statement.type !== "ImportDeclaration" ||
-      statement.importKind === "type" ||
-      !ORACLE_MODULES.has(stringValue(statement.source) ?? "")
-    ) {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      const local = specifier?.local?.name;
-      if (local === undefined || specifier?.importKind === "type") {
-        continue;
-      }
-      if (specifier?.type === "ImportNamespaceSpecifier") {
-        namespaces.add(local);
-      } else if (
-        specifier?.type === "ImportSpecifier" &&
-        keyName(specifier.imported) === "oracleProperty"
-      ) {
-        calls.add(local);
-      }
-    }
-  }
-  return { calls, namespaces };
-}
-
-function isOraclePropertyCall(node: AstNode, bindings: OracleBindings): boolean {
-  if (node.type !== "CallExpression") {
-    return false;
-  }
-  const callee = unwrap(node.callee);
-  if (callee?.type === "Identifier") {
-    return bindings.calls.has(callee.name ?? "");
-  }
-  const object = unwrap(callee?.object);
-  return (
-    callee?.type === "MemberExpression" &&
-    memberName(callee) === "oracleProperty" &&
-    object?.type === "Identifier" &&
-    bindings.namespaces.has(object.name ?? "")
-  );
-}
-
-function oraclePropertyCalls(program: AstNode, bindings: OracleBindings): ReadonlyArray<AstNode> {
-  const found: Array<AstNode> = [];
-  const visit = (node: AstNode): void => {
-    if (isOraclePropertyCall(node, bindings)) {
-      found.push(node);
-    }
-    for (const child of childNodes(node)) {
-      visit(child);
-    }
-  };
-  visit(program);
-  return found;
-}
-
-type LawFields = {
-  readonly id: string;
-  readonly statement: string;
-  readonly limits: string | undefined;
-};
-
-function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> {
-  const options = call.arguments?.[0];
-  const idProperty = findStaticProperty(options, "id", lookup);
-  const id = idProperty.kind === "found" ? staticText(idProperty.value, lookup) : undefined;
-  if (id === undefined) {
-    return Result.fail("oracleProperty has no statically resolvable `id`");
-  }
-  const law = findStaticProperty(options, "law", lookup);
-  if (law.kind !== "found") {
-    return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law\``);
-  }
-  const statementProperty = findStaticProperty(law.value, "statement", lookup);
-  const statement =
-    statementProperty.kind === "found" ? staticText(statementProperty.value, lookup) : undefined;
-  if (statement === undefined) {
-    return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law.statement\``);
-  }
-  const limitsProperty = findStaticProperty(law.value, "limits", lookup);
-  if (limitsProperty.kind === "absent") {
-    return Result.succeed({ id, statement, limits: undefined });
-  }
-  const limits =
-    limitsProperty.kind === "found" ? staticText(limitsProperty.value, lookup) : undefined;
-  return limits === undefined
-    ? Result.fail(`oracleProperty "${id}" has a \`law.limits\` that is not statically resolvable`)
-    : Result.succeed({ id, statement, limits });
-}
-
-function lockedLaw(pkg: string, fields: LawFields, file: string, line: number): OracleLawRecord {
+function lockedLaw(
+  pkg: string,
+  fields: LawFields,
+  where: { readonly file: string; readonly line: number; readonly owns: ReadonlyArray<string> },
+): OracleLawRecord {
   const statement = normalizeLawText(fields.statement);
   const limits = fields.limits === undefined ? "" : normalizeLawText(fields.limits);
   return limits.length === 0
-    ? { id: fields.id, package: pkg, statement, file, line }
-    : { id: fields.id, package: pkg, statement, limits, file, line };
+    ? { id: fields.id, package: pkg, statement, ...where }
+    : { id: fields.id, package: pkg, statement, limits, ...where };
 }
 
 function lawsInFile(
@@ -258,11 +122,10 @@ function lawsInFile(
       `${file}: does not parse: ${parsed.errors.map((error) => error.message).join("; ")}`,
     ]);
   }
-  const consts = topLevelConsts(program);
-  const lookup: StaticLookup = (identifier) => consts.get(identifier.name ?? "");
+  const lookup = constLookupOf(program);
   const laws: Array<OracleLawRecord> = [];
   const problems: Array<string> = [];
-  for (const call of oraclePropertyCalls(program, oracleBindings(program))) {
+  for (const call of oraclePropertyCalls(program)) {
     const line = lineOf(text, call);
     const fields = lawFields(call, lookup);
     if (Result.isFailure(fields)) {
@@ -270,7 +133,7 @@ function lawsInFile(
         `${file}:${line}: ${fields.failure}. Write it as a string, a template, a + concatenation, an array .join(), or a top-level const of those.`,
       );
     } else {
-      laws.push(lockedLaw(pkg, fields.success, file, line));
+      laws.push(lockedLaw(pkg, fields.success, { file, line, owns: lawOwnsOf(call, lookup) }));
     }
   }
   return problems.length > 0 ? Result.fail(problems) : Result.succeed(laws);
@@ -330,7 +193,7 @@ function yamlKey(id: string): string {
   return PLAIN_KEY.test(id) && !YAML_WORDS.has(id) ? id : JSON.stringify(id);
 }
 
-function wrapWords(text: string, width: number): ReadonlyArray<string> {
+export function wrapWords(text: string, width: number): ReadonlyArray<string> {
   const lines: Array<string> = [];
   let current = "";
   for (const word of text.split(" ")) {
@@ -473,6 +336,27 @@ export function wordDiff(before: string, after: string): string {
   return Bun.diff.arrays(lockWords(before), lockWords(after)).map(markedRun).join(" ");
 }
 
+export function wordHunks(before: string, after: string, context = 4): ReadonlyArray<string> {
+  const hunks: Array<string> = [];
+  let current: Array<string> | undefined;
+  let lead: ReadonlyArray<string> = [];
+  for (const run of Bun.diff.arrays(lockWords(before), lockWords(after))) {
+    if (run.added || run.removed) {
+      current ??= [...lead];
+      current.push(markedRun(run));
+    } else if (current !== undefined && run.value.length > 2 * context) {
+      hunks.push([...current, ...run.value.slice(0, context)].join(" "));
+      current = undefined;
+      lead = run.value.slice(-context);
+    } else if (current === undefined) {
+      lead = run.value.slice(-context);
+    } else {
+      current.push(...run.value);
+    }
+  }
+  return current === undefined ? hunks : [...hunks, current.join(" ")];
+}
+
 function lawLines(law: LockedLaw): ReadonlyArray<string> {
   return [
     `      statement: ${law.statement}`,
@@ -517,6 +401,7 @@ export function renderOracleLockDiff(
     ]),
     ...diff.removed.flatMap((law) => [`  - removed ${law.id} (${law.package})`, ...lawLines(law)]),
     oracleLockDirective(file),
+    `For review, \`${ORACLE_LAWS_DIFF_COMMAND}\` prints the same changes grouped by layer, package, and oracle file, with each statement in full.`,
   ].join("\n");
 }
 

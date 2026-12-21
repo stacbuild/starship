@@ -43,6 +43,7 @@ import {
 } from "./check.ts";
 import { E2E_RULE_META } from "./e2e.ts";
 import { runInit } from "./init.ts";
+import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
 import { declaresOracle, oracleLockOf } from "./packs.ts";
@@ -308,6 +309,8 @@ const USAGE = [
   "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, lint, oracle",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
+  "  laws [--diff] [--brief | --full | --json] [--package <name>]",
+  "                                        Print every oracle law by layer, package, and oracle file with its lock status (`--diff` prints only pending changes)",
   "  next [--json] [--daemon]              Print the one next objective toward Full Starship (exit 0 when there is none)",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
@@ -469,6 +472,9 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
       return { exitCode: 1, stdout: "", stderr: `Pass at most one rule id\n\n${USAGE}\n` };
     }
     return runExplain(findRepoRoot(cwd), rest[0]);
+  }
+  if (command === "laws") {
+    return runLaws(args.slice(1), findRepoRoot(cwd));
   }
   if (command === "schemas") {
     const rest = args.slice(1);
