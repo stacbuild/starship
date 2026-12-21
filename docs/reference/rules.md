@@ -1391,7 +1391,7 @@ fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
 Fixes:
 
 - `[safe]` Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.
-- `[care]` When the helper is a rule of its own that other modules call, move it to its own module, such as \<name>-rules.ts; a law that owns a function in another file than its caller is never redundant.
+- `[care]` When the helper is a rule of its own that other modules call, move it to its own module, such as \<name>-rules.ts; a law that owns a function in another file than its caller is never flagged because a separate module states a separate promise.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
 Example:

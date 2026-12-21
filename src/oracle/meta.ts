@@ -157,7 +157,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "When the helper is a rule of its own that other modules call, move it to its own module, such as <name>-rules.ts; a law that owns a function in another file than its caller is never redundant.",
+        text: "When the helper is a rule of its own that other modules call, move it to its own module, such as <name>-rules.ts; a law that owns a function in another file than its caller is never flagged because a separate module states a separate promise.",
       },
       {
         safety: "person",

@@ -199,9 +199,11 @@ function signed(sign: "-" | "+", text: string): ReadonlyArray<string> {
 }
 
 function labeled(label: string, items: ReadonlyArray<string>): ReadonlyArray<string> {
-  const pad = " ".repeat(LABEL_WIDTH);
+  const prefix = `${label}:`;
+  const first = prefix.length >= LABEL_WIDTH ? `${prefix} ` : prefix.padEnd(LABEL_WIDTH);
+  const pad = " ".repeat(first.length);
   return items.map((item, index) =>
-    index === 0 ? `${INDENT}${`${label}:`.padEnd(LABEL_WIDTH)}${item}` : `${INDENT}${pad}${item}`,
+    index === 0 ? `${INDENT}${first}${item}` : `${INDENT}${pad}${item}`,
   );
 }
 

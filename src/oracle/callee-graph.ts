@@ -163,7 +163,8 @@ function freeNames(unit: AstNode): ReadonlySet<string> {
       visit(node.key);
     }
   };
-  visit(unit);
+  bindingsOf(unit, bound);
+  visit(single(unit.body));
   return new Set([...referenced].filter((name) => !bound.has(name)));
 }
 

@@ -362,10 +362,13 @@ the `owns` entries name, so a helper in another file that the owned function
 calls is mutated and judged too; it never mutates a test file or a testkit. A
 function no oracle owns is reported as unowned: a warning by default, and a
 failure under `--strict-ownership` or in a strict package (step 3). A
-module-level `Schema.*` definition and an abstract port with an empty body and
-no `make`,
-`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so
-neither counts as unowned.
+module-level `Schema.*` or `effect/http-api` contract definition (`HttpApi`,
+`HttpApiEndpoint`, `HttpApiGroup`, `HttpApiMiddleware`, `HttpApiSchema`,
+`HttpApiSecurity`), a tagged error class carrying only
+`override readonly [ErrorReporter.ignore] = <boolean>`, and an abstract port
+with an empty body and no `make`,
+`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so none
+counts as unowned.
 
 In an oracle file, only `oracleProperty` registers tests. A plain test there
 is not a kill, and lint rejects it. The driver records production errors as
@@ -391,11 +394,12 @@ oracle files pass` or `baseline <k> of <n> oracle files failed (provisional)`,
 then one `gap` line per mutant no law noticed, and one `done` line. Then it
 prints its own verdict per package, with each failure classed as `law`,
 `calibration`, `reach`, or `load`, and each gap. A mutant of a declarative
-Effect Schema binding (a module-level `Schema.*` definition with no function
-in it) only fails the module's load, so oracle-gaps lists it as a
-`setup-error` gap and Starship does not count it. The verdict prints how many
-it set aside beside the gap count, such as `0 gap(s) (15 schema setup error(s)
-filtered)`, and `--json` reports it as `schemaSetupErrors`.
+Effect binding (a module-level `Schema.*` or `effect/http-api` contract
+definition with no function in it, or a tagged error carrying only
+`[ErrorReporter.ignore]`) only fails the module's load, so oracle-gaps lists it
+as a `setup-error` gap and Starship does not count it. The verdict prints how
+many it set aside beside the gap count, such as `0 gap(s) (15 schema setup
+error(s) filtered)`, and `--json` reports it as `schemaSetupErrors`.
 
 It exits:
 

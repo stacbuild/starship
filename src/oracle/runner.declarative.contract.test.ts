@@ -257,6 +257,14 @@ describe("declarativeBindings", () => {
         "  override readonly [ErrorReporter.ignore] = true;",
         "  reason() { return 'no'; }",
         "}",
+        'export class DecoratedMember extends Schema.TaggedError<DecoratedMember>()("DecoratedMember", {}) {',
+        "  @((t: unknown) => t) readonly [ErrorReporter.ignore] = true;",
+        "}",
+        "@((t: unknown) => t)",
+        'export class DecoratedClass extends Schema.TaggedError<DecoratedClass>()("DecoratedClass", {}) {}',
+        'export class ComputedKey extends HttpApiGroup.make("c")',
+        '  .add(HttpApiEndpoint.get("x", "/x", { [(() => "success")()]: Schema.String })) {}',
+        'export const ComputedMember = Http.HttpApiGroup[(() => "make")()]("m");',
       ),
     );
     expect(sorted(nonDeclarative)).toEqual([]);
