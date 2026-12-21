@@ -40,7 +40,7 @@ export type SignalWorkspace = {
   readonly kind: StarshipKind | undefined;
   readonly ui: boolean;
   readonly dependencies: ReadonlyArray<string>;
-  readonly serverPaths: readonly [string, ...Array<string>];
+  readonly serverPaths: ReadonlyArray<string>;
   readonly shellDir: boolean;
   readonly e2e: boolean;
   readonly oracleFiles: number;
@@ -136,7 +136,10 @@ const productKind = ({ kind }: SignalWorkspace): boolean =>
 
 const uiApps = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
   signals.workspaces.filter(
-    (workspace) => workspace.kind === "app" && usesAny(workspace, UI_FRAMEWORKS),
+    (workspace) =>
+      workspace.kind === "app" &&
+      workspace.serverPaths.length > 0 &&
+      usesAny(workspace, UI_FRAMEWORKS),
   );
 
 const dbUsers = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
@@ -232,7 +235,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     on: (facts) => uiApps(facts).length > 0 && uiApps(facts).every(({ ui }) => ui),
     applies: {
       when: (facts) => uiApps(facts).length > 0,
-      reason: "no app depends on a UI framework",
+      reason: "no app workspace depends on a UI framework with server paths",
     },
     edit: (facts) => ({ at: "workspaces", snippet: uiSnippet(facts) }),
   },
@@ -327,7 +330,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     applies: {
       when: (facts) =>
         usesEffect(facts) && facts.signals.workspaces.some(({ kind }) => kind === "vendor"),
-      reason: "no vendor workspace uses Effect",
+      reason: "no vendor workspace, or no Effect",
     },
     edit: () => ({ at: "pack-options", target: "effect", snippet: "banVendorTransport: true," }),
   },

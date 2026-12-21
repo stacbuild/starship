@@ -110,7 +110,7 @@ const SYNC_STEPS: ReadonlyArray<CheckStep> = [
 
 const FIRST_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture"];
 
-const LINT_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture", "static", "specs"];
+const LINT_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture", "static"];
 
 const SETUP_ORDER: ReadonlyArray<string> = ["starship/config", ...Object.keys(SETUP_RULE_META)];
 

@@ -1111,7 +1111,12 @@ const signalsOf = (scenario: Scenario): RepoSignals => ({
         .filter((use) => use !== index && use < scenario.workspaces.length)
         .map((use) => pick(WORKSPACE_NAMES, use)),
     ],
-    serverPaths: workspace.servers === 1 ? ["src/server"] : ["src/server", "src/server.ts"],
+    serverPaths:
+      workspace.servers === 0
+        ? []
+        : workspace.servers === 1
+          ? ["src/server"]
+          : ["src/server", "src/server.ts"],
     shellDir: workspace.shell,
     e2e: workspace.e2e,
     oracleFiles: workspace.oracleFiles,
@@ -1230,7 +1235,8 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
   const names = new Set(workspaces.map(({ name }) => name));
   const product = workspaces.some(({ kind }) => kind !== undefined && kind !== "tooling");
   const apps = workspaces.filter(
-    ({ kind, dependencies }) => kind === "app" && dependencies.some((dep) => UI_DEPS.has(dep)),
+    ({ kind, serverPaths, dependencies }) =>
+      kind === "app" && serverPaths.length > 0 && dependencies.some((dep) => UI_DEPS.has(dep)),
   );
   const dbUsers = workspaces.filter(({ dependencies }) =>
     dependencies.some((dep) => DB_DEPS.has(dep)),
@@ -1564,7 +1570,7 @@ const workspaceArbitrary: fc.Arbitrary<WorkspacePlan> = fc.record({
   ui: fc.boolean(),
   deps: fc.uniqueArray(fc.nat({ max: DEPS.length - 1 }), { maxLength: 3 }),
   uses: fc.uniqueArray(fc.nat({ max: WORKSPACE_NAMES.length - 1 }), { maxLength: 2 }),
-  servers: fc.integer({ min: 1, max: 2 }),
+  servers: fc.integer({ min: 0, max: 2 }),
   shell: fc.boolean(),
   e2e: fc.boolean(),
   oracleFiles: fc.nat({ max: 2 }),

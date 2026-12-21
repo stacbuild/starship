@@ -352,6 +352,7 @@ export async function runCheckCommand(
 
   const selected: ReadonlyArray<CheckStep> =
     only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
+  const explicitSetup = only !== undefined && only.includes("setup");
   const wantsLint = selected.includes("lint");
   const wantsOracle = selected.includes("oracle");
 
@@ -362,8 +363,8 @@ export async function runCheckCommand(
     steps: selected,
     explicitOnly: only,
     allowAsyncSteps: true,
-    checkLint: wantsLint,
-    checkOracle: wantsOracle,
+    checkLint: wantsLint || explicitSetup,
+    checkOracle: wantsOracle || explicitSetup,
     checkSkills: deps.checkSkills,
     bunVersion: deps.bunVersion,
     peerInstalled: deps.peerInstalled,

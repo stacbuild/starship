@@ -77,11 +77,10 @@ function workspaceDependencies(workspace: DiscoveredWorkspace): ReadonlyArray<st
   );
 }
 
-function serverPathsOf(root: string, dir: string): readonly [string, ...Array<string>] {
-  const [first, ...rest] = SERVER_PATHS.flatMap(([path, kind]) =>
+function serverPathsOf(root: string, dir: string): ReadonlyArray<string> {
+  return SERVER_PATHS.flatMap(([path, kind]) =>
     pathKind(join(root, dir, path)) === kind ? [path] : [],
   );
-  return first === undefined ? ["src/server"] : [first, ...rest];
 }
 
 function isLintedSource(file: string): boolean {

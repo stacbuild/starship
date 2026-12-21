@@ -8,7 +8,7 @@ import { CORE_RULE_META, NextOutput } from "../core/index.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
 import { lockWorkspaces } from "./check-reports.ts";
 import type { NextCommandDeps, NextRun } from "./index.ts";
-import { runInit, runNextCommand, starshipVersion } from "./index.ts";
+import { runCheckCommand, runInit, runNextCommand, starshipVersion } from "./index.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 const TODAY = "2026-06-01";
@@ -701,5 +701,132 @@ describe("starship next", () => {
     ]);
     expect(report.objective).toEqual({ _tag: "Done" });
     expect(result.exitCode).toBe(0);
+  });
+
+  test("starship check --only setup catches bun-version and oracle-peers problems that next verifies with it", async () => {
+    const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
+    let out = "";
+    const code = await runCheckCommand(["--only", "setup"], dir, {
+      io: {
+        stdout: (text) => {
+          out += text;
+        },
+        stderr: () => {},
+      },
+      today: TODAY,
+      bunVersion: "1.4.4",
+      peerInstalled: () => false,
+    });
+    expect(code).toBe(2);
+    expect(out).toContain("starship/bun-version");
+    expect(out).toContain("starship/oracle-peers");
+  });
+
+  test("a client-only UI app without server paths skips the ui rung cleanly", async () => {
+    const dir = makeRepo([
+      ...BASE_PACKS,
+      { pack: "ambientEnv", allow: [{ kind: ["app", "tooling"] }] },
+      { pack: "fileSize", budgets: [{ max: 500, paths: ["**/src/**"] }] },
+      {
+        pack: "oracle",
+        lock: { file: "oracles.lock" },
+        maxStatementChars: 750,
+        banFakeAttribution: true,
+        strict: [{ packages: [APP] }],
+      },
+    ]);
+    write(dir, {
+      "package.json": JSON.stringify({
+        name: APP,
+        version: "1.0.0",
+        exports: "./src/index.ts",
+        dependencies: { react: "19.0.0" },
+      }),
+      "starship.config.ts": `export default ${JSON.stringify(
+        {
+          workspaces: { packages: { [APP]: { kind: "app" } } },
+          packs: [
+            ...BASE_PACKS,
+            { pack: "ambientEnv", allow: [{ kind: ["app", "tooling"] }] },
+            { pack: "fileSize", budgets: [{ max: 500, paths: ["**/src/**"] }] },
+            {
+              pack: "oracle",
+              lock: { file: "oracles.lock" },
+              maxStatementChars: 750,
+              banFakeAttribution: true,
+              strict: [{ packages: [APP] }],
+            },
+          ],
+        },
+        null,
+        2,
+      )};\n`,
+      "src/answer.oracle.test.ts": oracleFile("answer-stays"),
+    });
+    writeOracleLock(dir, lockWorkspaces(dir), {});
+    const result = await runNext(dir);
+    expect(result.exitCode).toBe(0);
+    const report = reportOf(result.stdout);
+    expect(report.status).toBe("done");
+    expect(report.rungs.skipped.some(({ rung }) => rung === "ui")).toBe(true);
+  });
+
+  test("a specs/local lint diagnostic does not prevent oracle from running and surfacing a blocking oracle/failure", async () => {
+    const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
+    const lintWithOracleLint: NextRun = {
+      exitCode: 1,
+      report: JSON.stringify({
+        diagnostics: [
+          {
+            code: "oracle(law-concise)",
+            severity: "error",
+            filename: "src/answer.oracle.test.ts",
+            message: "statement is too long (run `starship explain oracle/law-concise`)",
+            labels: [{ span: { line: 4, column: 1 } }],
+          },
+        ],
+      }),
+    };
+    const failingOracle: NextRun = {
+      exitCode: 1,
+      report: JSON.stringify({
+        exitCode: 1,
+        packages: [
+          {
+            package: dir,
+            name: APP,
+            status: "failed",
+            exitCode: 1,
+            strictOwnership: false,
+            unownedFunctions: [],
+            gaps: [],
+            failures: [
+              {
+                file: join(dir, "src/answer.oracle.test.ts"),
+                test: "answer-stays",
+                kind: "law",
+                detail: "counterexample 41",
+              },
+            ],
+            problems: [],
+          },
+        ],
+      }),
+    };
+    const result = await runNext(dir, ["--json"], {
+      runLintReport: async () => lintWithOracleLint,
+      runOracleReport: async () => failingOracle,
+    });
+    expect(result.exitCode).toBe(1);
+    const report = reportOf(result.stdout);
+    expect(report.evaluated).toContain("lint");
+    expect(report.evaluated).toContain("oracle");
+    expect(report.objective).toMatchObject({
+      _tag: "Cluster",
+      step: "oracle",
+      layer: "specs",
+      fixClass: "blocking",
+      rule: "oracle/failure",
+    });
   });
 });
