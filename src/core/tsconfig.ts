@@ -58,6 +58,15 @@ function finding(rule: CoreRuleId, file: string, detail: string): PolicyFinding 
   return { rule, file, detail: `${file}: ${detail}`, meta: CORE_RULE_META[rule] };
 }
 
+function missingFinding(workspace: string, file: string): PolicyFinding {
+  return {
+    rule: "starship/tsconfig-missing",
+    file,
+    detail: `${workspace} holds TypeScript files but has no ${file}`,
+    meta: CORE_RULE_META["starship/tsconfig-missing"],
+  };
+}
+
 function setting(tsconfig: Resolved, key: string): string {
   const value = tsconfig.options[key];
   const origin = tsconfig.origins[key];
@@ -114,10 +123,9 @@ export function evaluateTsconfigs(
   return workspaces.flatMap((workspace) => [
     ...(workspace.hasTypeScript && !workspace.hasTsconfig
       ? [
-          finding(
-            "starship/tsconfig-missing",
+          missingFinding(
+            workspace.workspace,
             [...pathSegments(workspace.dir), "tsconfig.json"].join("/"),
-            `${workspace.workspace} holds TypeScript files but has no tsconfig.json`,
           ),
         ]
       : []),

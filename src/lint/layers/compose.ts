@@ -17,21 +17,25 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/.turbo/**",
 ];
 
-const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([
+export const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([
   ["typescript", "typescript"],
+  ["typescript-eslint", "typescript"],
   ["@typescript-eslint", "typescript"],
   ["import", "import"],
   ["import-x", "import"],
+  ["jsdoc", "jsdoc"],
   ["jsx-a11y", "jsx-a11y"],
   ["jsx_a11y", "jsx-a11y"],
   ["oxc", "oxc"],
   ["promise", "promise"],
   ["react", "react"],
   ["react-hooks", "react"],
+  ["react_hooks", "react"],
   ["react-perf", "react-perf"],
   ["react_perf", "react-perf"],
   ["unicorn", "unicorn"],
   ["vitest", "vitest"],
+  ["vue", "vue"],
   ["jest", "jest"],
   ["node", "node"],
   ["n", "node"],
@@ -49,9 +53,24 @@ type ComposeOptions = {
   readonly jsPlugins?: ReadonlyArray<JsPlugin> | undefined;
 };
 
-function prefixOf(name: string): string | undefined {
-  const slash = name.lastIndexOf("/");
-  return slash === -1 ? undefined : name.slice(0, slash);
+function prefixesOf(name: string): ReadonlyArray<string> {
+  const prefixes: Array<string> = [];
+  let index = name.indexOf("/");
+  while (index !== -1) {
+    prefixes.push(name.slice(0, index));
+    index = name.indexOf("/", index + 1);
+  }
+  return prefixes;
+}
+
+function nativePluginOf(name: string): string | undefined {
+  for (const prefix of prefixesOf(name)) {
+    const plugin = NATIVE_PLUGINS.get(prefix);
+    if (plugin !== undefined) {
+      return plugin;
+    }
+  }
+  return undefined;
 }
 
 function mergeOverride(override: OxlintOverride, rules: ReadonlyMap<string, RuleEntry>) {
@@ -73,7 +92,7 @@ function nativePlugins(
 ): ReadonlyArray<string> {
   const plugins = new Set<string>();
   for (const [name, entry] of entries) {
-    const plugin = NATIVE_PLUGINS.get(prefixOf(name) ?? "");
+    const plugin = nativePluginOf(name);
     if (plugin !== undefined && !isOffLevel(levelOf(entry))) {
       plugins.add(plugin);
     }
@@ -86,7 +105,7 @@ function usedJsPlugins(
   candidates: ReadonlyArray<JsPlugin>,
   always: ReadonlyArray<JsPlugin>,
 ): ReadonlyArray<JsPlugin> {
-  const prefixes = new Set(entries.flatMap(([name]) => prefixOf(name) ?? []));
+  const prefixes = new Set(entries.flatMap(([name]) => prefixesOf(name)));
   const byName = new Map<string, JsPlugin>();
   for (const plugin of [...candidates.filter(({ name }) => prefixes.has(name)), ...always]) {
     if (!byName.has(plugin.name)) {

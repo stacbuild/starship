@@ -1,4 +1,12 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import { extname, join, relative } from "node:path";
 import { matchGlobWithin } from "../core/index.ts";
 import type { ProseRuleId } from "./meta.ts";
@@ -51,14 +59,14 @@ const DEFAULT_IGNORED_SEGMENTS = new Set([
   ".output",
   ".wrangler",
   ".next",
+  "dist",
+  "coverage",
 ]);
 
 const DEFAULT_IGNORED_PREFIXES: ReadonlyArray<string> = [
+  "build",
   ".agents/skills",
   ".claude/skills",
-  "dist",
-  "build",
-  "coverage",
 ];
 
 const DEFAULT_IGNORED_FILES = new Set([
@@ -183,12 +191,22 @@ function listFiles(
     .toSorted();
 }
 
+function isBinaryFile(full: string): boolean {
+  const fd = openSync(full, "r");
+  try {
+    const sample = Buffer.allocUnsafe(BINARY_SNIFF_BYTES);
+    const bytesRead = readSync(fd, sample, 0, BINARY_SNIFF_BYTES, 0);
+    return sample.subarray(0, bytesRead).includes(0);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readText(full: string): string | undefined {
   if (lstatSync(full, { throwIfNoEntry: false })?.isFile() !== true) {
     return undefined;
   }
-  const bytes = readFileSync(full);
-  return bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? undefined : bytes.toString("utf8");
+  return isBinaryFile(full) ? undefined : readFileSync(full, "utf8");
 }
 
 function proseFinding(rule: ProseRuleId, file: string, line: number, detail: string): ProseFinding {

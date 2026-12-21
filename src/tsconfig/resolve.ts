@@ -14,6 +14,7 @@ export type ResolvedChain = {
   readonly options: Readonly<Record<string, TsconfigValue>>;
   readonly origins: Readonly<Record<string, string>>;
   readonly paths: TsconfigPaths | undefined;
+  readonly isSolution: boolean;
 };
 
 export type UnresolvedChain = { readonly file: string; readonly error: string };
@@ -25,6 +26,8 @@ export type TsconfigResolver = (file: string) => TsconfigResolution;
 const TsconfigFile = Schema.Struct({
   extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   compilerOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
+  include: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 type TsconfigFile = typeof TsconfigFile.Type;
@@ -152,10 +155,18 @@ export function tsconfigResolver(root: string): TsconfigResolver {
   };
 
   return (file) => {
-    const chain = chainOf(join(root, file), []);
+    const abs = join(root, file);
+    const chain = chainOf(abs, []);
     if (Result.isFailure(chain)) {
       return { file, error: chain.failure };
     }
+    const own = parsed.get(abs);
+    const isSolution =
+      own !== undefined &&
+      Result.isSuccess(own) &&
+      own.success.files !== undefined &&
+      own.success.files.length === 0 &&
+      own.success.include === undefined;
     return {
       file,
       options: chain.success.options,
@@ -163,6 +174,7 @@ export function tsconfigResolver(root: string): TsconfigResolver {
         Object.entries(chain.success.origins).map(([key, origin]) => [key, display(origin)]),
       ),
       paths: pathsOf(chain.success),
+      isSolution,
     };
   };
 }

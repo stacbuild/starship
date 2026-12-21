@@ -331,7 +331,7 @@ export const CORE_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json.",
+        text: 'Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json and lists the package\'s runtime types (for example "types": ["bun"]).',
       },
       {
         safety: "care",

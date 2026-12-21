@@ -171,6 +171,9 @@ describe("@stacbuild/starship/context checkProse", () => {
       ".agents/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       ".claude/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       "dist/out.js": `export const out = "${EM_DASH}";\n`,
+      "packages/a/dist/out.js": `export const nestedOut = "${EM_DASH}";\n`,
+      "apps/web/.output/server.js": `export const server = "${EM_DASH}";\n`,
+      "build/out.js": `export const rootBuild = "${EM_DASH}";\n`,
       "coverage/lcov.txt": `${EM_DASH}\n`,
       "bun.lock": `{ "name": "${EM_DASH}" }\n`,
     };

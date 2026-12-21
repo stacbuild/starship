@@ -45,7 +45,7 @@ evaluators, so a rule means the same thing in `starship check` and in `starship 
 | Export | Purpose |
 | :--- | :--- |
 | `@stacbuild/starship/tsconfig.json` | The strict preset a host extends when it does not use Effect. It extends `tsconfig.base.json` and adds nothing. |
-| `@stacbuild/starship/tsconfig.base.json` | The strict compiler options: target and lib `es2024`, bundler resolution, `verbatimModuleSyntax`, `isolatedModules`, `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, and `noFallthroughCasesInSwitch`. |
+| `@stacbuild/starship/tsconfig.base.json` | The strict compiler options: target and lib `es2024`, empty `types` (hosts list their runtime types such as `"types": ["bun"]`), bundler resolution, `verbatimModuleSyntax`, `isolatedModules`, `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, and `noFallthroughCasesInSwitch`. |
 | `@stacbuild/starship/tsconfig` | `checkTsconfigs`, the `tsconfig` check step: it resolves each tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace through its `extends` chain (`resolveTsconfig`, `tsconfigResolver`) and judges it with the core floor evaluator. |
 
 ## deadcode

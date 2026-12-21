@@ -50,6 +50,7 @@ describe("resolveTsconfig", () => {
         noUncheckedIndexedAccess: "apps/web/tsconfig.json",
       },
       paths: undefined,
+      isSolution: false,
     });
   });
 

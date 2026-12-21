@@ -158,8 +158,29 @@ describe("checkTsconfigs", () => {
       "starship/tsconfig-missing packages/app/tsconfig.json",
     ]);
     expect(report.findings[0]?.detail).toBe(
-      "packages/app/tsconfig.json: @x/app holds TypeScript files but has no tsconfig.json",
+      "@x/app holds TypeScript files but has no packages/app/tsconfig.json",
     );
+  });
+
+  test("skips solution-style tsconfigs (files: [] with no include) while still checking referenced configs", () => {
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "floor.json": FLOOR,
+      "packages/web/package.json": pkg("@x/web"),
+      "packages/web/src/main.ts": "export const x = 1;\n",
+      "packages/web/tsconfig.json": json({
+        files: [],
+        references: [{ path: "./tsconfig.app.json" }],
+      }),
+      "packages/web/tsconfig.app.json": json({
+        extends: "../../floor.json",
+        include: ["src"],
+      }),
+    });
+
+    const report = checkTsconfigs(repo, configOf(["@x/web"]));
+    expect(report.findings).toEqual([]);
+    expect(report.checked).toEqual(["packages/web/tsconfig.app.json"]);
   });
 
   test("skips tsconfigs and TypeScript files that Starship.tsconfig({ exclude }) names", () => {

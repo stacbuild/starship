@@ -65,12 +65,15 @@ export function checkTsconfigs(
   const workspaces = declared.map((workspace): TsconfigWorkspace => {
     const files = owned.get(workspace.dir) ?? [];
     const tsconfigs = files.filter((file) => TSCONFIG_FILE.test(basename(file)) && !excluded(file));
+    const resolved = tsconfigs
+      .map(resolveTsconfig)
+      .filter((entry) => "error" in entry || !entry.isSolution);
     return {
       workspace: workspace.name,
       dir: workspace.dir,
       hasTypeScript: files.some((file) => TYPESCRIPT_FILE.test(file) && !excluded(file)),
       hasTsconfig: files.includes(tsconfigOf(workspace.dir)),
-      tsconfigs: tsconfigs.map(resolveTsconfig),
+      tsconfigs: resolved,
     };
   });
   const relax = pack?.relax ?? [];

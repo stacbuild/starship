@@ -965,7 +965,7 @@ describe("@stacbuild/starship/cli", () => {
     const bare = runCli(["check"], dir);
     expect(bare.exitCode).toBe(1);
     expect(bare.stdout).toContain(
-      "✗ tsconfig starship/tsconfig-missing: tsconfig.json: acme-app holds TypeScript files but has no tsconfig.json",
+      "✗ tsconfig starship/tsconfig-missing: acme-app holds TypeScript files but has no tsconfig.json",
     );
     expect(bare.stdout).toContain(
       "✗ deadcode [src/index.ts] (starship/dead-file): src/index.ts is reachable from no entry",

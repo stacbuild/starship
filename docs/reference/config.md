@@ -252,7 +252,9 @@ Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and 
 targets, files the root and workspace `scripts` name, `<workspace>/scripts/*`, `*.config.*` files
 and `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, files a tool loads
 by path, and the `entry` paths. Every export of a package entry point, a config file, a path-loaded
-file, or an `ignore` path counts as used.
+file, or an `ignore` path counts as used. Add `entry` for Vite `index.html` script entrypoints,
+`bunfig.toml` `[test] preload` files, or source entrypoints when `package.json` points only at an
+untracked `dist/` build output.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |

@@ -349,7 +349,7 @@ Every workspace that holds TypeScript files has its own tsconfig.json, so those 
 
 Fixes:
 
-- `[safe]` Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json.
+- `[safe]` Add a tsconfig.json that extends @stacbuild/starship/tsconfig.json and lists the package's runtime types (for example "types": \["bun"\]).
 - `[care]` Extend the repository's shared base tsconfig if it keeps the floor.
 
 Example:

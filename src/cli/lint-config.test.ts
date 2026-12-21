@@ -293,4 +293,51 @@ describe("generated Oxlint config from starship.config.ts", () => {
     expect(remaining).not.toContain(".oxlint-1-deadbeef.tmp");
     expect(remaining).toContain("custom.json");
   });
+
+  test("sunset waiveLint for dead-code rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {
+    const tsconfig = JSON.stringify({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+    });
+    const dir = fixture({
+      "package.json": JSON.stringify({ name: "acme", private: true }),
+      "tsconfig.json": tsconfig,
+      "starship.config.ts": [
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({",
+        '  workspaces: { packages: { acme: { kind: "tooling" } } },',
+        "  packs: [Starship.boundaries(), Starship.deadCode(), Starship.sunsets()],",
+        "});",
+        "",
+      ].join("\n"),
+      "sunsets.yaml": [
+        "- id: legacy-file",
+        "  paths: [src/legacy.ts]",
+        "  reason: Kept during migration.",
+        "  trigger: { kind: state, check: Callers moved }",
+        '  expires: "2099-01-01"',
+        "  remove: Delete src/legacy.ts.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: src/legacy.ts, rule: starship/dead-file }",
+        "    - { path: src/legacy.ts, rule: starship/unused-export }",
+        "",
+      ].join("\n"),
+      "src/legacy.ts": "export const legacy = 1;\n",
+    });
+
+    expect(await runLint(["."], dir)).toBe(0);
+
+    const retiredConfig = Starship.define({
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [
+        Starship.boundaries(),
+        Starship.oxlint({ rules: { "starship/no-em-dash": "error" } }),
+      ],
+    });
+    const retired = generateLintConfig(dir, retiredConfig);
+    expect(Result.isFailure(retired)).toBe(true);
+    expect(Result.isFailure(retired) ? retired.failure : "").toContain(
+      "retired lint rule starship/no-em-dash",
+    );
+  });
 });

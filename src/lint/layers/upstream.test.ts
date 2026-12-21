@@ -5,6 +5,7 @@ import { compilePolicy, Starship } from "../../core/index.ts";
 import type { OxlintConfig, OxlintOverride } from "../oxlint-types.ts";
 import { boundariesLayer } from "./boundaries.ts";
 import { bugsLayer } from "./bugs.ts";
+import { composeLayers, NATIVE_PLUGINS } from "./compose.ts";
 import type { LintLayer } from "./layer.ts";
 import { proseLayer } from "./prose.ts";
 import { styleLayer } from "./style.ts";
@@ -47,18 +48,24 @@ const BunRules = Schema.Array(
   Schema.Struct({
     id: Schema.String,
     aliases: Schema.Array(Schema.String),
+    scope: Schema.String,
     type_aware: Schema.Boolean,
   }),
 );
 
-function typeAwareRuleNames(): ReadonlySet<string> {
+function bunLintRules() {
   const listed = Bun.spawnSync([process.execPath, "lint", "--no-script", "--rules", "-f", "json"], {
     stdout: "pipe",
     stderr: "pipe",
   });
   expect(listed.exitCode).toBe(0);
-  const rules = Schema.decodeSync(Schema.fromJsonString(BunRules))(listed.stdout.toString("utf8"));
-  return new Set(rules.flatMap((rule) => (rule.type_aware ? [rule.id, ...rule.aliases] : [])));
+  return Schema.decodeSync(Schema.fromJsonString(BunRules))(listed.stdout.toString("utf8"));
+}
+
+function typeAwareRuleNames(): ReadonlySet<string> {
+  return new Set(
+    bunLintRules().flatMap((rule) => (rule.type_aware ? [rule.id, ...rule.aliases] : [])),
+  );
 }
 
 describe("upstream lint partition", () => {
@@ -125,5 +132,45 @@ describe("upstream lint partition", () => {
       ),
     ];
     expect(others.flatMap(homesOf)).toEqual([]);
+  });
+
+  test("NATIVE_PLUGINS maps every native plugin prefix and alias from bun lint --rules, including nested rule names", () => {
+    const builtinScopes = new Set(["eslint", "bun", "bun:test", "json", "markdown", "prettier"]);
+    const missing: Array<string> = [];
+    for (const rule of bunLintRules()) {
+      if (builtinScopes.has(rule.scope)) {
+        continue;
+      }
+      for (const name of [rule.id, ...rule.aliases]) {
+        const parts = name.split("/");
+        const first = parts[0];
+        if (first === undefined || parts.length < 2) {
+          continue;
+        }
+        const prefix = parts.length >= 3 && first.startsWith("@") ? `${first}/${parts[1]}` : first;
+        if (builtinScopes.has(prefix)) {
+          continue;
+        }
+        if (!NATIVE_PLUGINS.has(prefix) && !missing.includes(prefix)) {
+          missing.push(prefix);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+
+    const composed = composeLayers({
+      layers: [],
+      typeAware: false,
+      rules: [
+        {
+          "typescript-eslint/no-explicit-any": "error",
+          "n/no-unsupported-features/node-builtins": ["error", { version: ">=16.0.0" }],
+          "react_hooks/rules-of-hooks": "error",
+          "jsdoc/require-param": "error",
+          "vue/no-unused-vars": "error",
+        },
+      ],
+    });
+    expect(composed.plugins).toEqual(["jsdoc", "node", "react", "typescript", "vue"]);
   });
 });
