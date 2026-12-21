@@ -1,0 +1,95 @@
+import { Result } from "effect";
+
+export const CHECK_STEPS = [
+  "setup",
+  "ledgers",
+  "dag",
+  "context",
+  "lock",
+  "lint",
+  "oracle",
+] as const;
+
+export type CheckStep = (typeof CHECK_STEPS)[number];
+
+export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = [
+  "setup",
+  "ledgers",
+  "dag",
+  "context",
+  "lock",
+];
+
+const CHECK_STEP_SET: ReadonlySet<string> = new Set(CHECK_STEPS);
+
+export type ParsedCheckArgs = {
+  readonly help: boolean;
+  readonly fast: boolean;
+  readonly only: ReadonlyArray<CheckStep> | undefined;
+  readonly skipCommands: boolean;
+  readonly warnDue: boolean;
+};
+
+export function shouldWarnDue(warnFlag: boolean): boolean {
+  const isMainReleaseCi =
+    process.env.GITHUB_REF === "refs/heads/main" &&
+    (process.env.GITHUB_EVENT_NAME === "push" ||
+      process.env.GITHUB_EVENT_NAME === "workflow_dispatch");
+  return warnFlag || process.env.STARSHIP_WARN_DUE_SUNSETS === "1" || isMainReleaseCi;
+}
+
+export function parseCheckArgs(
+  args: ReadonlyArray<string>,
+): Result.Result<ParsedCheckArgs, string> {
+  let help = false;
+  let fast = false;
+  let skipCommands = false;
+  let warnDue = false;
+  let only: Array<CheckStep> | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) {
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--fast") {
+      fast = true;
+    } else if (arg === "--skip-commands") {
+      skipCommands = true;
+    } else if (arg === "--warn-due") {
+      warnDue = true;
+    } else if (arg === "--only" || arg.startsWith("--only=")) {
+      const raw = arg === "--only" ? args[++i] : arg.slice("--only=".length);
+      if (raw === undefined || raw.trim().length === 0) {
+        return Result.fail("--only requires a comma-separated list of steps");
+      }
+      only ??= [];
+      for (const token of raw.split(",")) {
+        const step = token.trim();
+        if (step.length === 0) {
+          return Result.fail(
+            `--only contains an empty step name (valid steps: ${CHECK_STEPS.join(", ")})`,
+          );
+        }
+        if (!CHECK_STEP_SET.has(step)) {
+          return Result.fail(
+            `Unknown check step: ${step} (valid steps: ${CHECK_STEPS.join(", ")})`,
+          );
+        }
+        const typed = CHECK_STEPS.find((candidate) => candidate === step);
+        if (typed !== undefined && !only.includes(typed)) {
+          only.push(typed);
+        }
+      }
+    } else {
+      return Result.fail(`Unknown argument: ${arg}`);
+    }
+  }
+
+  if (fast && only !== undefined) {
+    return Result.fail("Pass either --fast or --only, not both");
+  }
+  return Result.succeed({ help, fast, only, skipCommands, warnDue });
+}

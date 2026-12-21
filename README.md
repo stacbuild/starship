@@ -19,7 +19,7 @@ bun add --dev --exact @stacbuild/starship
 bunx starship init
 ```
 
-`init` writes any missing `starship.config.ts`, `oxlint.config.ts`, context docs, and ledgers, and links
+`init` writes any missing `starship.config.ts`, context docs, and ledgers, and links
 the Starship skills into `.agents/skills/` and `.claude/skills/`.
 
 ## Quick start
@@ -34,18 +34,13 @@ export default Starship.define({
   workspaces: { packages: { "@acme/api": { kind: "app" }, "@acme/model": { kind: "shared" } } },
   packs: [Starship.core(), Starship.sunsets(), Starship.papercuts(), Starship.context()],
 });
-
-// oxlint.config.ts
-import { toOxlintConfig } from "@stacbuild/starship/lint";
-import config from "./starship.config.ts";
-
-export default toOxlintConfig(config, { root: import.meta.dir });
 ```
 
 ```sh
-bunx starship check    # config, workspace DAG, ledgers, context docs, prose
-bunx starship lint     # Oxlint with the policy compiled from starship.config.ts
-bunx starship oracle   # every *.oracle.test.ts file through the gap check
+bunx starship check        # setup, ledgers, DAG, context, prose, lock, lint, and oracles
+bunx starship check --fast # repo-wide checks only (when CI runs lint and oracle per workspace)
+bunx starship lint         # Oxlint compiled automatically from starship.config.ts
+bunx starship oracle       # every *.oracle.test.ts file through the gap check
 ```
 
 ```text

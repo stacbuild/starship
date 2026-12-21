@@ -234,6 +234,40 @@ export const CustomRulesPack = Schema.Struct({
 
 export type CustomRulesPack = typeof CustomRulesPack.Type;
 
+export const OxlintOverrideConfig = Schema.Struct({
+  files: Schema.Array(RelativePath),
+  rules: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  plugins: Schema.optionalKey(Schema.Array(Schema.String)),
+  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+});
+
+export type OxlintOverrideConfig = typeof OxlintOverrideConfig.Type;
+
+export const OxlintPack = Schema.Struct({
+  pack: Schema.Literal("oxlint"),
+  ignorePatterns: Schema.optionalKey(Schema.Array(RelativePath)),
+  rules: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  overrides: Schema.optionalKey(Schema.Array(OxlintOverrideConfig)),
+});
+
+export type OxlintPack = typeof OxlintPack.Type;
+
+export const ExternalImportBanConfig = Schema.Struct({
+  packages: Schema.Array(Schema.String),
+  from: RuleSelector,
+  why: Schema.String,
+  allowTests: Schema.optionalKey(Schema.Boolean),
+});
+
+export type ExternalImportBanConfig = typeof ExternalImportBanConfig.Type;
+
+export const ExternalImportsPack = Schema.Struct({
+  pack: Schema.Literal("externalImports"),
+  bans: Schema.Array(ExternalImportBanConfig),
+});
+
+export type ExternalImportsPack = typeof ExternalImportsPack.Type;
+
 export const Pack = Schema.Union([
   CorePack,
   DatabasePack,
@@ -246,6 +280,8 @@ export const Pack = Schema.Union([
   FileSizePack,
   ThinShellPack,
   CustomRulesPack,
+  OxlintPack,
+  ExternalImportsPack,
 ]);
 
 export type Pack = typeof Pack.Type;
@@ -395,4 +431,12 @@ export const Starship = {
     ...options,
   }),
   rules: (rules: CustomRulesPack["rules"]): CustomRulesPack => ({ pack: "rules", rules }),
+  oxlint: (options: Omit<OxlintPack, "pack"> = {}): OxlintPack => ({
+    pack: "oxlint",
+    ...options,
+  }),
+  externalImports: (bans: ExternalImportsPack["bans"]): ExternalImportsPack => ({
+    pack: "externalImports",
+    bans,
+  }),
 };

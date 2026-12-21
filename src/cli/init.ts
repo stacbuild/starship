@@ -85,7 +85,6 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
     render: withSchema("__STARSHIP_PAPERCUTS_SCHEMA__", "papercuts.schema.json"),
   },
   { dest: STARSHIP_CONFIG_FILE, render: declareWorkspaces },
-  { dest: "oxlint.config.ts", render: verbatim },
   { dest: "AGENTS.md", render: verbatim },
   { dest: "CONTEXT-MAP.md", render: verbatim },
   { dest: "GLOSSARY.md", render: verbatim },

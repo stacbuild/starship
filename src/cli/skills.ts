@@ -8,13 +8,15 @@ import {
   symlinkSync,
   unlinkSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 export const SKILLS_DIR = join(PACKAGE_ROOT, "skills");
 
 export const AGENTS_SKILLS_DIR = ".agents/skills";
 export const CLAUDE_SKILLS_DIR = ".claude/skills";
+
+const INSTALLED_SKILLS_DIR = "node_modules/@stacbuild/starship/skills";
 
 export type StarshipSkill = {
   readonly name: string;
@@ -33,24 +35,72 @@ export function starshipSkills(): ReadonlyArray<StarshipSkill> {
 
 type Existing = "missing" | "same" | "link" | "file" | "directory";
 
-function existing(path: string, target: string): Existing {
+function existing(path: string, baseDir: string, target: string): Existing {
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (stats === undefined) {
     return "missing";
   }
   if (stats.isSymbolicLink()) {
-    return resolve(dirname(path), readlinkSync(path)) === resolve(dirname(path), target)
-      ? "same"
-      : "link";
+    return resolve(baseDir, readlinkSync(path)) === resolve(baseDir, target) ? "same" : "link";
   }
   return stats.isDirectory() ? "directory" : "file";
 }
 
+function sameRealDirectory(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+function symlinkPointsTo(linkPath: string, targetPath: string): boolean {
+  const stat = lstatSync(linkPath, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink() !== true) {
+    return false;
+  }
+  return resolve(dirname(linkPath), readlinkSync(linkPath)) === resolve(targetPath);
+}
+
+export function skillDirsAreShared(root: string): boolean {
+  const agents = join(root, AGENTS_SKILLS_DIR);
+  const claude = join(root, CLAUDE_SKILLS_DIR);
+  return (
+    sameRealDirectory(agents, claude) ||
+    symlinkPointsTo(claude, agents) ||
+    symlinkPointsTo(agents, claude)
+  );
+}
+
+function ensureDirectory(dir: string): void {
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink() === true) {
+    if (!existsSync(dir)) {
+      mkdirSync(resolve(dirname(dir), readlinkSync(dir)), { recursive: true });
+    }
+    return;
+  }
+  mkdirSync(dir, { recursive: true });
+}
+
+function stableSkillDestination(root: string, skill: StarshipSkill): string {
+  const realRoot = realpathSync(root);
+  const installed = join(realRoot, INSTALLED_SKILLS_DIR, skill.name);
+  if (existsSync(join(installed, "SKILL.md"))) {
+    return installed;
+  }
+  return realpathSync(skill.dir);
+}
+
 function link(root: string, path: string, destination: string, force: boolean): string {
   const rel = relative(root, path).replaceAll("\\", "/");
-  mkdirSync(dirname(path), { recursive: true });
-  const target = relative(realpathSync(dirname(path)), destination);
-  const found = existing(path, target);
+  ensureDirectory(dirname(path));
+  const baseDir = realpathSync(dirname(path));
+  const target = relative(baseDir, destination);
+  if (resolve(baseDir, target) === resolve(baseDir, basename(path))) {
+    return `- skipped ${rel} (already linked)`;
+  }
+  const found = existing(path, baseDir, target);
   if (found === "same") {
     return `- skipped ${rel} (already linked)`;
   }
@@ -68,10 +118,16 @@ function link(root: string, path: string, destination: string, force: boolean): 
 }
 
 export function linkStarshipSkills(root: string, force: boolean): ReadonlyArray<string> {
+  ensureDirectory(join(root, AGENTS_SKILLS_DIR));
+  const shared = skillDirsAreShared(root);
   return starshipSkills().flatMap((skill) => {
     const agentsLink = join(root, AGENTS_SKILLS_DIR, skill.name);
+    const destination = stableSkillDestination(root, skill);
+    const agentsLine = link(root, agentsLink, destination, force);
+    if (shared) {
+      return [agentsLine];
+    }
     const claudeLink = join(root, CLAUDE_SKILLS_DIR, skill.name);
-    const agentsLine = link(root, agentsLink, realpathSync(skill.dir), force);
     const agentsDir = realpathSync(dirname(agentsLink));
     return [agentsLine, link(root, claudeLink, join(agentsDir, skill.name), force)];
   });

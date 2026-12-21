@@ -1,11 +1,13 @@
 # Run Starship in CI
 
-Run three Starship commands on every pull request and every push to `main`:
+Run `starship check` on every pull request and push to `main`, or split it into three parallel CI
+jobs using `--fast`:
 
 | Command | Fails on |
 | :--- | :--- |
-| `starship check` | Config, DAG, ledger, context, prose, and oracle lock failures |
-| `starship lint` | Lint errors, rules or files Oxlint cannot run, and unlinted test files |
+| `starship check` | Setup, ledgers, DAG, context, prose, oracle lock, lint, and oracles (all enabled steps) |
+| `starship check --fast` | Setup, ledgers, DAG, context, prose, and oracle lock (uncached repo-wide checks) |
+| `starship lint` | Lint errors, rules or files Oxlint cannot run, `bunfig.toml` `[lint]` overrides, and unlinted test files |
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 
 The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5.0 or later.
@@ -40,13 +42,13 @@ Pass `--skip-commands` only where a `command` trigger cannot run.
 - run: bunx starship lint
 ```
 
-`starship lint` runs `bun lint --flavor=oxlint --type-aware --no-inline-config` with the config
-that `oxlint.config.ts` compiles from `starship.config.ts`. Two guards make a green run mean the
+`starship lint` runs `bun lint --flavor=oxlint --type-aware --no-inline-config` with the JSON
+config compiled automatically from `starship.config.ts`. Two guards make a green run mean the
 whole config ran:
 
 - **Inline config is off.** `--no-inline-config` ignores every `oxlint-disable` comment, so a rule
-  turns off only through `oxlint.config.ts` overrides or a sunset `waiveLint` entry that a reviewer
-  sees.
+  turns off only through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset
+  `waiveLint` entry that a reviewer sees.
 - **Nothing is skipped.** `bun lint --doctor` must report no rule that does not run and no file it
   cannot lint, and every test file under the lint targets must appear in `bun lint --list-files`.
   A test file with an uppercase extension, or one an ignore pattern hides, fails the run.

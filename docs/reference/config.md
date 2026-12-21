@@ -1,8 +1,9 @@
 # Configuration reference
 
 A repository declares its architecture once, in a root `starship.config.ts` that default-exports
-`Starship.define(...)`. The lint policy comes from the same file through `toOxlintConfig` in
-`oxlint.config.ts`. No `package.json` carries a `"starship"` block.
+`Starship.define(...)`. Starship compiles its Oxlint config directly from the same file into
+`node_modules/.starship/`. No `package.json` carries a `"starship"` block, and no separate
+`oxlint.config.ts` is needed.
 
 The shapes below are the input types of the Effect Schemas in `src/core/schema.ts` and
 `src/lint/config.ts`. `Starship.define` decodes the input at load time and rejects unknown keys.
@@ -154,8 +155,7 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules when `oxlint.config.ts` also passes
-`createEffectJsPlugin()`.
+Turns on the `starship-effect/*` rules and automatically loads the Effect Oxlint plugin.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
@@ -172,7 +172,7 @@ adds modules whose named imports count as ambient reads, such as
 
 ### oracle
 
-Turns on the `oracle/*` rules when `oxlint.config.ts` also passes `createOracleJsPlugin()`.
+Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
@@ -209,8 +209,8 @@ whose paths match a file wins, so list the general budget first and its exceptio
 | `papercuts` | Schema and unique ids in the ledger; entries older than 30 days warn | `file`, default `papercuts.yaml` |
 | `context` | Required context files, line caps, live links, a `CONTEXT.md` and map row per `domain` and stateful `vendor`, and the prose rules | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainContextMaxLines` (300) |
 
-When `starship.config.ts` is missing or invalid, `starship check` fails on `starship/config` and
-still runs the sunsets, papercuts, context, and prose checks with the default files.
+When `starship.config.ts` is missing or invalid, `starship check` fails immediately during setup
+with exit code 2 and skips the remaining steps.
 
 ### rules
 
@@ -246,7 +246,46 @@ Starship.rules([
 ]),
 ```
 
-## oxlint.config.ts
+### oxlint
+
+Passes repository-specific Oxlint ignore patterns (repository-relative gitignore patterns),
+top-level rule overrides (auto-scoped for kind-aware rules such as `oracle/require-oracle-tests`,
+and preserving pack options when changing only severity), and file overrides through
+`starship.config.ts`:
+
+```ts
+Starship.oxlint({
+  ignorePatterns: ["**/.tanstack/**", "**/routeTree.gen.ts"],
+  rules: {
+    "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
+  },
+  overrides: [
+    {
+      files: ["apps/api/src/index.ts"],
+      rules: { "typescript/consistent-type-definitions": "off" },
+    },
+  ],
+}),
+```
+
+### externalImports
+
+Bans named external packages from selected workspaces (`starship/external-imports`):
+
+```ts
+Starship.externalImports([
+  {
+    packages: ["react", "@tanstack/*"],
+    from: { kind: ["domain", "vendor"] },
+    why: "domain and vendor packages stay transport-neutral",
+  },
+]),
+```
+
+## Programmatic `toOxlintConfig`
+
+`starship lint` and `starship check` call `toOxlintConfig` internally from `starship.config.ts`.
+Tests or custom tooling can still call `toOxlintConfig` programmatically:
 
 ```ts
 type ToOxlintOptions = {
@@ -278,9 +317,11 @@ type ToOxlintOptions = {
 | `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`). |
 
-When `Starship.sunsets({ file })` names another ledger, pass that path as the second argument of
+When `Starship.sunsets({ file })` names another ledger, `starship lint` reads that file
+automatically. Callers using `toOxlintConfig` directly pass that path as the second argument of
 `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides`. The
-[getting-started guide](../getting-started.md#oxlintconfigts) shows a full `oxlint.config.ts`.
+[getting-started guide](../getting-started.md#lint-configuration-in-starshipconfigts) shows a full
+`starship.config.ts`.
 
 The three readers return no waivers when the ledger does not exist. When it exists but is not
 valid YAML or fails the `sunsets.yaml` schema, they throw an error that names the file and the

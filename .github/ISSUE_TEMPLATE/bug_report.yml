@@ -39,7 +39,7 @@ body:
     id: config
     attributes:
       label: Config excerpt
-      description: The parts of `starship.config.ts` and `oxlint.config.ts` the problem involves.
+      description: The parts of `starship.config.ts` the problem involves.
       render: ts
   - type: textarea
     id: output

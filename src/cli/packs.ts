@@ -47,8 +47,20 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
   };
 }
 
+export function declaresEffect(config: StarshipConfig | undefined): boolean {
+  return config !== undefined && packOf(config, "effect") !== undefined;
+}
+
 export function declaresOracle(config: StarshipConfig | undefined): boolean {
   return config !== undefined && packOf(config, "oracle") !== undefined;
+}
+
+export function sunsetsFileOf(config: StarshipConfig | undefined): string | undefined {
+  if (config === undefined) {
+    return undefined;
+  }
+  const sunsets = packOf(config, "sunsets");
+  return sunsets === undefined ? undefined : (sunsets.file ?? DEFAULT_SUNSETS_FILE);
 }
 
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {

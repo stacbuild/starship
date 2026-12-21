@@ -36,8 +36,7 @@ nothing else).
 
 ## Context plane files
 
-- [starship.config.ts](starship.config.ts): every workspace's kind, the packs, and repository rules.
-- [oxlint.config.ts](oxlint.config.ts): the lint config compiled from `starship.config.ts`.
+- [starship.config.ts](starship.config.ts): every workspace's kind, the packs, lint settings, and repository rules.
 - [AGENTS.md](AGENTS.md): concise operational rules, commands, testing bans, and comment routing.
 - [CONTEXT-MAP.md](CONTEXT-MAP.md): this 1-page repository map.
 - [GLOSSARY.md](GLOSSARY.md): canonical ubiquitous-language definitions.

@@ -10,8 +10,6 @@ only in how you declare workspaces.
 - Node 22.15.0 or later, only for `starship oracle`.
 - `@tanstack/oracles`, `vitest`, `fast-check`, and `esbuild`, only for `Starship.oracle()`
   (see [Oracles](#oracles)).
-- `@types/bun` and a `tsconfig.json` that includes `oxlint.config.ts`, so type-aware lint can
-  type `import.meta.dir`.
 - `@effect/tsgo`, only when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
 
 ## Install and scaffold
@@ -26,7 +24,6 @@ bunx starship init
 | File | Contents |
 | :--- | :--- |
 | `starship.config.ts` | Every discovered workspace, declared as kind `tooling`, and the `core`, `sunsets`, `papercuts`, and `context` packs |
-| `oxlint.config.ts` | `toOxlintConfig(config, { root: import.meta.dir })` |
 | `AGENTS.md`, `CONTEXT-MAP.md`, `GLOSSARY.md` | Context-plane starters that `Starship.context()` checks |
 | `sunsets.yaml`, `papercuts.yaml` | Empty ledgers with their schema comments |
 
@@ -113,67 +110,61 @@ export default Starship.define({
 Here `src/http` may import `src/orders`, and `src/orders` imports no other zone. The
 [config reference](reference/config.md) lists every pack and option.
 
-## oxlint.config.ts
+## Lint configuration in starship.config.ts
 
-The minimal config `init` writes compiles the policy once and lints every workspace by its kind:
+Starship compiles its Oxlint config internally from `starship.config.ts` into
+`node_modules/.starship/` (auto-wiring `sunsets.yaml` waivers and quarantine plus the Effect and
+oracle plugins whenever their packs are declared). No `oxlint.config.ts` file is needed.
 
-```ts
-import { toOxlintConfig } from "@stacbuild/starship/lint";
-import config from "./starship.config.ts";
-
-export default toOxlintConfig(config, { root: import.meta.dir });
-```
-
-A full config adds the sunset waivers, the Effect and oracle plugins, external import bans, and
-extra rules:
+To add ignore patterns, file overrides, or external package bans, add `Starship.oxlint(...)` and
+`Starship.externalImports(...)` to `packs`:
 
 ```ts
-import { createEffectJsPlugin } from "@stacbuild/starship/effect";
-import { toOxlintConfig } from "@stacbuild/starship/lint";
-import { createOracleJsPlugin } from "@stacbuild/starship/oracle/lint";
-import {
-  quarantinedPaths,
-  sunsetImportWaivers,
-  sunsetLintOverrides,
-} from "@stacbuild/starship/sunset";
-import config from "./starship.config.ts";
+import { Starship } from "@stacbuild/starship";
 
-const root = import.meta.dir;
-
-export default toOxlintConfig(config, {
-  root,
-  waivers: sunsetImportWaivers(root),
-  quarantinePaths: quarantinedPaths(root),
-  lintOverrides: sunsetLintOverrides(root),
-  jsPlugins: [createEffectJsPlugin(), createOracleJsPlugin()],
-  externalImports: [
-    { packages: ["hono"], from: { kind: ["domain", "shared"] }, why: "HTTP routing belongs in apps." },
-  ],
-  extraRules: {
-    "oracle/require-oracle-tests": ["error", { frozen: [] }],
+export default Starship.define({
+  workspaces: {
+    packages: {
+      "@acme/api": { kind: "app" },
+      "@acme/orders": { kind: "domain" },
+      "@acme/model": { kind: "shared" },
+    },
   },
+  packs: [
+    Starship.core(),
+    Starship.effect(),
+    Starship.oracle(),
+    Starship.sunsets(),
+    Starship.oxlint({
+      ignorePatterns: ["**/routeTree.gen.ts"],
+      overrides: [
+        {
+          files: ["apps/api/src/index.ts"],
+          rules: { "typescript/consistent-type-definitions": "off" },
+        },
+      ],
+    }),
+    Starship.externalImports([
+      { packages: ["hono"], from: { kind: ["domain", "shared"] }, why: "HTTP routing belongs in apps." },
+    ]),
+  ],
 });
 ```
 
-- `waivers`, `quarantinePaths`, and `lintOverrides` read `sunsets.yaml`, so an active sunset can
-  allow an exact import, block new imports of its paths, or turn a rule off for its paths. Pass
-  the ledger path as the second argument when `Starship.sunsets({ file })` moves it.
-- The `starship-effect/*` rules need both `createEffectJsPlugin()` and `Starship.effect()` in
-  `packs`; the `oracle/*` rules need both `createOracleJsPlugin()` and `Starship.oracle()`.
-- `externalImports` bans external packages from the workspaces `from` selects.
-- `extraRules` sets rule entries last. Starship adds the workspace table to the kind-aware rules,
-  such as `oracle/require-oracle-tests`.
+Run `bunx starship lint --print-config <file>` to inspect the compiled Oxlint config for any file.
 
 ## First passing check
 
+Replace the starter `<...>` placeholders in `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`, then run:
+
 ```sh
 bunx starship check
-bunx starship lint
 ```
 
-A clean `starship check` prints one line per section:
+A clean `starship check` verifies Starship setup and runs every enabled check end to end:
 
 ```text
+✓ setup: valid
 ✓ sunsets.yaml: 0 active, none due
 ✓ papercuts.yaml: 0 open, schema valid
 ✓ dag: 2 workspace(s), 1 production edge(s), acyclic
@@ -235,8 +226,9 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
 - **Lint results differ from CI.** Run `starship lint` (or `bun run lint` with the script above),
   never raw `bun lint` without a `lint` script. Raw `bun lint` runs without `--type-aware` and
   `--no-inline-config`, and skips the `--doctor` and unlinted test file checks.
-- **`typescript(no-unsafe-assignment)` on `import.meta.dir` in `oxlint.config.ts`.** Install
-  `@types/bun` and include `oxlint.config.ts` in a `tsconfig.json` with `"types": ["bun"]`.
+- **`starship check` reports `starship/stale-oxlint-config`.** Delete the standalone
+  `oxlint.config.*` or `.oxlintrc.*` file after moving any `ignorePatterns`, `overrides`, or
+  `externalImports` into `starship.config.ts`.
 - **`starship lint` exits 2 after a clean lint.** `--doctor` found a rule that does not run or a
   file Oxlint cannot lint, or a test file is outside the lint. Fix the config or the file name it
   prints.

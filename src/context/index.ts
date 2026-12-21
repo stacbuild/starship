@@ -1,5 +1,6 @@
 export {
   checkContext,
+  INIT_TEMPLATE_PLACEHOLDERS,
   needsContextDoc,
   type CheckContextOptions,
   type ContextFinding,
