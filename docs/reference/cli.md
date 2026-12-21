@@ -1,8 +1,8 @@
 # CLI reference
 
-The `starship` binary runs from the repository root or any directory below it. `check`, `dag`,
-`explain`, `oracle lock`, and `papercut triage` find the root by walking up to the first directory
-that holds `.git`, `starship.config.ts`, `sunsets.yaml`, or `papercuts.yaml`. `init` writes into
+The `starship` binary runs from the repository root or any directory below it. `check`, `next`,
+`dag`, `explain`, `oracle lock`, and `papercut triage` find the root by walking up to the first
+directory that holds `.git`, `starship.config.ts`, `sunsets.yaml`, or `papercuts.yaml`. `init` writes into
 the working directory, and `lint` and `oracle` start from it.
 
 ```text
@@ -12,6 +12,7 @@ starship <command> [options]
 | Command | Purpose |
 | :--- | :--- |
 | [`check`](#check) | Verify the config, the workspace DAG, and what the packs declare |
+| [`next`](#next) | Print the one next objective toward Full Starship |
 | [`dag`](#dag) | Print the workspace dependency graph |
 | [`explain`](#explain) | Explain a rule, or list every rule |
 | [`lint`](#lint) | Run Oxlint with the Starship policy |
@@ -75,6 +76,90 @@ only `lint` or `oracle` respectively while still running unaffected steps.
 `starship check` also behaves as if `--warn-due` were passed when `STARSHIP_WARN_DUE_SUNSETS=1`,
 or when `GITHUB_REF` is `refs/heads/main` and `GITHUB_EVENT_NAME` is `push` or
 `workflow_dispatch`, so a sunset that falls due never blocks a hotfix deploy from `main`.
+
+## next
+
+```text
+starship next [--json] [--daemon]
+```
+
+Prints one objective: the single next thing that moves the repository toward Full Starship. An
+agent loops `bunx starship next` until it exits 0, fixes each objective, and stops at a human gate.
+`next` reads the repository and runs `starship lint` and `starship oracle`; it never writes
+`starship.config.ts` or `oracles.lock`.
+
+| Exit | Meaning |
+| :--- | :--- |
+| `0` | `Done`: every applicable rung is on and every enabled step passes. |
+| `1` | Work remains: a `Setup`, `HumanGate`, `Cluster`, or `Rung` objective. A setup failure exits `1` here, while `starship check` exits `2` for it. |
+| `2` | An unknown argument, an unreadable lint or oracle JSON report, or an internal error. With `--json`, stdout still carries `{ "version": 1, "status": "error", "error": "..." }`. |
+
+| Option | Effect |
+| :--- | :--- |
+| `--json` | Print one `NextOutput` JSON report instead of text. |
+| `--daemon` | Pass `--daemon` to the oracle step, so a local loop reuses a warm oracle daemon. |
+| `-h`, `--help` | Print the usage and exit 0. |
+
+`next` evaluates in stages and stops at the first stage that yields an objective, so the slow
+steps run only once the earlier layers are clean:
+
+1. **Setup:** the same setup checks as `starship check`, with lint and oracle on. The finding that
+   blocks most (`all`, `lint`, `oracle`, `none`) wins and comes with its commands: `bun add --dev
+   --exact @stacbuild/starship@<version>` and `bunx starship init` for a missing config, the
+   tested install line for missing oracle peers, and `bun upgrade` for an old Bun.
+2. **Lock gate:** when `Starship.oracle({ lock })` is set and the oracle laws differ from the lock
+   file, `next` stops at a `HumanGate` that lists the added, changed, and removed law ids. A lock
+   file that cannot be read is an `inputs` cluster instead.
+3. **Fast steps:** `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, and `e2e`, the
+   steps `starship check --fast` runs. An `inputs` or `architecture` cluster stops here, before
+   lint and oracle run.
+4. **Lint:** `starship lint` with a JSON report. Only `error` diagnostics count. A lint run that
+   fails without an error diagnostic becomes a blocking `starship/lint-run` cluster. Any cluster
+   in `inputs`, `architecture`, `static`, or `specs` stops here, before the oracle step.
+5. **Oracle:** `starship oracle --json` when `Starship.oracle()` is declared. A failing package
+   yields `oracle/failure`, `oracle/problem`, `oracle/gap`, and `oracle/unowned` clusters.
+6. **Rung:** with every step clean, the first missing rung of the
+   [adoption ladder](../guides/adopt-incrementally.md), with a comment-free `starship.config.ts`
+   snippet. The `fileSize` and `thinShell` snippets size their budgets from today's largest file
+   and most-branched shell function, so the new rung passes the moment it lands.
+
+Findings group into clusters by rule and scope: a DAG edge (`from->to`) or file for `dag`, the
+owning workspace for lint and dead code, the package for oracle findings, the file for
+`tsconfig`, `context`, and `prose`, and the entry id for a sunset. A cluster lists at most 5
+files (most findings first) and 10 samples, and counts the rest as omitted. Clusters rank by
+pyramid layer (`inputs`, `architecture`, `static`, `specs`, `context`), then fix class
+(`blocking`, `structural`, `local`, `cosmetic`), then workspace kind from the bottom up (`shared`,
+`platform`, `domain` and `vendor`, `app`, `tooling`), then more findings, rule id, and key.
+
+The top cluster's objective names its first `[safe]` or `[care]` fix from `starship explain`, the
+refactoring guard note the lint message carries, and a verify command:
+
+| Cluster from | Verify |
+| :--- | :--- |
+| `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock` | `starship check --only <step>` |
+| lint | `starship lint <up to 5 files>` |
+| oracle | `starship oracle <package>` |
+
+When every fix for the top cluster's rule is `[person]`, which only a custom rule can declare,
+`next` stops at a `person-only` `HumanGate` instead. That gate only sees the stages that ran, so a
+person-only lint finding never preempts a cluster the fast steps found first.
+
+```text
+$ starship next
+✗ next: 1 cluster to fix (static, structural)
+  rule:    starship/file-size  (run `starship explain starship/file-size`)
+  scope:   @acme/orders (domain): 2 files, 2 findings
+  files:   packages/orders/src/orders.ts:501  packages/orders/src/orders.ts has 612 lines of code, over its 500-line budget. ...
+  fix:     [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, ...
+  guard:   Oracles and tests guard this module: split or extract cleanly and re-run `starship check`.
+  verify:  starship lint packages/orders/src/orders.ts packages/orders/src/refunds.ts
+  then:    starship next   (4 more clusters, 17 findings evaluated)
+```
+
+The other objectives open with `✗ next: fix setup (<rule>)`, `■ next: stop for human approval
+(<gate>)`, `→ next rung: <rung> (<layer>)`, or `✓ Full Starship: every applicable rung is on and
+starship check passes.` Every objective except `Done` ends with `starship next`, the command that
+resumes the loop.
 
 ## dag
 

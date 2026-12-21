@@ -136,6 +136,42 @@ module-specifiers:
     characters; exports maps hold up to five keys from a fixed pool with exact,
     single-*, and two-* keys.
 
+next-objective-order:
+  package: "@stacbuild/starship"
+  statement: >-
+    chooseObjective returns the first of: a Setup for the setup finding that blocks most
+    (all, lint, oracle, none; ties keep input order); the oracle-lock HumanGate when the
+    lock differs; the top cluster, ranked by layer (inputs, architecture, static, specs,
+    context), fix class (blocking, structural, local, cosmetic), workspace kind (shared,
+    platform, domain or vendor, app, tooling, none), more findings, rule id, then key,
+    or a person-only HumanGate when no way of its rule is safe or care; the next rung;
+    else Done. classifyRule gives each rule a layer and fix class. A cluster groups
+    findings by rule and group, keeps 5 files (most findings, then path) and 10 samples,
+    and counts the rest as omitted. NextOutput survives a JSON round trip.
+  limits: >-
+    Findings come from a fourteen-rule pool that spans every layer and fix class, five
+    groups, three workspaces, and eight files; classifyRule is judged on every listed id
+    plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
+    small fixed shapes.
+
+next-rung-ladder:
+  package: "@stacbuild/starship"
+  statement: >-
+    rungStates puts each rung of the ladder (sunsets, papercuts, kinds, ui, database,
+    ambientEnv, tsconfig, lintBugs, lintStyle, deadCode, testing, effect,
+    effect-transport, fileSize, thinShell, oracle, oracle-first-law, oracle-strict,
+    oracle-lock, oracle-law-hygiene, e2e, prose, context) in on when its guard is
+    configured, else in missing when its repository signal applies, else in skipped with
+    a reason, each list in ladder order. nextRung returns the first missing rung with
+    its layer, skill, verify command, the peer install when oracle peers are missing,
+    and a comment-free starship.config.ts snippet sized from the signals, or nothing
+    when no rung is missing.
+  limits: >-
+    One to 24 repositories per history, each with one to four workspaces over a
+    seven-entry dependency pool; why texts and skip reasons are judged as present, not
+    by wording; every config declares one fixed tooling workspace that the e2e pack and
+    strict rules name.
+
 pack-layers:
   package: "@stacbuild/starship"
   statement: >-

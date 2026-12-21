@@ -36,6 +36,7 @@ export {
   pruneLintConfigCache,
   writeLintConfigCache,
 } from "./cache.ts";
+export { decodeLintReport, LintDiagnostic, LintReport, ruleIdOf } from "./report.ts";
 export type { RelocatedOxlintConfig } from "./relocate.ts";
 export {
   escapeGlobPath,

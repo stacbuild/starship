@@ -37,6 +37,19 @@ what each file is:
 | `testKindOf` | The kind of a test file (`"oracle"`, `"contract"`, `"e2e"`, or `"generic"`), or `undefined` for a file that is not a test. |
 | `evaluateTestPlacement` | The placement matrix behind `oracle/require-oracle-tests`: given a workspace kind, a package-relative file, its `ui.serverPaths`, and whether the workspace is an E2E workspace, it returns `{ allowed: true }` or the reason and detail of the finding (`TestPlacement`, `TestPlacementInput`, `TestPlacementReason`). |
 
+`starship next` decides through pure functions in `src/core/objective.ts` and
+`src/core/ladder.ts`, which `/core` exports, so the order it applies is owned by oracle laws:
+
+| Export | Purpose |
+| :--- | :--- |
+| `Objective` | The Effect Schema tagged union of the five objectives: `Setup`, `HumanGate`, `Cluster`, `Rung`, and `Done`. Build one with `Objective.cases.<Tag>.make` and branch with `Objective.match`. |
+| `NextReport`, `NextError`, `NextOutput` | The `starship next --json` report (version, status, objective, remaining clusters and findings, rung states, and evaluated and skipped steps), its error shape, and their union. Decode stdout with `Schema.decodeUnknownSync(Schema.fromJsonString(NextOutput))`. |
+| `PyramidLayer`, `FixClass`, `NextStep`, `SetupBlocks`, `NEXT_RULES` | The ranking vocabulary: layers `inputs`, `architecture`, `static`, `specs`, and `context`; fix classes `blocking`, `structural`, `local`, and `cosmetic`; the check steps; and the rule ids `next` gives findings that have no rule of their own, such as `starship/lint-run` and `oracle/failure`. |
+| `classifyRule` | The layer and fix class of a rule id. A custom rule id is `architecture`, `structural`. |
+| `clusterFindings`, `rankClusters` | Group findings by rule and scope into clusters of at most 5 files and 10 samples, and sort clusters by layer, fix class, workspace kind, findings, rule id, and key. |
+| `chooseObjective` | The one objective: a setup finding, then the oracle-lock gate, then the top cluster (or a person-only gate), then the next rung, else `Done`. |
+| `RungId`, `rungStates`, `nextRung` | The adoption ladder: every rung's state (`on`, `missing`, or `skipped` with a reason) for a config and the `RepoSignals` the CLI scans, and the first missing rung with its `starship.config.ts` snippet. |
+
 ## dag
 
 | Export | Purpose |
@@ -47,7 +60,7 @@ what each file is:
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, config relocation and caching helpers (`relocateOxlintConfig`, `relocateOverrideGlob`, `rewriteArgsForRoot`, `escapeGlobPath`, `decodeOxlintRules`, `decodeOxlintOverrides`, `LINT_VALUE_FLAGS`, `writeLintConfigCache`, `pruneLintConfigCache`), the runner functions, and `evaluateAdapterLocks` with `DEFAULT_ADAPTER_MAX_BRANCHES` (6) and `DEFAULT_ADAPTER_MAX_FILE_BRANCHES` (12): it parses one file and reports whether it is a `src/repo` or `src/http` adapter and whether it passes Lock B1 and Lock B2, the predicate `starship oracle` uses to leave passing adapters out of strict ownership. `branchSites` lists a function's branch points by line and kind, counted as thin-shell and Lock B2 count them; `kindMove` and `withKindMove` give the `[care]` move for a `kind-matrix`, `domain-vendor-isolation`, or `tooling-no-prod-import` finding's exact pair of kinds. |
+| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, config relocation and caching helpers (`relocateOxlintConfig`, `relocateOverrideGlob`, `rewriteArgsForRoot`, `escapeGlobPath`, `decodeOxlintRules`, `decodeOxlintOverrides`, `LINT_VALUE_FLAGS`, `writeLintConfigCache`, `pruneLintConfigCache`), the runner functions, and `evaluateAdapterLocks` with `DEFAULT_ADAPTER_MAX_BRANCHES` (6) and `DEFAULT_ADAPTER_MAX_FILE_BRANCHES` (12): it parses one file and reports whether it is a `src/repo` or `src/http` adapter and whether it passes Lock B1 and Lock B2, the predicate `starship oracle` uses to leave passing adapters out of strict ownership. `branchSites` lists a function's branch points by line and kind, counted as thin-shell and Lock B2 count them; `kindMove` and `withKindMove` give the `[care]` move for a `kind-matrix`, `domain-vendor-isolation`, or `tooling-no-prod-import` finding's exact pair of kinds. `decodeLintReport` decodes the JSON report `bun lint --format=json` writes (`LintReport`, `LintDiagnostic`), and `ruleIdOf` names a diagnostic's rule id: the `starship explain` pointer in its message when there is one, else its code (`eslint(no-debugger)` is `no-debugger`, `typescript(no-explicit-any)` is `typescript/no-explicit-any`). |
 | `@stacbuild/starship/lint/config` | `toOxlintConfig`, `createStarshipOxlintConfig`, and the plugin name constants, without the runner and rule metadata that `/lint` adds. |
 | `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zone`, `allowed-paths`, `no-prose-comments`, the test-integrity rules, the anti-tautology rules (`no-test-doubles`, `no-snapshot-tests`, `no-dom-render-tests`), `contract-boundary`, `no-test-imports`, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, `thin-shell`, the I/O walls (`io-imports`, `adapter-io`, `adapter-branches`), and the E2E rules (`e2e-no-retries`, `e2e-no-blind-sleeps`, `e2e-no-internal-imports`). `createStarshipOxlintConfig` registers it. The plugin no longer defines `no-em-dash`: the `prose` check step owns em-dashes, and `starship check` flags a config or sunset that still names the retired rule (`starship/retired-lint-rule`). |
 | `@stacbuild/starship/lint/runner` | `runStarshipLint`: runs `bun lint` with the Starship flags (`--no-type-aware` instead of `--type-aware` when the generated config skips type information), `--doctor` verification, and the unlinted test file guard. |
@@ -104,7 +117,8 @@ Starship, and every other repository skips them. Only `@stacbuild/starship/oracl
 `@stacbuild/starship/oracle/route`, and `starship oracle` load them; `starship check`, `lint`,
 `dag`, `explain`, and `init` run without them. When one is missing and the config declares
 `Starship.oracle()` or a package holds an oracle file, `starship oracle` exits 2 and prints the
-`bun add` command that installs all four. Oracle files import them only through
+`bun add` command that installs all four. `starship next` returns the same command, as a `Setup`
+objective or as the `install` line of the `oracle` rung. Oracle files import them only through
 `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
 
 ## context
@@ -129,5 +143,5 @@ Starship, and every other repository skips them. Only `@stacbuild/starship/oracl
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/cli` | Command entrypoints and helpers: `runCheckCommand` (full async `starship check` including `lint` and `oracle`), `runLint`, `runOracleCommand`, the synchronous subset (`runCli`, `runCheck`, `runFastCheck`, `runDag`, `runExplain`, `runInit`, `runOracleLock`, `runSchemas`, `runPapercutTriage`), plus `checkSetup`, `SETUP_RULE_META`, `generateLintConfig`, `parseCheckArgs`, `CHECK_STEPS`, `FAST_CHECK_STEPS`, `enabledCheckSteps`, `ruleSources`, and `starshipVersion`. |
+| `@stacbuild/starship/cli` | Command entrypoints and helpers: `runCheckCommand` (full async `starship check` including `lint` and `oracle`), `runNextCommand` (`starship next`, with injectable lint and oracle runs through `NextCommandDeps` and `NextRun`), `runLint`, `runOracleCommand`, the synchronous subset (`runCli`, `runCheck`, `runFastCheck`, `runDag`, `runExplain`, `runInit`, `runOracleLock`, `runSchemas`, `runPapercutTriage`), plus `checkSetup`, `SETUP_RULE_META`, `generateLintConfig`, `parseCheckArgs`, `CHECK_STEPS`, `FAST_CHECK_STEPS`, `enabledCheckSteps`, `ruleSources`, and `starshipVersion`. |
 | `@stacbuild/starship/package.json` | The package manifest. Starship resolves its own skills, templates, schemas, and version through it. |

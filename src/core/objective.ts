@@ -1,0 +1,463 @@
+import { Array as Arr, Schema } from "effect";
+import { RungId } from "./ladder.ts";
+import type { RungObjectiveInput } from "./ladder.ts";
+import { FixWay, StarshipKind } from "./schema.ts";
+
+export const PyramidLayer = Schema.Literals([
+  "inputs",
+  "architecture",
+  "static",
+  "specs",
+  "context",
+]);
+
+export type PyramidLayer = typeof PyramidLayer.Type;
+
+export const FixClass = Schema.Literals(["blocking", "structural", "local", "cosmetic"]);
+
+export type FixClass = typeof FixClass.Type;
+
+export const NextStep = Schema.Literals([
+  "setup",
+  "ledgers",
+  "dag",
+  "tsconfig",
+  "context",
+  "prose",
+  "deadcode",
+  "e2e",
+  "lock",
+  "lint",
+  "oracle",
+]);
+
+export type NextStep = typeof NextStep.Type;
+
+export const SetupBlocks = Schema.Literals(["all", "lint", "oracle", "none"]);
+
+export type SetupBlocks = typeof SetupBlocks.Type;
+
+const Command = Schema.NonEmptyString;
+
+const ClusterScope = Schema.Struct({
+  workspace: Schema.optionalKey(Schema.String),
+  kind: Schema.optionalKey(StarshipKind),
+  file: Schema.optionalKey(Schema.String),
+});
+
+export type ClusterScope = typeof ClusterScope.Type;
+
+const ClusterFile = Schema.Struct({ file: Schema.String, findings: Schema.Int });
+
+export type ClusterFile = typeof ClusterFile.Type;
+
+const ClusterSample = Schema.Struct({
+  file: Schema.optionalKey(Schema.String),
+  line: Schema.optionalKey(Schema.Int),
+  message: Schema.String,
+});
+
+export type ClusterSample = typeof ClusterSample.Type;
+
+const ClusterOmitted = Schema.Struct({ files: Schema.Int, samples: Schema.Int });
+
+const LawIds = Schema.Struct({
+  added: Schema.Array(Schema.String),
+  changed: Schema.Array(Schema.String),
+  removed: Schema.Array(Schema.String),
+});
+
+export type LawIds = typeof LawIds.Type;
+
+const RungConfig = Schema.Struct({
+  file: Schema.Literal("starship.config.ts"),
+  at: Schema.Literals(["packs", "pack-options", "workspaces"]),
+  target: Schema.optionalKey(Schema.String),
+  snippet: Schema.String,
+});
+
+export type RungConfig = typeof RungConfig.Type;
+
+export const Objective = Schema.TaggedUnion({
+  Setup: {
+    rule: Schema.String,
+    file: Schema.String,
+    detail: Schema.String,
+    blocks: SetupBlocks,
+    fix: FixWay,
+    commands: Schema.Array(Command),
+    verify: Command,
+  },
+  HumanGate: {
+    gate: Schema.Literals(["oracle-lock", "person-only"]),
+    detail: Schema.String,
+    ask: Schema.String,
+    never: Schema.Array(Schema.String),
+    laws: Schema.optionalKey(LawIds),
+    rule: Schema.optionalKey(Schema.String),
+    files: Schema.optionalKey(Schema.Array(Schema.String)),
+    resume: Command,
+  },
+  Cluster: {
+    step: NextStep,
+    layer: PyramidLayer,
+    fixClass: FixClass,
+    rule: Schema.String,
+    scope: ClusterScope,
+    findings: Schema.Int,
+    files: Schema.Array(ClusterFile),
+    samples: Schema.Array(ClusterSample),
+    omitted: ClusterOmitted,
+    fix: Schema.optionalKey(FixWay),
+    guard: Schema.optionalKey(Schema.String),
+    explain: Schema.optionalKey(Command),
+    verify: Command,
+  },
+  Rung: {
+    rung: RungId,
+    layer: PyramidLayer,
+    why: Schema.String,
+    config: Schema.optionalKey(RungConfig),
+    install: Schema.optionalKey(Command),
+    skill: Schema.String,
+    verify: Command,
+  },
+  Done: {},
+});
+
+export type Objective = typeof Objective.Type;
+
+const RungStateReport = Schema.Struct({
+  on: Schema.Array(RungId),
+  missing: Schema.Array(RungId),
+  skipped: Schema.Array(Schema.Struct({ rung: RungId, reason: Schema.String })),
+});
+
+export const NextReport = Schema.Struct({
+  version: Schema.Literal(1),
+  status: Schema.Literals(["work", "gate", "done"]),
+  objective: Objective,
+  remaining: Schema.Struct({ clusters: Schema.Int, findings: Schema.Int }),
+  rungs: RungStateReport,
+  evaluated: Schema.Array(NextStep),
+  skippedSteps: Schema.Array(Schema.Struct({ step: NextStep, reason: Schema.String })),
+});
+
+export type NextReport = typeof NextReport.Type;
+
+export const NextError = Schema.Struct({
+  version: Schema.Literal(1),
+  status: Schema.Literal("error"),
+  error: Schema.String,
+});
+
+export type NextError = typeof NextError.Type;
+
+export const NextOutput = Schema.Union([NextReport, NextError]);
+
+export type NextOutput = typeof NextOutput.Type;
+
+export const NEXT_RULES = {
+  ledgerSchema: "starship/ledger-schema",
+  lockInvalid: "starship/lock-invalid",
+  lintRun: "starship/lint-run",
+  sunset: "starship/sunset",
+  context: "starship/context",
+  oracleFailure: "oracle/failure",
+  oracleProblem: "oracle/problem",
+  oracleGap: "oracle/gap",
+  oracleUnowned: "oracle/unowned",
+} as const;
+
+export type RuleClass = { readonly layer: PyramidLayer; readonly fixClass: FixClass };
+
+const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<string> }> = [
+  {
+    layer: "inputs",
+    fixClass: "blocking",
+    rules: [NEXT_RULES.ledgerSchema, NEXT_RULES.lockInvalid],
+  },
+  {
+    layer: "architecture",
+    fixClass: "structural",
+    rules: [
+      "starship/config",
+      "starship/workspace-manifest",
+      "starship/duplicate-name",
+      "starship/unknown-dependency",
+      "starship/undeclared-workspace",
+      "starship/stale-workspace",
+      "starship/unused-glob",
+      "starship/ambiguous-glob",
+      "starship/ui-server-paths",
+      "starship/cycle",
+      "starship/kind-matrix",
+      "starship/domain-vendor-isolation",
+      "starship/tooling-no-prod-import",
+      "starship/ui-browser-boundary",
+      "starship/shared-browser-safe",
+      "starship/domain-no-fetch",
+      "starship/db-owner-required",
+      "starship/db-slice-isolation",
+      "starship/db-unique-owner",
+      "starship/db-missing-export",
+      "starship/db-runtime-subpath",
+      "starship/db-no-orm-in-apps",
+      "starship/import-zone",
+      "starship/allowed-paths",
+      "starship/boundary-imports",
+      "starship/external-imports",
+      "starship/no-ambient-env",
+      "starship/no-quarantined-imports",
+      "starship/shadowed-zone",
+      "starship/io-imports",
+      "starship/adapter-io",
+      "starship/no-test-imports",
+      "starship/e2e-no-internal-imports",
+      "starship/retired-lint-rule",
+      "starship-effect/no-effect-run",
+      "starship-effect/no-service-constructor-imports",
+      "starship-effect/no-vendor-transport",
+      "starship-effect/no-ambient-time-or-random",
+    ],
+  },
+  { layer: "static", fixClass: "blocking", rules: [NEXT_RULES.lintRun] },
+  {
+    layer: "static",
+    fixClass: "structural",
+    rules: [
+      "starship/file-size",
+      "starship/thin-shell",
+      "starship/adapter-branches",
+      "starship/no-junk-drawer-files",
+      "starship/tsconfig-missing",
+      "starship/tsconfig-unresolved",
+      "starship/tsconfig-floor",
+      "starship/tsconfig-effect-plugin",
+      "starship/dead-file",
+      "starship/unused-export",
+      "starship-effect/one-http-api-group",
+      "starship-effect/prefer-inferred-service",
+    ],
+  },
+  {
+    layer: "specs",
+    fixClass: "blocking",
+    rules: [NEXT_RULES.oracleFailure, NEXT_RULES.oracleProblem],
+  },
+  {
+    layer: "specs",
+    fixClass: "structural",
+    rules: [
+      NEXT_RULES.oracleGap,
+      NEXT_RULES.oracleUnowned,
+      "starship/e2e-uncovered",
+      "starship/e2e-stale-exempt",
+    ],
+  },
+  { layer: "context", fixClass: "structural", rules: [NEXT_RULES.sunset] },
+  {
+    layer: "context",
+    fixClass: "cosmetic",
+    rules: [
+      NEXT_RULES.context,
+      "starship/no-em-dash",
+      "starship/ai-hype-vocab",
+      "starship/chat-residue",
+      "starship/copula-inflation",
+      "starship/negative-parallelism",
+      "starship/placeholder-residue",
+      "starship/throat-clearing",
+      "starship/trailing-analysis",
+      "starship/no-prose-comments",
+    ],
+  },
+];
+
+export function classifyRule(rule: string, custom: ReadonlyArray<string>): RuleClass {
+  const listed = RULE_CLASSES.find((entry) => entry.rules.includes(rule));
+  return listed !== undefined
+    ? { layer: listed.layer, fixClass: listed.fixClass }
+    : custom.includes(rule)
+      ? { layer: "architecture", fixClass: "structural" }
+      : rule.startsWith("oracle/")
+        ? { layer: "specs", fixClass: "local" }
+        : { layer: "static", fixClass: "local" };
+}
+
+export type NextFinding = {
+  readonly step: NextStep;
+  readonly rule: string;
+  readonly group: string;
+  readonly scope: { readonly workspace?: string; readonly kind?: StarshipKind };
+  readonly sample: ClusterSample;
+};
+
+export type FindingCluster = {
+  readonly key: string;
+  readonly step: NextStep;
+  readonly rule: string;
+  readonly layer: PyramidLayer;
+  readonly fixClass: FixClass;
+  readonly scope: ClusterScope;
+  readonly findings: number;
+  readonly files: ReadonlyArray<ClusterFile>;
+  readonly samples: ReadonlyArray<ClusterSample>;
+  readonly omitted: { readonly files: number; readonly samples: number };
+  readonly guard?: string;
+};
+
+const MAX_FILES = 5;
+
+const MAX_SAMPLES = 10;
+
+const compareText = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+function clusterOf(
+  key: string,
+  members: readonly [NextFinding, ...Array<NextFinding>],
+  custom: ReadonlyArray<string>,
+): FindingCluster {
+  const [first] = members;
+  const files = Object.entries(
+    Arr.groupBy(
+      members.flatMap(({ sample }) => (sample.file === undefined ? [] : [sample.file])),
+      (file) => file,
+    ),
+  )
+    .map(([file, hits]) => ({ file, findings: hits.length }))
+    .toSorted((a, b) => b.findings - a.findings || compareText(a.file, b.file));
+  const [only, ...others] = files;
+  return {
+    key,
+    step: first.step,
+    rule: first.rule,
+    ...classifyRule(first.rule, custom),
+    scope:
+      only !== undefined && others.length === 0 ? { ...first.scope, file: only.file } : first.scope,
+    findings: members.length,
+    files: files.slice(0, MAX_FILES),
+    samples: members.slice(0, MAX_SAMPLES).map(({ sample }) => sample),
+    omitted: {
+      files: Math.max(0, files.length - MAX_FILES),
+      samples: Math.max(0, members.length - MAX_SAMPLES),
+    },
+  };
+}
+
+export function clusterFindings(
+  findings: ReadonlyArray<NextFinding>,
+  custom: ReadonlyArray<string>,
+): ReadonlyArray<FindingCluster> {
+  return Object.entries(Arr.groupBy(findings, (finding) => `${finding.rule}|${finding.group}`)).map(
+    ([key, members]) => clusterOf(key, members, custom),
+  );
+}
+
+const KIND_RANK: Readonly<Record<StarshipKind | "none", number>> = {
+  shared: 0,
+  platform: 1,
+  domain: 2,
+  vendor: 2,
+  app: 3,
+  tooling: 4,
+  none: 5,
+};
+
+export function rankClusters(
+  clusters: ReadonlyArray<FindingCluster>,
+): ReadonlyArray<FindingCluster> {
+  return clusters.toSorted(
+    (a, b) =>
+      PyramidLayer.literals.indexOf(a.layer) - PyramidLayer.literals.indexOf(b.layer) ||
+      FixClass.literals.indexOf(a.fixClass) - FixClass.literals.indexOf(b.fixClass) ||
+      KIND_RANK[a.scope.kind ?? "none"] - KIND_RANK[b.scope.kind ?? "none"] ||
+      b.findings - a.findings ||
+      compareText(a.rule, b.rule) ||
+      compareText(a.key, b.key),
+  );
+}
+
+export type SetupCandidate = {
+  readonly rule: string;
+  readonly file: string;
+  readonly detail: string;
+  readonly blocks: SetupBlocks;
+  readonly fix: FixWay;
+  readonly commands: ReadonlyArray<string>;
+};
+
+export type LockGateInput = { readonly file: string; readonly laws: LawIds };
+
+export type ChooseObjectiveInput = {
+  readonly setup: ReadonlyArray<SetupCandidate>;
+  readonly lock: LockGateInput | undefined;
+  readonly clusters: ReadonlyArray<FindingCluster>;
+  readonly rung: RungObjectiveInput | undefined;
+  readonly waysOf: (rule: string) => ReadonlyArray<FixWay>;
+};
+
+const NEXT_COMMAND = "starship next";
+
+function lockGate({ file, laws }: LockGateInput): Objective {
+  return Objective.cases.HumanGate.make({
+    gate: "oracle-lock",
+    detail: `${file} differs from the laws in the oracle files: ${laws.added.length} added, ${laws.changed.length} changed, ${laws.removed.length} removed`,
+    ask: "A human reviews each law, then runs bunx starship oracle lock.",
+    never: [`edit ${file}`, "run starship oracle lock"],
+    laws,
+    resume: NEXT_COMMAND,
+  });
+}
+
+function verifyOf({ step, files, scope }: FindingCluster): string {
+  return step === "lint"
+    ? ["starship lint", ...files.map(({ file }) => file)].join(" ")
+    : step === "oracle"
+      ? ["starship oracle", ...(scope.workspace === undefined ? [] : [scope.workspace])].join(" ")
+      : `starship check --only ${step}`;
+}
+
+function personGate(cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Objective {
+  return Objective.cases.HumanGate.make({
+    gate: "person-only",
+    detail: `${cluster.rule} has ${cluster.findings} finding(s) that only a person can fix`,
+    ask: ways.map(({ text }) => text).join(" "),
+    never: [`disable ${cluster.rule}`, `waive ${cluster.rule} without its owner`],
+    rule: cluster.rule,
+    files: cluster.files.map(({ file }) => file),
+    resume: NEXT_COMMAND,
+  });
+}
+
+function clusterObjective(cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Objective {
+  const fix = ways.find((way) => way.safety !== "person");
+  const verify = verifyOf(cluster);
+  return fix !== undefined
+    ? Objective.cases.Cluster.make({
+        ...cluster,
+        fix,
+        explain: `starship explain ${cluster.rule}`,
+        verify,
+      })
+    : ways.length > 0
+      ? personGate(cluster, ways)
+      : Objective.cases.Cluster.make({ ...cluster, verify });
+}
+
+export function chooseObjective(input: ChooseObjectiveInput): Objective {
+  const [setup] = SetupBlocks.literals.flatMap((blocks) =>
+    input.setup.filter((candidate) => candidate.blocks === blocks),
+  );
+  const [top] = rankClusters(input.clusters);
+  return setup !== undefined
+    ? Objective.cases.Setup.make({ ...setup, verify: "starship check --only setup" })
+    : input.lock !== undefined
+      ? lockGate(input.lock)
+      : top !== undefined
+        ? clusterObjective(top, input.waysOf(top.rule))
+        : input.rung !== undefined
+          ? Objective.cases.Rung.make(input.rung)
+          : Objective.cases.Done.make({});
+}

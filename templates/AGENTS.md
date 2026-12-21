@@ -18,6 +18,7 @@ Skills live in `.agents/skills` (symlinked into `.claude/skills`; `starship init
 - `bunx starship lint`: Oxlint through `bun lint`, compiled automatically from [starship.config.ts](starship.config.ts).
 - `bunx starship oracle`: runs every `*.oracle.test.ts` file through the gap check; it fails on a failing oracle, a surviving mutant, or a gap.
 - `bunx starship explain <rule-id>`: prints why a rule exists, its fixes ranked `[safe]`, `[care]`, `[person]`, and an example.
+- `bunx starship next`: prints the one next objective (a setup fix, a finding cluster, or the next adoption rung). Loop it until it exits 0, and stop at every human gate (`■ next: stop for human approval`) to ask the user.
 - `bun fmt`: format all files before committing.
 
 ## Architecture, lint, and comments

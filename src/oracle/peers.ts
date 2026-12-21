@@ -48,14 +48,22 @@ function testedVersions(): ReadonlyMap<string, string> {
   );
 }
 
-export function oraclePeersProblem(missing: ReadonlyArray<string>): string {
+function installCommand(): string {
   const versions = testedVersions();
   const specs = ORACLE_PEERS.map((name) => {
     const version = versions.get(name);
     return version === undefined ? name : `${name}@${version}`;
   });
+  return `bun add --dev --exact ${specs.join(" ")}`;
+}
+
+export function oraclePeerInstallCommand(missing: ReadonlyArray<string>): string | undefined {
+  return missing.length === 0 ? undefined : installCommand();
+}
+
+export function oraclePeersProblem(missing: ReadonlyArray<string>): string {
   return [
     `starship oracle: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not installed. Oracles run on @tanstack/oracles, vitest, fast-check, and esbuild, which @stacbuild/starship declares as optional peer dependencies so repositories without Starship.oracle() skip them. Install the versions Starship is tested with:`,
-    `  bun add --dev --exact ${specs.join(" ")}`,
+    `  ${installCommand()}`,
   ].join("\n");
 }

@@ -1,0 +1,374 @@
+import { resolve } from "node:path";
+import { Schema } from "effect";
+import type {
+  ClusterSample,
+  CompiledPolicy,
+  FindingCluster,
+  NextFinding,
+  NextStep,
+} from "../core/index.ts";
+import { NEXT_RULES } from "../core/index.ts";
+import type { LintReport } from "../lint/index.ts";
+import { ruleIdOf } from "../lint/index.ts";
+import { owningWorkspace, repoRelative } from "../lint/rules/scope.ts";
+import type { OracleLockCheck } from "../oracle/lock.ts";
+import type { StepReports } from "./check-reports.ts";
+
+type Scope = NextFinding["scope"];
+
+type FindingInput = {
+  readonly step: NextStep;
+  readonly rule: string;
+  readonly group: string;
+  readonly scope?: Scope;
+  readonly file?: string | undefined;
+  readonly line?: number | undefined;
+  readonly message: string;
+};
+
+type LintFindings = {
+  readonly findings: ReadonlyArray<NextFinding>;
+  readonly guards: ReadonlyMap<string, string>;
+};
+
+const OracleGapJson = Schema.Struct({
+  id: Schema.String,
+  outcome: Schema.String,
+  source: Schema.String,
+  line: Schema.NullOr(Schema.Int),
+  original: Schema.NullOr(Schema.String),
+  replacement: Schema.NullOr(Schema.String),
+});
+
+const OracleFailureJson = Schema.Struct({
+  file: Schema.String,
+  test: Schema.String,
+  kind: Schema.String,
+  detail: Schema.String,
+});
+
+const OraclePackageJson = Schema.Struct({
+  package: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  status: Schema.String,
+  exitCode: Schema.Int,
+  strictOwnership: Schema.Boolean,
+  unownedFunctions: Schema.Array(Schema.String),
+  gaps: Schema.Array(OracleGapJson),
+  failures: Schema.Array(OracleFailureJson),
+  problems: Schema.Array(Schema.String),
+});
+
+export const OracleRunJson = Schema.Struct({
+  exitCode: Schema.Int,
+  packages: Schema.Array(OraclePackageJson),
+});
+
+export type OracleRunJson = typeof OracleRunJson.Type;
+
+type OraclePackageJson = typeof OraclePackageJson.Type;
+
+const EXPLAIN_POINTER = /\(run `starship explain [^`\s]+`\)/g;
+
+type SampleDraft = { -readonly [Key in keyof ClusterSample]: ClusterSample[Key] };
+
+function finding(input: FindingInput): NextFinding {
+  const sample: SampleDraft = { message: input.message };
+  if (input.file !== undefined) {
+    sample.file = input.file;
+  }
+  if (input.line !== undefined) {
+    sample.line = input.line;
+  }
+  return {
+    step: input.step,
+    rule: input.rule,
+    group: input.group,
+    scope: input.scope ?? {},
+    sample,
+  };
+}
+
+function scopeOf(policy: CompiledPolicy, file: string | undefined): Scope {
+  const owner = file === undefined ? undefined : owningWorkspace(policy.workspaces, file);
+  return owner === undefined ? {} : { workspace: owner.name, kind: owner.kind };
+}
+
+function namedScope(policy: CompiledPolicy, name: string): Scope {
+  const owner = policy.workspaces.find((workspace) => workspace.name === name);
+  return owner === undefined ? { workspace: name } : { workspace: owner.name, kind: owner.kind };
+}
+
+function repoPath(root: string, path: string): string {
+  return repoRelative(root, resolve(root, path)) ?? path.replaceAll("\\", "/");
+}
+
+function ledgerFindings(steps: StepReports): ReadonlyArray<NextFinding> {
+  const sunsets = steps.ledgers?.sunsets;
+  const papercuts = steps.ledgers?.papercuts;
+  return [
+    ...(sunsets?.report.findings ?? []).flatMap((item) =>
+      item.level !== "fail"
+        ? []
+        : [
+            finding({
+              step: "ledgers",
+              rule: item.kind === "schema" ? NEXT_RULES.ledgerSchema : NEXT_RULES.sunset,
+              group: item.kind === "schema" ? (sunsets?.file ?? "") : item.id,
+              file: sunsets?.file,
+              message: [
+                `${item.id}: ${item.detail}`,
+                ...(item.remove === undefined ? [] : [`Remove: ${item.remove}`]),
+                ...(item.handoff === undefined ? [] : [`Action: ${item.handoff}`]),
+              ].join(" "),
+            }),
+          ],
+    ),
+    ...(papercuts?.report.findings ?? []).flatMap((item) =>
+      item.level !== "fail"
+        ? []
+        : [
+            finding({
+              step: "ledgers",
+              rule: NEXT_RULES.ledgerSchema,
+              group: papercuts?.file ?? "",
+              file: papercuts?.file,
+              message: `${item.id}: ${item.detail}`,
+            }),
+          ],
+    ),
+  ];
+}
+
+function dagFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> {
+  return (steps.dag?.verdicts ?? []).flatMap(({ finding: item, level, inactive }) =>
+    level !== "fail"
+      ? []
+      : [
+          finding({
+            step: "dag",
+            rule: item.rule,
+            group: item.edge === undefined ? item.file : `${item.edge.from}->${item.edge.to}`,
+            scope:
+              item.edge === undefined
+                ? scopeOf(policy, item.file)
+                : namedScope(policy, item.edge.from),
+            file: item.file,
+            message:
+              inactive === undefined
+                ? item.detail
+                : `${item.detail} (sunset ${inactive.sunset} no longer waives this: ${inactive.detail})`,
+          }),
+        ],
+  );
+}
+
+function fileFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> {
+  const byFile = (step: NextStep, rule: string, file: string, message: string, line?: number) =>
+    finding({ step, rule, group: file, scope: scopeOf(policy, file), file, line, message });
+  return [
+    ...(steps.tsconfig?.findings ?? []).map((item) =>
+      byFile("tsconfig", item.rule, item.file, item.detail),
+    ),
+    ...(steps.context?.findings ?? []).flatMap((item) =>
+      item.level !== "fail"
+        ? []
+        : [
+            byFile(
+              "context",
+              NEXT_RULES.context,
+              item.file,
+              item.fix === undefined ? item.detail : `${item.detail} Fix: ${item.fix}`,
+            ),
+          ],
+    ),
+    ...(steps.prose?.findings ?? []).map((item) =>
+      byFile("prose", item.rule, item.file, item.detail, item.line),
+    ),
+    ...(steps.e2e?.findings ?? []).map((item) =>
+      finding({
+        step: "e2e",
+        rule: item.rule,
+        group: item.file ?? item.rule,
+        scope: scopeOf(policy, item.file),
+        file: item.file,
+        message: item.detail,
+      }),
+    ),
+  ];
+}
+
+function deadCodeFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> {
+  return (steps.deadcode?.findings ?? []).flatMap((item) => {
+    if (item.level !== "fail") {
+      return [];
+    }
+    const scope = scopeOf(policy, item.file);
+    return [
+      finding({
+        step: "deadcode",
+        rule: item.rule,
+        group: scope.workspace ?? item.file,
+        scope,
+        file: item.file,
+        message: item.detail,
+      }),
+    ];
+  });
+}
+
+export function lockFindings(lock: OracleLockCheck | undefined): ReadonlyArray<NextFinding> {
+  return lock?.status !== "invalid"
+    ? []
+    : lock.problems.map((problem) =>
+        finding({
+          step: "lock",
+          rule: NEXT_RULES.lockInvalid,
+          group: lock.file,
+          file: lock.file,
+          message: problem,
+        }),
+      );
+}
+
+export function stepFindings(
+  steps: StepReports,
+  policy: CompiledPolicy,
+): ReadonlyArray<NextFinding> {
+  return [
+    ...ledgerFindings(steps),
+    ...dagFindings(steps, policy),
+    ...fileFindings(steps, policy),
+    ...deadCodeFindings(steps, policy),
+  ];
+}
+
+type GuardedMessage = { readonly message: string; readonly guard?: string };
+
+function splitGuard(message: string): GuardedMessage {
+  const pointer = [...message.matchAll(EXPLAIN_POINTER)].at(-1);
+  if (pointer === undefined) {
+    return { message };
+  }
+  const end = pointer.index + pointer[0].length;
+  const guard = message.slice(end).trim();
+  return guard.length === 0 ? { message } : { message: message.slice(0, end), guard };
+}
+
+export function lintFindings(
+  report: LintReport,
+  root: string,
+  policy: CompiledPolicy,
+): LintFindings {
+  const guards = new Map<string, string>();
+  const findings = report.diagnostics.flatMap((diagnostic) => {
+    if (diagnostic.severity.toLowerCase() !== "error") {
+      return [];
+    }
+    const rule = ruleIdOf(diagnostic.code, diagnostic.message);
+    const file = repoPath(root, diagnostic.filename);
+    const scope = scopeOf(policy, file);
+    const group = scope.workspace ?? ".";
+    const split = splitGuard(diagnostic.message);
+    if (split.guard !== undefined && !guards.has(`${rule}|${group}`)) {
+      guards.set(`${rule}|${group}`, split.guard);
+    }
+    return [
+      finding({
+        step: "lint",
+        rule,
+        group,
+        scope,
+        file,
+        line: diagnostic.labels[0]?.span.line,
+        message:
+          diagnostic.help === undefined
+            ? split.message
+            : `${split.message} Help: ${diagnostic.help}`,
+      }),
+    ];
+  });
+  return { findings, guards };
+}
+
+export function lintRunFinding(exitCode: number): NextFinding {
+  return finding({
+    step: "lint",
+    rule: NEXT_RULES.lintRun,
+    group: ".",
+    message: `starship lint exited ${exitCode} without an error diagnostic in its report; run \`starship lint\` and fix the problem it prints.`,
+  });
+}
+
+export function withGuards(
+  clusters: ReadonlyArray<FindingCluster>,
+  guards: ReadonlyMap<string, string>,
+): ReadonlyArray<FindingCluster> {
+  return clusters.map((cluster) => {
+    const guard = guards.get(cluster.key);
+    return guard === undefined ? cluster : { ...cluster, guard };
+  });
+}
+
+function packageFindings(
+  item: OraclePackageJson,
+  root: string,
+  policy: CompiledPolicy,
+): ReadonlyArray<NextFinding> {
+  const dir = repoPath(root, item.package);
+  const label = item.name ?? dir;
+  const scope = item.name === null ? scopeOf(policy, dir) : namedScope(policy, item.name);
+  const at = (rule: string, message: string, file?: string, line?: number): NextFinding =>
+    finding({ step: "oracle", rule, group: label, scope, file, line, message });
+  const found = [
+    ...item.failures.map((failure) =>
+      at(
+        NEXT_RULES.oracleFailure,
+        `${failure.kind}: ${failure.test.length > 0 ? `${failure.test}: ` : ""}${failure.detail}`,
+        repoPath(root, failure.file),
+      ),
+    ),
+    ...item.problems.map((problem) => at(NEXT_RULES.oracleProblem, problem)),
+    ...item.gaps.map((gap) =>
+      at(
+        NEXT_RULES.oracleGap,
+        gap.original === null || gap.replacement === null
+          ? `${gap.outcome} mutant ${gap.id}`
+          : `${gap.outcome} mutant ${gap.id}: \`${gap.original}\` -> \`${gap.replacement}\``,
+        repoPath(root, gap.source),
+        gap.line ?? undefined,
+      ),
+    ),
+    ...(item.strictOwnership ? item.unownedFunctions : []).map((name) =>
+      at(NEXT_RULES.oracleUnowned, `no oracle owns ${name}`),
+    ),
+  ];
+  return found.length > 0
+    ? found
+    : [
+        at(
+          NEXT_RULES.oracleProblem,
+          `starship oracle ${label} ended ${item.status} with exit ${item.exitCode}`,
+        ),
+      ];
+}
+
+export function oracleFindings(
+  run: OracleRunJson,
+  root: string,
+  policy: CompiledPolicy,
+): ReadonlyArray<NextFinding> {
+  const found = run.packages.flatMap((item) =>
+    item.exitCode === 0 ? [] : packageFindings(item, root, policy),
+  );
+  return run.exitCode === 0 || found.length > 0
+    ? found
+    : [
+        finding({
+          step: "oracle",
+          rule: NEXT_RULES.oracleProblem,
+          group: ".",
+          message: `starship oracle exited ${run.exitCode} without a failing package; run \`starship oracle\` and fix the problem it prints.`,
+        }),
+      ];
+}

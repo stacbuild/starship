@@ -57,7 +57,7 @@ export const E2E_RULE_META = {
   },
 } satisfies { readonly [id: string]: RuleMeta };
 
-type E2eReport = {
+export type E2eReport = {
   readonly workspaces: number;
   readonly targets: number | undefined;
   readonly covered: number;

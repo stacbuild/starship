@@ -1,19 +1,54 @@
 # Adopt Starship incrementally
 
-An existing repository can adopt Starship one rung at a time and keep its folder layout. The
-policy is a pyramid of seven packs, and each step below adds one. Every step ends with
-`starship check` and `starship lint` passing, so it can merge on its own. A greenfield repository
-can take every rung in its first commit with `Starship.core()`.
+An existing repository can adopt Starship one rung at a time and keep its folder layout. The rungs
+below follow the order `starship next` walks, from the ledgers up through architecture, static
+checks, oracles, and context docs. Every step ends with `starship check` and `starship lint`
+passing, so it can merge on its own. A greenfield repository can take most rungs in its first
+commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBugs`, `lintStyle`,
+`deadCode`, `testing`, and `prose` at their defaults.
 
-| Rung | Pack | Adds |
-| :--- | :--- | :--- |
-| 1 | `Starship.boundaries()` | The `dag` step and the boundary lint rules (`boundary-imports`, `import-zone`, `allowed-paths`, `no-quarantined-imports`) |
-| 2 | `Starship.tsconfig()` | The `tsconfig` step: every tsconfig resolves and keeps the strict floor |
-| 3 | `Starship.lintBugs()` | The bug lint rules, with type information |
-| 4 | `Starship.lintStyle()` | The style lint rules |
-| 5 | `Starship.testing()` | The test-integrity rules in test files |
-| 6 | `Starship.prose()` | The `prose` step and `starship/no-prose-comments` |
-| 7 | `Starship.deadCode()` | The `deadcode` step: dead files and unused exports |
+| # | Rung | On when | Skipped when |
+| :--- | :--- | :--- | :--- |
+| 1 | `sunsets` | `Starship.sunsets()` is in `packs` | never |
+| 2 | `papercuts` | `Starship.papercuts()` is in `packs` | never |
+| 3 | `kinds` | some workspace has a kind other than `tooling` | the repository has one workspace |
+| 4 | `ui` | every `app` that depends on a UI framework declares `ui` | no app depends on a UI framework |
+| 5 | `database` | `Starship.database()` is in `packs` | no workspace depends on a database client |
+| 6 | `ambientEnv` | `Starship.ambientEnv()` is in `packs` | every workspace is `tooling` |
+| 7 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | never |
+| 8 | `lintBugs` | `Starship.lintBugs()` or `Starship.core()` | never |
+| 9 | `lintStyle` | `Starship.lintStyle()` or `Starship.core()` | never |
+| 10 | `deadCode` | `Starship.deadCode()` or `Starship.core()` | never |
+| 11 | `testing` | `Starship.testing()` or `Starship.core()` | never |
+| 12 | `effect` | `Starship.effect()` is in `packs` | no `package.json` lists `effect` |
+| 13 | `effect-transport` | `Starship.effect({ banVendorTransport: true })` | no `vendor` workspace, or no Effect |
+| 14 | `fileSize` | `Starship.fileSize()` is in `packs` | never |
+| 15 | `thinShell` | `Starship.thinShell()` is in `packs` | no workspace has a `src/shell` directory |
+| 16 | `oracle` | `Starship.oracle()` is in `packs` | never |
+| 17 | `oracle-first-law` | some workspace holds a `*.oracle.test.*` file | never |
+| 18 | `oracle-strict` | `strict` is non-empty, or a `shared`, `domain`, or `vendor` workspace exists | never |
+| 19 | `oracle-lock` | `Starship.oracle({ lock })` is set | never |
+| 20 | `oracle-law-hygiene` | `maxStatementChars` is set and `banFakeAttribution` is `true` | never |
+| 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `@playwright/test` dependency |
+| 22 | `prose` | `Starship.prose()` or `Starship.core()` | never |
+| 23 | `context` | `Starship.context()` is in `packs` | never |
+
+`Starship.rules`, `Starship.oxlint`, `Starship.externalImports`, `zones`, and `allowedPaths` are
+never rungs: they tailor the policy to the repository.
+
+## Let `starship next` walk the ladder
+
+Run `bunx starship next` and do what it prints, then run it again. It fixes setup first, stops at
+a human gate, and ranks the failing findings into clusters, so each run names one cluster to fix.
+Once every enabled step passes, it names the first missing rung in the table above, with the
+comment-free snippet to add to `starship.config.ts`, the skill to read, and the command that
+verifies it. The `fileSize` and `thinShell` snippets size their budgets from today's largest file
+and most-branched shell function, so the new rung passes the moment it lands.
+
+An agent loops `bunx starship next` until it exits 0 and stops at every `HumanGate`. The
+`oracle-lock` rung adds `lock: {}`, and the next run stops at the lock gate until a human reviews
+the laws and runs `bunx starship oracle lock`. The [CLI reference](../reference/cli.md#next)
+documents the objectives, the ranking, and `--json`.
 
 ## 1. Start with the foundation
 
@@ -46,7 +81,7 @@ from here on goes into `sunsets.yaml` with a retirement trigger, instead of a di
 `Starship.papercuts()` adds a ledger for friction your agents hit; it never blocks a PR. Use the
 `sunsets` and `log-papercut` skills to write entries. Move either ledger with `{ file }`.
 
-## 3. Declare real kinds and zones
+## 3. Declare real kinds, UI apps, and zones
 
 Assign kinds from the bottom of the graph up: `shared`, then `platform`, then `vendor` and
 `domain`, then `app`. Each change can surface `starship/kind-matrix`,
@@ -65,7 +100,19 @@ Then add `zones` and `allowedPaths` to the workspaces whose internal layers you 
 apart. A file belongs to the first zone that holds it, so declare the specific zone before the
 broad one; `starship check` reports a zone path an earlier zone hides (`starship/shadowed-zone`).
 
-## 4. The tsconfig floor
+An `app` that depends on a UI framework (`react`, `react-dom`, `preact`, `solid-js`, `vue`,
+`svelte`, `next`, `astro`, `@tanstack/react-start`, or `react-router`) declares
+`ui: { serverPaths, allowServer }`. Its browser files then import only `shared` packages, and only
+files under `serverPaths`, such as `src/server`, may import the packages `allowServer` lists.
+
+## 4. Database and ambient configuration
+
+`Starship.database({ package })` is the next rung once any workspace depends on a database
+client: one `platform` package owns the database and each `domain` or stateful `vendor` owns a
+`db` slice. `Starship.ambientEnv()` keeps `process.env` reads in the workspaces `allow` selects,
+such as `allow: [{ kind: ["app", "tooling"] }]`.
+
+## 5. The tsconfig floor
 
 `Starship.tsconfig()` checks every tracked `tsconfig.json` and `tsconfig.*.json` in a declared
 workspace. Each must resolve through its `extends` chain and keep `strict`,
@@ -78,7 +125,7 @@ While a workspace cannot meet a flag yet, list the flag in `Starship.tsconfig({ 
 record a sunset that removes it. `strict` and its sub-flags never relax. `exclude` skips a
 generated or vendored tsconfig.
 
-## 5. Lint: bugs, then style
+## 6. Lint: bugs, then style
 
 `Starship.lintBugs()` adds the bug rules: correctness, unsafe `any` and casts, `==`, floating
 promises, and the React hook rules in UI files. On a large codebase:
@@ -97,31 +144,7 @@ Then add `Starship.lintStyle()`: junk-drawer file names, `type` over `interface`
 prefixes, and the `unicorn/prefer-*` opinions. Many of them fix themselves with
 `starship lint --fix`.
 
-## 6. Testing
-
-`Starship.testing()` adds the test-integrity rules to test files and `*.testkit.*` modules: no
-module mocks, no real timers, no source reads, no inline lint disables, no spies or mock
-functions, no snapshots, and no DOM render tests; and in test files, no focused or skipped tests
-and an assertion in every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
-Effect blocks `it.effect`, `it.scoped`, and `it.live`.
-
-## 7. Prose and context docs
-
-`Starship.prose()` turns on the `prose` step and `starship/no-prose-comments` in lint. The `prose`
-step reads every text file git lists and reports each em-dash; it skips binary files, symlinks,
-lockfiles, `dist`, `build`, `coverage`, and the linked skill directories. In `.md` and `.mdx`
-files it also reports chat residue, placeholders, and the other mechanical prose tells. Write a
-data literal that must render the character as the escape `"\u2014"` or `&mdash;`. `exclude`
-takes a whole content tree, such as `changes/**`, out of both the step and `no-prose-comments`,
-and `comments: false` leaves `no-prose-comments` off.
-
-`Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
-`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines) and
-a map row, and that relative links in those files, `README.md`, and `docs/**/*.md` resolve. Raise
-a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainContextMaxLines` while you trim, then
-lower it again.
-
-## 8. Dead code
+## 7. Dead code
 
 `Starship.deadCode()` turns on the `deadcode` step: `starship/dead-file` for a workspace source
 file no entry reaches, and `starship/unused-export` for an export no reached module imports.
@@ -139,7 +162,24 @@ path. Stage it:
 `types: false` leaves type-only exports out, and `packageExports: "internal"` also reports the
 exports of package entry files that no workspace imports.
 
-## 9. Budgets: fileSize and thinShell
+## 8. Testing
+
+`Starship.testing()` adds the test-integrity rules to test files and `*.testkit.*` modules: no
+module mocks, no real timers, no source reads, no inline lint disables, no spies or mock
+functions, no snapshots, and no DOM render tests; and in test files, no focused or skipped tests
+and an assertion in every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
+Effect blocks `it.effect`, `it.scoped`, and `it.live`.
+
+## 9. Effect
+
+Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
+the Effect plugin automatically. Name the packages that run Effects or own the runtime in `hosts`,
+and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
+
+Once a `vendor` workspace exists, set `Starship.effect({ banVendorTransport: true })`, so vendor
+clients depend on `HttpClient.HttpClient` instead of a transport package.
+
+## 10. Budgets: fileSize and thinShell
 
 `Starship.fileSize({ budgets })` caps lines of code per file and `Starship.thinShell({ budgets })`
 caps branch points per function in I/O shells outside the `src/repo/` and `src/http/` adapters,
@@ -147,16 +187,10 @@ which `starship/adapter-branches` already caps. Start each budget just above tod
 or function, then lower it as you split. The last budget whose paths match a file wins, so list
 the general budget first and the exceptions after it.
 
-## 10. Effect
-
-Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
-the Effect plugin automatically. Name the packages that run Effects or own the runtime in `hosts`,
-and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
-
-## 11. Oracles
+## 11. Oracles and E2E
 
 Add `Starship.oracle()` to `packs` (`starship lint` loads the oracle plugin automatically), then
-follow the `oracles-setup` skill for one package. `starship oracle --allow-gaps` explores; only a
+follow the `oracles-setup` skill for one package and the `oracles-explore` skill for its first law. `starship oracle --allow-gaps` explores; only a
 run with no gaps closes the work.
 
 The pack also turns on two rules that reach past oracle files:
@@ -180,12 +214,25 @@ Then tighten in this order:
 4. `Starship.e2e({ workspaces })` once an E2E workspace exists, first with `coverage: false`, then
    with the API and route targets it must reach.
 
-## 12. The remaining packs and core
+## 12. Prose and context docs
 
-- `Starship.database({ package })` when one `platform` package owns the database and each
-  `domain` or stateful `vendor` owns a `db` slice.
-- `Starship.ambientEnv()` to keep `process.env` reads in the workspaces `allow` selects.
-- `Starship.rules([...])` for the repository's own deny rules.
+`Starship.prose()` turns on the `prose` step and `starship/no-prose-comments` in lint. The `prose`
+step reads every text file git lists and reports each em-dash; it skips binary files, symlinks,
+lockfiles, `dist`, `build`, `coverage`, and the linked skill directories. In `.md` and `.mdx`
+files it also reports chat residue, placeholders, and the other mechanical prose tells. Write a
+data literal that must render the character as the escape `"\u2014"` or `&mdash;`. `exclude`
+takes a whole content tree, such as `changes/**`, out of both the step and `no-prose-comments`,
+and `comments: false` leaves `no-prose-comments` off.
+
+`Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
+`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines) and
+a map row, and that relative links in those files, `README.md`, and `docs/**/*.md` resolve. Raise
+a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainContextMaxLines` while you trim, then
+lower it again.
+
+## 13. Custom rules and core
+
+`Starship.rules([...])` adds the repository's own deny rules at any rung.
 
 Once every rung is on, you may replace the seven pyramid packs with `Starship.core()`. It turns on
 every rung at its defaults, including rungs a later Starship version adds, and an explicit

@@ -43,6 +43,7 @@ bunx starship check        # setup, ledgers, DAG, tsconfig, context, prose, dead
 bunx starship check --fast # repo-wide checks only (when CI runs lint and oracle per workspace)
 bunx starship lint         # Oxlint compiled automatically from starship.config.ts
 bunx starship oracle       # every *.oracle.test.ts file through the gap check
+bunx starship next         # the one next objective toward Full Starship; exit 0 when none is left
 ```
 
 ```text
@@ -65,10 +66,13 @@ starship/no-junk-drawer-files
 `oracles-design`, `oracles-review`, `oracles-evaluate-review`, and `oracles-setup`. Paste this prompt to start:
 
 ```text
-Read AGENTS.md and the starship-architecture skill, then run `bunx starship check` and `bunx starship lint`. For each
-finding, run `bunx starship explain <rule-id>` and apply the highest-ranked fix that fits. Never relax a rule or
-edit oracles.lock to make a check pass.
+Read AGENTS.md and the starship-architecture skill, then run `bunx starship next` and do what it prints: fix the
+setup, cluster, or rung it names, run its verify command, and run `bunx starship next` again until it exits 0. Stop
+and ask me at every human gate. Never relax a rule or edit oracles.lock to make a check pass.
 ```
+
+`starship next` ranks every finding into clusters and, once the checks pass, names the next rung of the
+[adoption ladder](docs/guides/adopt-incrementally.md) with the snippet to add (see the [CLI reference](docs/reference/cli.md#next)).
 
 ## What Starship checks
 
@@ -84,7 +88,7 @@ edit oracles.lock to make a check pass.
 | [`context`](docs/reference/exports.md#context) | Context-doc line caps, live links, em-dashes in every text file, and mechanical prose rules |
 | [`sunset`](docs/reference/exports.md#sunset) | Temporary workarounds with retirement triggers and expiry dates |
 | [`papercut`](docs/reference/exports.md#papercut) | A schema-checked ledger of repository friction for triage |
-| [`cli`](docs/reference/exports.md#cli) | The `starship` binary that runs every check |
+| [`cli`](docs/reference/exports.md#cli) | The `starship` binary that runs every check and picks the next objective |
 
 ## Documentation
 
