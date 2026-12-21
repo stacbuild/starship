@@ -1110,7 +1110,9 @@ describe("starship lint plugin rules", () => {
     expect(hits.size).toBe(3);
     const message = diags.find((diag) => diag.filename === "apps/web/src/dense.ts")?.message;
     expect(message).toContain("apps/web/src/dense.ts has 7 lines of code, over its 6-line budget.");
-    expect(message).toContain("[safe] Remove redundant manual types");
+    expect(message).toContain(
+      "budget. [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file",
+    );
     expect(message).toContain("(run `starship explain starship/file-size`)");
     expect(diags.find((diag) => diag.filename === "apps/web/src/index.ts")?.message).toContain(
       "has 4 lines of code, over its 3-line budget.",
@@ -1199,7 +1201,9 @@ describe("starship lint plugin rules", () => {
         "`two` in packages/orders/src/shell/strict.ts has 2 branch points, over its 1-branch thin-shell budget.",
       ),
     ).toBe(1);
-    expect(messages[0]).toContain("[care] Extract the decision into a pure core function");
+    expect(messages[0]).toContain(
+      "[care] Extract the decision into a pure function outside the shell paths",
+    );
     expect(messages[0]).toContain("(run `starship explain starship/thin-shell`)");
   });
 
@@ -1306,8 +1310,9 @@ describe("starship lint plugin rules", () => {
       flagged.toSorted((a, b) => a.localeCompare(b)),
     );
     const message = diags.find((diag) => diag.filename === "src/utils.tsx")?.message;
-    expect(message).toContain('"utils.tsx" names a grab bag, not the concept it owns.');
-    expect(message).toContain("(run `starship explain starship/no-junk-drawer-files`)");
+    expect(message).toBe(
+      '"utils.tsx" names a grab bag, not the concept it owns. [care] Move each export to a module named after the concept it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, keep each type beside the code that produces it, and delete the grab bag. (run `starship explain starship/no-junk-drawer-files`)',
+    );
   });
 
   test("flags each interface declaration, and a host override keeps interface in a file that merges a global declaration", () => {
@@ -2619,20 +2624,25 @@ describe("E2E workspaces", () => {
       e2e: ["@example/e2e"],
       harnesses: ["@example/testing"],
     });
-    for (const rule of [
-      "starship/io-imports",
-      "starship/adapter-io",
-      "starship/adapter-branches",
-    ]) {
-      expect(optionsOf(built.rules?.[rule]), rule).toEqual({
-        ...scope,
-        databasePackage: "@example/db",
-        ormPackages: ["orm"],
-        httpPackages: ["@example/http"],
-        maxBranches: 6,
-        maxFileBranches: 20,
-      });
+    const ioWalls = {
+      ...scope,
+      databasePackage: "@example/db",
+      ormPackages: ["orm"],
+      httpPackages: ["@example/http"],
+      maxBranches: 6,
+      maxFileBranches: 20,
+    };
+    for (const rule of ["starship/io-imports", "starship/adapter-io"]) {
+      expect(optionsOf(built.rules?.[rule]), rule).toEqual(ioWalls);
     }
+    expect(optionsOf(built.rules?.["starship/adapter-branches"])).toEqual({
+      ...ioWalls,
+      guards: [
+        { name: "@example/web", dir: "apps/web", kind: "app", tests: false },
+        { name: "@example/db", dir: "packages/db", kind: "platform", tests: false },
+        { name: "@example/e2e", dir: "tooling/e2e", kind: "tooling", tests: false },
+      ],
+    });
     expect(optionsOf(built.rules?.["starship/contract-boundary"])).toEqual({
       ...scope,
       databasePackage: "@example/db",
@@ -2675,5 +2685,357 @@ describe("E2E workspaces", () => {
         Object.hasOwn(override.rules ?? {}, "starship/e2e-no-retries"),
       ),
     ).toBe(false);
+  });
+});
+
+function messageOf(
+  diags: ReadonlyArray<DiagnosticSummary>,
+  code: string,
+  file: string,
+): string | undefined {
+  return diags.find((diag) => diag.code === code && diag.filename === file)?.message;
+}
+
+describe("refactoring steering", () => {
+  test("file-size names the split after the budget sentence: Context.Service classes, then I/O mixed with pure logic, then groups that never reference each other", () => {
+    const dir = scratchProject({
+      "package.json": ROOT("packages/*"),
+      "packages/orders/package.json": pkg("@acme/orders"),
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: { packages: { "@acme/orders": { kind: "domain" } } },
+        packs: [
+          { pack: "core" },
+          { pack: "fileSize", budgets: [{ max: 3, paths: ["packages/*/src"] }] },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "packages/orders/src/services.ts": [
+        'import { Context } from "effect";',
+        'export class Orders extends Context.Service<Orders, { readonly n: number }>()("acme/Orders") {}',
+        'export class Refunds extends Context.Service<Refunds, { readonly n: number }>()("acme/Refunds") {}',
+        'export class PayoutLedger extends Context.Service<PayoutLedger, { readonly n: number }>()("acme/PayoutLedger") {}',
+        'export class HTTPClient extends Context.Service<HTTPClient, { readonly n: number }>()("acme/HTTPClient") {}',
+        "",
+      ].join("\n"),
+      "packages/orders/src/mixed.ts": [
+        'import { sql } from "drizzle-orm";',
+        "export const priceOf = (cents: number): number => cents * 2;",
+        "export const applyDiscount = (cents: number): number => priceOf(cents) - 1;",
+        "export const roundCents = (cents: number): number => Math.round(cents);",
+        "export const taxOf = (cents: number): number => cents / 10;",
+        "export const findOrder = (id: string) => sql`select ${id}`;",
+        "export const saveOrder = (id: string) => sql`insert ${id}`;",
+        'export const loadRates = () => fetch("https://rates.example");',
+        "",
+      ].join("\n"),
+      "packages/orders/src/ledger.ts": [
+        'import type { Row } from "drizzle-orm";',
+        'import { eq } from "drizzle-orm";',
+        "export type Entry = { readonly id: string };",
+        "export const balanceOf = (rows: ReadonlyArray<Row>): number => rows.length;",
+        "export const findEntry = (id: string) => eq(id, id);",
+        "",
+      ].join("\n"),
+      "packages/orders/src/repo/orders.ts": [
+        'import { eq } from "drizzle-orm";',
+        "export const findOrder = (id: string) => eq(id, id);",
+        "export const totalOf = (cents: number): number => cents * 2;",
+        "export const taxOf = (cents: number): number => cents / 10;",
+        "",
+      ].join("\n"),
+      "packages/orders/src/groups.ts": [
+        "export type Order = { readonly cents: number };",
+        "export const orderTotal = (orders: ReadonlyArray<Order>): number => orders.length;",
+        "export const roundCents = (cents: number): number => Math.round(cents);",
+        "export const formatPrice = (cents: number): string => `${roundCents(cents)}`;",
+        "export const backoffMs = 100;",
+        "export const retryDelay = (attempt: number): number => attempt * backoffMs;",
+        "export const lonely = 1;",
+        "",
+      ].join("\n"),
+      "packages/orders/src/flat.ts": sourceLines(4),
+    });
+
+    const diags = lintJson(dir);
+    const sizeOf = (file: string): string | undefined =>
+      messageOf(diags, "starship(file-size)", `packages/orders/src/${file}`);
+    const way =
+      " [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it. (run `starship explain starship/file-size`)";
+    expect(sizeOf("services.ts")).toBe(
+      `packages/orders/src/services.ts has 5 lines of code, over its 3-line budget. It declares 4 Context.Service classes (Orders line 2, Refunds line 3, PayoutLedger line 4, and 1 more): move each into its own file: orders.ts, refunds.ts, payout-ledger.ts, and 1 more.${way}`,
+    );
+    expect(sizeOf("mixed.ts")).toBe(
+      `packages/orders/src/mixed.ts has 8 lines of code, over its 3-line budget. It mixes database I/O (findOrder line 6, saveOrder line 7) and HTTP I/O (loadRates line 8) with pure logic (priceOf line 2, applyDiscount line 3, roundCents line 4, and 1 more): move the database I/O into packages/orders/src/repo/mixed.ts, the HTTP I/O into packages/orders/src/http/mixed.ts, and keep the pure functions where an oracle can own them.${way}`,
+    );
+    expect(sizeOf("ledger.ts")).toBe(
+      `packages/orders/src/ledger.ts has 5 lines of code, over its 3-line budget. It mixes database I/O (findEntry line 5) with pure logic (balanceOf line 4): move the I/O into packages/orders/src/repo/ledger.ts and keep the pure functions where an oracle can own them.${way}`,
+    );
+    expect(sizeOf("repo/orders.ts")).toBe(
+      `packages/orders/src/repo/orders.ts has 4 lines of code, over its 3-line budget. It mixes database I/O (findOrder line 2) with pure logic (totalOf line 3, taxOf line 4): move the pure functions out of this adapter into a module named after their concept, where an oracle can own them.${way}`,
+    );
+    expect(sizeOf("groups.ts")).toBe(
+      `packages/orders/src/groups.ts has 7 lines of code, over its 3-line budget. It holds 3 groups that never reference each other: {Order, orderTotal}, {roundCents, formatPrice}, {backoffMs, retryDelay}: move each group into a module named after its concept.${way}`,
+    );
+    expect(sizeOf("flat.ts")).toBe(
+      `packages/orders/src/flat.ts has 4 lines of code, over its 3-line budget.${way}`,
+    );
+  });
+
+  test("thin-shell and adapter-branches list each branch site by line and kind, capped at 8, and thin-shell names a pure decision module outside the shell paths unless the function has no name", () => {
+    const shell = [
+      "export function syncPlacement(items: ReadonlyArray<number>, flag: boolean): number {",
+      "  let total = 0;",
+      "  if (flag) {",
+      "    total += 1;",
+      "  }",
+      "  for (const item of items) {",
+      "    total += item > 0 ? 1 : 0;",
+      "  }",
+      "  for (let i = 0; i < 2; i++) {",
+      "    total += i;",
+      "  }",
+      "  for (const key in { a: 1 }) {",
+      "    total += key.length;",
+      "  }",
+      "  while (total > 100) {",
+      "    total -= 1;",
+      "  }",
+      "  do {",
+      "    total += 1;",
+      "  } while (total < 0);",
+      "  switch (total) {",
+      "    case 1:",
+      "      return flag && total > 0 ? 1 : 0;",
+      "    default:",
+      "      return total || 0;",
+      "  }",
+      "}",
+      "export const doubled = [1, 2].map((x: number): number => (x > 1 && x < 5 ? (x > 2 ? 2 : 1) : 0));",
+      "",
+    ].join("\n");
+    const dir = scratchProject({
+      "package.json": ROOT("packages/*", "apps/*"),
+      "packages/orders/package.json": pkg("@acme/orders"),
+      "apps/api/package.json": pkg("@acme/api"),
+      "apps/web/package.json": pkg("@acme/web"),
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@acme/orders": { kind: "domain" },
+            "@acme/api": { kind: "app" },
+            "@acme/web": { kind: "app" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          { pack: "ioWalls", adapters: { maxBranches: 2, maxFileBranches: 50 } },
+          {
+            pack: "thinShell",
+            budgets: [
+              { maxBranches: 2, paths: ["apps/api/src/handlers"] },
+              { maxBranches: 2, paths: ["apps/web/src"] },
+            ],
+          },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "apps/api/src/handlers/orders.ts": shell,
+      "apps/web/src/checkout.ts":
+        "export function checkout(a: boolean, b: boolean): number {\n  return a && b ? 1 : a || b ? 2 : 3;\n}\n",
+      "packages/orders/src/repo/ledger.ts": [
+        'import { eq } from "drizzle-orm";',
+        "export function pick(id: string, flag: boolean): unknown {",
+        "  if (flag) {",
+        "    return eq(id, id);",
+        "  }",
+        "  return id.length > 0 && flag ? eq(id, id) : undefined;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+    const diags = lintJson(dir);
+    const way =
+      " [care] Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`)";
+    const shells = diags.filter((diag) => diag.code === "starship(thin-shell)");
+    expect(shells.map((diag) => diag.message).toSorted((a, b) => a.localeCompare(b))).toEqual(
+      [
+        `\`callback\` in apps/api/src/handlers/orders.ts has 3 branch points, over its 2-branch thin-shell budget. Branch points: line 28 (?:), 28 (&&), 28 (?:).${way}`,
+        `\`checkout\` in apps/web/src/checkout.ts has 4 branch points, over its 2-branch thin-shell budget. Branch points: line 2 (?:), 2 (&&), 2 (?:), 2 (||). Move them into a pure \`checkoutDecision\` outside the thin-shell paths.${way}`,
+        `\`syncPlacement\` in apps/api/src/handlers/orders.ts has 11 branch points, over its 2-branch thin-shell budget. Branch points: line 3 (if), 6 (for...of), 7 (?:), 9 (for), 12 (for...in), 15 (while), 18 (do...while), 22 (case), and 3 more. Move them into a pure \`syncPlacementDecision\` in apps/api/src/orders-rules.ts.${way}`,
+      ].toSorted((a, b) => a.localeCompare(b)),
+    );
+    expect(
+      messageOf(diags, "starship(adapter-branches)", "packages/orders/src/repo/ledger.ts"),
+    ).toBe(
+      "`pick` in adapter packages/orders/src/repo/ledger.ts has 3 branch points, over the 2-branch adapter budget. Branch points: line 3 (if), 6 (?:), 6 (&&). [care] Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter. (run `starship explain starship/adapter-branches`)",
+    );
+  });
+
+  test("boundary-imports puts the [care] move for the exact kind pair first, for kind-matrix, domain-vendor-isolation, and tooling-no-prod-import", () => {
+    const dir = scratchProject({
+      "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
+      "packages/model/package.json": pkg("@acme/model"),
+      "packages/db/package.json": pkg("@acme/db"),
+      "packages/orders/package.json": pkg("@acme/orders"),
+      "packages/billing/package.json": pkg("@acme/billing"),
+      "packages/stripe/package.json": pkg("@acme/stripe"),
+      "packages/paypal/package.json": pkg("@acme/paypal"),
+      "apps/api/package.json": pkg("@acme/api"),
+      "apps/worker/package.json": pkg("@acme/worker"),
+      "tooling/kit/package.json": pkg("@acme/kit"),
+      "oxlint.config.ts": starshipConfigSource(
+        CORE_ONLY({
+          "@acme/model": { kind: "shared" },
+          "@acme/db": { kind: "platform" },
+          "@acme/orders": { kind: "domain" },
+          "@acme/billing": { kind: "domain" },
+          "@acme/stripe": { kind: "vendor" },
+          "@acme/paypal": { kind: "vendor" },
+          "@acme/api": { kind: "app" },
+          "@acme/worker": { kind: "app" },
+          "@acme/kit": { kind: "tooling" },
+        }),
+      ),
+      "tsconfig.json": TSCONFIG,
+      "packages/model/src/index.ts": 'export { db } from "@acme/db";\n',
+      "packages/db/src/index.ts": 'export { orders } from "@acme/orders";\n',
+      "packages/orders/src/app.ts": 'export { api } from "@acme/api";\n',
+      "packages/orders/src/vendor.ts": 'export { stripe } from "@acme/stripe";\n',
+      "packages/orders/src/domain.ts": 'export { billing } from "@acme/billing";\n',
+      "packages/orders/src/kit.ts": 'export { kit } from "@acme/kit";\n',
+      "packages/stripe/src/domain.ts": 'export { orders } from "@acme/orders";\n',
+      "packages/stripe/src/vendor.ts": 'export { paypal } from "@acme/paypal";\n',
+      "apps/worker/src/index.ts": 'export { api } from "@acme/api";\n',
+    });
+
+    const diags = lintJson(dir);
+    const firstWay = (file: string): string | undefined =>
+      messageOf(diags, "starship(boundary-imports)", file)?.match(
+        / \[(?:safe|care|person)\] [^]*? \(run /,
+      )?.[0];
+    expect(firstWay("packages/model/src/index.ts")).toBe(
+      " [care] Keep @acme/model (shared) pure: move the values it needs from @acme/db (platform) into @acme/model (shared), and make @acme/db (platform) depend on @acme/model (shared) instead. (run ",
+    );
+    expect(firstWay("packages/db/src/index.ts")).toBe(
+      " [care] Invert the edge: @acme/db (platform) exposes a generic service or port, and @acme/orders (domain) or the app supplies the business-specific part. (run ",
+    );
+    expect(firstWay("packages/orders/src/app.ts")).toBe(
+      " [care] Move what @acme/orders (domain) needs from @acme/api (app) down into @acme/orders (domain) or a shared package; the app keeps only wiring and calls @acme/orders (domain). (run ",
+    );
+    expect(firstWay("apps/worker/src/index.ts")).toBe(
+      " [care] Move the code both apps need into a domain package (rules) or a shared package (values), and have both apps depend on it. (run ",
+    );
+    expect(firstWay("packages/orders/src/vendor.ts")).toBe(
+      " [care] Declare a port (a Context.Service) in @acme/orders (domain) for what it needs from @acme/stripe (vendor), and let the app provide it with a Layer built on @acme/stripe (vendor). (run ",
+    );
+    expect(firstWay("packages/orders/src/domain.ts")).toBe(
+      " [care] Declare a port in @acme/orders (domain) for the capability it needs from @acme/billing (domain), let the app wire @acme/billing (domain) into it, and move shared values into a shared package. (run ",
+    );
+    expect(firstWay("packages/stripe/src/domain.ts")).toBe(
+      " [care] Move the types @acme/stripe (vendor) needs from @acme/orders (domain) into a shared package, or let @acme/orders (domain) declare the port @acme/stripe (vendor) implements and the app wire it. (run ",
+    );
+    expect(firstWay("packages/stripe/src/vendor.ts")).toBe(
+      " [care] Move the values both vendors share into a shared or platform package, and let the app compose @acme/stripe (vendor) and @acme/paypal (vendor). (run ",
+    );
+    expect(firstWay("packages/orders/src/kit.ts")).toBe(
+      " [care] Import @acme/kit (tooling) only from tests and list it in devDependencies, or move the code production needs out of @acme/kit (tooling) into a platform or shared package. (run ",
+    );
+  });
+
+  test("the guard note names what guards the code: oracles and tests, oracles only, tests only, or nothing, by strict ownership of the file and the package's test files", () => {
+    const big = sourceLines(3);
+    const dir = scratchProject({
+      "package.json": ROOT("packages/*", "apps/*", "apps/web/plugin"),
+      "packages/orders/package.json": pkg("@acme/orders"),
+      "packages/pricing/package.json": pkg("@acme/pricing"),
+      "packages/crypto/package.json": pkg("@acme/crypto"),
+      "apps/api/package.json": pkg("@acme/api"),
+      "apps/web/package.json": pkg("@acme/web"),
+      "apps/web/plugin/package.json": pkg("@acme/web-plugin"),
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: {
+            "@acme/orders": { kind: "domain" },
+            "@acme/pricing": { kind: "domain" },
+            "@acme/crypto": { kind: "platform" },
+            "@acme/api": { kind: "app" },
+            "@acme/web": { kind: "app" },
+            "@acme/web-plugin": { kind: "app" },
+          },
+        },
+        packs: [
+          { pack: "core" },
+          {
+            pack: "oracle",
+            strict: [{ packages: ["@acme/crypto"], exclude: ["src/kms.ts"] }],
+          },
+          { pack: "fileSize", budgets: [{ max: 2, paths: ["packages/*/src", "apps/*/src"] }] },
+          {
+            pack: "thinShell",
+            budgets: [
+              { maxBranches: 1, paths: ["apps/api/src/handlers", "packages/orders/src/shell"] },
+            ],
+          },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "packages/orders/src/big.ts": big,
+      "packages/orders/src/repo/big.ts": `import { eq } from "drizzle-orm";\nexport const find = eq;\n${big}`,
+      "packages/orders/src/shell/run.ts":
+        "export const run = (x: boolean, y: boolean): number => (x ? 1 : y ? 2 : 0);\n",
+      "packages/orders/src/bad.ts": 'export { api } from "@acme/api";\n',
+      "packages/orders/src/orders.oracle.test.ts": "export const law = 1;\n",
+      "packages/pricing/src/big.ts": big,
+      "packages/pricing/src/utils.ts": "export const value = 1;\n",
+      "packages/crypto/src/hash.ts": big,
+      "packages/crypto/src/kms.ts": big,
+      "apps/api/src/big.ts": big,
+      "apps/api/src/handlers/run.ts":
+        "export const run = (x: boolean, y: boolean): number => (x ? 1 : y ? 2 : 0);\n",
+      "apps/api/src/api.contract.test.ts": "export const contract = 1;\n",
+      "apps/web/src/big.ts": big,
+      "apps/web/node_modules/dep/dep.test.ts": "export const dep = 1;\n",
+      "apps/web/plugin/src/plugin.contract.test.ts": "export const plugin = 1;\n",
+    });
+
+    const diags = lintJson(dir);
+    const fileSize = (file: string): string | undefined =>
+      messageOf(diags, "starship(file-size)", file)?.split(
+        "(run `starship explain starship/file-size`)",
+      )[1];
+    const golf = " Do not golf lines or rewrite branches to squeeze under the cap.";
+    expect(fileSize("packages/orders/src/big.ts")).toBe(
+      `${golf} Oracles and tests guard this module: split or extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(fileSize("packages/orders/src/repo/big.ts")).toBe(
+      `${golf} Tests guard this package: split or extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(fileSize("packages/pricing/src/big.ts")).toBe(
+      `${golf} Oracles guard this module: split or extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(fileSize("packages/crypto/src/hash.ts")).toBe(
+      `${golf} Oracles guard this module: split or extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(fileSize("packages/crypto/src/kms.ts")).toBe("");
+    expect(fileSize("apps/api/src/big.ts")).toBe(
+      `${golf} Tests guard this package: split or extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(fileSize("apps/web/src/big.ts")).toBe("");
+
+    const tail = (code: string, file: string): string | undefined =>
+      messageOf(diags, code, file)?.split(/\(run `starship explain [^`]+`\)/)[1];
+    expect(tail("starship(thin-shell)", "packages/orders/src/shell/run.ts")).toBe(
+      `${golf} Oracles guard the code you extract to and tests guard this package: extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(tail("starship(thin-shell)", "apps/api/src/handlers/run.ts")).toBe(
+      `${golf} Tests guard this package: extract cleanly and re-run \`starship check\`.`,
+    );
+    expect(tail("starship(no-junk-drawer-files)", "packages/pricing/src/utils.ts")).toBe(
+      " Do not rename the file to another vague name or move its exports into a new grab bag. Oracles guard this module: move each export cleanly and re-run `starship check`.",
+    );
+    expect(tail("starship(boundary-imports)", "packages/orders/src/bad.ts")).toBe(
+      " Do not re-export, copy, or deep-import across the boundary to silence it. Oracles and tests guard this module: move the code cleanly and re-run `starship check`.",
+    );
   });
 });

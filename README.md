@@ -47,13 +47,13 @@ bunx starship oracle       # every *.oracle.test.ts file through the gap check
 
 ```text
 $ bunx starship lint
-packages/model/src/utils.ts:1:1: error starship(no-junk-drawer-files): "utils.ts" names a grab bag, not the concept it owns. [safe] Let TypeScript infer a type used once, and keep a named type beside the code that produces it. (run `starship explain starship/no-junk-drawer-files`)
+packages/model/src/utils.ts:1:1: error starship(no-junk-drawer-files): "utils.ts" names a grab bag, not the concept it owns. [care] Move each export to a module named after the concept it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, keep each type beside the code that produces it, and delete the grab bag. (run `starship explain starship/no-junk-drawer-files`)
 $ bunx starship explain starship/no-junk-drawer-files
 starship/no-junk-drawer-files
   why: A module named types, helpers, utils, common, misc, shared, or stuff, or a numbered part split, says nothing about what it owns, so unrelated code collects in it and every reader has to open it to find out.
   fix:
-    [safe] Let TypeScript infer a type used once, and keep a named type beside the code that produces it.
-    [care] Name the module after the domain concept or role it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, and move each export to the module that owns its concept.
+    [care] Move each export to a module named after the concept it owns, such as invoice.ts, refund-policy.ts, or http-client.ts, keep each type beside the code that produces it, and delete the grab bag.
+    [person] Ask the owner to record a sunset waiveLint entry while the exports move.
   example:
     finding: src/utils.ts exports formatPrice, retryFetch, and the Order type
     fixed: src/price.ts exports formatPrice, src/http/client.ts owns the retry, and Order lives in src/order.ts

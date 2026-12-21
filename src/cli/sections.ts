@@ -1,9 +1,10 @@
 import type { ContextReport, ProseReport } from "../context/index.ts";
-import type { PolicyFinding } from "../core/index.ts";
+import type { CompiledPolicy, PolicyFinding } from "../core/index.ts";
 import { formatCliFinding } from "../core/index.ts";
 import type { DagFinding, DagReport } from "../dag/index.ts";
 import { summarizeDag } from "../dag/index.ts";
 import type { DeadCodeReport } from "../deadcode/index.ts";
+import { withKindMove } from "../lint/index.ts";
 import type { PapercutsReport } from "../papercut/index.ts";
 import type { SunsetEvaluation } from "../sunset/index.ts";
 import type { TsconfigReport } from "../tsconfig/index.ts";
@@ -46,9 +47,20 @@ export function setupSection(report: SetupReport): Section {
   };
 }
 
+function withEdgeMove(finding: DagFinding, policy: CompiledPolicy | undefined): DagFinding {
+  const { edge } = finding;
+  const workspaces = policy?.workspaces ?? [];
+  const from = workspaces.find((workspace) => workspace.name === edge?.from);
+  const to = workspaces.find((workspace) => workspace.name === edge?.to);
+  return from === undefined || to === undefined
+    ? finding
+    : { ...finding, meta: withKindMove(finding.meta, { from, to }) };
+}
+
 export function dagLines(
   verdicts: ReadonlyArray<DagVerdict>,
   sunsetsFile: string,
+  policy?: CompiledPolicy,
 ): ReadonlyArray<string> {
   return verdicts.flatMap((verdict) => {
     const { finding } = verdict;
@@ -59,7 +71,7 @@ export function dagLines(
       ];
     }
     return [
-      failureLine("dag", finding),
+      failureLine("dag", withEdgeMove(finding, policy)),
       ...(verdict.inactive === undefined
         ? []
         : [
@@ -107,7 +119,7 @@ export function dagSection(
   return {
     lines: [
       ...(failures === 0 ? [`✓ dag: ${summarizeDag(dag)}`] : []),
-      ...dagLines(verdicts, sunsetsFile),
+      ...dagLines(verdicts, sunsetsFile, dag.policy),
     ],
     failures,
   };

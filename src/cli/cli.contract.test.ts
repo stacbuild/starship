@@ -312,12 +312,18 @@ describe("@stacbuild/starship/cli", () => {
       "✗ dag starship/kind-matrix: @x/worker (app) must not use @x/api (app)",
     );
     expect(failing.stdout).toContain("    file: apps/worker/package.json");
+    expect(failing.stdout).toContain(
+      "    fix:\n      [care] Move the code both apps need into a domain package (rules) or a shared package (values), and have both apps depend on it.\n      [care] Move the code both packages need into a package of a lower kind.",
+    );
     expect(failing.stdout).toContain("    explain: starship explain starship/kind-matrix");
     expect(failing.stdout).toContain("✗ dag starship/undeclared-workspace: @x/loose");
     const dag = runDag(dir, "text", { today: "2026-06-01" });
     expect(dag.exitCode).toBe(1);
     expect(dag.stdout).toContain("Workspace DAG: 4 workspace(s)");
     expect(dag.stderr).toContain("✗ dag starship/kind-matrix: @x/worker");
+    expect(dag.stderr).toContain(
+      "      [care] Move the code both apps need into a domain package (rules) or a shared package (values), and have both apps depend on it.",
+    );
 
     rmSync(join(dir, "packages"), { recursive: true, force: true });
     const sunset = (extra: ReadonlyArray<string>) =>
@@ -485,7 +491,7 @@ describe("@stacbuild/starship/cli", () => {
       expect(explained.stdout).toBe(`${formatRuleExplanation(meta)}\n`);
     }
     expect(runCli(["explain", "starship/file-size"], dir).stdout).toContain(
-      "    [safe] Remove redundant manual types",
+      "  fix:\n    [care] Move I/O out of the file: database queries to src/repo/",
     );
 
     const custom = runCli(["explain", "acme/no-wire-in-model"], dir);

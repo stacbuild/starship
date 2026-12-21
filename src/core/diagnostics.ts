@@ -54,7 +54,7 @@ export const CORE_RULE_META = {
     id: "starship/kind-matrix",
     why: "Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.",
     ways: [
-      { safety: "safe", text: "Move the code both packages need into a package of a lower kind." },
+      { safety: "care", text: "Move the code both packages need into a package of a lower kind." },
       {
         safety: "care",
         text: "Invert the dependency: the lower package declares a port and the app wires it.",
@@ -227,8 +227,11 @@ export const CORE_RULE_META = {
     id: "starship/import-zone",
     why: "Zones keep a package's internal layers apart, so a component never reaches into code its zone must not know about.",
     ways: [
-      { safety: "safe", text: "Import the value through a zone this zone may use." },
       { safety: "care", text: "Move the shared code into a zone both sides may import." },
+      {
+        safety: "care",
+        text: "Pass the value in from the caller, as a parameter, a prop, or a Layer, instead of importing it.",
+      },
       { safety: "person", text: "Ask the owner to change the zone's allowZones or denyZones." },
     ],
     example: {
@@ -240,10 +243,9 @@ export const CORE_RULE_META = {
     id: "starship/allowed-paths",
     why: "A workspace that declares allowedPaths keeps each linted file under one of them, so new code lands only in the layers its layout names; test files follow the code they test and are exempt.",
     ways: [
-      { safety: "safe", text: "Move the file under a path the workspace's allowedPaths lists." },
       {
         safety: "care",
-        text: "Split the file so each part lands under the allowed path for its layer.",
+        text: "Move the file under the allowed path of the layer it belongs to, and split it first when it holds code for more than one layer.",
       },
       {
         safety: "person",

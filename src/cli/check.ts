@@ -334,7 +334,7 @@ export function runDag(root: string, format: DagFormat, options: RunDagOptions =
     stderr:
       verdicts.length === 0
         ? ""
-        : `${dagLines(verdicts, file ?? DEFAULT_SUNSETS_FILE).join("\n")}\n`,
+        : `${dagLines(verdicts, file ?? DEFAULT_SUNSETS_FILE, report.policy).join("\n")}\n`,
   };
 }
 

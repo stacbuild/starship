@@ -1,9 +1,11 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
 import { Schema } from "effect";
+import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstComment, RuleDefinition } from "./ast.ts";
+import { anatomyDiagnosis, fileAnatomy } from "./file-anatomy.ts";
 import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
 
 const FileBudgetOption = Schema.Struct({
@@ -14,6 +16,10 @@ const FileBudgetOption = Schema.Struct({
 const FileSizeOptions = Schema.Struct({
   root: Schema.String,
   budgets: Schema.Array(FileBudgetOption),
+  io: Schema.optionalKey(
+    Schema.Struct({ db: Schema.Array(Schema.String), http: Schema.Array(Schema.String) }),
+  ),
+  ...GuardsField,
 });
 
 type FileBudgetOption = typeof FileBudgetOption.Type;
@@ -62,6 +68,8 @@ export const fileSize: RuleDefinition = {
         properties: {
           root: { type: "string" },
           budgets: { type: "array", items: { type: "object" } },
+          io: { type: "object" },
+          ...GUARDS_SCHEMA_PROPERTY,
         },
         additionalProperties: false,
       },
@@ -76,11 +84,11 @@ export const fileSize: RuleDefinition = {
         : repoRelative(options.root, file);
     const budget =
       options === undefined || rel === undefined ? undefined : budgetOf(options.budgets, rel);
-    if (rel === undefined || budget === undefined) {
+    if (options === undefined || rel === undefined || budget === undefined) {
       return {};
     }
     return {
-      Program() {
+      Program(program) {
         const code = codeLineNumbers(
           context.sourceCode.getText(),
           context.sourceCode.getAllComments(),
@@ -89,11 +97,18 @@ export const fileSize: RuleDefinition = {
         if (first === undefined) {
           return;
         }
+        const diagnosis = anatomyDiagnosis(fileAnatomy(program, options.io), rel);
+        const detail = `${rel} has ${code.length} lines of code, over its ${budget.max}-line budget.`;
         context.report({
           loc: { start: { line: first, column: 0 }, end: { line: first, column: 1 } },
-          message: formatOxlintMessage(
-            `${rel} has ${code.length} lines of code, over its ${budget.max}-line budget.`,
-            LINT_RULE_META["starship/file-size"],
+          message: withGuardNote(
+            formatOxlintMessage(
+              diagnosis === undefined ? detail : `${detail} ${diagnosis}`,
+              LINT_RULE_META["starship/file-size"],
+            ),
+            "starship/file-size",
+            options.guards,
+            rel,
           ),
         });
       },

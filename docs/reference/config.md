@@ -516,9 +516,9 @@ Starship.e2e({
 ### thinShell
 
 Turns on `starship/thin-shell`. Each function in a production file under `paths` has at most
-`maxBranches` branch points: `if`, `?:`, a `case` with a test, loops, `&&`, and `||` count; `??`
-does not, and a nested function counts on its own. Paths are repository-relative, and the last
-budget whose paths match a file wins. Test files and testkits are exempt.
+`maxBranches` branch points: `if`, `?:`, a `case` with a test, loops, `&&`, and `||` count, and a
+nested function counts on its own. Paths are repository-relative, and the last budget whose paths
+match a file wins. Test files and testkits are exempt.
 
 The adapter directories of `domain` and `vendor` packages need no budget here: Lock B2
 (`starship/adapter-branches`, see [ioWalls](#iowalls)) caps them by default. Use `thinShell` for
@@ -534,6 +534,9 @@ Turns on `starship/file-size`. Each file under `paths` other than a test file or
 most `max` lines of code;
 blank and comment-only lines do not count. Paths are repository-relative, and the last budget
 whose paths match a file wins, so list the general budget first and its exceptions after it.
+A finding names the seam it sees in the file: two or more `Context.Service` classes, database or
+HTTP I/O mixed with pure logic (with the `src/repo/` or `src/http/` file to move the I/O into), or
+groups of top-level declarations that never reference each other.
 
 ### sunsets, papercuts, and context
 

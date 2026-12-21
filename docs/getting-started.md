@@ -193,7 +193,8 @@ Declaring real kinds usually surfaces the first finding. Here `@acme/model` (`sh
     file: packages/model/package.json
     why: Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
     fix:
-      [safe] Move the code both packages need into a package of a lower kind.
+      [care] Keep @acme/model (shared) pure: move the values it needs from @acme/db (platform) into @acme/model (shared), and make @acme/db (platform) depend on @acme/model (shared) instead.
+      [care] Move the code both packages need into a package of a lower kind.
       [care] Invert the dependency: the lower package declares a port and the app wires it.
       [person] Ask the owner whether the package has the right kind.
     example:
@@ -202,10 +203,13 @@ Declaring real kinds usually surfaces the first finding. Here `@acme/model` (`sh
     explain: starship explain starship/kind-matrix
 ```
 
-Lint findings print the first fix inline and end with the same pointer, such as
-``(run `starship explain starship/kind-matrix`)``. Run `starship explain <rule-id>` and work down
-the fixes: a `[safe]` fix is small and local, a `[care]` fix changes structure and needs review,
-and a `[person]` fix needs a human decision. Never turn a rule off to pass.
+A kind boundary finding puts the move for its exact pair of kinds first, as the `shared` to
+`platform` fix above shows. Lint findings print the first fix inline and end with the same
+pointer, such as ``(run `starship explain starship/kind-matrix`)``. Findings for file size, thin
+shells, adapter branches, grab-bag names, and boundary imports then say what guards the code
+(oracles, tests, or both), so a clean refactor gets checked. Run `starship explain <rule-id>` and
+work down the fixes: a `[safe]` fix is small and local, a `[care]` fix changes structure and needs
+review, and a `[person]` fix needs a human decision. Never turn a rule off to pass.
 
 ## Oracles
 

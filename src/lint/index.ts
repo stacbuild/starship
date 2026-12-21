@@ -18,8 +18,10 @@ export {
 } from "./config.ts";
 export { LINT_RULE_META, type LintRuleId, PRESET_RULE_META } from "./meta.ts";
 export type { OxlintConfig, OxlintOverride, RuleEntry, RuleLevel } from "./oxlint-types.ts";
+export { kindMove, withKindMove } from "./kind-moves.ts";
 export type { StarshipLintPlugin } from "./plugin.ts";
 export { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
+export { type BranchSite, branchSites } from "./rules/branches.ts";
 export type { AdapterLockOptions, AdapterLocks } from "./rules/io-walls.ts";
 export {
   DEFAULT_ADAPTER_MAX_BRANCHES,
