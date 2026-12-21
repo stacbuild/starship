@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.0](https://github.com/stacbuild/starship/compare/starship-v0.1.2...starship-v0.2.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* three test kinds, two-way I/O walls, kind-derived strict ownership, and E2E pack ([#41](https://github.com/stacbuild/starship/issues/41))
+* `starship/no-em-dash` is retired from lint (em-dash checking now runs in the `prose` check step via `Starship.prose({ exclude })`), `Starship.core()` now enables `tsconfig` and `deadCode`, and `starship check --only=context` no longer runs `prose` (pass `--only=context,prose`).
+
+### Features
+
+* decouple pyramid packs, add tsconfig/deadcode/prose checks, and package patterns ([#40](https://github.com/stacbuild/starship/issues/40)) ([286caef](https://github.com/stacbuild/starship/commit/286caef1cfbb13f230543283db0776bba6cfcfe9))
+* single starship.config.ts, unified starship check, and setup self-check ([#39](https://github.com/stacbuild/starship/issues/39)) ([164fefd](https://github.com/stacbuild/starship/commit/164fefd71f277621c5654b3a6248126f66a060c4))
+* starship next hillclimb loop ([#43](https://github.com/stacbuild/starship/issues/43)) ([3d06370](https://github.com/stacbuild/starship/commit/3d06370991e96c8b72f6545789b591d258e3b95f)), refs [#34](https://github.com/stacbuild/starship/issues/34)
+* three test kinds, two-way I/O walls, kind-derived strict ownership, and E2E pack ([#41](https://github.com/stacbuild/starship/issues/41)) ([2c8aaef](https://github.com/stacbuild/starship/commit/2c8aaef78020154e520211a4a9abce8b9aed793e)), refs [#32](https://github.com/stacbuild/starship/issues/32)
+* three-level refactoring steering ([#42](https://github.com/stacbuild/starship/issues/42)) ([d2241f0](https://github.com/stacbuild/starship/commit/d2241f02d56a53add851f4c89ea8036ae2c277ae)), refs [#33](https://github.com/stacbuild/starship/issues/33)
+
+
+### Bug Fixes
+
+* validate sunsets in lint, optional oracle peers, and CLI polish ([#28](https://github.com/stacbuild/starship/issues/28)) ([55fa8c7](https://github.com/stacbuild/starship/commit/55fa8c79bfe842c00cabd4981be483c10097f56e))
+
 ## [0.1.2](https://github.com/stacbuild/starship/compare/starship-v0.1.1...starship-v0.1.2) (2026-12-20)
 
 
