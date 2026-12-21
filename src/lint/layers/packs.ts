@@ -1,0 +1,181 @@
+import type {
+  AmbientEnvPack,
+  EffectPack,
+  FileSizePack,
+  OraclePack,
+  Pack,
+  RuleSelector,
+  StarshipConfig,
+  StarshipKind,
+  ThinShellPack,
+} from "../../core/index.ts";
+import type { RuleEntry } from "../oxlint-types.ts";
+import type { RuleScope } from "../rule-entries.ts";
+import { definedFields, selectorOption } from "../rule-entries.ts";
+import type { LintLayer, RuleTable } from "./layer.ts";
+
+export const EFFECT_PLUGIN_NAME = "starship-effect";
+export const ORACLE_PLUGIN_NAME = "oracle";
+
+export const DEFAULT_DETERMINISTIC_KINDS: ReadonlyArray<StarshipKind> = ["domain", "shared"];
+
+export const KIND_AWARE_RULES: ReadonlyArray<string> = [
+  "starship/external-imports",
+  "starship/no-ambient-env",
+  "starship-effect/no-service-constructor-imports",
+  "starship-effect/no-effect-run",
+  "starship-effect/no-vendor-transport",
+  "starship-effect/no-ambient-time-or-random",
+  "oracle/require-oracle-tests",
+];
+
+export type ExternalImportBan = {
+  readonly packages: ReadonlyArray<string>;
+  readonly from: RuleSelector;
+  readonly why: string;
+  readonly allowTests?: boolean;
+};
+
+type PacksLayerOptions = {
+  readonly config: StarshipConfig;
+  readonly root: string;
+  readonly scope: RuleScope;
+  readonly jsPluginNames: ReadonlySet<string>;
+  readonly externalImports: ReadonlyArray<ExternalImportBan>;
+};
+
+export function packOf<P extends Pack["pack"]>(
+  config: Pick<StarshipConfig, "packs">,
+  tag: P,
+): Extract<Pack, { readonly pack: P }> | undefined {
+  return config.packs.find(
+    (pack): pack is Extract<Pack, { readonly pack: P }> => pack.pack === tag,
+  );
+}
+
+function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
+  const deterministicKinds = [...(pack.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS)];
+  const hosts = [...(pack.hosts ?? [])];
+  return {
+    "starship-effect/no-manual-effect-error-tag": "error",
+    "starship-effect/no-manual-tag-comparison": "error",
+    "starship-effect/no-manual-tagged-construction": "error",
+    "starship-effect/prefer-effect-match": "error",
+    "starship-effect/no-schema-class": "error",
+    "starship-effect/no-service-constructor-imports": ["error", { ...scope, deterministicKinds }],
+    "starship-effect/no-effect-run": ["error", { ...scope, hosts }],
+    "starship-effect/no-vendor-transport":
+      pack.banVendorTransport === true ? ["error", scope] : "off",
+    "starship-effect/no-ambient-time-or-random": ["error", { ...scope, deterministicKinds, hosts }],
+    "starship-effect/prefer-inferred-service": "error",
+    "starship-effect/one-http-api-group": "error",
+  };
+}
+
+function oracleRules(pack: OraclePack): RuleTable {
+  const harnesses = pack.testHarnesses;
+  const maxChars = pack.maxStatementChars;
+  return {
+    "oracle/no-direct-tanstack": "error",
+    "oracle/no-unit-test":
+      harnesses === undefined ? "error" : ["error", { harnesses: [...harnesses] }],
+    "oracle/oracle-property-only": "error",
+    "oracle/pure-model": "error",
+    "oracle/replayable-seed": "error",
+    "oracle/probe-form": "error",
+    "oracle/require-oracle-tests": "off",
+    "oracle/law-concise": maxChars === undefined ? "off" : ["error", { maxChars }],
+    "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
+    "no-unused-expressions": ["error", { allowShortCircuit: true }],
+  };
+}
+
+function fileSizeRule(pack: FileSizePack, root: string): RuleEntry {
+  return [
+    "error",
+    {
+      root,
+      budgets: pack.budgets.map((budget) => ({ max: budget.max, paths: [...budget.paths] })),
+    },
+  ];
+}
+
+function thinShellRule(pack: ThinShellPack, root: string): RuleEntry {
+  return [
+    "error",
+    {
+      root,
+      budgets: pack.budgets.map((budget) => ({
+        maxBranches: budget.maxBranches,
+        paths: [...budget.paths],
+      })),
+    },
+  ];
+}
+
+function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
+  return [
+    "error",
+    {
+      ...scope,
+      allow: (pack.allow ?? []).map(selectorOption),
+      allowTests: true,
+      envModules: (pack.envModules ?? []).map((module) => ({
+        source: module.source,
+        imports: [...module.imports],
+      })),
+    },
+  ];
+}
+
+function externalImportsRule(bans: ReadonlyArray<ExternalImportBan>, scope: RuleScope): RuleEntry {
+  return bans.length === 0
+    ? "off"
+    : [
+        "error",
+        {
+          ...scope,
+          bans: bans.map((ban) =>
+            definedFields({
+              packages: [...ban.packages],
+              from: [selectorOption(ban.from)],
+              allowTests: ban.allowTests,
+              why: ban.why,
+            }),
+          ),
+        },
+      ];
+}
+
+export function packsLayer(options: PacksLayerOptions): LintLayer {
+  const { config, root, scope } = options;
+  const effect = options.jsPluginNames.has(EFFECT_PLUGIN_NAME)
+    ? packOf(config, "effect")
+    : undefined;
+  const oracle = options.jsPluginNames.has(ORACLE_PLUGIN_NAME)
+    ? packOf(config, "oracle")
+    : undefined;
+  const ambientEnv = packOf(config, "ambientEnv");
+  const fileSize = packOf(config, "fileSize");
+  const thinShell = packOf(config, "thinShell");
+  const none: RuleTable = {};
+  const tables: ReadonlyArray<RuleTable> = [
+    {
+      "starship/external-imports": externalImportsRule(
+        [...(packOf(config, "externalImports")?.bans ?? []), ...options.externalImports],
+        scope,
+      ),
+      "starship/no-ambient-env":
+        ambientEnv === undefined ? "off" : ambientEnvRule(ambientEnv, scope),
+      "starship/file-size": fileSize === undefined ? "off" : fileSizeRule(fileSize, root),
+      "starship/thin-shell": thinShell === undefined ? "off" : thinShellRule(thinShell, root),
+    },
+    effect === undefined ? none : effectRules(effect, scope),
+    oracle === undefined ? none : oracleRules(oracle),
+  ];
+  return {
+    rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),
+    overrides: [],
+    jsPlugins: [],
+  };
+}

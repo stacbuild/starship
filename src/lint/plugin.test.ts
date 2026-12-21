@@ -3,11 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { StarshipConfigInput } from "../core/index.ts";
-import { CORE_RULE_META } from "../core/index.ts";
+import { CORE_RULE_META, Starship } from "../core/index.ts";
+import { Schema } from "effect";
+import { createStarshipOxlintConfig, toOxlintConfig } from "./config.ts";
+import { BUG_RULES, STYLE_RULES, TESTING_RULES } from "./layers/upstream.ts";
 import { LINT_RULE_META } from "./meta.ts";
+import type { OxlintConfig } from "./oxlint-types.ts";
 import { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
+import { isOffLevel, levelOf } from "./rule-entries.ts";
 import { clearScopeCaches } from "./rules/scope.ts";
-import { LINT_FLAGS } from "./runner.ts";
+import { doctorArgsOf, LINT_FLAGS } from "./runner.ts";
+import { TEST_FILES } from "./test-files.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "config.ts");
 const CORE_MODULE = join(import.meta.dir, "../core/index.ts");
@@ -263,7 +269,7 @@ describe("starship lint plugin rules", () => {
     expect(hits.has("types.test.ts")).toBe(false);
   });
 
-  test("bans U+2014 em-dash and supports opt-in no-prose-comments with directive allowlist and shebangs", () => {
+  test("supports opt-in no-prose-comments with directive allowlist and shebangs", () => {
     const dir = scratchProject({
       "oxlint.config.ts": baseConfigSource({ noProseComments: true }),
       "tsconfig.json": TSCONFIG,
@@ -271,14 +277,12 @@ describe("starship lint plugin rules", () => {
         "#!/usr/bin/env bun",
         '/// <reference types="bun" />',
         "// This is a prose comment.",
-        'export const label = "alpha \u2014 beta";',
+        'export const label = "alpha";',
         "",
       ].join("\n"),
     });
 
     const diags = lintJson(dir, "sample.ts");
-    const codes = new Set(diags.map((diag) => diag.code));
-    expect(codes.has("starship(no-em-dash)")).toBe(true);
     expect(diags.filter((diag) => diag.code === "starship(no-prose-comments)")).toHaveLength(1);
   });
 
@@ -901,6 +905,54 @@ describe("starship lint plugin rules", () => {
     );
   });
 
+  test("external-imports matches node: and bun: modules by pattern, so node:* bans every node: module but never a bare builtin name", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource({
+        workspaces: {
+          packages: { "@example/orders": { kind: "domain" }, "@example/api": { kind: "app" } },
+        },
+        packs: [
+          { pack: "core" },
+          {
+            pack: "externalImports",
+            bans: [
+              { packages: ["node:*"], from: { kind: ["domain"] }, why: "domains stay portable" },
+              {
+                packages: ["bun:test"],
+                from: "@example/orders",
+                why: "tests use @example/testing",
+              },
+            ],
+          },
+        ],
+      }),
+      "tsconfig.json": TSCONFIG,
+      "package.json": ROOT("packages/*", "apps/*"),
+      "packages/orders/package.json": pkg("@example/orders"),
+      "packages/orders/fs.ts": 'export { readFileSync } from "node:fs";\n',
+      "packages/orders/promises.ts": 'export { readFile } from "node:fs/promises";\n',
+      "packages/orders/bare.ts": 'export { readFileSync } from "fs";\n',
+      "packages/orders/sqlite.ts": 'export { Database } from "bun:sqlite";\n',
+      "packages/orders/harness.ts": 'export { test } from "bun:test";\n',
+      "packages/orders/orders.test.ts":
+        'import { expect, test } from "bun:test";\ntest("x", () => expect(1).toBe(1));\n',
+      "apps/api/package.json": pkg("@example/api"),
+      "apps/api/fs.ts": 'export { readFileSync } from "node:fs";\n',
+      "apps/api/harness.ts": 'export { test } from "bun:test";\n',
+    });
+
+    const diags = lintJson(dir).filter((diag) => diag.code === "starship(external-imports)");
+    expect(Object.fromEntries(ruleHits(diags, "starship(external-imports)"))).toEqual({
+      "packages/orders/fs.ts": 1,
+      "packages/orders/promises.ts": 1,
+      "packages/orders/harness.ts": 1,
+      "packages/orders/orders.test.ts": 1,
+    });
+    expect(diags.find((diag) => diag.filename === "packages/orders/harness.ts")?.message).toContain(
+      '@example/orders (domain) must not import "bun:test": tests use @example/testing.',
+    );
+  });
+
   test("no-ambient-env refuses every ambient env spelling outside the ambientEnv pack's allowed workspaces and tests, including declared env modules", () => {
     const dir = scratchProject({
       "oxlint.config.ts": starshipConfigSource({
@@ -1278,20 +1330,232 @@ describe("starship lint plugin rules", () => {
     const dir = scratchProject({
       "oxlint.config.ts": starshipConfigSource(CORE_ONLY({}), {
         lintOverrides: [
-          { files: ["legacy", "legacy/**"], rules: { "starship/no-em-dash": "off" } },
+          { files: ["legacy", "legacy/**"], rules: { "starship/no-prose-comments": "off" } },
         ],
       }),
       "tsconfig.json": TSCONFIG,
-      "legacy/old.ts": 'export const label = "a \u2014 b";\n',
-      "src/new.ts": 'export const label = "a \u2014 b";\n',
+      "legacy/old.ts": "// legacy note\nexport const label = 1;\n",
+      "src/new.ts": "// fresh note\nexport const label = 1;\n",
       "legacy/old.test.ts":
         'import { mock } from "bun:test";\nmock.module("./old.ts", () => ({}));\n',
     });
 
     const diags = lintJson(dir);
-    const dashes = ruleHits(diags, "starship(no-em-dash)");
-    expect(dashes.has("legacy/old.ts")).toBe(false);
-    expect(dashes.get("src/new.ts")).toBe(1);
+    const prose = ruleHits(diags, "starship(no-prose-comments)");
+    expect(prose.has("legacy/old.ts")).toBe(false);
+    expect(prose.get("src/new.ts")).toBe(1);
     expect(ruleHits(diags, "starship(no-module-mock)").get("legacy/old.test.ts")).toBe(1);
+  });
+});
+
+const DoctorReport = Schema.Struct({
+  rules: Schema.Struct({
+    native: Schema.Array(Schema.String),
+    javascript: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    not_run: Schema.Array(Schema.Unknown),
+  }),
+});
+
+function doctorRules(dir: string): typeof DoctorReport.Type.rules {
+  const proc = Bun.spawnSync([process.execPath, ...doctorArgsOf(["."])], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const parsed: unknown = JSON.parse(proc.stdout.toString());
+  return Schema.decodeUnknownSync(DoctorReport)(parsed).rules;
+}
+
+function ruleNames(config: OxlintConfig): ReadonlyArray<string> {
+  return [
+    ...new Set([
+      ...Object.keys(config.rules ?? {}),
+      ...(config.overrides ?? []).flatMap((override) => Object.keys(override.rules ?? {})),
+    ]),
+  ];
+}
+
+function enabledRuleNames(config: OxlintConfig): ReadonlySet<string> {
+  const entries = [
+    ...Object.entries(config.rules ?? {}),
+    ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
+  ];
+  return new Set(entries.flatMap(([name, entry]) => (isOffLevel(levelOf(entry)) ? [] : [name])));
+}
+
+const bucketed = (names: ReadonlyArray<string>, bucket: ReadonlySet<string>) =>
+  names.filter((name) => bucket.has(name));
+
+const LAYER_FILES = {
+  "package.json": ROOT(),
+  "tsconfig.json": TSCONFIG,
+  "src/a.ts": "export const a = 1;\n",
+  "src/b.tsx": "export const b = 1;\n",
+  "src/c.js": "export const c = 1;\n",
+  "src/d.test.ts":
+    'import { expect, test } from "bun:test";\ntest("d", () => expect(1).toBe(1));\n',
+};
+
+const layerConfig = (packs: StarshipConfigInput["packs"]): StarshipConfigInput => ({
+  workspaces: { packages: {} },
+  packs,
+});
+
+function builtFor(packs: StarshipConfigInput["packs"]): OxlintConfig {
+  const dir = scratchProject({ "package.json": ROOT() });
+  return toOxlintConfig(Starship.define(layerConfig(packs)), { root: dir });
+}
+
+describe("pyramid lint layers", () => {
+  test("every rule a layer stack enables runs, so the computed plugins cover layer rules, overrides, and Starship.oxlint rules", () => {
+    const stacks: ReadonlyArray<StarshipConfigInput["packs"]> = [
+      [Starship.core()],
+      [Starship.boundaries()],
+      [Starship.boundaries(), Starship.lintBugs()],
+      [Starship.boundaries(), Starship.lintStyle()],
+      [Starship.boundaries(), Starship.testing()],
+      [Starship.boundaries(), Starship.prose()],
+      [
+        Starship.boundaries(),
+        Starship.oxlint({
+          rules: { "unicorn/prefer-at": "error" },
+          overrides: [
+            {
+              files: ["src/**"],
+              rules: { "promise/no-nesting": "error", "quality/no-array-filter-map": "error" },
+            },
+          ],
+        }),
+      ],
+    ];
+    for (const packs of stacks) {
+      const dir = scratchProject({
+        ...LAYER_FILES,
+        "oxlint.config.ts": starshipConfigSource(layerConfig(packs)),
+      });
+      const built = toOxlintConfig(Starship.define(layerConfig(packs)), { root: dir });
+      const ran = doctorRules(dir);
+      const label = packs.map((pack) => pack.pack).join("+");
+      expect(ran.not_run, label).toEqual([]);
+      expect(ran.native.length + Object.values(ran.javascript).flat().length, label).toBe(
+        enabledRuleNames(built).size,
+      );
+    }
+  });
+
+  test("boundaries-only lint reports nothing for bug, style, or test-integrity code, holds none of their rules, and skips type information", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource(layerConfig([Starship.boundaries()])),
+      "package.json": ROOT(),
+      "tsconfig.json": TSCONFIG,
+      "src/sloppy.ts": [
+        "// a prose comment",
+        "export interface Order { readonly id: any }",
+        "var count = [1][[1].length - 1];",
+        "debugger;",
+        "export const total = count == 1;",
+        "",
+      ].join("\n"),
+      "src/sloppy.test.ts": 'import { test } from "bun:test";\ntest.only("x", () => {});\n',
+    });
+    expect(lintJson(dir)).toEqual([]);
+
+    const built = builtFor([Starship.boundaries()]);
+    const names = ruleNames(built);
+    expect(bucketed(names, new Set([...BUG_RULES, ...STYLE_RULES, ...TESTING_RULES]))).toEqual([]);
+    expect(names).not.toContain("starship/no-prose-comments");
+    expect(built.categories).toEqual({ correctness: "off" });
+    expect(built.options?.typeAware).toBe(false);
+    expect(built.plugins).toEqual([]);
+    expect(
+      (built.jsPlugins ?? []).map((plugin) => (typeof plugin === "string" ? plugin : plugin.name)),
+    ).toEqual(["starship"]);
+  });
+
+  test("style-only lint holds every style rule and no bug or test rule, and skips type information", () => {
+    const names = ruleNames(builtFor([Starship.boundaries(), Starship.lintStyle()]));
+    expect(bucketed(names, STYLE_RULES)).toHaveLength(STYLE_RULES.size);
+    expect(bucketed(names, BUG_RULES)).toEqual([]);
+    expect(bucketed(names, TESTING_RULES)).toEqual([]);
+    expect(builtFor([Starship.boundaries(), Starship.lintStyle()]).options?.typeAware).toBe(false);
+  });
+
+  test("core holds every bucket's rules and no-prose-comments with type information, and lintBugs typeAware false keeps the bug rules without it", () => {
+    const core = builtFor([Starship.core()]);
+    const names = ruleNames(core);
+    for (const bucket of [BUG_RULES, STYLE_RULES, TESTING_RULES]) {
+      expect(bucketed(names, bucket)).toHaveLength(bucket.size);
+    }
+    expect(core.rules?.["starship/no-prose-comments"]).toBe("error");
+    expect(core.options).toEqual({ reportUnusedDisableDirectives: "error", typeAware: true });
+    expect(core.plugins).not.toContain("bun:test");
+
+    const untyped = builtFor([Starship.core(), Starship.lintBugs({ typeAware: false })]);
+    expect(bucketed(ruleNames(untyped), BUG_RULES)).toHaveLength(BUG_RULES.size);
+    expect(untyped.options?.typeAware).toBe(false);
+  });
+
+  test("testing keeps every test rule, no-only-tests included, in the test-file override and adds testBlocks to the Effect test blocks", () => {
+    const built = builtFor([Starship.boundaries(), Starship.testing({ testBlocks: ["it.prop"] })]);
+    expect(bucketed(Object.keys(built.rules ?? {}), TESTING_RULES)).toEqual([]);
+    const tests = (built.overrides ?? []).filter((override) =>
+      TEST_FILES.every((glob) => override.files.includes(glob)),
+    );
+    expect(tests).toHaveLength(1);
+    expect(bucketed(Object.keys(tests[0]?.rules ?? {}), TESTING_RULES)).toHaveLength(
+      TESTING_RULES.size,
+    );
+    expect(tests[0]?.rules?.["bun:test/expect-expect"]).toEqual([
+      "error",
+      { additionalTestBlockFunctions: ["it.effect", "it.scoped", "it.live", "it.prop"] },
+    ]);
+  });
+
+  test("prose exclude switches no-prose-comments off under each excluded path, and comments false leaves the rule out", () => {
+    const dir = scratchProject({
+      "oxlint.config.ts": starshipConfigSource(
+        layerConfig([Starship.boundaries(), Starship.prose({ exclude: ["legacy"] })]),
+      ),
+      "package.json": ROOT(),
+      "tsconfig.json": TSCONFIG,
+      "legacy/old.ts": "// legacy note\nexport const a = 1;\n",
+      "legacy/deep/older.ts": "// legacy note\nexport const b = 1;\n",
+      "src/new.ts": "// fresh note\nexport const c = 1;\n",
+    });
+    expect(Object.fromEntries(ruleHits(lintJson(dir), "starship(no-prose-comments)"))).toEqual({
+      "src/new.ts": 1,
+    });
+
+    const silent = builtFor([Starship.boundaries(), Starship.prose({ comments: false })]);
+    expect(ruleNames(silent)).not.toContain("starship/no-prose-comments");
+  });
+
+  test("createStarshipOxlintConfig turns the bug, style, and testing layers off one by one and follows the bug layer for type information", () => {
+    const all = createStarshipOxlintConfig();
+    expect(all.options?.typeAware).toBe(true);
+    for (const bucket of [BUG_RULES, STYLE_RULES, TESTING_RULES]) {
+      expect(bucketed(ruleNames(all), bucket)).toHaveLength(bucket.size);
+    }
+
+    const noBugs = createStarshipOxlintConfig({ bugs: false });
+    expect(bucketed(ruleNames(noBugs), BUG_RULES)).toEqual([]);
+    expect(noBugs.options?.typeAware).toBe(false);
+
+    const untyped = createStarshipOxlintConfig({ bugs: { typeAware: false } });
+    expect(bucketed(ruleNames(untyped), BUG_RULES)).toHaveLength(BUG_RULES.size);
+    expect(untyped.options?.typeAware).toBe(false);
+
+    const bare = createStarshipOxlintConfig({ style: false, testing: false });
+    expect(bucketed(ruleNames(bare), STYLE_RULES)).toEqual([]);
+    expect(bucketed(ruleNames(bare), TESTING_RULES)).toEqual([]);
+
+    const blocks = createStarshipOxlintConfig({ testing: { testBlocks: ["it.prop"] } });
+    const tests = (blocks.overrides ?? []).find((override) =>
+      TEST_FILES.every((glob) => override.files.includes(glob)),
+    );
+    expect(tests?.rules?.["vitest/expect-expect"]).toEqual([
+      "error",
+      { additionalTestBlockFunctions: ["it.effect", "it.scoped", "it.live", "it.prop"] },
+    ]);
   });
 });

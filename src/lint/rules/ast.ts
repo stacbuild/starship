@@ -136,13 +136,6 @@ export function memberAccess(
   return obj === undefined || prop === undefined ? undefined : { obj, prop };
 }
 
-export function locationForOffset(text: string, offset: number): SourceLocation {
-  const lines = text.slice(0, offset).split("\n");
-  const line = lines.length;
-  const column = lines.at(-1)?.length ?? 0;
-  return { start: { line, column }, end: { line, column: column + 1 } };
-}
-
 export type ModuleSourceListeners = {
   readonly ImportDeclaration: RuleListener;
   readonly ExportNamedDeclaration: RuleListener;

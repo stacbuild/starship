@@ -1,15 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative } from "node:path";
-
-export type ProseRuleId =
-  | "no-em-dash"
-  | "chat-residue"
-  | "placeholder-residue"
-  | "negative-parallelism"
-  | "copula-inflation"
-  | "trailing-analysis"
-  | "throat-clearing"
-  | "ai-hype-vocab";
+import { matchGlobWithin } from "../core/index.ts";
+import type { ProseRuleId } from "./meta.ts";
+import { PROSE_RULE_META } from "./meta.ts";
 
 export type ProseFinding = {
   readonly level: "fail";
@@ -27,14 +20,14 @@ export type ProseReport = {
 };
 
 export type CheckProseOptions = {
-  readonly ignoreDirs?: ReadonlyArray<string>;
+  readonly exclude?: ReadonlyArray<string> | undefined;
+  readonly files?: ReadonlyArray<string> | undefined;
 };
 
 type MarkdownProseRule = {
-  readonly id: Exclude<ProseRuleId, "no-em-dash">;
+  readonly id: Exclude<ProseRuleId, "starship/no-em-dash">;
   readonly pattern: RegExp;
   readonly detail: string;
-  readonly fix: string;
 };
 
 type ProseBlock = {
@@ -42,24 +35,11 @@ type ProseBlock = {
   readonly text: string;
 };
 
+type Excluded = (relPath: string) => boolean;
+
 const EM_DASH = "\u2014";
 
-const ALL_TEXT_EXTENSIONS = new Set([
-  ".md",
-  ".mdx",
-  ".yaml",
-  ".yml",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".mts",
-  ".cts",
-  ".json",
-  ".txt",
-]);
+const BINARY_SNIFF_BYTES = 8000;
 
 const MARKDOWN_EXTENSIONS = new Set([".md", ".mdx"]);
 
@@ -81,54 +61,54 @@ const DEFAULT_IGNORED_PREFIXES: ReadonlyArray<string> = [
   "coverage",
 ];
 
+const DEFAULT_IGNORED_FILES = new Set([
+  "bun.lock",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+]);
+
 const MARKDOWN_RULES: ReadonlyArray<MarkdownProseRule> = [
   {
-    id: "chat-residue",
+    id: "starship/chat-residue",
     pattern:
       /^(?:Certainly|Absolutely|Of course|Great question)!|\b(?:I hope this helps|Let me know if you (?:need|have|want)|As an AI|knowledge cutoff|utm_source=chatgpt)\b/i,
     detail: "chatbot wrapper or assistant residue in committed docs",
-    fix: "Delete the conversational filler and keep only technical facts.",
   },
   {
-    id: "placeholder-residue",
+    id: "starship/placeholder-residue",
     pattern: /\[(?:Insert|TODO)\b|\bLorem ipsum\b/i,
     detail: "unfinished placeholder text",
-    fix: "Replace the placeholder with real content or remove it.",
   },
   {
-    id: "negative-parallelism",
+    id: "starship/negative-parallelism",
     pattern:
       /\bnot just\b[^.!?]{1,80}\bbut\b|\bnot only\b[^.!?]{1,80}\bbut also\b|\bit(?:'s| is) not\b[^.!?]{1,60},\s*it(?:'s| is)\b/i,
     detail: "negative-parallelism rhetoric",
-    fix: "State the direct positive fact once instead of staging a contrast.",
   },
   {
-    id: "copula-inflation",
+    id: "starship/copula-inflation",
     pattern:
       /\b(?:serves|serve|stands|stand) as\b|\bis a testament\b|\bplays a (?:crucial|vital|key|pivotal) role\b|\bmarks a (?:pivotal|significant)\b/i,
     detail: "inflated copula phrase",
-    fix: "Use a plain verb such as `is`, `has`, `runs`, or `acts`.",
   },
   {
-    id: "trailing-analysis",
+    id: "starship/trailing-analysis",
     pattern:
       /,\s+(?:highlighting|underscoring|showcasing|reflecting|symbolizing|fostering|ensuring|emphasizing|contributing to)\b/i,
     detail: "trailing -ing commentary clause",
-    fix: "Drop the commentary tail or split into a concrete second sentence.",
   },
   {
-    id: "throat-clearing",
+    id: "starship/throat-clearing",
     pattern:
       /(?:^|[.!?]\s+)(?:Additionally|Moreover|Furthermore|In conclusion|Overall|Ultimately|At its core|In today's|Let's dive in|Here's the thing|Let me be clear)\b/i,
     detail: "throat-clearing opener",
-    fix: "Delete the transition phrase and lead with the concrete point.",
   },
   {
-    id: "ai-hype-vocab",
+    id: "starship/ai-hype-vocab",
     pattern:
       /\b(?:delve|delves|delving|tapestry|transformative|game-changer|cutting-edge|supercharge|embark|multifaceted|meticulous|paramount|holistic|seamless|seamlessly)\b/i,
     detail: "generic hype vocabulary",
-    fix: "Replace with plain concrete words naming what the code actually does.",
   },
 ];
 
@@ -136,74 +116,83 @@ function normalizePath(path: string): string {
   return path.replaceAll("\\", "/");
 }
 
-function isIgnored(relPath: string, ignoredPrefixes: ReadonlyArray<string>): boolean {
-  const normalized = normalizePath(relPath);
-  for (const segment of normalized.split("/")) {
-    if (DEFAULT_IGNORED_SEGMENTS.has(segment)) {
-      return true;
-    }
-  }
-  for (const prefix of ignoredPrefixes) {
-    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
-      return true;
-    }
-  }
-  return false;
+function excludedBy(patterns: ReadonlyArray<string>): Excluded {
+  return (relPath) => {
+    const segments = relPath.split("/");
+    return (
+      segments.some((segment) => DEFAULT_IGNORED_SEGMENTS.has(segment)) ||
+      DEFAULT_IGNORED_FILES.has(segments.at(-1) ?? "") ||
+      DEFAULT_IGNORED_PREFIXES.some(
+        (prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`),
+      ) ||
+      patterns.some((pattern) => matchGlobWithin(pattern, relPath))
+    );
+  };
 }
 
-function collectFiles(root: string, ignoredPrefixes: ReadonlyArray<string>): ReadonlyArray<string> {
-  if (existsSync(join(root, ".git"))) {
-    const git = Bun.spawnSync(
-      ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, stdout: "pipe", stderr: "ignore" },
-    );
-    if (git.exitCode === 0) {
-      const files: Array<string> = [];
-      for (const rel of git.stdout.toString("utf8").split("\0")) {
-        if (rel.length === 0) {
-          continue;
-        }
-        const normalized = normalizePath(rel);
-        if (
-          isIgnored(normalized, ignoredPrefixes) ||
-          !ALL_TEXT_EXTENSIONS.has(extname(normalized).toLowerCase())
-        ) {
-          continue;
-        }
-        const full = join(root, normalized);
-        if (existsSync(full)) {
-          files.push(full);
-        }
-      }
-      return files.sort();
-    }
+function gitFiles(root: string): ReadonlyArray<string> | undefined {
+  if (!existsSync(join(root, ".git"))) {
+    return undefined;
   }
+  const git = Bun.spawnSync(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "ignore",
+    },
+  );
+  return git.exitCode === 0
+    ? git.stdout
+        .toString("utf8")
+        .split("\0")
+        .filter((rel) => rel.length > 0)
+    : undefined;
+}
 
+function walkFiles(root: string, excluded: Excluded): ReadonlyArray<string> {
   const out: Array<string> = [];
   const walk = (dir: string): void => {
-    if (!existsSync(dir)) {
-      return;
-    }
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
       const full = join(dir, entry.name);
       const rel = normalizePath(relative(root, full));
+      if (entry.isSymbolicLink() || excluded(rel)) {
+        continue;
+      }
       if (entry.isDirectory()) {
-        if (DEFAULT_IGNORED_SEGMENTS.has(entry.name) || isIgnored(rel, ignoredPrefixes)) {
-          continue;
-        }
         walk(full);
-      } else if (entry.isFile() && ALL_TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
-        if (!isIgnored(rel, ignoredPrefixes)) {
-          out.push(full);
-        }
+      } else if (entry.isFile()) {
+        out.push(rel);
       }
     }
   };
-  walk(root);
-  return out.sort();
+  if (existsSync(root)) {
+    walk(root);
+  }
+  return out;
+}
+
+function listFiles(
+  root: string,
+  files: ReadonlyArray<string> | undefined,
+  excluded: Excluded,
+): ReadonlyArray<string> {
+  return (files ?? gitFiles(root) ?? walkFiles(root, excluded))
+    .map(normalizePath)
+    .filter((rel) => !excluded(rel))
+    .toSorted();
+}
+
+function readText(full: string): string | undefined {
+  if (lstatSync(full, { throwIfNoEntry: false })?.isFile() !== true) {
+    return undefined;
+  }
+  const bytes = readFileSync(full);
+  return bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? undefined : bytes.toString("utf8");
+}
+
+function proseFinding(rule: ProseRuleId, file: string, line: number, detail: string): ProseFinding {
+  return { level: "fail", rule, file, line, detail, fix: PROSE_RULE_META[rule].ways[0].text };
 }
 
 function stripInlineCodeSpans(text: string): string {
@@ -329,6 +318,20 @@ function extractProseBlocks(lines: ReadonlyArray<string>): ReadonlyArray<ProseBl
   return blocks;
 }
 
+function checkEmDashLines(
+  relPath: string,
+  lines: ReadonlyArray<string>,
+  findings: Array<ProseFinding>,
+): void {
+  for (const [index, text] of lines.entries()) {
+    if (text.includes(EM_DASH)) {
+      findings.push(
+        proseFinding("starship/no-em-dash", relPath, index + 1, "em-dash character is banned"),
+      );
+    }
+  }
+}
+
 function checkMarkdownLines(
   relPath: string,
   lines: ReadonlyArray<string>,
@@ -338,52 +341,35 @@ function checkMarkdownLines(
     for (const rule of MARKDOWN_RULES) {
       const match = block.text.match(rule.pattern);
       if (match !== null) {
-        findings.push({
-          level: "fail",
-          rule: rule.id,
-          file: relPath,
-          line: block.startLine,
-          detail: `${rule.detail} ("${match[0].trim()}")`,
-          fix: rule.fix,
-        });
+        findings.push(
+          proseFinding(rule.id, relPath, block.startLine, `${rule.detail} ("${match[0].trim()}")`),
+        );
       }
     }
   }
 }
 
 export function checkProse(root: string, options: CheckProseOptions = {}): ProseReport {
-  const ignoredPrefixes = options.ignoreDirs ?? DEFAULT_IGNORED_PREFIXES;
-  const files = collectFiles(root, ignoredPrefixes);
-
+  const excluded = excludedBy(options.exclude ?? []);
   const findings: Array<ProseFinding> = [];
+  let scannedFiles = 0;
   let markdownFiles = 0;
 
-  for (const file of files) {
-    const content = readFileSync(file, "utf8");
-    const rel = normalizePath(relative(root, file));
-    const lines = content.split("\n");
-
-    if (content.includes(EM_DASH)) {
-      for (let index = 0; index < lines.length; index++) {
-        const text = lines[index];
-        if (text !== undefined && text.includes(EM_DASH)) {
-          findings.push({
-            level: "fail",
-            rule: "no-em-dash",
-            file: rel,
-            line: index + 1,
-            detail: "em-dash character is banned",
-            fix: "Rewrite using a colon, period, comma, or parentheses.",
-          });
-        }
-      }
+  for (const rel of listFiles(root, options.files, excluded)) {
+    const content = readText(join(root, rel));
+    if (content === undefined) {
+      continue;
     }
-
-    if (MARKDOWN_EXTENSIONS.has(extname(file).toLowerCase())) {
+    scannedFiles++;
+    const lines = content.split("\n");
+    if (content.includes(EM_DASH)) {
+      checkEmDashLines(rel, lines, findings);
+    }
+    if (MARKDOWN_EXTENSIONS.has(extname(rel).toLowerCase())) {
       markdownFiles++;
       checkMarkdownLines(rel, lines, findings);
     }
   }
 
-  return { scannedFiles: files.length, markdownFiles, findings };
+  return { scannedFiles, markdownFiles, findings };
 }

@@ -1,0 +1,138 @@
+import { fileURLToPath } from "node:url";
+import type { JsPlugin, OxlintConfig, OxlintOverride, RuleEntry } from "../oxlint-types.ts";
+import type { RuleScope } from "../rule-entries.ts";
+import { isOffLevel, levelOf, mergeRuleEntry } from "../rule-entries.ts";
+import type { LintLayer, RuleTable } from "./layer.ts";
+import { KIND_AWARE_RULES } from "./packs.ts";
+import { UPSTREAM_ENV, UPSTREAM_IGNORE_PATTERNS, UPSTREAM_JS_PLUGINS } from "./upstream.ts";
+
+export const STARSHIP_PLUGIN_NAME = "starship";
+export const STARSHIP_PLUGIN_SPECIFIER = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/lint/plugin"),
+);
+
+const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/.turbo/**",
+];
+
+const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([
+  ["typescript", "typescript"],
+  ["@typescript-eslint", "typescript"],
+  ["import", "import"],
+  ["import-x", "import"],
+  ["jsx-a11y", "jsx-a11y"],
+  ["jsx_a11y", "jsx-a11y"],
+  ["oxc", "oxc"],
+  ["promise", "promise"],
+  ["react", "react"],
+  ["react-hooks", "react"],
+  ["react-perf", "react-perf"],
+  ["react_perf", "react-perf"],
+  ["unicorn", "unicorn"],
+  ["vitest", "vitest"],
+  ["jest", "jest"],
+  ["node", "node"],
+  ["n", "node"],
+  ["nextjs", "nextjs"],
+  ["@next/next", "nextjs"],
+]);
+
+type ComposeOptions = {
+  readonly layers: ReadonlyArray<LintLayer>;
+  readonly typeAware: boolean;
+  readonly rules?: ReadonlyArray<RuleTable> | undefined;
+  readonly scope?: RuleScope | undefined;
+  readonly overrides?: ReadonlyArray<OxlintOverride> | undefined;
+  readonly ignorePatterns?: ReadonlyArray<string> | undefined;
+  readonly jsPlugins?: ReadonlyArray<JsPlugin> | undefined;
+};
+
+function prefixOf(name: string): string | undefined {
+  const slash = name.lastIndexOf("/");
+  return slash === -1 ? undefined : name.slice(0, slash);
+}
+
+function mergeOverride(override: OxlintOverride, rules: ReadonlyMap<string, RuleEntry>) {
+  return override.rules === undefined
+    ? override
+    : {
+        ...override,
+        rules: Object.fromEntries(
+          Object.entries(override.rules).map(([name, entry]) => [
+            name,
+            mergeRuleEntry(rules.get(name), entry),
+          ]),
+        ),
+      };
+}
+
+function nativePlugins(
+  entries: ReadonlyArray<readonly [string, RuleEntry]>,
+): ReadonlyArray<string> {
+  const plugins = new Set<string>();
+  for (const [name, entry] of entries) {
+    const plugin = NATIVE_PLUGINS.get(prefixOf(name) ?? "");
+    if (plugin !== undefined && !isOffLevel(levelOf(entry))) {
+      plugins.add(plugin);
+    }
+  }
+  return [...plugins].toSorted((a, b) => a.localeCompare(b));
+}
+
+function usedJsPlugins(
+  entries: ReadonlyArray<readonly [string, RuleEntry]>,
+  candidates: ReadonlyArray<JsPlugin>,
+  always: ReadonlyArray<JsPlugin>,
+): ReadonlyArray<JsPlugin> {
+  const prefixes = new Set(entries.flatMap(([name]) => prefixOf(name) ?? []));
+  const byName = new Map<string, JsPlugin>();
+  for (const plugin of [...candidates.filter(({ name }) => prefixes.has(name)), ...always]) {
+    if (!byName.has(plugin.name)) {
+      byName.set(plugin.name, plugin);
+    }
+  }
+  return [...byName.values()];
+}
+
+export function composeLayers(options: ComposeOptions): OxlintConfig {
+  const rules = new Map<string, RuleEntry>(
+    options.layers.flatMap((layer) => Object.entries(layer.rules)),
+  );
+  for (const [name, entry] of (options.rules ?? []).flatMap((table) => Object.entries(table))) {
+    const scope = KIND_AWARE_RULES.includes(name) ? options.scope : undefined;
+    rules.set(name, mergeRuleEntry(rules.get(name), entry, scope));
+  }
+  const overrides = [
+    ...options.layers.flatMap((layer) => layer.overrides),
+    ...(options.overrides ?? []).map((override) => mergeOverride(override, rules)),
+  ];
+  const entries = [
+    ...rules,
+    ...overrides.flatMap((override) => Object.entries(override.rules ?? {})),
+  ];
+  return {
+    categories: { correctness: "off" },
+    env: UPSTREAM_ENV,
+    ignorePatterns: [
+      ...new Set([
+        ...UPSTREAM_IGNORE_PATTERNS,
+        ...DEFAULT_IGNORE_PATTERNS,
+        ...(options.ignorePatterns ?? []),
+      ]),
+    ],
+    jsPlugins: usedJsPlugins(
+      entries,
+      [...UPSTREAM_JS_PLUGINS, ...options.layers.flatMap((layer) => layer.jsPlugins)],
+      [
+        { name: STARSHIP_PLUGIN_NAME, specifier: STARSHIP_PLUGIN_SPECIFIER },
+        ...(options.jsPlugins ?? []),
+      ],
+    ),
+    options: { reportUnusedDisableDirectives: "error", typeAware: options.typeAware },
+    overrides,
+    plugins: nativePlugins(entries),
+    rules: Object.fromEntries(rules),
+  };
+}

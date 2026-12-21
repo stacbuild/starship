@@ -1,0 +1,114 @@
+import type { RuleMeta } from "../core/index.ts";
+
+const EM_DASH_ESCAPE = String.raw`"\u2014"`;
+
+export const PROSE_RULE_META = {
+  "starship/no-em-dash": {
+    id: "starship/no-em-dash",
+    why: "The em-dash is a prose tell; plain punctuation reads the same and stays greppable. The prose check reads every text file git lists, so code, styles, SQL, and scripts follow the same rule as docs.",
+    ways: [
+      { safety: "safe", text: "Use a period, colon, comma, parentheses, or an ASCII hyphen." },
+      {
+        safety: "care",
+        text: `Write a data literal that must render the character as the escape \`${EM_DASH_ESCAPE}\` or the HTML entity \`&mdash;\`.`,
+      },
+      {
+        safety: "person",
+        text: "List a whole content tree such as `changes/**` in `Starship.prose({ exclude })` once its owner confirms the tree holds data rather than prose.",
+      },
+    ],
+    example: { finding: '"alpha \u2014 beta"', fixed: '"alpha: beta"' },
+  },
+  "starship/chat-residue": {
+    id: "starship/chat-residue",
+    why: "Chatbot openers and sign-offs carry no technical fact and mark a committed doc as pasted from an assistant.",
+    ways: [
+      { safety: "safe", text: "Delete the conversational filler and keep only technical facts." },
+    ],
+    example: {
+      finding: "Great question! The worker retries twice.",
+      fixed: "The worker retries twice.",
+    },
+  },
+  "starship/placeholder-residue": {
+    id: "starship/placeholder-residue",
+    why: "A placeholder ships an unfinished doc as if it were finished.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the placeholder when the section reads complete without it.",
+      },
+      { safety: "care", text: "Replace the placeholder with the content it stands in for." },
+    ],
+    example: {
+      finding: "[TODO: describe retries]",
+      fixed: "The worker retries a failed job twice.",
+    },
+  },
+  "starship/negative-parallelism": {
+    id: "starship/negative-parallelism",
+    why: "A contrast with a claim nobody made spends a sentence on rhetoric; the direct statement carries the same fact.",
+    ways: [
+      {
+        safety: "safe",
+        text: "State the direct positive fact once instead of staging a contrast.",
+      },
+    ],
+    example: {
+      finding: "This design is not just fast for reads but reliable under load.",
+      fixed: "Reads return in 5 ms, and the queue retries failed writes.",
+    },
+  },
+  "starship/copula-inflation": {
+    id: "starship/copula-inflation",
+    why: "Phrases like `serves as` and `plays a key role` dress up a plain is or has and hide what the code does.",
+    ways: [{ safety: "safe", text: "Use a plain verb such as `is`, `has`, `runs`, or `acts`." }],
+    example: {
+      finding: "The adapter serves as the sole client.",
+      fixed: "The adapter is the only client.",
+    },
+  },
+  "starship/trailing-analysis": {
+    id: "starship/trailing-analysis",
+    why: "A trailing clause like `, ensuring consistency` asserts a benefit without showing how the code earns it.",
+    ways: [
+      { safety: "safe", text: "Drop the commentary tail." },
+      {
+        safety: "care",
+        text: "Split the claim into a concrete second sentence that names the mechanism.",
+      },
+    ],
+    example: {
+      finding: "The worker retries failed jobs, ensuring eventual consistency.",
+      fixed: "The worker retries a failed job until it succeeds or lands in the dead-letter queue.",
+    },
+  },
+  "starship/throat-clearing": {
+    id: "starship/throat-clearing",
+    why: "Transition openers such as `Moreover` delay the point and add no fact.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the transition phrase and lead with the concrete point.",
+      },
+    ],
+    example: { finding: "Moreover, the cache expires hourly.", fixed: "The cache expires hourly." },
+  },
+  "starship/ai-hype-vocab": {
+    id: "starship/ai-hype-vocab",
+    why: "Hype words such as `seamless` and `cutting-edge` claim quality without naming a behavior a reader can check.",
+    ways: [
+      { safety: "safe", text: "Delete the hype word when the sentence still reads without it." },
+      {
+        safety: "care",
+        text: "Replace it with plain concrete words naming what the code actually does.",
+      },
+    ],
+    example: {
+      finding: "A seamless Stripe integration.",
+      fixed: "Checkout creates a Stripe session and stores its id on the order.",
+    },
+  },
+} satisfies { readonly [id: string]: RuleMeta };
+
+export type ProseRuleId = keyof typeof PROSE_RULE_META;

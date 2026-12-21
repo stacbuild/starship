@@ -1,0 +1,16 @@
+export {
+  checkTsconfigs,
+  type CheckTsconfigsOptions,
+  type TsconfigFinding,
+  type TsconfigReport,
+} from "./check.ts";
+export {
+  resolveTsconfig,
+  tsconfigResolver,
+  type ResolvedChain,
+  type TsconfigPaths,
+  type TsconfigResolution,
+  type TsconfigResolver,
+  type TsconfigValue,
+  type UnresolvedChain,
+} from "./resolve.ts";

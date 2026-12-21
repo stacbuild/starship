@@ -5,7 +5,7 @@ import { noAmbientEnv } from "./rules/env.ts";
 import { externalImports } from "./rules/external-imports.ts";
 import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
-import { noEmDash, noProseComments } from "./rules/prose.ts";
+import { noProseComments } from "./rules/prose.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
 import {
   noInlineLintDisableInTests,
@@ -47,7 +47,6 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-source-reads-in-tests": noSourceReadsInTests,
     "no-inline-lint-disable-in-tests": noInlineLintDisableInTests,
     "no-quarantined-imports": noQuarantinedImports,
-    "no-em-dash": noEmDash,
     "no-prose-comments": noProseComments,
     "boundary-imports": boundaryImports,
     "import-zone": importZone,

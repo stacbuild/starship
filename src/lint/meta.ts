@@ -67,14 +67,6 @@ export const LINT_RULE_META = {
       fixed: 'import { current } from "./current.ts"',
     },
   },
-  "starship/no-em-dash": {
-    id: "starship/no-em-dash",
-    why: "The em-dash is a prose tell; plain punctuation reads the same and stays greppable.",
-    ways: [
-      { safety: "safe", text: "Use a period, colon, comma, parentheses, or an ASCII hyphen." },
-    ],
-    example: { finding: '"alpha \u2014 beta"', fixed: '"alpha: beta"' },
-  },
   "starship/no-prose-comments": {
     id: "starship/no-prose-comments",
     why: "Every fact has one home that a check keeps true; prose comments drift from the code they describe.",

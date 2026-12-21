@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { formatOxlintMessage, packageNameOf } from "../../core/index.ts";
+import { formatOxlintMessage, matchPackagePattern } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestFile } from "../test-files.ts";
@@ -32,28 +32,12 @@ const ExternalImportsOptions = Schema.Struct({
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ExternalImportsOptions));
 
-const patternCache = new Map<string, RegExp>();
-
-function packagePattern(pattern: string): RegExp {
-  const cached = patternCache.get(pattern);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const body = pattern
-    .split("*")
-    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\/]/g, String.raw`\$&`))
-    .join(".*");
-  const compiled = new RegExp(`^${body}$`);
-  patternCache.set(pattern, compiled);
-  return compiled;
-}
-
 export const externalImports: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Ban host-listed external packages (exact names or scope globs such as @scope/*) in workspaces a starship.config.ts selector picks by name or kind.",
+        "Ban host-listed external packages (exact names, scope globs such as @scope/*, or modules such as node:* and bun:test) in workspaces a starship.config.ts selector picks by name or kind.",
     },
     schema: [
       {
@@ -87,12 +71,11 @@ export const externalImports: RuleDefinition = {
       return {};
     }
     return moduleSourceListeners((node, specifier) => {
-      if (isRelativeSpecifier(specifier) || specifier.includes(":")) {
+      if (isRelativeSpecifier(specifier)) {
         return;
       }
-      const name = packageNameOf(specifier);
       const ban = bans.find((candidate) =>
-        candidate.packages.some((pattern) => packagePattern(pattern).test(name)),
+        candidate.packages.some((pattern) => matchPackagePattern(pattern, specifier)),
       );
       if (ban !== undefined) {
         context.report({

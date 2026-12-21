@@ -32,6 +32,13 @@ const RootPackageJson = Schema.Struct({
 const WorkspacePackageJson = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   exports: Schema.optionalKey(Schema.Unknown),
+  main: Schema.optionalKey(Schema.Unknown),
+  module: Schema.optionalKey(Schema.Unknown),
+  types: Schema.optionalKey(Schema.Unknown),
+  browser: Schema.optionalKey(Schema.Unknown),
+  bin: Schema.optionalKey(Schema.Unknown),
+  imports: Schema.optionalKey(Schema.Unknown),
+  scripts: Schema.optionalKey(Schema.Unknown),
   starship: Schema.optionalKey(Schema.Unknown),
   dependencies: Schema.optionalKey(DependencyMap),
   peerDependencies: Schema.optionalKey(DependencyMap),
@@ -53,6 +60,13 @@ export type DiscoveredWorkspace = {
   readonly canonicalDir: string;
   readonly packageJson: string;
   readonly exports: ReadonlyMap<string, ExportTarget>;
+  readonly main: string | undefined;
+  readonly module: string | undefined;
+  readonly types: string | undefined;
+  readonly browser: ReadonlyArray<string>;
+  readonly bin: ReadonlyArray<string>;
+  readonly imports: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly scripts: ReadonlyMap<string, string>;
   readonly dependencies: ReadonlyArray<DeclaredDependency>;
 };
 
@@ -117,6 +131,30 @@ function targetFiles(value: unknown): ReadonlyArray<string> {
     return items.flatMap(targetFiles);
   }
   return Predicate.isObject(value) ? Object.values(value).flatMap(targetFiles) : [];
+}
+
+function stringOf(value: unknown): string | undefined {
+  return Predicate.isString(value) ? value : undefined;
+}
+
+function stringEntries(value: unknown): ReadonlyArray<readonly [string, unknown]> {
+  return Predicate.isObject(value) && !Array.isArray(value) ? Object.entries(value) : [];
+}
+
+function importsOf(imports: unknown): ReadonlyMap<string, ReadonlyArray<string>> {
+  return new Map(
+    stringEntries(imports).flatMap(([key, value]) =>
+      key.startsWith("#") ? [[key, targetFiles(value)] as const] : [],
+    ),
+  );
+}
+
+function scriptsOf(scripts: unknown): ReadonlyMap<string, string> {
+  return new Map(
+    stringEntries(scripts).flatMap(([key, value]) =>
+      Predicate.isString(value) ? [[key, value] as const] : [],
+    ),
+  );
 }
 
 function exportTargetOf(value: unknown): ExportTarget {
@@ -236,6 +274,13 @@ function readWorkspace(root: string, packageJson: string, canonicalDir: string):
       canonicalDir,
       packageJson,
       exports: exportsOf(manifest.exports),
+      main: stringOf(manifest.main),
+      module: stringOf(manifest.module),
+      types: stringOf(manifest.types),
+      browser: targetFiles(manifest.browser),
+      bin: targetFiles(manifest.bin),
+      imports: importsOf(manifest.imports),
+      scripts: scriptsOf(manifest.scripts),
       dependencies: declaredDependencies(manifest),
     },
     problems:
