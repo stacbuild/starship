@@ -4,6 +4,7 @@ export {
   quarantinedPaths,
   sunsetImportWaivers,
   sunsetLintOverrides,
+  sunsetOwnershipWaivers,
   type CheckSunsetsOptions,
 } from "./check.ts";
 export {
@@ -26,6 +27,7 @@ export {
   DagEdgeWaiver,
   ImportWaiver,
   LintWaiver,
+  OwnershipWaiver,
   SemverTrigger,
   StateTrigger,
   SunsetEntry,

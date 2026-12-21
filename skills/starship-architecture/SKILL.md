@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, thin I/O adapters, tsconfigs, and dead code. Use when adding a package, directory, file, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -37,8 +37,8 @@ Inside one workspace:
   A file belongs to the first zone that holds it, so declare a specific zone
   before the broad zone that contains it; `starship check` reports a zone path
   an earlier zone hides (`starship/shadowed-zone`).
-- `allowedPaths` lists the only paths a non-test file may live under
-  (`starship/allowed-paths`). Ask the owner before adding a top-level
+- `allowedPaths` lists the only paths a production file (not a test file or
+  testkit) may live under (`starship/allowed-paths`). Ask the owner before adding a top-level
   directory to it.
 - Give a new workspace that holds TypeScript its own `tsconfig.json` that
   extends `@stacbuild/starship/tsconfig.json`, the Effect preset, or the
@@ -89,44 +89,106 @@ this list:
 
 Never split by size alone into `-part2` files or a grab-bag module.
 
-## Keep I/O adapters thin
+## Keep I/O behind two walls
 
-Files under `src/repo/**` and `src/http/**` map data and nothing else: build
-the query or request, decode the result with Schema, and return it. Every
-business decision (a limit, a state transition, a price, a permission) lives
-in a pure module that an oracle owns.
+I/O lives only in adapters, and adapters hold only I/O. In a `domain` or
+`vendor` package the adapters are `src/repo/` (the database) and `src/http/`
+(HTTP); a `shared` package has none and reaches no I/O at all. Three lint
+rules hold the walls on production files of every `domain`, `vendor`, and
+`shared` workspace, in every config:
 
-That split keeps strict oracle ownership honest. A
-`Starship.oracle({ strict })` rule fails `starship oracle` on code no oracle
-owns, outside the rule's `exclude` paths, and repositories usually exclude
-only the adapter directories:
+| Lock | Rule | Fails |
+| :--- | :--- | :--- |
+| A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import. |
+| B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
+| B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
+
+The database set is the `Starship.database` package with its subpaths plus
+the SQL drivers and ORMs; the HTTP set is the Effect and `@effect/platform`
+HTTP clients, `undici`, `axios`, and the other fetch libraries, plus the
+packages `Starship.ioWalls({ httpPackages })` adds. HTTP API declarations
+(`HttpApiGroup`, `HttpApiEndpoint`) are not transport, so a `shared` wire
+package may declare an API. `import type` carries no I/O: a pure module may
+import a row type from the database schema.
+
+Put each piece where the walls expect it:
+
+- A query, a row mapping, or a transaction: `src/repo/<noun>.ts`, importing
+  the database package.
+- A request, a response decode, or a webhook key fetch: `src/http/<noun>.ts`,
+  importing the HTTP client.
+- A parser, rule, calculation, permission, or state transition: a pure module
+  outside both, such as `src/<noun>.ts` or `src/<noun>-rules.ts`, owned by an
+  oracle.
+- An Effect service that calls ports and decides with pure functions: a
+  module outside the adapters too. It requires the repo and HTTP services and
+  imports no I/O package, and an oracle owns it: only adapter files that pass
+  the locks are left out of ownership, whatever directory holds the rest.
+
+When an adapter passes a B2 cap, extract the decision into a pure function an
+oracle owns and call it from the adapter, or split a fat file along its
+tables or endpoints. Write a default for an absent value with `??`, which does
+not count. The caps catch mass, not every decision: a branch on a domain value
+inside an adapter (a refusal reason, a status-to-reason map, a matching rule)
+is a decision even under the cap, so move it out too. Ask the owner before
+changing `Starship.ioWalls({ adapters: { maxBranches, maxFileBranches } })`.
+
+The walls set strict oracle ownership. `shared`, `domain`, and `vendor`
+packages are always strict: `starship oracle` fails on code no oracle owns,
+and it leaves out exactly the adapter files that pass B1 and B2. A pure file
+parked in `src/http/` or an adapter that grew decisions becomes owned on the
+next run. `platform`, `app`, and `tooling` packages opt in through
+`Starship.oracle({ strict })` rules, whose `exclude` paths hold only thin
+adapters:
 
 ```ts
 Starship.oracle({
-  strict: [{ kind: ["domain", "vendor"], exclude: ["src/repo", "src/http"] }],
+  strict: [{ packages: ["@acme/crypto"], exclude: ["src/kms.ts"] }],
 }),
 ```
 
-A decision placed in an excluded adapter needs no owner, so nothing makes an
-oracle check it. Move the decision into a pure module and own it. Never widen
-`exclude` to make a run pass. A `Starship.thinShell({ budgets })` pack caps
-the branch points (`if`, `?:`, a `case` with a test, loops, `&&`, `||`) of
-each function under the paths it names (`starship/thin-shell`); `??` does not
-count, and a nested function counts on its own. Paths are
-repository-relative, and the last budget whose paths match a file wins:
+Never point a `strict` rule at a `shared`, `domain`, or `vendor` package (the
+config rejects it), and never widen `exclude` to make a run pass. Code that
+cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
+(the `sunsets` skill).
+
+`Starship.thinShell({ budgets })` caps the branch points of each function
+under other I/O shell paths, such as an app's HTTP handlers
+(`starship/thin-shell`). It counts as B2 does (`if`, `?:`, a `case` with a
+test, loops, `&&`, `||`; never `??`; a nested function counts on its own).
+Paths are repository-relative, and the last budget whose paths match a file
+wins:
 
 ```ts
 Starship.thinShell({
   budgets: [
-    { maxBranches: 6, paths: ["packages/*/src/repo/**", "packages/*/src/http/**"] },
-    { maxBranches: 2, paths: ["packages/orders/src/http/**"] },
+    { maxBranches: 6, paths: ["apps/*/src/handlers/**"] },
+    { maxBranches: 2, paths: ["apps/api/src/handlers/webhooks/**"] },
   ],
 }),
 ```
 
-When a shell function passes its budget, extract the decision into a pure
-function an oracle owns and call it from the shell. Write a default for an
-absent value with `??`. Ask the owner before raising a budget.
+## Name test files by kind
+
+Every test file names its kind in the segment before `.test.<ext>`, and the
+kind decides where it may live (`oracle/require-oracle-tests`, on with
+`Starship.oracle()`):
+
+| File | Holds | Allowed in |
+| :--- | :--- | :--- |
+| `<name>.oracle.test.ts` | laws over pure behavior | every workspace except an E2E workspace |
+| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `ui.serverPaths` of a UI `app`; anywhere in another `app`, `platform`, or `tooling`; never in `shared` |
+| `<name>.e2e.test.ts` | a running stack, driven from outside | only an E2E workspace `Starship.e2e` lists |
+| `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
+
+A generic name such as `orders.test.ts` fails. Outside `tooling`, a contract
+test reaches a real boundary itself or through one testkit it imports
+(`starship/contract-boundary`); one that reaches none states laws in an oracle
+file instead. A testkit registers no test, and no production file outside
+`tooling` imports a test file or a testkit (`starship/no-test-imports`): move
+a value both sides need into a production module. Test files and testkits are
+exempt from `fileSize` budgets, `allowedPaths`, and
+`starship/no-junk-drawer-files`.
 
 ## Rule index
 
@@ -140,4 +202,7 @@ id lists every rule.
 - `starship/tsconfig-missing`, `starship/tsconfig-floor`
 - `starship/dead-file`, `starship/unused-export`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`
+- `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`
+- `oracle/require-oracle-tests`, `starship/no-test-imports`,
+  `starship/contract-boundary`
 - `typescript/consistent-type-definitions`

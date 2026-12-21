@@ -210,7 +210,13 @@ and a `[person]` fix needs a human decision. Never turn a rule off to pass.
 ## Oracles
 
 `Starship.oracle()` turns on the oracle rules, and `starship oracle` runs the `*.oracle.test.ts`
-files through the gap check. The oracle toolchain, `@tanstack/oracles`, `vitest`, `fast-check`,
+files through the gap check. It also turns on `oracle/require-oracle-tests`: every test file names
+its kind (`*.oracle.test.ts`, `*.contract.test.ts`, or `*.e2e.test.ts`, with shared fixtures in
+`*.testkit.ts`) and sits where its workspace kind allows it, and every `shared`, `domain`, and
+`vendor` package becomes strict-owned. Rename the test files in the same PR, and stage the rest
+with a sunset (see the [config reference](reference/config.md#test-kinds)). Keep oracle and E2E
+files out of the ordinary test run with
+`bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*'`. The oracle toolchain, `@tanstack/oracles`, `vitest`, `fast-check`,
 and `esbuild`, is an optional peer dependency of `@stacbuild/starship`: a repository without
 oracles never installs it, and `starship check`, `lint`, `dag`, `explain`, and `init` run without
 it. After you add `Starship.oracle()` to `packs`, run `starship oracle`:
@@ -228,8 +234,8 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
 | Concern | Starship owns | The host repository owns |
 | :--- | :--- | :--- |
 | Layout and boundaries | The config schema and packs, the DAG check, `starship dag`, `starship explain`, per-kind lint rules, and zones | The directory layout and the kinds it declares |
-| Tests and oracles | Test-integrity lint rules, the oracle runtime and `oracle/*` rules, `starship oracle`, and the oracle lock | Running `bun test`, test databases, and writing the oracle files |
-| E2E and smoke checks | The verification layers and bans in the [manifesto](manifesto.md) | E2E suites, PR previews, and post-deploy smoke checks |
+| Tests and oracles | The test-kind grammar and placement, test-integrity and anti-tautology lint rules, the I/O walls, the oracle runtime and `oracle/*` rules, `starship oracle`, and the oracle lock | Running `bun test`, test databases, and writing the oracle and contract tests |
+| E2E and post-deploy checks | The E2E lint rules and coverage check of `Starship.e2e()`, and the verification layers and bans in the [manifesto](manifesto.md) | E2E suites, PR previews, and post-deploy canaries |
 | TypeScript and dead code | The strict tsconfig presets, the tsconfig floor check, and the dead-code check | Its tsconfigs beyond the floor, entry points, and the code it deletes |
 | Context, prose, and ledgers | Context checks, the prose check, ledger schemas, starter templates, and skills | Its docs, vocabulary, active sunsets, and papercuts |
 

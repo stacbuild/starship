@@ -8,6 +8,7 @@ import {
   quarantinedPaths,
   sunsetImportWaivers,
   sunsetLintOverrides,
+  sunsetOwnershipWaivers,
   sunsetsJsonSchema,
 } from "./index.ts";
 
@@ -46,6 +47,24 @@ function lintEntry(
     "  owner: alice",
     "  waiveLint:",
     ...waivers.map((waiver) => `    - ${waiver}`),
+  ];
+}
+
+function ownershipEntry(
+  id: string,
+  paths: string,
+  waivers: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return [
+    `- id: ${id}`,
+    `  paths: [${paths}]`,
+    "  reason: The vendor package has no oracles yet.",
+    "  trigger: { kind: state, check: Vendor oracles own the package }",
+    '  expires: "2026-07-01"',
+    "  remove: Write the vendor oracles.",
+    "  owner: alice",
+    "  waiveOwnership:",
+    ...waivers.map((path) => `    - { path: ${path} }`),
   ];
 }
 
@@ -264,8 +283,50 @@ describe("@stacbuild/starship/sunset", () => {
       "schema mismatch",
     );
     expect(() => sunsetLintOverrides(badRule)).toThrow(
-      /^sunsets\.yaml is invalid, so Starship cannot read its lint waivers: schema mismatch: /,
+      /^sunsets\.yaml is invalid, so Starship cannot read its waivers: schema mismatch: /,
     );
+  });
+
+  test("reads ownership waivers as normalized repository paths, each once, and fails those that match no file, fall outside the entry's paths, or leave the repository", () => {
+    const repo = makeRepo({
+      "packages/kliva/src/rain.ts": "",
+      "packages/kliva/src/http/client.ts": "",
+      "sunsets.yaml": ownershipEntry("kliva-staging", "packages/kliva", [
+        "./packages/kliva/src/",
+        "packages/kliva/src/rain.ts",
+        "packages/kliva/src",
+      ]).join("\n"),
+    });
+    expect(checkSunsets(repo, { today: "2026-06-01" }).findings).toEqual([]);
+    expect(sunsetOwnershipWaivers(repo)).toEqual([
+      "packages/kliva/src",
+      "packages/kliva/src/rain.ts",
+    ]);
+
+    const broken = makeRepo({
+      "packages/x/src/y.ts": "",
+      "apps/web/src/legacy.ts": "",
+      "ops/sunsets.yaml": ownershipEntry("broken", "packages/x", [
+        "packages/x/src/missing.ts",
+        "apps/web/src/legacy.ts",
+        "../outside.ts",
+      ]).join("\n"),
+    });
+    const report = checkSunsets(broken, { today: "2026-06-01", file: "ops/sunsets.yaml" });
+    expect(report.findings.map((finding) => [finding.kind, finding.detail])).toEqual([
+      [
+        "orphan",
+        "ownership waiver at packages/x/src/missing.ts matches no tracked repository file",
+      ],
+      ["schema", "ownership waiver at apps/web/src/legacy.ts is not covered by this entry's paths"],
+      ["schema", "ownership waiver at ../outside.ts must stay a repo-relative path"],
+    ]);
+    expect(activeSunsets(report)).toEqual([]);
+    expect(sunsetOwnershipWaivers(broken, "ops/sunsets.yaml")).toEqual([
+      "packages/x/src/missing.ts",
+      "apps/web/src/legacy.ts",
+    ]);
+    expect(sunsetOwnershipWaivers(broken)).toEqual([]);
   });
 
   test("every lint reader throws on a ledger that is not YAML or fails the schema, and reads no ledger as none", () => {
@@ -278,9 +339,14 @@ describe("@stacbuild/starship/sunset", () => {
     expect(checkSunsets(unquoted, { today: "2026-06-01" }).findings[0]?.detail).toContain(
       "invalid YAML",
     );
-    for (const read of [sunsetLintOverrides, sunsetImportWaivers, quarantinedPaths]) {
+    for (const read of [
+      sunsetLintOverrides,
+      sunsetImportWaivers,
+      sunsetOwnershipWaivers,
+      quarantinedPaths,
+    ]) {
       expect(() => read(unquoted)).toThrow(
-        /^sunsets\.yaml is invalid, so Starship cannot read its lint waivers: invalid YAML: .+ \(quote rule ids that start with @, such as "@nkzw\/no-instanceof"\)/,
+        /^sunsets\.yaml is invalid, so Starship cannot read its waivers: invalid YAML: .+ \(quote rule ids that start with @, such as "@nkzw\/no-instanceof"\)/,
       );
     }
 
@@ -297,7 +363,12 @@ describe("@stacbuild/starship/sunset", () => {
     expect(() => quarantinedPaths(quoted, "ops/empty.yaml")).toThrow(
       /^ops\/empty\.yaml is invalid/,
     );
-    for (const read of [sunsetLintOverrides, sunsetImportWaivers, quarantinedPaths]) {
+    for (const read of [
+      sunsetLintOverrides,
+      sunsetImportWaivers,
+      sunsetOwnershipWaivers,
+      quarantinedPaths,
+    ]) {
       expect(read(quoted)).toEqual([]);
     }
   });

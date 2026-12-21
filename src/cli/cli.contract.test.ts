@@ -536,7 +536,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(missing.exitCode).toBe(2);
     expect(missing.stdout).toContain("✗ setup starship/config: starship.config.ts is missing");
     expect(missing.stdout).toContain(
-      "- skipped ledgers, dag, tsconfig, context, prose, deadcode, lock (setup failed)",
+      "- skipped ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock (setup failed)",
     );
 
     const repo = makeTempDir();

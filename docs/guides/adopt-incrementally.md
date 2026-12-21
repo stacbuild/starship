@@ -54,6 +54,13 @@ Assign kinds from the bottom of the graph up: `shared`, then `platform`, then `v
 first fix `starship explain` ranks, or record a sunset with `waiveDagEdges` and an `expires` date
 when the fix needs its own PR. `starship dag` prints the graph as you go.
 
+Declaring a `domain`, `vendor`, or `shared` workspace also turns on the I/O walls there:
+`starship/io-imports` keeps database access in `src/repo/` and HTTP in `src/http/` (and every
+I/O import out of `shared`), `starship/adapter-io` requires each adapter file to reach its I/O,
+and `starship/adapter-branches` caps adapter branch points at 6 per function and 12 per file.
+Move the I/O, or record a sunset with `waiveLint` for the files that need their own PR.
+`Starship.ioWalls({ httpPackages, adapters })` adds your HTTP client package and tunes the caps.
+
 Then add `zones` and `allowedPaths` to the workspaces whose internal layers you want to hold
 apart. A file belongs to the first zone that holds it, so declare the specific zone before the
 broad one; `starship check` reports a zone path an earlier zone hides (`starship/shadowed-zone`).
@@ -92,9 +99,10 @@ prefixes, and the `unicorn/prefer-*` opinions. Many of them fix themselves with
 
 ## 6. Testing
 
-`Starship.testing()` adds the test-integrity rules to test files only: no module mocks, no real
-timers, no source reads, no inline lint disables, no focused or skipped tests, and an assertion in
-every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
+`Starship.testing()` adds the test-integrity rules to test files and `*.testkit.*` modules: no
+module mocks, no real timers, no source reads, no inline lint disables, no spies or mock
+functions, no snapshots, and no DOM render tests; and in test files, no focused or skipped tests
+and an assertion in every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
 Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 
 ## 7. Prose and context docs
@@ -134,7 +142,8 @@ exports of package entry files that no workspace imports.
 ## 9. Budgets: fileSize and thinShell
 
 `Starship.fileSize({ budgets })` caps lines of code per file and `Starship.thinShell({ budgets })`
-caps branch points per function in I/O shells. Start each budget just above today's largest file
+caps branch points per function in I/O shells outside the `src/repo/` and `src/http/` adapters,
+which `starship/adapter-branches` already caps. Start each budget just above today's largest file
 or function, then lower it as you split. The last budget whose paths match a file wins, so list
 the general budget first and the exceptions after it.
 
@@ -148,11 +157,28 @@ and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effe
 
 Add `Starship.oracle()` to `packs` (`starship lint` loads the oracle plugin automatically), then
 follow the `oracles-setup` skill for one package. `starship oracle --allow-gaps` explores; only a
-run with no gaps closes the work. Then tighten in this order:
+run with no gaps closes the work.
 
-1. `strict` rules for the packages whose code every oracle must own.
+The pack also turns on two rules that reach past oracle files:
+
+- `oracle/require-oracle-tests`: every test file names its kind (`*.oracle.test.*`,
+  `*.contract.test.*`, or `*.e2e.test.*`), contract tests sit at the boundary (under `src/repo/`
+  and `src/http/` in `domain` and `vendor` packages), and shared fixtures move into
+  `*.testkit.*` files. Rename what you can in the same PR, and record a sunset whose `waiveLint`
+  lists `oracle/require-oracle-tests` for the files still waiting.
+- Kind-derived strict ownership: every `shared`, `domain`, and `vendor` package fails
+  `starship oracle` on code no oracle owns, apart from the adapter files that pass the I/O walls.
+  Record a sunset whose `waiveOwnership` lists each package or path that has no oracles yet, and
+  shrink it as oracles land.
+
+Then tighten in this order:
+
+1. `strict` rules for the `platform`, `app`, and `tooling` packages whose code every oracle must
+   own.
 2. `lock: {}` and a first `starship oracle lock`, with the laws approved by a human.
 3. `maxStatementChars` and `banFakeAttribution`, which keep new laws short and honest.
+4. `Starship.e2e({ workspaces })` once an E2E workspace exists, first with `coverage: false`, then
+   with the API and route targets it must reach.
 
 ## 12. The remaining packs and core
 

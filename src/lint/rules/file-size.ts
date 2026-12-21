@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { AstComment, RuleDefinition } from "./ast.ts";
 import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
 
@@ -54,7 +54,7 @@ export const fileSize: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Keep each non-test file within the line budget the fileSize pack in starship.config.ts gives its path, counting lines that hold code (blank and comment-only lines do not count); the last budget whose paths match the file wins.",
+        "Keep each production file (not a test or testkit) within the line budget the fileSize pack in starship.config.ts gives its path, counting lines that hold code (blank and comment-only lines do not count); the last budget whose paths match the file wins.",
     },
     schema: [
       {
@@ -71,7 +71,9 @@ export const fileSize: RuleDefinition = {
     const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
     const file = resolve(context.filename);
     const rel =
-      options === undefined || isTestFile(file) ? undefined : repoRelative(options.root, file);
+      options === undefined || isTestSupportFile(file)
+        ? undefined
+        : repoRelative(options.root, file);
     const budget =
       options === undefined || rel === undefined ? undefined : budgetOf(options.budgets, rel);
     if (rel === undefined || budget === undefined) {

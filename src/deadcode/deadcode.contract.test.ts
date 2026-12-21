@@ -63,6 +63,34 @@ const LIB = {
 };
 
 describe("checkDeadCode", () => {
+  test("reaches a testkit only through a test, reports an unused testkit as dead, skips unused testkit exports, and keeps a testkit's dynamic import from silencing dead files", () => {
+    const report = run(
+      {
+        "package.json": ROOT,
+        ...LIB,
+        "packages/lib/src/index.ts": "export const api = 1;\n",
+        "packages/lib/src/orders.testkit.ts": [
+          'import { api } from "./index.ts";',
+          "export const seed = api;",
+          "export const spareFixture = 2;",
+          "",
+        ].join("\n"),
+        "packages/lib/src/orders.contract.test.ts":
+          'import { seed } from "./orders.testkit.ts";\nexport const t = seed;\n',
+        "packages/lib/src/stale.testkit.ts":
+          'export const loaded = await import(process.env.FIXTURE ?? "./index.ts");\n',
+        "packages/lib/src/orphan.ts": "export const lost = 1;\n",
+      },
+      ["@x/lib"],
+    );
+    expect(linesOf(report)).toEqual([
+      "fail dead packages/lib/src/orphan.ts",
+      "fail dead packages/lib/src/stale.testkit.ts",
+    ]);
+    expect(report.notes).toEqual([]);
+    expect([report.files, report.reachable, report.unusedExports]).toEqual([4, 2, 0]);
+  });
+
   test("reports files no entry reaches and exports no reached module imports, with the fix the file allows", () => {
     const report = run(
       {

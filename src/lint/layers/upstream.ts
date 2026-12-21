@@ -286,6 +286,9 @@ export const TESTING_RULES: ReadonlySet<string> = new Set([
   "starship/no-real-timers-in-tests",
   "starship/no-source-reads-in-tests",
   "starship/no-inline-lint-disable-in-tests",
+  "starship/no-test-doubles",
+  "starship/no-snapshot-tests",
+  "starship/no-dom-render-tests",
   "no-only-tests/no-only-tests",
   "vitest/require-awaited-expect-poll",
 ]);

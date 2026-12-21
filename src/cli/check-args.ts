@@ -8,6 +8,7 @@ export const CHECK_STEPS = [
   "context",
   "prose",
   "deadcode",
+  "e2e",
   "lock",
   "lint",
   "oracle",
@@ -23,6 +24,7 @@ export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = [
   "context",
   "prose",
   "deadcode",
+  "e2e",
   "lock",
 ];
 

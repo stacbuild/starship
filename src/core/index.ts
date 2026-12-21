@@ -13,6 +13,7 @@ export { globCovers, matchGlob, matchGlobWithin, pathSegments } from "./glob.ts"
 export { packLayers, PYRAMID_TAGS } from "./layers.ts";
 export type { PackLayers, PyramidPack, PyramidTag } from "./layers.ts";
 export {
+  AdapterBudget,
   AmbientEnvPack,
   BoundariesPack,
   ContextPack,
@@ -20,12 +21,16 @@ export {
   CustomRulesPack,
   DatabasePack,
   DeadCodePack,
+  E2eCoverageConfig,
+  E2eCoverageExemption,
+  E2ePack,
   EffectPack,
   EnvModule,
   ExternalImportBanConfig,
   ExternalImportsPack,
   FileBudget,
   FileSizePack,
+  IoWallsPack,
   LintBugsPack,
   LintStylePack,
   OracleLock,
@@ -43,7 +48,14 @@ export {
   ThinShellPack,
   TsconfigPack,
 } from "./packs.ts";
-export { exportTargets, matchPackagePattern, PackagePattern, packageNameOf } from "./patterns.ts";
+export {
+  exportTargets,
+  matchModulePattern,
+  matchPackagePattern,
+  ModulePattern,
+  PackagePattern,
+  packageNameOf,
+} from "./patterns.ts";
 export type { PackageExports } from "./patterns.ts";
 export {
   compilePolicy,
@@ -79,6 +91,7 @@ export {
   RuleExample,
   RuleSelector,
   StarshipKind,
+  STRICT_KINDS,
   Subpath,
   SubpathPrefix,
   UiWorkspaceConfig,
@@ -91,6 +104,32 @@ export {
 export type { RuleMeta } from "./schema.ts";
 export { Starship, StarshipConfig } from "./starship.ts";
 export type { StarshipConfigInput } from "./starship.ts";
+export {
+  CONTRACT_FILES_GLOB,
+  E2E_FILES_GLOB,
+  evaluateTestPlacement,
+  isContractFile,
+  isDeclarationFile,
+  isE2eFile,
+  isOracleFile,
+  isProductionFile,
+  isSourceFile,
+  isTestFile,
+  isTestkitFile,
+  isTestSupportFile,
+  ORACLE_FILES_GLOB,
+  SOURCE_EXTENSIONS,
+  TEST_FILES_GLOB,
+  TEST_KINDS,
+  TESTKIT_FILES_GLOB,
+  testKindOf,
+} from "./test-kinds.ts";
+export type {
+  TestKind,
+  TestPlacement,
+  TestPlacementInput,
+  TestPlacementReason,
+} from "./test-kinds.ts";
 export {
   evaluateTsconfigs,
   RELAXABLE_TSCONFIG_FLAGS,

@@ -209,6 +209,228 @@ export const LINT_RULE_META = {
         "src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.",
     },
   },
+  "starship/io-imports": {
+    id: "starship/io-imports",
+    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all. Type-only imports carry no I/O and pass.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Change an import used only for types to `import type`.",
+      },
+      {
+        safety: "care",
+        text: "Move the code that reaches the database into src/repo/, or the code that speaks HTTP into src/http/, behind a service the rest of the package requires.",
+      },
+      {
+        safety: "care",
+        text: "Move I/O out of a shared package into the platform, domain, or vendor package that owns it.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunset waiveLint entry while the move lands.",
+      },
+    ],
+    example: {
+      finding: 'packages/accounts/src/accounts.ts imports DbClient from "@acme/db"',
+      fixed:
+        "packages/accounts/src/repo/accounts.ts owns the DbClient queries, and src/accounts.ts re-exports the service",
+    },
+  },
+  "starship/adapter-io": {
+    id: "starship/adapter-io",
+    why: "Strict oracle ownership skips adapters because they do I/O; a file under src/repo/ or src/http/ that reaches no database or HTTP module is pure code hiding from its oracle.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move the pure file out of src/repo/ or src/http/ into the package's core, where an oracle owns it.",
+      },
+      {
+        safety: "care",
+        text: "Merge the file into the adapter that does the I/O it supports.",
+      },
+    ],
+    example: {
+      finding: "packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module",
+      fixed: "packages/tickets/src/parse.ts holds the parser, and an oracle owns it",
+    },
+  },
+  "starship/adapter-branches": {
+    id: "starship/adapter-branches",
+    why: "An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Write a default for an absent value with ??, which does not count as a branch.",
+      },
+      {
+        safety: "care",
+        text: "Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter.",
+      },
+      {
+        safety: "care",
+        text: "Split a fat adapter file along its tables or endpoints.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to change Starship.ioWalls adapters caps, or to record a sunset waiveLint entry while the extraction lands.",
+      },
+    ],
+    example: {
+      finding:
+        "Adapter packages/market/src/repo/ledger.ts has 22 branch points, over the 12-branch file budget.",
+      fixed: "src/ledger-rules.ts#refusalOf decides, an oracle owns it, and the repo calls it",
+    },
+  },
+  "starship/no-test-doubles": {
+    id: "starship/no-test-doubles",
+    why: "A spy or mock function proves only that the code called what the test expected it to call, which restates the implementation; a fake Layer with real behavior lets the test check outcomes.",
+    ways: [
+      {
+        safety: "care",
+        text: "Provide a fake Layer whose service keeps state, and assert on the state or the program's result.",
+      },
+      {
+        safety: "care",
+        text: "Pass a plain function that records its input into an array the test reads.",
+      },
+    ],
+    example: {
+      finding: "expect(send).toHaveBeenCalledWith(order)",
+      fixed: "expect(yield* Outbox.sent).toEqual([order])",
+    },
+  },
+  "starship/no-snapshot-tests": {
+    id: "starship/no-snapshot-tests",
+    why: "A snapshot records whatever the code produced and asserts it never changes, so it checks no rule and is accepted blindly on every update.",
+    ways: [
+      {
+        safety: "care",
+        text: "Assert the specific fields or properties the behavior promises.",
+      },
+      {
+        safety: "care",
+        text: "State the rule as an oracle law over generated inputs.",
+      },
+    ],
+    example: {
+      finding: "expect(render(order)).toMatchSnapshot()",
+      fixed: "expect(summaryOf(order).total).toBe(1200)",
+    },
+  },
+  "starship/no-dom-render-tests": {
+    id: "starship/no-dom-render-tests",
+    why: "Rendering markup in a test checks the view's text, not its decisions; the decisions belong in a pure view-model an oracle owns, and real browsers belong in E2E tests.",
+    ways: [
+      {
+        safety: "care",
+        text: "Extract the decision the component makes into a pure view-model function and own it with an oracle.",
+      },
+      {
+        safety: "care",
+        text: "Cover the rendered page in an E2E test that drives a real browser.",
+      },
+    ],
+    example: {
+      finding: 'import { renderToStaticMarkup } from "react-dom/server"',
+      fixed: "src/features/cards/card-view.ts#spendActionsOf decides, and an oracle owns it",
+    },
+  },
+  "starship/contract-boundary": {
+    id: "starship/contract-boundary",
+    why: "A contract test exists to check our code against a real boundary; one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Rename the file to <name>.oracle.test.<ext> and state its rules as oracle laws.",
+      },
+      {
+        safety: "care",
+        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to list the harness module in Starship.oracle contractBoundaries.",
+      },
+    ],
+    example: {
+      finding: "src/repo/orders.contract.test.ts imports only the pure pricing module",
+      fixed: "src/repo/orders.contract.test.ts opens a test database through the Postgres harness",
+    },
+  },
+  "starship/no-test-imports": {
+    id: "starship/no-test-imports",
+    why: "Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move the shared value into a production module and import it from both sides.",
+      },
+      {
+        safety: "care",
+        text: "Pass the fake in through a Layer at the test's composition root.",
+      },
+    ],
+    example: {
+      finding: 'src/orders.ts imports "./orders.testkit.ts"',
+      fixed: "src/orders.testkit.ts imports src/orders.ts, never the reverse",
+    },
+  },
+  "starship/e2e-no-retries": {
+    id: "starship/e2e-no-retries",
+    why: "A retry turns a flaky E2E test green and hides the fault; E2E tests run once and a failure is a fault to fix.",
+    ways: [
+      { safety: "safe", text: "Set retries to 0." },
+      {
+        safety: "care",
+        text: "Replace the race the retry hides with a wait for the condition, such as expect.poll or locator.waitFor().",
+      },
+    ],
+    example: {
+      finding: "test.describe.configure({ retries: 2 })",
+      fixed: "test.describe.configure({ retries: 0 })",
+    },
+  },
+  "starship/e2e-no-blind-sleeps": {
+    id: "starship/e2e-no-blind-sleeps",
+    why: "A fixed sleep is too short on a slow run and wasted time on a fast one; an E2E test waits for the condition it needs.",
+    ways: [
+      {
+        safety: "care",
+        text: "Wait for the condition with expect.poll, toPass({ timeout }), or locator.waitFor().",
+      },
+      {
+        safety: "care",
+        text: "Bound a real wait with AbortSignal.timeout on the request that needs it.",
+      },
+    ],
+    example: {
+      finding: "await page.waitForTimeout(2000)",
+      fixed: 'await expect(page.getByText("Paid")).toBeVisible()',
+    },
+  },
+  "starship/e2e-no-internal-imports": {
+    id: "starship/e2e-no-internal-imports",
+    why: "E2E tests drive the deployed system from outside; importing domain, vendor, or app code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.",
+    ways: [
+      {
+        safety: "care",
+        text: "Drive the behavior through the public API or the browser instead of calling the package.",
+      },
+      {
+        safety: "care",
+        text: "Import shared wire types and clients, which E2E tests may use.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to add the seeding module to Starship.e2e allowImports.",
+      },
+    ],
+    example: {
+      finding: 'tooling/e2e/src/checkout.e2e.test.ts imports "@acme/orders"',
+      fixed:
+        "tooling/e2e/src/checkout.e2e.test.ts calls the orders endpoint through the typed API client",
+    },
+  },
 } satisfies { readonly [id: string]: RuleMeta };
 
 export type LintRuleId = keyof typeof LINT_RULE_META;

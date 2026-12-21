@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { evaluateAllowedPath, formatOxlintMessage } from "../../core/index.ts";
 import { Schema } from "effect";
-import { isTestFile } from "../test-files.ts";
+import { isTestSupportFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
 import {
   cachedOptions,
@@ -31,7 +31,7 @@ export const allowedPaths: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep every linted file of a workspace that declares allowedPaths in starship.config.ts under one of those paths, test files aside, through @stacbuild/starship/core's evaluateAllowedPath.",
+        "Keep every linted file of a workspace that declares allowedPaths in starship.config.ts under one of those paths, test files and testkits aside, through @stacbuild/starship/core's evaluateAllowedPath.",
     },
     schema: [
       {
@@ -57,7 +57,7 @@ export const allowedPaths: RuleDefinition = {
         ? undefined
         : evaluateAllowedPath(current, {
             fileRelative: packageRelative(current, rel),
-            isTest: isTestFile(file),
+            isTest: isTestSupportFile(file),
           });
     if (found === undefined) {
       return {};

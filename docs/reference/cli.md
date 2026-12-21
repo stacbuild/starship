@@ -48,12 +48,13 @@ enabled step in order:
 | `context` | `Starship.context()` | Context-plane files, line caps, links, and template placeholders |
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
 | `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
+| `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag |
 | `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
 | `lint` | always | `starship lint` |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
 
-`tsconfig`, `prose`, and `deadcode` share one listing of the files git tracks (or, outside a git
-repository, a walk of the tree). The `context` step does not run the prose rules:
+`tsconfig`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
+git repository, a walk of the tree). The `context` step does not run the prose rules:
 `--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
 `waiveLint` names `starship/dead-file` or `starship/unused-export` for a path downgrades that
 `deadcode` finding to a `!` warning.
@@ -66,8 +67,8 @@ only `lint` or `oracle` respectively while still running unaffected steps.
 
 | Option | Effect |
 | :--- | :--- |
-| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
-| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
+| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
 
@@ -156,7 +157,7 @@ four.
 | Option | Effect |
 | :--- | :--- |
 | `--allow-gaps` | Report gaps without failing. For exploration only. |
-| `--strict-ownership` | Also fail on any mutant in a function no oracle owns, in every package. `Starship.oracle({ strict })` turns this on per package. |
+| `--strict-ownership` | Also fail on any mutant in a function no oracle owns, in every package. Without it, only strict packages fail on unowned code (see below). |
 | `--daemon` | Reuse a warm per-package `oracle-gaps` daemon for local loops. CI runs cold. |
 | `--stop-daemon` | Stop each package's warm daemon, then exit. |
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
@@ -171,6 +172,15 @@ four.
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--docs` | Print the directory of the `@tanstack/oracles` reference docs. |
 | `-h`, `--help` | Print the oracle usage. |
+
+With `Starship.oracle()` in `packs`, every `shared`, `domain`, and `vendor` package is strict, and
+so is each `platform`, `app`, or `tooling` package a `Starship.oracle({ strict })` rule selects: a
+mutant in code no oracle owns fails the run. Each run leaves out of ownership the selecting rules'
+`exclude` paths, every production file under `src/repo/**` or `src/http/**` of a `domain` or
+`vendor` package that passes Lock B1 and Lock B2 (`evaluateAdapterLocks`, the predicate behind
+`starship/adapter-io` and `starship/adapter-branches`), and the `waiveOwnership` paths of the
+sunsets ledger. An adapter that fails either lock is owned, even when lint has not run. See
+[Strict ownership](config.md#strict-ownership).
 
 Exit codes: 0 when every oracle file loads and runs a law, every law passes, every calibration
 rejects its wrong answer, every declared state is entered, and no gap is left (or the package has

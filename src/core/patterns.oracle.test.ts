@@ -1,12 +1,12 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { exportTargets, matchPackagePattern } from "./patterns.ts";
+import { exportTargets, matchModulePattern, matchPackagePattern } from "./patterns.ts";
 
 const LAW = {
   statement:
-    "matchPackagePattern(pattern, specifier) holds exactly when the pattern matches packageNameOf(specifier), where * matches any run of characters other than / and every other character matches itself, so @scope/* matches every package of the scope and node:fs matches node:fs/promises; relative and absolute specifiers match no pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else the targets of every single-* key whose prefix and suffix bracket the subpath, with * replaced by the middle; without exports it returns main (else index) for the root and the subpath otherwise.",
+    "matchPackagePattern(pattern, specifier) holds exactly when the pattern matches packageNameOf(specifier), where * matches any run of characters other than / and every other character matches itself, so @scope/* matches every package of the scope and node:fs matches node:fs/promises; matchModulePattern holds when the pattern matches the specifier or a prefix of it ending before a /, so @a/b/* matches @a/b/c/d but not @a/b. Relative and absolute specifiers match no pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else the targets of every single-* key whose prefix and suffix bracket the subpath, with * replaced by the middle; without exports it returns main (else index) for the root and the subpath otherwise.",
   authority:
-    "Starship M2 blueprint, section 1.3 (package patterns for custom rule deny lists and externalImports bans, and exportTargets shared by lint resolution and dead-code entries).",
+    "Starship M2 blueprint, section 1.3 (package patterns for custom rule deny lists and externalImports bans, and exportTargets shared by lint resolution and dead-code entries); Starship M3 blueprint, sections 4 and 6 (module patterns with subpaths, such as @umpulse/db/schema/* and @umpulse/testing/postgres, for Starship.e2e allowImports and Starship.oracle contractBoundaries).",
   limits:
     "Patterns and specifiers come from a fixed vocabulary of package names, scope globs, node: and bun: modules, relative and absolute paths, and names with . + ? characters; exports maps hold up to five keys from a fixed pool with exact, single-*, and two-* keys.",
 } satisfies OracleLaw;
@@ -26,6 +26,11 @@ const PATTERNS = [
   "lodash.merge",
   "a+b",
   "a?b",
+  "@acme/db/schema/*",
+  "@acme/db/runtime",
+  "react/*",
+  "@tanstack/*/devtools",
+  "node:fs/promises",
 ];
 
 const SPECIFIERS = [
@@ -51,6 +56,12 @@ const SPECIFIERS = [
   "./local",
   "../up/x",
   "/abs/path",
+  "@acme/db/schema",
+  "@acme/db/schema/accounts",
+  "@acme/db/schema/accounts/sub",
+  "@acme/db/schemax/accounts",
+  "@acme/db/runtime",
+  "@acme/db/runtimes",
 ];
 
 const EXPORT_KEYS = [".", "./a", "./a/*", "./*.js", "./x*x", "./feat/*", "./*/*"];
@@ -77,6 +88,7 @@ type SpecifierHistory = {
 
 type Expected = {
   readonly matches: ReadonlyArray<boolean>;
+  readonly modules: ReadonlyArray<boolean>;
   readonly targets: ReadonlyArray<ReadonlyArray<string>>;
 };
 
@@ -113,6 +125,17 @@ const isPath = (specifier: string): boolean => /^[./]/.test(specifier);
 const referenceMatch = (query: MatchQuery): boolean =>
   !isPath(query.specifier) && wildcard(query.pattern, referenceName(query.specifier));
 
+const slashPrefixes = (specifier: string): ReadonlyArray<string> => {
+  const parts = specifier.split("/");
+  return parts.slice(1).map((_part, index) => parts.slice(0, index + 1).join("/"));
+};
+
+const referenceModuleMatch = (query: MatchQuery): boolean =>
+  !isPath(query.specifier) &&
+  [query.specifier, ...slashPrefixes(query.specifier)].some((prefix) =>
+    wildcard(query.pattern, prefix),
+  );
+
 const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 const referenceTargets = (query: ExportsQuery, subpath: string): ReadonlyArray<string> => {
@@ -144,6 +167,10 @@ const STATE_SCHEME_SUBMODULE = "scheme-pattern-matches-submodule";
 const STATE_SCHEME_BARE = "scheme-pattern-rejects-bare-builtin";
 const STATE_PATH_REJECTED = "relative-or-absolute-specifier-rejected";
 const STATE_LITERAL = "literal-character-matches-only-itself";
+const STATE_MODULE_SUBPATH = "module-pattern-matches-deeper-subpath";
+const STATE_MODULE_SHORTER = "module-pattern-rejects-shorter-specifier";
+const STATE_MODULE_BOUNDARY = "module-prefix-ends-only-before-slash";
+const STATE_MODULE_WIDER = "module-match-where-package-match-fails";
 const STATE_EXACT = "exports-exact-key";
 const STATE_STAR_KEY = "exports-star-key";
 const STATE_EMPTY_MIDDLE = "exports-star-key-with-empty-middle";
@@ -173,6 +200,29 @@ const matchStates = (query: MatchQuery): ReadonlyArray<string> => {
     !verdict && /[.+?]/.test(query.pattern) && name.length === query.pattern.length
       ? STATE_LITERAL
       : "",
+  ].filter((state) => state !== "");
+};
+
+const moduleStates = (query: MatchQuery): ReadonlyArray<string> => {
+  const verdict = referenceModuleMatch(query);
+  const subpathPattern = query.pattern.split("/").length > (query.pattern.startsWith("@") ? 2 : 1);
+  return [
+    verdict && subpathPattern && !wildcard(query.pattern, query.specifier)
+      ? STATE_MODULE_SUBPATH
+      : "",
+    !verdict &&
+    subpathPattern &&
+    !isPath(query.specifier) &&
+    query.pattern.startsWith(`${query.specifier}/`)
+      ? STATE_MODULE_SHORTER
+      : "",
+    !verdict &&
+    !isPath(query.specifier) &&
+    !query.pattern.includes("*") &&
+    query.specifier.startsWith(query.pattern)
+      ? STATE_MODULE_BOUNDARY
+      : "",
+    verdict && !referenceMatch(query) ? STATE_MODULE_WIDER : "",
   ].filter((state) => state !== "");
 };
 
@@ -235,6 +285,13 @@ const SHOWCASE_MATCHES: ReadonlyArray<MatchQuery> = [
   { pattern: "a?b", specifier: "axb" },
   { pattern: "a?b", specifier: "a?b" },
   { pattern: "*/*", specifier: "@vitest/expect/sub" },
+  { pattern: "@acme/db/schema/*", specifier: "@acme/db/schema/accounts/sub" },
+  { pattern: "@acme/db/schema/*", specifier: "@acme/db/schema" },
+  { pattern: "@acme/db/runtime", specifier: "@acme/db/runtimes" },
+  { pattern: "react", specifier: "react-dom/client" },
+  { pattern: "*", specifier: "@vitest/expect" },
+  { pattern: "react/*", specifier: "react/jsx-runtime" },
+  { pattern: "node:fs/promises", specifier: "node:fs" },
 ];
 
 oracleProperty({
@@ -243,7 +300,7 @@ oracleProperty({
   law: LAW,
   histories: {
     arbitrary: fc.record({
-      matches: fc.array(matchArbitrary, { minLength: 1, maxLength: 12 }),
+      matches: fc.array(matchArbitrary, { minLength: 1, maxLength: 20 }),
       exports: exportsArbitrary,
     }),
     runs: 200,
@@ -255,6 +312,10 @@ oracleProperty({
       STATE_SCHEME_BARE,
       STATE_PATH_REJECTED,
       STATE_LITERAL,
+      STATE_MODULE_SUBPATH,
+      STATE_MODULE_SHORTER,
+      STATE_MODULE_BOUNDARY,
+      STATE_MODULE_WIDER,
       STATE_EXACT,
       STATE_STAR_KEY,
       STATE_EMPTY_MIDDLE,
@@ -274,6 +335,10 @@ oracleProperty({
           STATE_SCHEME_BARE,
           STATE_PATH_REJECTED,
           STATE_LITERAL,
+          STATE_MODULE_SUBPATH,
+          STATE_MODULE_SHORTER,
+          STATE_MODULE_BOUNDARY,
+          STATE_MODULE_WIDER,
           STATE_EXACT,
           STATE_STAR_KEY,
           STATE_EMPTY_MIDDLE,
@@ -315,6 +380,7 @@ oracleProperty({
   },
   model: (history): Expected => ({
     matches: history.matches.map(referenceMatch),
+    modules: history.matches.map(referenceModuleMatch),
     targets: history.exports.subpaths.map((subpath) => referenceTargets(history.exports, subpath)),
   }),
   driver: (history, observe) => {
@@ -322,6 +388,12 @@ oracleProperty({
       "matches",
       history.matches.map((query) =>
         attempt(() => matchPackagePattern(query.pattern, query.specifier)),
+      ),
+    );
+    observe(
+      "modules",
+      history.matches.map((query) =>
+        attempt(() => matchModulePattern(query.pattern, query.specifier)),
       ),
     );
     const exports = exportsRecord(history.exports);
@@ -341,6 +413,12 @@ oracleProperty({
       expected.matches,
     ) ??
     differs(
+      "modules",
+      "module pattern verdicts",
+      observed(observations, "modules")?.value,
+      expected.modules,
+    ) ??
+    differs(
       "targets",
       "export targets",
       observed(observations, "targets")?.value,
@@ -349,6 +427,7 @@ oracleProperty({
     pass,
   reached: (history) => [
     ...history.matches.flatMap(matchStates),
+    ...history.matches.flatMap(moduleStates),
     ...exportsStates(history.exports),
   ],
   calibrations: [
@@ -360,6 +439,17 @@ oracleProperty({
         observations.map((observation) =>
           observation.checkpoint === "matches"
             ? { ...observation, value: SHOWCASE_MATCHES.map(() => true) }
+            : observation,
+        ),
+    },
+    {
+      name: "matching a module pattern against the package name only fails",
+      law: "module pattern verdicts",
+      history: { constructed: "every pattern verdict and every keyed export lookup" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "modules"
+            ? { ...observation, value: SHOWCASE_MATCHES.map(referenceMatch) }
             : observation,
         ),
     },

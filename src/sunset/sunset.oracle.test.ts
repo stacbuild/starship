@@ -167,6 +167,7 @@ type EntryPlan = {
   readonly dagEdges: ReadonlyArray<DagEdgePlan>;
   readonly imports: ReadonlyArray<ImportPlan>;
   readonly lint: ReadonlyArray<LintPlan>;
+  readonly ownership: ReadonlyArray<string>;
 };
 
 type SunsetHistory = {
@@ -225,6 +226,7 @@ const entryArbitrary: fc.Arbitrary<EntryPlan> = fc.record({
     }),
     { maxLength: 3 },
   ),
+  ownership: fc.array(fc.constantFrom(...keys(LINT_PATHS)), { maxLength: 4 }),
 });
 
 const versionsArbitrary = fc.subarray(VERSIONS);
@@ -250,6 +252,7 @@ type WaiverFields = {
   waiveDagEdges?: ReadonlyArray<DagEdgePlan>;
   waiveImports?: ReadonlyArray<ImportPlan>;
   waiveLint?: ReadonlyArray<LintPlan>;
+  waiveOwnership?: ReadonlyArray<{ readonly path: string }>;
 };
 
 const waiverFields = (plan: EntryPlan): WaiverFields => {
@@ -265,6 +268,9 @@ const waiverFields = (plan: EntryPlan): WaiverFields => {
   }
   if (plan.lint.length > 0) {
     fields.waiveLint = plan.lint;
+  }
+  if (plan.ownership.length > 0) {
+    fields.waiveOwnership = plan.ownership.map((path) => ({ path }));
   }
   return fields;
 };
@@ -348,6 +354,7 @@ type WaiverSummary = {
     readonly files: ReadonlyArray<string>;
     readonly rules: ReadonlyArray<readonly [string, string]>;
   }>;
+  readonly ownershipPaths: ReadonlyArray<string>;
 };
 
 const summarizeWaivers = (waivers: SunsetWaivers): WaiverSummary => ({
@@ -358,6 +365,7 @@ const summarizeWaivers = (waivers: SunsetWaivers): WaiverSummary => ({
     files: override.files,
     rules: Object.entries(override.rules),
   })),
+  ownershipPaths: waivers.ownershipPaths,
 });
 
 type Outcome = {
@@ -393,6 +401,7 @@ const NO_WAIVERS: WaiverSummary = {
   imports: [],
   dagEdges: [],
   lintOverrides: [],
+  ownershipPaths: [],
 };
 
 const declaredOf = (plans: ReadonlyArray<EntryPlan>): WaiverSummary => {
@@ -426,6 +435,16 @@ const declaredOf = (plans: ReadonlyArray<EntryPlan>): WaiverSummary => {
         .toSorted((a, b) => a.localeCompare(b))
         .map((rule) => [rule, "off"] as const),
     })),
+    ownershipPaths: [
+      ...new Set(
+        plans.flatMap((plan) =>
+          plan.ownership.flatMap((path) => {
+            const normal = normalOf(LINT_PATHS, path);
+            return normal === null ? [] : [normal];
+          }),
+        ),
+      ),
+    ],
   };
 };
 
@@ -538,6 +557,27 @@ const commandVerdicts = (
       ];
 };
 
+const pathWaiverVerdicts = (
+  history: SunsetHistory,
+  plan: EntryPlan,
+  index: number,
+  label: string,
+  path: string,
+): ReadonlyArray<ObservedFinding> => {
+  const normal = normalOf(LINT_PATHS, path);
+  if (normal === null) {
+    return [ownedFailure("schema", plan, index, `${label} must stay a repo-relative path`)];
+  }
+  return [
+    ...(tracks(history, normal)
+      ? []
+      : [ownedFailure("orphan", plan, index, `${label} matches no tracked repository file`)]),
+    ...(covers(plan, normal)
+      ? []
+      : [ownedFailure("schema", plan, index, `${label} is not covered by this entry's paths`)]),
+  ];
+};
+
 const entryVerdicts = (
   history: SunsetHistory,
   plan: EntryPlan,
@@ -563,21 +603,18 @@ const entryVerdicts = (
             ),
           ],
     ),
-    ...plan.lint.flatMap((waiver) => {
-      const label = `lint waiver ${waiver.rule} at ${waiver.path}`;
-      const normal = normalOf(LINT_PATHS, waiver.path);
-      if (normal === null) {
-        return [ownedFailure("schema", plan, index, `${label} must stay a repo-relative path`)];
-      }
-      return [
-        ...(tracks(history, normal)
-          ? []
-          : [ownedFailure("orphan", plan, index, `${label} matches no tracked repository file`)]),
-        ...(covers(plan, normal)
-          ? []
-          : [ownedFailure("schema", plan, index, `${label} is not covered by this entry's paths`)]),
-      ];
-    }),
+    ...plan.lint.flatMap((waiver) =>
+      pathWaiverVerdicts(
+        history,
+        plan,
+        index,
+        `lint waiver ${waiver.rule} at ${waiver.path}`,
+        waiver.path,
+      ),
+    ),
+    ...plan.ownership.flatMap((path) =>
+      pathWaiverVerdicts(history, plan, index, `ownership waiver at ${path}`, path),
+    ),
     ...plan.paths.flatMap((path) =>
       tracks(history, normalOf(ENTRY_PATHS, path))
         ? []
@@ -713,6 +750,7 @@ const ObservedWaivers = Schema.Struct({
       rules: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
     }),
   ),
+  ownershipPaths: Schema.Array(Schema.String),
 });
 
 const ObservedOutcome = Schema.Struct({
@@ -747,16 +785,16 @@ const VERDICTS_LAW = {
   statement:
     "evaluateSunsets(entries, facts) checks today as a real YYYY-MM-DD date first, then evaluates each entry in order, reporting duplicate ids, invalid expires, uncovered or repo-escaping waivers, orphaned paths (never matching empty, relative-escape, or absolute paths), semver trigger syntax/versions/satisfaction, command triggers (run once per id: 0 due, 1 pending, else command-error with code/signal and stderr), and passed expires. Findings include owner and handoff (plus reason and remove when due). Under warnDue, due findings downgrade to warnings; all other failures stay fail.",
   authority:
-    "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests and lint paths must be covered by paths).",
+    "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests, lint paths, and ownership paths must be covered by paths).",
   limits:
     "Entries come from fixed pools of four ids, ten entry paths, four manifests, eight lint paths, three rules, six expiry dates, four todays, thirteen ranges, three versions, and five command outcomes; tracked files are a subset of four files. The glob, version lookup, semver satisfaction, and command runner are injected: the oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a trailing `**`, satisfaction ignores the range, and the law does not establish how the Bun shell lists files, reads versions, or spawns commands.",
 } satisfies OracleLaw;
 
 const REVOCATION_LAW = {
   statement:
-    "An entry stays active exactly when no fail finding carries its id, so any schema error, orphan, broken command, or (without warnDue) due trigger or expiry revokes every waiver for that id; under warnDue, due entries stay active. Active waivers preserve entry order with normalized manifests and sorted lint rules per in-repo path ([path, path/**]). sunsetWaivers applies the same rules across all entries without widening any waiver beyond clean entries.",
+    "An entry stays active exactly when no fail finding carries its id, so any schema error, orphan, broken command, or (without warnDue) due trigger or expiry revokes every waiver for that id; under warnDue, due entries stay active. Active waivers preserve entry order with normalized manifests, sorted lint rules per in-repo path ([path, path/**]), and each normalized in-repo ownership path once. sunsetWaivers applies the same rules across all entries without widening any waiver beyond clean entries.",
   authority:
-    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), and the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys.",
+    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active).",
   limits:
     "Same pools and injected facts as the verdicts law. The law covers what evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the Oxlint config apply the waivers.",
 } satisfies OracleLaw;
@@ -783,6 +821,9 @@ const S_UNCOVERED_MANIFEST = "waiver-manifest-uncovered";
 const S_LINT_ESCAPING = "lint-path-leaves-repository";
 const S_LINT_ORPHAN = "lint-path-orphan";
 const S_LINT_UNCOVERED = "lint-path-uncovered";
+const S_OWNERSHIP_ESCAPING = "ownership-path-leaves-repository";
+const S_OWNERSHIP_ORPHAN = "ownership-path-orphan";
+const S_OWNERSHIP_UNCOVERED = "ownership-path-uncovered";
 const S_DUPLICATE = "duplicate-id";
 const S_WARN_DUE = "warn-due-downgrades-due";
 const S_WARN_DUE_FAILS = "warn-due-keeps-failures";
@@ -857,6 +898,16 @@ const waiverStates = (history: SunsetHistory, plan: EntryPlan): ReadonlyArray<st
       ...(covers(plan, normal) ? [] : [S_LINT_UNCOVERED]),
     ];
   }),
+  ...plan.ownership.flatMap((path) => {
+    const normal = normalOf(LINT_PATHS, path);
+    if (normal === null) {
+      return [S_OWNERSHIP_ESCAPING];
+    }
+    return [
+      ...(tracks(history, normal) ? [] : [S_OWNERSHIP_ORPHAN]),
+      ...(covers(plan, normal) ? [] : [S_OWNERSHIP_UNCOVERED]),
+    ];
+  }),
 ];
 
 const verdictStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
@@ -887,7 +938,9 @@ const plan = (
   id: string,
   paths: ReadonlyArray<string>,
   trigger: TriggerPlan,
-  extra: Partial<Pick<EntryPlan, "quarantine" | "dagEdges" | "imports" | "lint">> = {},
+  extra: Partial<
+    Pick<EntryPlan, "quarantine" | "dagEdges" | "imports" | "lint" | "ownership">
+  > = {},
 ): EntryPlan => ({
   id,
   paths,
@@ -896,6 +949,7 @@ const plan = (
   dagEdges: [],
   imports: [],
   lint: [],
+  ownership: [],
   ...extra,
 });
 
@@ -963,6 +1017,9 @@ oracleProperty({
       S_LINT_ESCAPING,
       S_LINT_ORPHAN,
       S_LINT_UNCOVERED,
+      S_OWNERSHIP_ESCAPING,
+      S_OWNERSHIP_ORPHAN,
+      S_OWNERSHIP_UNCOVERED,
       S_DUPLICATE,
       S_WARN_DUE,
       S_WARN_DUE_FAILS,
@@ -1045,6 +1102,9 @@ oracleProperty({
           S_LINT_ESCAPING,
           S_LINT_ORPHAN,
           S_LINT_UNCOVERED,
+          S_OWNERSHIP_ESCAPING,
+          S_OWNERSHIP_ORPHAN,
+          S_OWNERSHIP_UNCOVERED,
         ],
         build: () =>
           scene([
@@ -1062,6 +1122,7 @@ oracleProperty({
                 { rule: "no-console", path: "gone/c.ts" },
                 { rule: "no-console", path: LIB_BACKSLASHED },
               ],
+              ownership: ["/lib/b.ts", "gone/c.ts", LIB_BACKSLASHED],
             }),
           ]),
       },
@@ -1153,9 +1214,13 @@ const R_NORMALIZED = "waiver-paths-normalized";
 const R_ESCAPING_DROPPED = "escaping-lint-path-dropped";
 const R_QUARANTINE_ACTIVE = "quarantine-active";
 const R_QUARANTINE_REVOKED = "quarantine-revoked";
+const R_OWNERSHIP_ACTIVE = "ownership-waived-once-per-path";
+const R_OWNERSHIP_REVOKED = "ownership-waiver-revoked";
+const R_OWNERSHIP_ESCAPING_DROPPED = "escaping-ownership-path-dropped";
 
 const declares = (plan: EntryPlan): boolean =>
-  plan.quarantine === true || plan.dagEdges.length + plan.imports.length + plan.lint.length > 0;
+  plan.quarantine === true ||
+  plan.dagEdges.length + plan.imports.length + plan.lint.length + plan.ownership.length > 0;
 
 const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
   const failing = new Set(
@@ -1187,14 +1252,28 @@ const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): 
       ([...entry.dagEdges, ...entry.imports].some(
         (waiver) => MANIFESTS.get(waiver.manifest) !== waiver.manifest,
       ) ||
-        entry.lint.some((waiver) => normalOf(LINT_PATHS, waiver.path) !== waiver.path))
+        [...entry.lint.map((waiver) => waiver.path), ...entry.ownership].some(
+          (path) => normalOf(LINT_PATHS, path) !== path,
+        ))
         ? [R_NORMALIZED]
         : []),
       ...(entry.lint.some((waiver) => normalOf(LINT_PATHS, waiver.path) === null)
         ? [R_ESCAPING_DROPPED]
         : []),
-    ];
+      ...(entry.ownership.length > 0 ? [revoked ? R_OWNERSHIP_REVOKED : ""] : []),
+      ...(entry.ownership.some((path) => normalOf(LINT_PATHS, path) === null)
+        ? [R_OWNERSHIP_ESCAPING_DROPPED]
+        : []),
+    ].filter((state) => state !== "");
   });
+  if (
+    expected.waivers.ownershipPaths.length <
+    history.entries
+      .filter((entry) => expected.active.includes(entry.id))
+      .flatMap((entry) => entry.ownership).length
+  ) {
+    hit.push(R_OWNERSHIP_ACTIVE);
+  }
   if (expected.waivers.lintOverrides.some((override) => override.rules.length > 1)) {
     hit.push(R_LINT_MERGED);
   }
@@ -1251,6 +1330,15 @@ const declaredBy = (
       }
     }
   }
+  const ownership = waivers.ownershipPaths.find(
+    (path) =>
+      !clean.some((entry) =>
+        entry.ownership.some((declared) => normalOf(LINT_PATHS, declared) === path),
+      ),
+  );
+  if (ownership !== undefined) {
+    return `ownership waiver at ${ownership}`;
+  }
   return waivers.quarantinedPaths
     .filter(
       (path) => !clean.some((entry) => entry.quarantine === true && entry.paths.includes(path)),
@@ -1292,11 +1380,14 @@ oracleProperty({
       R_ESCAPING_DROPPED,
       R_QUARANTINE_ACTIVE,
       R_QUARANTINE_REVOKED,
+      R_OWNERSHIP_ACTIVE,
+      R_OWNERSHIP_REVOKED,
+      R_OWNERSHIP_ESCAPING_DROPPED,
     ],
     constructed: [
       {
         name: "a clean entry keeps every declared waiver",
-        enters: [R_ACTIVE, R_LINT_MERGED, R_NORMALIZED, R_QUARANTINE_ACTIVE],
+        enters: [R_ACTIVE, R_LINT_MERGED, R_NORMALIZED, R_QUARANTINE_ACTIVE, R_OWNERSHIP_ACTIVE],
         build: () =>
           scene([
             plan("s0", ["apps/web", "lib/b.ts"], STATE_LATER, {
@@ -1314,12 +1405,13 @@ oracleProperty({
                 { rule: "no-console", path: "./apps/web/src/" },
                 { rule: "bun:test/expect-expect", path: LIB_BACKSLASHED },
               ],
+              ownership: ["./apps/web/src/", LIB_BACKSLASHED, "apps/web/src/a.ts", LIB_BACKSLASHED],
             }),
           ]),
       },
       {
         name: "an expired entry and an orphaned entry waive nothing",
-        enters: [R_REVOKED, R_EXPIRED_REVOKED, R_QUARANTINE_REVOKED],
+        enters: [R_REVOKED, R_EXPIRED_REVOKED, R_QUARANTINE_REVOKED, R_OWNERSHIP_REVOKED],
         build: () =>
           scene([
             plan("s0", ["apps/web"], expiring("2026-05-31"), {
@@ -1331,6 +1423,7 @@ oracleProperty({
             plan("s1", ["apps/web", "gone/c.ts"], STATE_LATER, {
               imports: [{ manifest: "apps/web/package.json", specifier: "@x/api" }],
               lint: [{ rule: "no-console", path: "apps/web/src/a.ts" }],
+              ownership: ["apps/web/src/a.ts"],
             }),
           ]),
       },
@@ -1363,7 +1456,7 @@ oracleProperty({
       },
       {
         name: "escaping lint paths are dropped from the declared overrides",
-        enters: [R_ESCAPING_DROPPED],
+        enters: [R_ESCAPING_DROPPED, R_OWNERSHIP_ESCAPING_DROPPED],
         build: () =>
           scene([
             plan("s0", ["apps/web"], STATE_LATER, {
@@ -1372,6 +1465,7 @@ oracleProperty({
                 { rule: "no-console", path: "./" },
                 { rule: "no-console", path: "/lib/b.ts" },
               ],
+              ownership: ["../outside.ts", "./", "/lib/b.ts", "apps/web/src/a.ts"],
             }),
           ]),
       },
@@ -1414,6 +1508,18 @@ oracleProperty({
             ...outcome.waivers.imports,
             { sunset: "s0", manifest: "apps/api/package.json", specifier: "@x/api" },
           ],
+        },
+      })),
+    },
+    {
+      name: "waiving ownership of a path no entry declares fails",
+      law: "revocation",
+      history: { constructed: "a clean entry keeps every declared waiver" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        waivers: {
+          ...outcome.waivers,
+          ownershipPaths: [...outcome.waivers.ownershipPaths, "apps/api/package.json"],
         },
       })),
     },

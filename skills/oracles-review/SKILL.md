@@ -46,7 +46,7 @@ one is not ready.
 | **Re-asking an adopted law** | Stopping for approval to strengthen enforcement of a law that is already adopted. |
 | **Model hacking** | A model rule changed to match production output without an authority. Production output is evidence, not authority. |
 | **Unreachable claim** | A claim about a state no constructed history enters, or a reach count nobody measured. Also a state a law depends on that sits in `measured`, where nothing requires it. |
-| **Quiet exclusion** | Any skip, narrowed grammar, added filter or validity predicate, relaxed comparison, disabled lint rule, or exemption, other than probe-only code and the `super()` region of a derived constructor. Also a `Starship.oracle({ strict })` rule whose `exclude` globs grew to cover more than thin I/O adapters, and a business decision (a limit, a state transition, a price, a permission) moved into an excluded path such as `src/repo/` or `src/http/`, where no oracle has to own it. |
+| **Quiet exclusion** | Any skip, narrowed grammar, added filter or validity predicate, relaxed comparison, disabled lint rule, or exemption, other than probe-only code and the `super()` region of a derived constructor. Also a `Starship.oracle({ strict })` rule or sunset `waiveOwnership` entry grown to cover more than thin I/O adapters, and a business decision (a limit, a state transition, a price, a permission) moved into `src/repo/` or `src/http/`, where no oracle has to own it. |
 | **Pinned only** | A fixed example where the law needs a generator dimension. |
 | **Lowered budget** | Fewer `runs`, a removed fixed seed, or a removed constructed history, without a stated reason. |
 | **Inserted, not refactored** | A production change that adds a branch, flag, or path beside a similar old one, or leaves code no law needs. |
@@ -93,11 +93,12 @@ diff. This search is your main job.
 - **An invariant guard without a witness.** A throw for a contradictory
   collaborator signal or an impossible state has no history that reaches it.
   Require a history step that simulates the contradictory signal.
-- **Logic in an excluded path.** A `strict` rule's `exclude` paths should hold
-  only adapters that build a query or request and decode its result. Read
-  each excluded file the change touches: a branch on a domain value, a
-  calculation, or a policy constant there is unowned business logic. Name the
-  pure module it belongs in and the law that should own it.
+- **Logic in an excluded path.** Excluded adapter paths (`src/repo/`,
+  `src/http/`, or an opt-in `strict` rule's `exclude`) should hold only
+  adapters that build a query or request and decode its result. Read each
+  excluded file the change touches: a branch on a domain value, a calculation,
+  or a policy constant there is unowned business logic. Name the pure module it
+  belongs in and the law that should own it.
 - **Unchecked TypeScript in oracle files.** Vitest strips types without
   checking them. Check that the package's `tsconfig.json` covers the oracle
   files, and that its typecheck and `effect-tsgo` pass without `@ts-ignore` or

@@ -31,6 +31,6 @@ Skills live in `.agents/skills` (symlinked into `.claude/skills`; `starship init
 
 ## Tests
 
-Verification splits into three layers: fast local Oracles, real-runtime E2E, and tiny post-deploy smoke checks. Four hard bans: no change-detector mirrors/tombstones, no testing providers/Postgres/OS/SDKs, no speculative micro-races, and no `mock.module` / `vi.mock` (use Effect `Layer`s).
+Every test file names its kind: `*.oracle.test.ts` states laws over pure behavior (run by `bunx starship oracle`), `*.contract.test.ts` checks our code against a real boundary such as Postgres or HTTP (in `domain` and `vendor` packages, only under `src/repo/` and `src/http/`), and `*.e2e.test.ts` drives a running stack from the E2E workspace. Shared fixtures, models, and drivers live in `*.testkit.ts` files, which register no test and which production code never imports. Four hard bans: no change-detector mirrors/tombstones, no testing providers/Postgres/OS/SDKs, no speculative micro-races, and no `mock.module` / `vi.mock` (use Effect `Layer`s); lint also bans spies, snapshots, and DOM render tests.
 
 `oracles.lock` holds the human-reviewed oracle laws once `Starship.oracle({ lock: {} })` turns it on, and `starship check` fails when a law differs from it. Never edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval; show the law diff to the user first.

@@ -1,17 +1,22 @@
-const anyCase = (word: string): string =>
-  word
-    .split("")
-    .map((char) => `[${char.toLowerCase()}${char.toUpperCase()}]`)
-    .join("");
+import { TEST_FILES_GLOB, TESTKIT_FILES_GLOB } from "../core/index.ts";
 
-const TEST_EXTENSIONS = ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
-
-export const TEST_FILES_GLOB = `**/*{.,_}{${anyCase("test")},${anyCase("spec")}}.{${TEST_EXTENSIONS.map(anyCase).join(",")}}`;
+export {
+  CONTRACT_FILES_GLOB,
+  E2E_FILES_GLOB,
+  isContractFile,
+  isE2eFile,
+  isOracleFile,
+  isProductionFile,
+  isTestFile,
+  isTestkitFile,
+  isTestSupportFile,
+  ORACLE_FILES_GLOB,
+  TEST_FILES_GLOB,
+  TEST_KINDS,
+  TESTKIT_FILES_GLOB,
+  testKindOf,
+} from "../core/index.ts";
 
 export const TEST_FILES: ReadonlyArray<string> = [TEST_FILES_GLOB];
 
-const TEST_FILE_PATTERN = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/i;
-
-export function isTestFile(filename: string): boolean {
-  return TEST_FILE_PATTERN.test(filename);
-}
+export const TEST_SUPPORT_FILES: ReadonlyArray<string> = [TEST_FILES_GLOB, TESTKIT_FILES_GLOB];

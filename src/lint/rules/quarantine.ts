@@ -4,20 +4,13 @@ import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
-import { resolveModuleFiles } from "./resolve.ts";
+import { ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
 import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
-
-const QuarantinedPackage = Schema.Struct({
-  name: Schema.String,
-  dir: Schema.String,
-  exports: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-  main: Schema.optionalKey(Schema.String),
-});
 
 const QuarantineOptions = Schema.Struct({
   root: Schema.String,
   paths: Schema.Array(Schema.String),
-  packages: Schema.optionalKey(Schema.Array(QuarantinedPackage)),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(QuarantineOptions));

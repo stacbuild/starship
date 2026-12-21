@@ -230,7 +230,7 @@ function declaredWaivers(root: string, file: string): SunsetWaivers {
   const parsed = parseSunsetsFile(root, file);
   if (Result.isFailure(parsed)) {
     throw new Error(
-      `${file} is invalid, so Starship cannot read its lint waivers: ${parsed.failure.detail}. Fix ${file} (quote rule ids that start with @, such as "@nkzw/no-instanceof") and run \`starship check\`.`,
+      `${file} is invalid, so Starship cannot read its waivers: ${parsed.failure.detail}. Fix ${file} (quote rule ids that start with @, such as "@nkzw/no-instanceof") and run \`starship check\`.`,
     );
   }
   return sunsetWaivers(parsed.success);
@@ -248,6 +248,13 @@ export function sunsetLintOverrides(
   file: string = DEFAULT_SUNSETS_FILE,
 ): ReadonlyArray<SunsetLintOverride> {
   return declaredWaivers(root, file).lintOverrides;
+}
+
+export function sunsetOwnershipWaivers(
+  root: string,
+  file: string = DEFAULT_SUNSETS_FILE,
+): ReadonlyArray<string> {
+  return declaredWaivers(root, file).ownershipPaths;
 }
 
 export function quarantinedPaths(

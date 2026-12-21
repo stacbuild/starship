@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { Option, Schema } from "effect";
+import { evaluateTestPlacement, StarshipKind } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import {
   bare,
@@ -15,7 +16,13 @@ import {
   unwrap,
   walk,
 } from "./ast.ts";
-import { isOracleFile, isSmokeFile, isSourceFile, isTestFile } from "./files.ts";
+import {
+  isOracleFile,
+  isSourceFile,
+  isTestFile,
+  isTestkitFile,
+  isTestSupportFile,
+} from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import type { SymbolicValue } from "./scope.ts";
 import type { StaticLookup } from "./static-text.ts";
@@ -61,16 +68,6 @@ export type OracleLintPlugin = {
   readonly meta: { readonly name: string };
   readonly rules: Readonly<Record<string, RuleDefinition>>;
 };
-
-export type OracleTestKind = "app" | "domain" | "vendor" | "platform" | "shared" | "tooling";
-
-export const DEFAULT_ORACLE_ONLY_KINDS: ReadonlyArray<OracleTestKind> = [
-  "domain",
-  "shared",
-  "vendor",
-];
-
-export const DEFAULT_ORACLE_OR_SMOKE_KINDS: ReadonlyArray<OracleTestKind> = ["platform", "app"];
 
 const FACADE_PACKAGE = "@stacbuild/starship";
 
@@ -1185,7 +1182,7 @@ const probeForm: RuleDefinition = {
   },
   create(context) {
     const file = basename(context.filename);
-    if (isTestFile(file) || isOracleFile(file) || !isSourceFile(file)) {
+    if (isTestSupportFile(file) || !isSourceFile(file)) {
       return {};
     }
     const problem = (node: AstNode, detail: string): void => {
@@ -1254,17 +1251,17 @@ const probeForm: RuleDefinition = {
 };
 
 type OracleWorkspace = {
+  readonly name: string;
   readonly dir: string;
-  readonly kind: string;
+  readonly kind: StarshipKind;
+  readonly uiServerPaths?: ReadonlyArray<string>;
 };
 
 type RequireOracleTestsOption = {
   readonly root?: string;
   readonly workspaces: ReadonlyArray<OracleWorkspace>;
+  readonly e2e: ReadonlySet<string>;
   readonly harnesses: ReadonlySet<string>;
-  readonly oracleOnly: ReadonlySet<string>;
-  readonly oracleOrSmoke: ReadonlySet<string>;
-  readonly frozen: ReadonlySet<string>;
 };
 
 function canonical(path: string): string {
@@ -1285,7 +1282,10 @@ function normalize(path: string): string {
   return path.replaceAll("\\", "/").replace(/^\.\//, "");
 }
 
-function owningKind(workspaces: ReadonlyArray<OracleWorkspace>, rel: string): string | undefined {
+function owningWorkspace(
+  workspaces: ReadonlyArray<OracleWorkspace>,
+  rel: string,
+): OracleWorkspace | undefined {
   let best: OracleWorkspace | undefined;
   for (const workspace of workspaces) {
     const inside =
@@ -1294,11 +1294,15 @@ function owningKind(workspaces: ReadonlyArray<OracleWorkspace>, rel: string): st
       best = workspace;
     }
   }
-  return best?.kind;
+  return best;
 }
 
 function depth(dir: string): number {
   return dir === "." ? 0 : dir.length;
+}
+
+function workspaceRelative(dir: string, rel: string): string {
+  return dir === "." ? rel : rel.slice(dir.length + 1);
 }
 
 const RequireOracleTestsOptions = Schema.Struct({
@@ -1308,14 +1312,13 @@ const RequireOracleTestsOptions = Schema.Struct({
       Schema.Struct({
         name: Schema.String,
         dir: Schema.String,
-        kind: Schema.String,
+        kind: StarshipKind,
         db: Schema.optionalKey(Schema.String),
+        uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
     ),
   ),
-  oracleOnlyKinds: Schema.optionalKey(Schema.Array(Schema.String)),
-  oracleOrSmokeKinds: Schema.optionalKey(Schema.Array(Schema.String)),
-  frozen: Schema.optionalKey(Schema.Array(Schema.String)),
+  e2e: Schema.optionalKey(Schema.Array(Schema.String)),
   harnesses: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
@@ -1327,9 +1330,7 @@ function requireOracleTestsOption(
   const decoded = Option.getOrUndefined(decodeRequireOracleTestsOptions(options?.[0]));
   const base = {
     workspaces: decoded?.workspaces ?? [],
-    oracleOnly: new Set<string>(decoded?.oracleOnlyKinds ?? DEFAULT_ORACLE_ONLY_KINDS),
-    oracleOrSmoke: new Set<string>(decoded?.oracleOrSmokeKinds ?? DEFAULT_ORACLE_OR_SMOKE_KINDS),
-    frozen: new Set((decoded?.frozen ?? []).map(normalize)),
+    e2e: new Set(decoded?.e2e ?? []),
     harnesses: harnessesOf(options),
   };
   return decoded?.root === undefined ? base : { ...base, root: decoded.root };
@@ -1340,6 +1341,13 @@ type TestCode = {
   readonly what: string;
 };
 
+function registrationLabel(node: AstNode, harnesses: ReadonlySet<string>): string | undefined {
+  const registration = registrationCall(node, SUITE_REGISTRARS, harnesses);
+  return registration === undefined
+    ? undefined
+    : [registration.name, ...registration.modifiers].join(".");
+}
+
 function testCodeOf(node: AstNode, harnesses: ReadonlySet<string>): TestCode | undefined {
   const reference = moduleReference(node);
   if (reference !== undefined) {
@@ -1347,13 +1355,8 @@ function testCodeOf(node: AstNode, harnesses: ReadonlySet<string>): TestCode | u
       ? { node, what: `it imports the test runner "${reference.specifier}"` }
       : undefined;
   }
-  const registration = registrationCall(node, SUITE_REGISTRARS, harnesses);
-  return registration === undefined
-    ? undefined
-    : {
-        node,
-        what: `it registers tests with \`${[registration.name, ...registration.modifiers].join(".")}\``,
-      };
+  const label = registrationLabel(node, harnesses);
+  return label === undefined ? undefined : { node, what: `it registers tests with \`${label}\`` };
 }
 
 function findTestCode(program: AstNode, harnesses: ReadonlySet<string>): TestCode | undefined {
@@ -1368,22 +1371,35 @@ function findTestCode(program: AstNode, harnesses: ReadonlySet<string>): TestCod
   return found;
 }
 
+const TEST_KIND_FILES = "a *.oracle.test.*, *.contract.test.*, or *.e2e.test.* file";
+
 const requireOracleTests: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Opt-in: in workspaces of the oracle-only kinds (from the workspaces table toOxlintConfig passes), allow tests only in *.oracle.test.* files; in the oracle-or-smoke kinds, also in *.smoke.test.* files. Ordinary test files and test code in any other file fail, except listed frozen legacy files.",
+        "Every test file names its kind (*.oracle.test.*, *.contract.test.*, or *.e2e.test.*) and sits where its workspace kind allows it; a testkit (*.testkit.*) registers no test; and a production file outside tooling and test-harness workspaces holds no test code.",
     },
     schema: [
       {
         type: "object",
         properties: {
           root: { type: "string" },
-          workspaces: { type: "array", items: { type: "object" } },
-          oracleOnlyKinds: { type: "array", items: { type: "string" } },
-          oracleOrSmokeKinds: { type: "array", items: { type: "string" } },
-          frozen: { type: "array", items: { type: "string" } },
+          workspaces: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string" },
+                dir: { type: "string" },
+                kind: { type: "string" },
+                db: { type: "string" },
+                uiServerPaths: { type: "array", items: { type: "string" } },
+              },
+              required: ["name", "dir", "kind"],
+            },
+          },
+          e2e: { type: "array", items: { type: "string" } },
           harnesses: HARNESSES_SCHEMA,
         },
         additionalProperties: false,
@@ -1392,49 +1408,54 @@ const requireOracleTests: RuleDefinition = {
   },
   create(context) {
     const file = basename(context.filename);
-    if (!isSourceFile(file) || isOracleFile(file)) {
+    if (!isSourceFile(file)) {
       return {};
     }
     const option = requireOracleTestsOption(context.options);
     const root = canonical(option.root ?? findRepoRoot(context.filename));
     const rel = normalize(relative(root, canonicalFile(context.filename)));
-    const kind = owningKind(option.workspaces, rel);
-    if (kind === undefined || option.frozen.has(rel)) {
+    const workspace = owningWorkspace(option.workspaces, rel);
+    if (workspace === undefined) {
       return {};
     }
-    const smokeAllowed = !option.oracleOnly.has(kind) && option.oracleOrSmoke.has(kind);
-    if ((!option.oracleOnly.has(kind) && !smokeAllowed) || (smokeAllowed && isSmokeFile(file))) {
+    const report = (node: AstNode, detail: string): void => {
+      context.report({ node, message: oracleMessage(detail, "oracle/require-oracle-tests") });
+    };
+    if (isTestFile(file)) {
+      const placement = evaluateTestPlacement({
+        kind: workspace.kind,
+        fileRelative: workspaceRelative(workspace.dir, rel),
+        uiServerPaths: workspace.uiServerPaths,
+        isE2eWorkspace: option.e2e.has(workspace.name),
+      });
+      return placement.allowed ? {} : { Program: (node) => report(node, `${placement.detail}.`) };
+    }
+    if (isTestkitFile(file)) {
+      return {
+        CallExpression(node) {
+          const label = isOraclePropertyCall(node)
+            ? "oracleProperty"
+            : registrationLabel(node, option.harnesses);
+          if (label !== undefined) {
+            report(
+              node,
+              `\`${label}\` registers a test in a testkit, and neither \`bun test\` nor \`starship oracle\` runs testkits. Keep the fixtures, models, and helpers here, and register the test in ${TEST_KIND_FILES} that imports them.`,
+            );
+          }
+        },
+      };
+    }
+    if (workspace.kind === "tooling" || option.harnesses.has(workspace.name)) {
       return {};
     }
-    const allowed = smokeAllowed
-      ? "*.oracle.test.* and *.smoke.test.* files"
-      : "*.oracle.test.* files";
-    const move = smokeAllowed
-      ? "State its laws in a *.oracle.test.ts file with oracleProperty, keep real-runtime checks in a *.smoke.test.ts file"
-      : "State its laws in a *.oracle.test.ts file with oracleProperty";
-    const remedy = `${move}, or, for an existing suite being migrated, list ${rel} in requireOracleTests.frozen.`;
     return {
       Program(node) {
-        if (isTestFile(file)) {
-          const what = isSmokeFile(file) ? "a smoke test file" : "an ordinary test file";
-          context.report({
-            node,
-            message: oracleMessage(
-              `\`kind: "${kind}"\` packages hold tests only in ${allowed}, so ${rel} cannot be ${what}. ${remedy}`,
-              "oracle/require-oracle-tests",
-            ),
-          });
-          return;
-        }
         const found = findTestCode(node, option.harnesses);
         if (found !== undefined) {
-          context.report({
-            node: found.node,
-            message: oracleMessage(
-              `\`kind: "${kind}"\` packages hold tests only in ${allowed}, but ${rel} holds test code: ${found.what}. ${remedy}`,
-              "oracle/require-oracle-tests",
-            ),
-          });
+          report(
+            found.node,
+            `${rel} is production code of a \`kind: "${workspace.kind}"\` workspace, but it holds test code: ${found.what}. Move the test into ${TEST_KIND_FILES}, and shared test support into a *.testkit.* file.`,
+          );
         }
       },
     };

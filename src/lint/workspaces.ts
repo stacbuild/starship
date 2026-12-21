@@ -1,6 +1,8 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { Option, Predicate, Schema } from "effect";
+import type { RuleOptionValue } from "./oxlint-types.ts";
+import { definedFields } from "./rule-entries.ts";
 
 export type LintWorkspace = {
   readonly name: string;
@@ -148,4 +150,19 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
     const workspace = { name, dir, exports: exportsOf(manifest.exports) };
     return [main === undefined ? workspace : { ...workspace, main }];
   });
+}
+
+export function resolvablePackageOptions(
+  discovered: ReadonlyArray<LintWorkspace>,
+): Array<RuleOptionValue> {
+  return discovered.map(({ name, dir, exports, main }) =>
+    definedFields({
+      name,
+      dir,
+      exports: Object.fromEntries(
+        Object.entries(exports).map(([key, targets]) => [key, [...targets]]),
+      ),
+      main,
+    }),
+  );
 }

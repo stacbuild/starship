@@ -1,0 +1,275 @@
+import { resolve } from "node:path";
+import type { StarshipKind } from "../../core/index.ts";
+import { formatOxlintMessage } from "../../core/index.ts";
+import { Schema } from "effect";
+import { parseSync } from "oxc-parser";
+import { LINT_RULE_META } from "../meta.ts";
+import { isProductionFile } from "../test-files.ts";
+import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
+import { fileBranchCounts, isAstNode } from "./branches.ts";
+import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
+import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
+import {
+  cachedOptions,
+  describeWorkspace,
+  isLintedFile,
+  owningWorkspace,
+  packageRelative,
+  repoRelative,
+  SCOPE_SCHEMA_PROPERTIES,
+  ScopeFields,
+} from "./scope.ts";
+
+export const DEFAULT_ADAPTER_MAX_BRANCHES = 6;
+
+export const DEFAULT_ADAPTER_MAX_FILE_BRANCHES = 12;
+
+export type AdapterLockOptions = IoSets & {
+  readonly maxBranches?: number | undefined;
+  readonly maxFileBranches?: number | undefined;
+};
+
+export type AdapterLocks = {
+  readonly adapter: "repo" | "http" | undefined;
+  readonly passesB1: boolean;
+  readonly passesB2: boolean;
+  readonly passes: boolean;
+};
+
+const IoWallsOptions = Schema.Struct({
+  ...ScopeFields,
+  databasePackage: Schema.optionalKey(Schema.String),
+  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  maxBranches: Schema.optionalKey(Schema.Int),
+  maxFileBranches: Schema.optionalKey(Schema.Int),
+});
+
+type IoWallsOptions = typeof IoWallsOptions.Type;
+
+const optionsOf = cachedOptions(Schema.decodeUnknownOption(IoWallsOptions));
+
+const IO_WALLS_SCHEMA = [
+  {
+    type: "object",
+    properties: {
+      ...SCOPE_SCHEMA_PROPERTIES,
+      databasePackage: { type: "string" },
+      ormPackages: { type: "array", items: { type: "string" } },
+      httpPackages: { type: "array", items: { type: "string" } },
+      maxBranches: { type: "integer" },
+      maxFileBranches: { type: "integer" },
+    },
+    additionalProperties: false,
+  },
+];
+
+const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
+
+const WALLED_KINDS: ReadonlySet<StarshipKind> = new Set(["domain", "vendor", "shared"]);
+
+const ADAPTER_KINDS: ReadonlySet<StarshipKind> = new Set(["domain", "vendor"]);
+
+const ADAPTER_IO: Readonly<Record<"repo" | "http", IoClass>> = { repo: "database", http: "HTTP" };
+
+type Walled = {
+  readonly options: IoWallsOptions;
+  readonly workspace: { readonly name: string; readonly kind: StarshipKind };
+  readonly rel: string;
+  readonly fileRelative: string;
+};
+
+function walledFile(context: RuleContext, kinds: ReadonlySet<StarshipKind>): Walled | undefined {
+  const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
+  const file = resolve(context.filename);
+  const rel =
+    options === undefined || !isProductionFile(file) ? undefined : repoRelative(options.root, file);
+  const workspace =
+    options === undefined || rel === undefined
+      ? undefined
+      : owningWorkspace(options.workspaces, rel);
+  return options === undefined ||
+    rel === undefined ||
+    workspace === undefined ||
+    !kinds.has(workspace.kind)
+    ? undefined
+    : { options, workspace, rel, fileRelative: packageRelative(workspace, rel) };
+}
+
+function scanIoClasses(scan: IoScan, sets: IoSets): ReadonlySet<IoClass> {
+  return new Set([
+    ...scan.modules.flatMap((use) => {
+      const io = moduleIoOf(sets, use);
+      return io === undefined ? [] : [io];
+    }),
+    ...scan.globals.map(globalIoOf),
+  ]);
+}
+
+function hasAdapterIo(scan: IoScan, sets: IoSets, adapter: "repo" | "http"): boolean {
+  return scanIoClasses(scan, sets).has(ADAPTER_IO[adapter]);
+}
+
+function withinCaps(program: AstNode, options: AdapterLockOptions): boolean {
+  const counts = fileBranchCounts(program);
+  const maxBranches = options.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES;
+  return (
+    counts.total <= (options.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES) &&
+    counts.functions.every((fn) => fn.count <= maxBranches)
+  );
+}
+
+export function evaluateAdapterLocks(
+  source: string,
+  filePath: string,
+  options: AdapterLockOptions,
+): AdapterLocks {
+  const adapter = isProductionFile(filePath) ? adapterOf(filePath) : undefined;
+  if (adapter === undefined) {
+    return { adapter, passesB1: false, passesB2: false, passes: false };
+  }
+  const parsed = parseSync(filePath, source, { preserveParens: false });
+  const program: unknown = parsed.program;
+  if (parsed.errors.length > 0 || !isAstNode(program)) {
+    return { adapter, passesB1: false, passesB2: false, passes: false };
+  }
+  const passesB1 = hasAdapterIo(scanIo(program), options, adapter);
+  const passesB2 = withinCaps(program, options);
+  return { adapter, passesB1, passesB2, passes: passesB1 && passesB2 };
+}
+
+function ioImportProblem(walled: Walled, io: IoClass, what: string): string | undefined {
+  const { workspace, rel, fileRelative } = walled;
+  if (workspace.kind === "shared") {
+    return `${describeWorkspace(workspace)} must not reach ${io} (${what} in ${rel}): a shared package stays free of I/O.`;
+  }
+  const adapter = adapterOf(fileRelative);
+  if (io === "database" && adapter !== "repo") {
+    return `${rel} reaches the database (${what}); in ${describeWorkspace(workspace)} only src/repo/** opens it.`;
+  }
+  if (io === "HTTP" && adapter !== "http") {
+    return `${rel} reaches HTTP (${what}); in ${describeWorkspace(workspace)} only src/http/** calls it.`;
+  }
+  return undefined;
+}
+
+export const ioImports: RuleDefinition = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, or Cloudflare module at all. Type-only imports pass.",
+    },
+    schema: IO_WALLS_SCHEMA,
+  },
+  create(context) {
+    const walled = walledFile(context, WALLED_KINDS);
+    if (walled === undefined) {
+      return {};
+    }
+    const report = (node: AstNode, io: IoClass, what: string): void => {
+      const detail = ioImportProblem(walled, io, what);
+      if (detail !== undefined) {
+        context.report({
+          node,
+          message: formatOxlintMessage(detail, LINT_RULE_META["starship/io-imports"]),
+        });
+      }
+    };
+    return {
+      Program(node) {
+        const scan = scanIo(node);
+        for (const use of scan.modules) {
+          const io = moduleIoOf(walled.options, use);
+          if (io !== undefined) {
+            report(use.node, io, `"${use.specifier}"`);
+          }
+        }
+        for (const use of scan.globals) {
+          report(use.node, globalIoOf(use), `\`${use.name}\``);
+        }
+      },
+    };
+  },
+};
+
+function adapterRule(
+  check: (walled: Walled, adapter: "repo" | "http", program: AstNode) => void,
+): (context: RuleContext) => Record<string, RuleListener> {
+  return (context) => {
+    const walled = walledFile(context, ADAPTER_KINDS);
+    const adapter = walled === undefined ? undefined : adapterOf(walled.fileRelative);
+    if (walled === undefined || adapter === undefined) {
+      return {};
+    }
+    return {
+      Program(node) {
+        check(walled, adapter, node);
+      },
+    };
+  };
+}
+
+export const adapterIo: RuleDefinition = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Require every production file under src/repo/** of a domain or vendor workspace to value-import the database set, and every one under src/http/** to value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket, so pure code cannot hide from strict oracle ownership in an adapter directory.",
+    },
+    schema: IO_WALLS_SCHEMA,
+  },
+  create(context) {
+    return adapterRule((walled, adapter, program) => {
+      if (hasAdapterIo(scanIo(program), walled.options, adapter)) {
+        return;
+      }
+      context.report({
+        loc: FILE_START,
+        message: formatOxlintMessage(
+          `${walled.rel} sits in src/${adapter}/ but reaches no ${ADAPTER_IO[adapter]} module, so it is pure code hiding in an adapter directory.`,
+          LINT_RULE_META["starship/adapter-io"],
+        ),
+      });
+    })(context);
+  },
+};
+
+export const adapterBranches: RuleDefinition = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Cap the branch points of production files under src/repo/** and src/http/** of domain and vendor workspaces, per function (maxBranches, default 6) and per file (maxFileBranches, default 12), counting as thin-shell does.",
+    },
+    schema: IO_WALLS_SCHEMA,
+  },
+  create(context) {
+    return adapterRule((walled, _adapter, program) => {
+      const meta = LINT_RULE_META["starship/adapter-branches"];
+      const maxBranches = walled.options.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES;
+      const maxFileBranches = walled.options.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES;
+      const counts = fileBranchCounts(program);
+      for (const fn of counts.functions) {
+        if (fn.count > maxBranches) {
+          context.report({
+            node: fn.node,
+            message: formatOxlintMessage(
+              `\`${fn.name}\` in adapter ${walled.rel} has ${fn.count} branch points, over the ${maxBranches}-branch adapter budget.`,
+              meta,
+            ),
+          });
+        }
+      }
+      if (counts.total > maxFileBranches) {
+        context.report({
+          loc: FILE_START,
+          message: formatOxlintMessage(
+            `Adapter ${walled.rel} has ${counts.total} branch points, over the ${maxFileBranches}-branch file budget.`,
+            meta,
+          ),
+        });
+      }
+    })(context);
+  },
+};

@@ -2,11 +2,19 @@ import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join, posix } from "node:path";
 import { Option, Schema } from "effect";
 import type { PackageExports, RuleMeta, StarshipConfig } from "../core/index.ts";
-import { compilePolicy, matchGlobWithin, packLayers } from "../core/index.ts";
+import {
+  compilePolicy,
+  isSourceFile,
+  isTestFile,
+  isTestkitFile,
+  isTestSupportFile,
+  matchGlobWithin,
+  packLayers,
+} from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, listRepoFiles } from "../dag/index.ts";
 import { tsconfigResolver } from "../tsconfig/index.ts";
-import { deadCodeEntries, isDeclarationFile, isSourceFile, isTestFile } from "./entries.ts";
+import { deadCodeEntries, isModuleFile } from "./entries.ts";
 import { ALL_NAMES, findDeadCode } from "./graph.ts";
 import type { GraphEdge, GraphModule } from "./graph.ts";
 import type { DeadCodeRuleId } from "./meta.ts";
@@ -200,14 +208,13 @@ export function checkDeadCode(
       owner !== undefined &&
       declared.has(owner) &&
       !isTestFile(file) &&
-      !isDeclarationFile(file) &&
       !ignore.some((pattern) => matchGlobWithin(pattern, file))
     );
   };
   const sources = files.filter(
     (file) =>
       !file.split("/").includes("node_modules") &&
-      (isSourceFile(file) || (!posix.basename(file).includes(".") && hasShebang(root, file))),
+      (isModuleFile(file) || (!posix.basename(file).includes(".") && hasShebang(root, file))),
   );
   const scanned = sources.map((file) => ({ file, scan: scanModule(file, readText(root, file)) }));
   const linked = scanned.map((entry) => linkedOf(resolver, entry, reportable(entry.file)));
@@ -234,7 +241,9 @@ export function checkDeadCode(
   const open = new Map(
     scanned.flatMap(({ file, scan }) => {
       const owner = resolver.workspaceOf(file);
-      return scan.open && !isTestFile(file) && owner !== undefined ? [[owner, file] as const] : [];
+      return scan.open && !isTestSupportFile(file) && owner !== undefined
+        ? [[owner, file] as const]
+        : [];
     }),
   );
   const byFile = new Map(scanned.map(({ file, scan }) => [file, scan] as const));
@@ -249,7 +258,8 @@ export function checkDeadCode(
       ? { level: "fail", ...base }
       : { level: "waived", ...base, sunset: waiver.sunset };
   };
-  const unused = pack?.exports === false ? [] : graph.unused;
+  const unused =
+    pack?.exports === false ? [] : graph.unused.filter((entry) => !isTestkitFile(entry.file));
   const reportableCount = modules.filter((module) => module.reportable).length;
   return {
     files: reportableCount,

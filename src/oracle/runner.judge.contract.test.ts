@@ -12,7 +12,7 @@ import {
   run,
   scratchDirs,
   skippedOracle,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 
 const scratch = scratchDirs();
 

@@ -14,6 +14,8 @@ export type StarshipKind = typeof StarshipKind.Type;
 
 export const ISOLATED_KINDS: ReadonlyArray<StarshipKind> = ["domain", "vendor"];
 
+export const STRICT_KINDS: ReadonlyArray<StarshipKind> = ["shared", "domain", "vendor"];
+
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 const SLUG = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/;

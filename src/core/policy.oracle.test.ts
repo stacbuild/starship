@@ -2515,9 +2515,9 @@ oracleProperty({
 
 const STRICT_LAW = {
   statement:
-    "strictOwnershipOf returns undefined for a workspace when the config has no Starship.oracle pack, when that pack declares no strict rules, and when no strict rule selects the workspace. A rule selects a workspace when its packages list names the workspace or its kind list holds the workspace's kind. When at least one rule selects the workspace, it returns the exclude globs of every selecting rule, in rule order with each glob once, and an empty list when no selecting rule declares exclude.",
+    "strictOwnershipOf returns undefined for every workspace when the config has no Starship.oracle pack. With that pack, a shared, domain, or vendor workspace is always strict with an empty exclude list, whatever the strict rules say. A platform, app, or tooling workspace is strict only when a strict rule selects it: the rule's packages list names the workspace or its kind list holds the workspace's kind. It then gets the exclude globs of every selecting rule, in rule order with each glob once, and an empty list when no selecting rule declares exclude.",
   authority:
-    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle.",
+    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and platform, app, and tooling opt in through strict rules).",
   limits:
     "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names.",
 } satisfies OracleLaw;
@@ -2615,10 +2615,15 @@ const selectingRules = (
         return by === undefined ? [] : [{ rule, by }];
       });
 
+const ALWAYS_STRICT: ReadonlySet<Kind> = new Set(["shared", "domain", "vendor"]);
+
 const expectedStrictness = (
   history: StrictHistory,
   query: StrictQuery,
 ): { readonly exclude: ReadonlyArray<string> } | undefined => {
+  if (history.pack !== "absent" && ALWAYS_STRICT.has(query.kind)) {
+    return { exclude: [] };
+  }
   const selecting = selectingRules(history, query);
   if (selecting.length === 0) {
     return undefined;
@@ -2641,11 +2646,21 @@ const STATE_STRICT_BY_KIND = "selected-by-kind-only";
 const STATE_STRICT_BY_PACKAGE = "selected-by-package-only";
 const STATE_STRICT_MERGED = "several-rules-share-an-exclude-glob";
 const STATE_STRICT_NO_EXCLUDE = "selected-without-exclude";
+const STATE_STRICT_BY_KIND_ALWAYS = "shared-domain-or-vendor-always-strict";
+const STATE_STRICT_RULES_IGNORED = "rule-exclude-ignored-for-an-always-strict-kind";
 
 const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
   history.queries.flatMap((query) => {
     if (history.pack === "absent") {
       return [STATE_STRICT_NO_PACK];
+    }
+    if (ALWAYS_STRICT.has(query.kind)) {
+      return [
+        STATE_STRICT_BY_KIND_ALWAYS,
+        ...(selectingRules(history, query).some(({ rule }) => rule.exclude !== null)
+          ? [STATE_STRICT_RULES_IGNORED]
+          : []),
+      ];
     }
     if (history.pack === "bare") {
       return [STATE_STRICT_NO_RULES];
@@ -2667,7 +2682,7 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
   pack: "rules",
   rules: [
     {
-      kind: { first: "domain", rest: [] },
+      kind: { first: "platform", rest: [] },
       packages: null,
       exclude: { first: "src/repo/**", rest: ["src/http"] },
     },
@@ -2677,13 +2692,21 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
       exclude: { first: "src/http", rest: ["src/legacy.ts"] },
     },
     { kind: null, packages: { first: "@acme/p1", rest: [] }, exclude: null },
+    {
+      kind: { first: "domain", rest: [] },
+      packages: null,
+      exclude: { first: "lib/*.ts", rest: [] },
+    },
   ],
   queries: [
-    { name: "@acme/p2", kind: "domain" },
-    { name: "@acme/p0", kind: "domain" },
+    { name: "@acme/p2", kind: "platform" },
+    { name: "@acme/p0", kind: "platform" },
     { name: "@acme/p0", kind: "app" },
-    { name: "@acme/p1", kind: "shared" },
+    { name: "@acme/p1", kind: "tooling" },
     { name: STRICT_UNNAMED, kind: "app" },
+    { name: "@acme/p0", kind: "domain" },
+    { name: "@acme/p2", kind: "shared" },
+    { name: STRICT_UNNAMED, kind: "vendor" },
   ],
 };
 
@@ -2700,7 +2723,7 @@ oracleProperty({
           name: fc.constantFrom(...STRICT_NAMES, STRICT_UNNAMED),
           kind: fc.constantFrom(...KINDS),
         }),
-        { minLength: 1, maxLength: 6 },
+        { minLength: 1, maxLength: 8 },
       ),
     }),
     runs: 150,
@@ -2713,6 +2736,8 @@ oracleProperty({
       STATE_STRICT_BY_PACKAGE,
       STATE_STRICT_MERGED,
       STATE_STRICT_NO_EXCLUDE,
+      STATE_STRICT_BY_KIND_ALWAYS,
+      STATE_STRICT_RULES_IGNORED,
     ],
     constructed: [
       {
@@ -2723,6 +2748,8 @@ oracleProperty({
           STATE_STRICT_BY_PACKAGE,
           STATE_STRICT_MERGED,
           STATE_STRICT_NO_EXCLUDE,
+          STATE_STRICT_BY_KIND_ALWAYS,
+          STATE_STRICT_RULES_IGNORED,
         ],
         build: (): StrictHistory => STRICT_EVERY_SELECTION,
       },
@@ -2732,8 +2759,8 @@ oracleProperty({
         build: (): StrictHistory => ({ ...STRICT_EVERY_SELECTION, pack: "absent" }),
       },
       {
-        name: "an oracle pack without strict rules makes no workspace strict",
-        enters: [STATE_STRICT_NO_RULES],
+        name: "an oracle pack without strict rules makes only shared, domain, and vendor strict",
+        enters: [STATE_STRICT_NO_RULES, STATE_STRICT_BY_KIND_ALWAYS],
         build: (): StrictHistory => ({ ...STRICT_EVERY_SELECTION, pack: "bare" }),
       },
     ],
@@ -2752,6 +2779,20 @@ oracleProperty({
     pass,
   reached: (history) => strictStates(history),
   calibrations: [
+    {
+      name: "leaving shared, domain, and vendor workspaces unowned without a rule fails",
+      law: "strict ownership",
+      history: {
+        constructed:
+          "an oracle pack without strict rules makes only shared, domain, and vendor strict",
+      },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "strict" && Array.isArray(observation.value)
+            ? { ...observation, value: observation.value.map(() => undefined) }
+            : observation,
+        ),
+    },
     {
       name: "dropping every exclude glob fails",
       law: "strict ownership",

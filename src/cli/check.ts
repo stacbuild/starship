@@ -1,5 +1,6 @@
 import { checkContext, checkProse } from "../context/index.ts";
 import type { StarshipConfig } from "../core/index.ts";
+import { compilePolicy } from "../core/index.ts";
 import type { DagFinding, DagFormat } from "../dag/index.ts";
 import {
   checkDag,
@@ -24,6 +25,7 @@ import { checkTsconfigs } from "../tsconfig/index.ts";
 import { Result } from "effect";
 import type { CheckStep } from "./check-args.ts";
 import { FAST_CHECK_STEPS } from "./check-args.ts";
+import { checkE2e, e2eSection } from "./e2e.ts";
 import { checkPlan, declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import type { DagVerdict, Section } from "./sections.ts";
@@ -66,7 +68,7 @@ type RunDagOptions = {
 
 const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] };
 
-const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "prose", "deadcode"];
+const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "prose", "deadcode", "e2e"];
 
 function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
@@ -162,6 +164,7 @@ export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep
     ["context", plan.context !== undefined],
     ["prose", plan.prose !== undefined],
     ["deadcode", plan.deadCode !== undefined],
+    ["e2e", plan.e2e !== undefined],
     ["lock", oracleLockOf(config) !== undefined],
     ["oracle", declaresOracle(config)],
   ];
@@ -286,6 +289,9 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
             sunsetsFile,
           ),
         ]
+      : []),
+    ...(runs("e2e") && plan.e2e !== undefined
+      ? [e2eSection(checkE2e(root, plan.e2e, compilePolicy(config, lockWorkspaces(root)), files))]
       : []),
     ...(lock === undefined ? [] : [lockSection(root, lock)]),
   ];

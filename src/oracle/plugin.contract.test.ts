@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
+import type { OracleWorkspaceOption } from "./lint.ts";
 import { ORACLE_PLUGIN_NAME, ORACLE_RULE_META, ORACLE_RULES, oracleRules } from "./lint.ts";
 import type { AstNode, RuleReport } from "./plugin.ts";
 import { clearOraclePluginCaches, oraclePlugin } from "./plugin.ts";
@@ -11,7 +12,6 @@ const dirs: Array<string> = [];
 
 afterEach(() => {
   clearOraclePluginCaches();
-  kinds.clear();
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -96,19 +96,13 @@ function lint(
 
 type FixtureManifest = {
   readonly name: string;
-  readonly kind?: string;
 };
-
-const kinds = new Map<string, string>();
 
 function packageDir(manifest: FixtureManifest): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-oracle-plugin-"));
   dirs.push(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: manifest.name }));
   mkdirSync(join(dir, "src"), { recursive: true });
-  if (manifest.kind !== undefined) {
-    kinds.set(dir, manifest.kind);
-  }
   return dir;
 }
 
@@ -124,23 +118,17 @@ function oracleKeys(names: ReadonlyArray<string>): ReadonlyArray<string> {
     .toSorted((a, b) => a.localeCompare(b));
 }
 
-type RequireOptions = {
-  readonly frozen?: ReadonlyArray<string>;
-  readonly oracleOnlyKinds?: ReadonlyArray<string>;
-  readonly oracleOrSmokeKinds?: ReadonlyArray<string>;
-};
+type Placed = (file: string, source?: string) => ReadonlyArray<string>;
 
-function checkRequired(
-  dir: string,
-  file: string,
-  source = "export {};\n",
-  options: RequireOptions = {},
-): ReadonlyArray<string> {
-  const kind = kinds.get(dir);
-  const workspaces = kind === undefined ? [] : [{ name: "@example/fixture", dir: "src", kind }];
-  return lint("require-oracle-tests", join(dir, file), source, [
-    { root: dir, workspaces, harnesses: ["@acme/testing"], ...options },
-  ]);
+function placed(
+  root: string,
+  workspaces: ReadonlyArray<OracleWorkspaceOption>,
+  e2e: ReadonlyArray<string> = [],
+): Placed {
+  return (file, source = "export {};\n") =>
+    lint("require-oracle-tests", join(root, file), source, [
+      { root, workspaces, e2e, harnesses: ["@acme/testing"] },
+    ]);
 }
 
 describe("oracle Oxlint plugin", () => {
@@ -157,44 +145,40 @@ describe("oracle Oxlint plugin", () => {
     expect(ORACLE_RULES["no-unused-expressions"]).toEqual(["error", { allowShortCircuit: true }]);
   });
 
-  test("require-oracle-tests stays off until requireOracleTests is configured", () => {
-    expect(oracleRules()["oracle/require-oracle-tests"]).toBe("off");
+  test("require-oracle-tests is on by default, and requireOracleTests passes the workspace table, E2E workspaces, and harnesses", () => {
+    expect(ORACLE_RULES["oracle/require-oracle-tests"]).toBe("error");
+    expect(oracleRules()["oracle/require-oracle-tests"]).toBe("error");
+    const workspaces: ReadonlyArray<OracleWorkspaceOption> = [
+      { name: "@a/web", dir: "apps/web", kind: "app", uiServerPaths: ["src/server"] },
+      { name: "@a/orders", dir: "packages/orders", kind: "domain", db: "orders" },
+      { name: "@a/e2e", dir: "tooling/e2e", kind: "tooling" },
+    ];
     expect(
-      oracleRules({
-        requireOracleTests: {
-          root: "/repo",
-          oracleOnlyKinds: ["domain"],
-          oracleOrSmokeKinds: ["app"],
-          frozen: ["packages/a/src/x.test.ts"],
-        },
-      })["oracle/require-oracle-tests"],
-    ).toEqual([
-      "error",
-      {
-        root: "/repo",
-        oracleOnlyKinds: ["domain"],
-        oracleOrSmokeKinds: ["app"],
-        frozen: ["packages/a/src/x.test.ts"],
-      },
-    ]);
+      oracleRules({ requireOracleTests: { root: "/repo", workspaces, e2e: ["@a/e2e"] } })[
+        "oracle/require-oracle-tests"
+      ],
+    ).toEqual(["error", { root: "/repo", workspaces, e2e: ["@a/e2e"] }]);
     expect(oracleRules({ envPrefix: "APP" })["oracle/replayable-seed"]).toEqual([
       "error",
       { envPrefix: "APP" },
     ]);
-    const harnessed = oracleRules({
-      testHarnesses: ["@acme/testing"],
-      requireOracleTests: { frozen: [] },
-    });
+    const harnessed = oracleRules({ testHarnesses: ["@acme/testing"], requireOracleTests: {} });
     expect(harnessed["oracle/no-unit-test"]).toEqual(["error", { harnesses: ["@acme/testing"] }]);
     expect(harnessed["oracle/require-oracle-tests"]).toEqual([
       "error",
-      { frozen: [], harnesses: ["@acme/testing"] },
+      { harnesses: ["@acme/testing"] },
     ]);
+    expect(
+      oracleRules({
+        testHarnesses: ["@acme/testing"],
+        requireOracleTests: { harnesses: ["@acme/other"] },
+      })["oracle/require-oracle-tests"],
+    ).toEqual(["error", { harnesses: ["@acme/other"] }]);
   });
 
   describe("oracle/no-direct-tanstack", () => {
     test("blocks every direct import form of the oracle runtime, fast-check, and Vitest outside @stacbuild/starship/oracle", () => {
-      const dir = packageDir({ name: "@example/orders", kind: "domain" });
+      const dir = packageDir({ name: "@example/orders" });
       const messages = lint(
         "no-direct-tanstack",
         join(dir, "src/orders.oracle.test.ts"),
@@ -746,14 +730,42 @@ describe("oracle Oxlint plugin", () => {
       expect(messages).toHaveLength(8);
     });
 
-    test("leaves test and oracle files alone", () => {
+    test("leaves test files and testkits alone", () => {
       const source = "globalThis.__oracleProbe?.('queue#bare', true);\n";
-      expect(lint("probe-form", "/repo/src/queue.test.ts", source)).toEqual([]);
-      expect(lint("probe-form", "/repo/src/queue.oracle.test.ts", source)).toEqual([]);
+      for (const file of [
+        "/repo/src/queue.test.ts",
+        "/repo/src/queue.oracle.test.ts",
+        "/repo/src/queue.contract.test.ts",
+        "/repo/src/queue.e2e.test.ts",
+        "/repo/src/queue.testkit.ts",
+        "/repo/src/Queue.TestKit.TSX",
+      ]) {
+        expect(lint("probe-form", file, source), file).toEqual([]);
+      }
+      expect(lint("probe-form", "/repo/src/queue.ts", source)).toHaveLength(1);
     });
   });
 
   describe("oracle/require-oracle-tests", () => {
+    const WORKSPACES: ReadonlyArray<OracleWorkspaceOption> = [
+      { name: "@example/web", dir: "apps/web", kind: "app", uiServerPaths: ["src/server"] },
+      { name: "@example/api", dir: "apps/api", kind: "app" },
+      { name: "@example/orders", dir: "packages/orders", kind: "domain", db: "orders" },
+      { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
+      { name: "@example/db", dir: "packages/db", kind: "platform" },
+      { name: "@example/model", dir: "packages/model", kind: "shared" },
+      { name: "@example/ci", dir: "tooling/ci", kind: "tooling" },
+      { name: "@example/e2e", dir: "tooling/e2e", kind: "tooling" },
+      { name: "@acme/testing", dir: "packages/testing", kind: "platform" },
+    ];
+
+    const NON_E2E = WORKSPACES.filter((workspace) => workspace.name !== "@example/e2e");
+
+    const repo = (): Placed =>
+      placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"]);
+
+    const EXPLAIN = "(run `starship explain oracle/require-oracle-tests`)";
+
     const HIDDEN_TESTS = {
       "src/bun-import.ts": lines(
         'import { expect, test } from "bun:test";',
@@ -787,80 +799,198 @@ describe("oracle Oxlint plugin", () => {
       ),
     };
 
-    const check = checkRequired;
-
-    test("a single-package repository's root workspace at '.' owns every file under the root", () => {
-      const dir = packageDir({ name: "@example/solo" });
-      const solo = (kind: string): ReadonlyArray<unknown> => [
-        {
-          root: dir,
-          workspaces: [{ name: "@example/solo", dir: ".", kind }],
-          harnesses: ["@acme/testing"],
-          frozen: [],
-        },
+    test("rejects every test file that names no test kind, in every workspace kind", () => {
+      const check = repo();
+      const generic = [
+        "src/a.test.ts",
+        "src/a.spec.ts",
+        "src/a_test.ts",
+        "src/a.smoke.test.ts",
+        "src/a.oracle.smoke.test.ts",
+        "src/a.oracle-x.test.ts",
+        "src/a.oracle.property.test.ts",
+        "src/A.Test.TSX",
       ];
-      const findings = (kind: string): ReadonlyArray<string> =>
-        lint("require-oracle-tests", join(dir, "src/orders.test.ts"), "export {};\n", solo(kind));
-      expect(findings("domain")).toHaveLength(1);
-      expect(findings("tooling")).toEqual([]);
-    });
-
-    test("oracle-only kinds allow only oracle files and frozen legacy tests, and find test code in any file", () => {
-      for (const kind of ["domain", "shared", "vendor"]) {
-        const dir = packageDir({ name: `@example/${kind}`, kind });
-        const frozen = { frozen: ["./src/legacy.test.ts"] };
-        expect(check(dir, "src/orders.test.ts", undefined, frozen), kind).toHaveLength(1);
-        expect(check(dir, "src/orders.spec.ts", undefined, frozen)[0]).toContain(
-          `\`kind: "${kind}"\``,
-        );
-        expect(check(dir, "src/orders.smoke.test.ts")[0]).toContain("a smoke test file");
-        expect(check(dir, "src/orders.smoke.test.ts")[0]).toContain(
-          "(run `starship explain oracle/require-oracle-tests`)",
-        );
-        expect(check(dir, "src/orders.oracle.smoke.test.ts")).toHaveLength(1);
-        expect(check(dir, "src/orders.oracle.test.ts")).toEqual([]);
-        expect(check(dir, "src/orders.oracle.property.test.ts")).toEqual([]);
-        expect(check(dir, "src/legacy.test.ts", undefined, frozen)).toEqual([]);
-        expect(check(dir, "src/orders.ts")).toEqual([]);
-        for (const [file, source] of Object.entries(HIDDEN_TESTS)) {
-          const messages = check(dir, file, source);
-          expect(messages, `${kind} ${file}`).toHaveLength(1);
-          expect(messages[0]).toContain("holds test code");
-        }
-        for (const [file, source] of Object.entries(HELPERS)) {
-          expect(check(dir, file, source), `${kind} ${file}`).toEqual([]);
+      for (const workspace of NON_E2E) {
+        for (const name of generic) {
+          const file = `${workspace.dir}/${name}`;
+          const messages = check(file);
+          expect(messages, file).toHaveLength(1);
+          expect(messages[0], file).toContain(name);
+          expect(messages[0], file).toContain(EXPLAIN);
         }
       }
     });
 
-    test("oracle-or-smoke kinds also allow smoke tests, and still reject ordinary tests and hidden test code", () => {
-      for (const kind of ["platform", "app"]) {
-        const dir = packageDir({ name: `@example/${kind}`, kind });
-        expect(check(dir, "src/orders.smoke.test.ts"), kind).toEqual([]);
-        expect(check(dir, "src/orders.oracle.smoke.test.ts")).toEqual([]);
-        expect(check(dir, "src/orders.oracle.test.ts")).toEqual([]);
-        expect(check(dir, "src/orders.test.ts")[0]).toContain("an ordinary test file");
-        expect(check(dir, "src/orders.spec.ts")).toHaveLength(1);
-        expect(check(dir, "src/global.ts", HIDDEN_TESTS["src/global.ts"])).toHaveLength(1);
-        expect(check(dir, "src/fixtures.ts", HELPERS["src/fixtures.ts"])).toEqual([]);
+    test("allows oracle tests anywhere and e2e tests nowhere outside a declared E2E workspace", () => {
+      const check = repo();
+      for (const workspace of NON_E2E) {
+        for (const name of [
+          "src/a.oracle.test.ts",
+          "src/deep/A.Oracle.Test.TSX",
+          "a.oracle.test.mjs",
+        ]) {
+          expect(check(`${workspace.dir}/${name}`), `${workspace.name} ${name}`).toEqual([]);
+        }
+        const e2e = `${workspace.dir}/src/a.e2e.test.ts`;
+        expect(check(e2e), e2e).toHaveLength(1);
       }
     });
 
-    test("exempts other kinds, and follows configured kind lists", () => {
-      const tooling = packageDir({ name: "@example/tooling", kind: "tooling" });
-      const undeclared = packageDir({ name: "@example/undeclared" });
-      expect(check(tooling, "src/runner.test.ts")).toEqual([]);
-      expect(check(tooling, "src/global.ts", HIDDEN_TESTS["src/global.ts"])).toEqual([]);
-      expect(check(undeclared, "src/flow.test.ts")).toEqual([]);
+    test("places contract tests by workspace kind: anywhere in platform, tooling, and apps without a ui, under ui.serverPaths in a ui app, under src/repo or src/http in domain and vendor, never in shared", () => {
+      const check = repo();
+      const allowed = [
+        "apps/api/src/a.contract.test.ts",
+        "apps/api/a.contract.test.ts",
+        "apps/web/src/server/a.contract.test.ts",
+        "apps/web/src/server/api/a.contract.test.ts",
+        "packages/db/src/a.contract.test.ts",
+        "packages/testing/src/postgres/a.contract.test.ts",
+        "tooling/ci/src/a.contract.test.ts",
+        "packages/orders/src/repo/a.contract.test.ts",
+        "packages/orders/src/repo/deep/a.contract.test.ts",
+        "packages/orders/src/http/a.contract.test.ts",
+        "packages/rain/src/http/a.contract.test.ts",
+        "packages/rain/src/repo/a.contract.test.ts",
+      ];
+      const refused = [
+        "apps/web/src/a.contract.test.ts",
+        "apps/web/src/features/a.contract.test.ts",
+        "apps/web/src/serverless/a.contract.test.ts",
+        "packages/orders/src/a.contract.test.ts",
+        "packages/orders/src/shell/a.contract.test.ts",
+        "packages/orders/src/repository/a.contract.test.ts",
+        "packages/orders/lib/src/repo/a.contract.test.ts",
+        "packages/rain/src/a.contract.test.ts",
+        "packages/rain/src/httpd/a.contract.test.ts",
+        "packages/model/src/a.contract.test.ts",
+        "packages/model/src/repo/a.contract.test.ts",
+        "packages/model/src/http/a.contract.test.ts",
+      ];
+      for (const file of allowed) {
+        expect(check(file), file).toEqual([]);
+      }
+      for (const file of refused) {
+        const messages = check(file);
+        expect(messages, file).toHaveLength(1);
+        expect(messages[0], file).toContain("contract");
+        expect(messages[0], file).toContain(EXPLAIN);
+      }
+      expect(check("packages/orders/src/a.contract.test.ts")[0]).toContain("src/repo");
+      expect(check("apps/web/src/a.contract.test.ts")[0]).toContain("src/server");
+    });
+
+    test("an E2E workspace holds e2e tests only, and an undeclared tooling workspace holds none", () => {
+      const check = repo();
+      expect(check("tooling/e2e/tests/checkout.e2e.test.ts")).toEqual([]);
+      expect(check("tooling/e2e/src/Checkout.E2E.Test.TS")).toEqual([]);
+      for (const name of ["src/a.oracle.test.ts", "src/a.contract.test.ts", "src/a.test.ts"]) {
+        const file = `tooling/e2e/${name}`;
+        expect(check(file), file).toHaveLength(1);
+      }
+      expect(check("tooling/ci/tests/checkout.e2e.test.ts")).toHaveLength(1);
+      const unlisted = placed(packageDir({ name: "@example/repo" }), WORKSPACES);
+      expect(unlisted("tooling/e2e/tests/checkout.e2e.test.ts")).toHaveLength(1);
+    });
+
+    test("judges a file by its longest owning workspace, relative to that workspace, and skips files no workspace owns", () => {
+      const root = packageDir({ name: "@example/solo" });
+      const nested = placed(root, [
+        { name: "@example/root", dir: ".", kind: "tooling" },
+        { name: "@example/orders", dir: "packages/orders", kind: "domain" },
+      ]);
+      expect(nested("scripts/a.contract.test.ts")).toEqual([]);
+      expect(nested("packages/orders/src/a.contract.test.ts")).toHaveLength(1);
+      expect(nested("packages/orders/src/repo/a.contract.test.ts")).toEqual([]);
+      expect(nested("packages/orders-extra/src/a.contract.test.ts")).toEqual([]);
+
+      const solo = placed(root, [{ name: "@example/solo", dir: ".", kind: "domain" }]);
+      expect(solo("src/orders.test.ts")).toHaveLength(1);
+      expect(solo("src/repo/orders.contract.test.ts")).toEqual([]);
+      expect(solo("src/orders.contract.test.ts")).toHaveLength(1);
+
+      const scoped = repo();
+      expect(scoped("scripts/a.test.ts")).toEqual([]);
+      expect(scoped("scripts/hidden.ts", HIDDEN_TESTS["src/global.ts"])).toEqual([]);
+      expect(scoped("packages/orders/src/types.d.ts", HIDDEN_TESTS["src/bun-import.ts"])).toEqual(
+        [],
+      );
       expect(
-        check(tooling, "src/runner.test.ts", undefined, { oracleOnlyKinds: ["tooling"] }),
+        scoped("packages/orders/src/types.ts", HIDDEN_TESTS["src/bun-import.ts"]),
       ).toHaveLength(1);
-      expect(
-        check(tooling, "src/runner.smoke.test.ts", undefined, {
-          oracleOnlyKinds: [],
-          oracleOrSmokeKinds: ["tooling"],
-        }),
-      ).toEqual([]);
+    });
+
+    test("a testkit may import test runners and expect, but registers no test", () => {
+      const check = repo();
+      const support = lines(
+        'import { expect, test as base } from "bun:test";',
+        'import { describe } from "vitest";',
+        'import { it } from "@acme/testing";',
+        "export const same = (a: number, b: number): void => expect(a).toBe(b);",
+        "export const runners = [base, describe, it];",
+        "const test = (name: string): number => name.length;",
+        'export const length = test("a");',
+      );
+      for (const workspace of WORKSPACES) {
+        const file = `${workspace.dir}/src/orders.testkit.ts`;
+        expect(check(file, support), file).toEqual([]);
+      }
+      const registering = lines(
+        'import { describe, expect, it } from "bun:test";',
+        'import { it as effectIt } from "@acme/testing";',
+        'import { oracleProperty } from "@stacbuild/starship/oracle";',
+        'it("a", () => expect(1).toBe(1));',
+        'describe.skip("b", () => undefined);',
+        'test.each([1])("c", () => undefined);',
+        'effectIt.effect("d", () => undefined);',
+        'oracleProperty({ id: "e" });',
+      );
+      for (const workspace of WORKSPACES) {
+        const file = `${workspace.dir}/src/World.TestKit.TSX`;
+        const messages = check(file, registering);
+        expect(messages, file).toHaveLength(5);
+        expect(messages.map((message) => message.slice(0, message.indexOf("`", 1) + 1))).toEqual([
+          "`it`",
+          "`describe.skip`",
+          "`test.each`",
+          "`it.effect`",
+          "`oracleProperty`",
+        ]);
+        expect(messages[0], file).toContain("testkit");
+        expect(messages[0], file).toContain(EXPLAIN);
+      }
+    });
+
+    test("a production file outside tooling and test-harness workspaces holds no test code", () => {
+      const check = repo();
+      const checked = NON_E2E.filter(
+        (workspace) => workspace.kind !== "tooling" && workspace.name !== "@acme/testing",
+      );
+      expect(checked.map((workspace) => workspace.kind)).toEqual([
+        "app",
+        "app",
+        "domain",
+        "vendor",
+        "platform",
+        "shared",
+      ]);
+      for (const workspace of checked) {
+        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+          const file = `${workspace.dir}/${name}`;
+          const messages = check(file, source);
+          expect(messages, file).toHaveLength(1);
+          expect(messages[0], file).toContain(`${file} is production code`);
+          expect(messages[0], file).toContain(`\`kind: "${workspace.kind}"\``);
+        }
+        for (const [name, source] of Object.entries(HELPERS)) {
+          expect(check(`${workspace.dir}/${name}`, source), `${workspace.dir}/${name}`).toEqual([]);
+        }
+      }
+      for (const dir of ["tooling/ci", "tooling/e2e", "packages/testing"]) {
+        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+          expect(check(`${dir}/${name}`, source), `${dir}/${name}`).toEqual([]);
+        }
+      }
     });
   });
 

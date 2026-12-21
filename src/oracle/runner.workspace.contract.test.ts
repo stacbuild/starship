@@ -11,7 +11,7 @@ import {
   run,
   scratchDirs,
   writeFiles,
-} from "./runner-fixtures.ts";
+} from "./runner.testkit.ts";
 import { workspacePackageDirs } from "./runner.ts";
 
 const scratch = scratchDirs();

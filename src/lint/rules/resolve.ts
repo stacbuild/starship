@@ -1,14 +1,17 @@
 import { statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { exportTargets, packageNameOf } from "../../core/index.ts";
+import { Schema } from "effect";
 import { isRelativeSpecifier } from "./scope.ts";
 
-type ResolvablePackage = {
-  readonly name: string;
-  readonly dir: string;
-  readonly exports: Readonly<Record<string, ReadonlyArray<string>>>;
-  readonly main?: string;
-};
+export const ResolvablePackage = Schema.Struct({
+  name: Schema.String,
+  dir: Schema.String,
+  exports: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  main: Schema.optionalKey(Schema.String),
+});
+
+type ResolvablePackage = typeof ResolvablePackage.Type;
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 

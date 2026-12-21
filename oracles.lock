@@ -123,10 +123,12 @@ module-specifiers:
     matchPackagePattern(pattern, specifier) holds exactly when the pattern matches
     packageNameOf(specifier), where * matches any run of characters other than / and
     every other character matches itself, so @scope/* matches every package of the scope
-    and node:fs matches node:fs/promises; relative and absolute specifiers match no
-    pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else
-    the targets of every single-* key whose prefix and suffix bracket the subpath, with
-    * replaced by the middle; without exports it returns main (else index) for the root
+    and node:fs matches node:fs/promises; matchModulePattern holds when the pattern
+    matches the specifier or a prefix of it ending before a /, so @a/b/* matches
+    @a/b/c/d but not @a/b. Relative and absolute specifiers match no pattern.
+    exportTargets(exports, main, subpath) returns the exact key's targets, else the
+    targets of every single-* key whose prefix and suffix bracket the subpath, with *
+    replaced by the middle; without exports it returns main (else index) for the root
     and the subpath otherwise.
   limits: >-
     Patterns and specifiers come from a fixed vocabulary of package names, scope globs,
@@ -164,15 +166,16 @@ rule-diagnostics:
 starship-config-decode:
   package: "@stacbuild/starship"
   statement: >-
-    Starship.define accepts valid configs as plain data, round-tripping all pack
-    builders, workspace kinds, zones, and allowedPaths. It fails with SchemaError when
-    neither Starship.core() nor Starship.boundaries() is present, any pack or custom
-    rule id repeats, db is outside domain/vendor or lacks Starship.database(), ui is
-    outside app, a workspace duplicates or references an undeclared zone, allowedPaths
-    is empty, an oracle strict rule omits both kind and packages, maxStatementChars or
-    any fileSize/thinShell budget is below 1 or has empty paths, lock.exclude is empty,
-    a custom rule uses starship/ or denies an empty list, an externalImports ban lists
-    no package, or an unknown key appears.
+    Starship.define accepts valid configs as plain data, round-tripping every builder,
+    kind, zone, and allowedPaths. It throws SchemaError without Starship.core() or
+    Starship.boundaries(), or when a pack or custom rule id repeats, db is off
+    domain/vendor or lacks Starship.database(), ui is off app, a zone repeats or names
+    an undeclared zone, allowedPaths or lock.exclude is empty, a strict rule selects
+    nothing or a shared/domain/vendor kind or declared package, a statement limit,
+    budget, or adapter cap is below 1, a budget has no paths, a custom rule uses
+    starship/ or denies nothing, an externalImports ban lists no package, Starship.e2e
+    names no workspace, an undeclared or non-tooling one, or an undeclared coverage
+    package, or a key is unknown.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; regular-expression
@@ -182,13 +185,13 @@ starship-config-decode:
 strict-ownership:
   package: "@stacbuild/starship"
   statement: >-
-    strictOwnershipOf returns undefined for a workspace when the config has no
-    Starship.oracle pack, when that pack declares no strict rules, and when no strict
-    rule selects the workspace. A rule selects a workspace when its packages list names
-    the workspace or its kind list holds the workspace's kind. When at least one rule
-    selects the workspace, it returns the exclude globs of every selecting rule, in rule
-    order with each glob once, and an empty list when no selecting rule declares
-    exclude.
+    strictOwnershipOf returns undefined for every workspace when the config has no
+    Starship.oracle pack. With that pack, a shared, domain, or vendor workspace is
+    always strict with an empty exclude list, whatever the strict rules say. A platform,
+    app, or tooling workspace is strict only when a strict rule selects it: the rule's
+    packages list names the workspace or its kind list holds the workspace's kind. It
+    then gets the exclude globs of every selecting rule, in rule order with each glob
+    once, and an empty list when no selecting rule declares exclude.
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
     of four, and queries whose name comes from those three or one no rule names.
@@ -199,9 +202,10 @@ sunset-revocation:
     An entry stays active exactly when no fail finding carries its id, so any schema
     error, orphan, broken command, or (without warnDue) due trigger or expiry revokes
     every waiver for that id; under warnDue, due entries stay active. Active waivers
-    preserve entry order with normalized manifests and sorted lint rules per in-repo
-    path ([path, path/**]). sunsetWaivers applies the same rules across all entries
-    without widening any waiver beyond clean entries.
+    preserve entry order with normalized manifests, sorted lint rules per in-repo path
+    ([path, path/**]), and each normalized in-repo ownership path once. sunsetWaivers
+    applies the same rules across all entries without widening any waiver beyond clean
+    entries.
   limits: >-
     Same pools and injected facts as the verdicts law. The law covers what
     evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
@@ -226,6 +230,26 @@ sunset-verdicts:
     oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
     trailing `**`, satisfaction ignores the range, and the law does not establish how
     the Bun shell lists files, reads versions, or spawns commands.
+
+test-kind-placement:
+  package: "@stacbuild/starship"
+  statement: >-
+    testKindOf gives a test file ([._]test or [._]spec before a source extension, any
+    case) kind oracle, contract, or e2e when it ends .<kind>.test.<ext>, else generic;
+    testkits (.testkit.<ext>) and others get none. Each *_FILES_GLOB matches exactly
+    what its predicate accepts; isProductionFile accepts source files but .d.<ext>,
+    test, and testkit files. evaluateTestPlacement allows kindless files; E2E workspaces
+    allow only e2e files; elsewhere generic and e2e files are refused, oracle files
+    allowed, and contract files allowed in platform, tooling, and ui-less apps, under
+    ui.serverPaths in ui apps, under src/repo or src/http in domain and vendor, never in
+    shared. A refusal has a reason and a detail naming the file and any allowed contract
+    paths.
+  limits: >-
+    Paths use forward slashes and come from fixed pools of thirteen directories,
+    thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
+    case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
+    are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
+    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
 
 tsconfig-floor:
   package: "@stacbuild/starship"

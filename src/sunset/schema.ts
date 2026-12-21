@@ -90,9 +90,20 @@ export const LintWaiver = Schema.Struct({
   description: "One lint rule switched off for one path while this entry exists.",
 });
 
+export const OwnershipWaiver = Schema.Struct({
+  path: NonEmptyString.annotate({
+    description:
+      "Repo-relative file path, directory, or glob excluded from strict oracle ownership while this entry exists; must match at least one file and be covered by `paths`.",
+  }),
+}).annotate({
+  description:
+    "One path that `starship oracle` leaves out of strict ownership while this entry exists.",
+});
+
 export type DagEdgeWaiver = typeof DagEdgeWaiver.Type;
 export type ImportWaiver = typeof ImportWaiver.Type;
 export type LintWaiver = typeof LintWaiver.Type;
+export type OwnershipWaiver = typeof OwnershipWaiver.Type;
 
 const BaseFields = {
   id: KebabId,
@@ -128,6 +139,12 @@ const BaseFields = {
     Schema.Array(LintWaiver).check(Schema.isMinLength(1)).annotate({
       description:
         "Lint rules this workaround switches off for exact paths until it retires; the host's Oxlint config spreads them into `overrides` via `sunsetLintOverrides`.",
+    }),
+  ),
+  waiveOwnership: Schema.optionalKey(
+    Schema.Array(OwnershipWaiver).check(Schema.isMinLength(1)).annotate({
+      description:
+        "Paths of shared, domain, or vendor packages that strict oracle ownership skips until this workaround retires; `starship oracle` reads them via `sunsetOwnershipWaivers`.",
     }),
   ),
 };

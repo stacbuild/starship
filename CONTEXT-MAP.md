@@ -12,20 +12,22 @@ into zones, one per module under `src/`.
 
 | Module | May import | Owns |
 | :--- | :--- | :--- |
-| [`src/core`](src/core/) | nothing | `starship.config.ts` schema, packs, and builders, `packLayers`, `compilePolicy`, every policy evaluator (zones, package patterns, tsconfig floor), rule metadata and formatters |
+| [`src/core`](src/core/) | nothing | `starship.config.ts` schema, packs, and builders, `packLayers`, `compilePolicy`, every policy evaluator (zones, package and module patterns, tsconfig floor, kind-derived strict ownership), the test-file grammar and placement matrix, rule metadata and formatters |
 | [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, the shared tracked-file listing, manifest edge checks, cycle search, `starship dag` output |
-| [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules, the `bun lint` runner |
+| [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules (I/O walls, test kinds, and E2E included), `evaluateAdapterLocks`, the `bun lint` runner |
 | [`src/context`](src/context/) | `core` | context-plane file checks and the prose check over every text file |
 | [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
 | [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
-| [`src/oracle`](src/oracle/) | nothing | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock, oracle Oxlint rules |
+| [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock, oracle Oxlint rules (test-kind placement included) |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
-| [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint waivers and quarantines |
+| [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint and ownership waivers, quarantines |
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check`, skill links, and command output |
 
-`effect` and `oracle` read the workspace table from plain JSON rule options,
-so they stay free of `core`. `src/core` also has its own
+`effect` and `oracle` read the workspace table from plain JSON rule options.
+`effect` stays free of `core`; `oracle` imports it only for the test-file
+grammar and placement matrix in `src/core/test-kinds.ts`, which lint and the
+runner share. `src/core` also has its own
 [tsconfig.json](src/core/tsconfig.json) without Bun types.
 
 ## Package assets
@@ -41,10 +43,14 @@ so they stay free of `core`. `src/core` also has its own
 
 ## Verification
 
-- `*.test.ts`: `bun:test` unit tests, run by `bun run test`.
+- `*.contract.test.ts`: `bun:test` tests against real files, processes, and
+  module resolution, run by `bun run test`.
 - `*.oracle.test.ts`: self-oracles in `src/core`, `src/dag`, `src/deadcode`,
   and `src/sunset`, run by `bun run oracle`. Strict ownership covers
   `src/core`; [oracles.lock](oracles.lock) records every law.
+- `*.testkit.ts`: shared fixtures the tests import, such as
+  `src/oracle/runner.testkit.ts`. `bun test` never runs them and
+  `starship oracle` never mutates them.
 
 ## Context plane files
 

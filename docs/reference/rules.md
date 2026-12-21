@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 80 rules, grouped below by the export that reports them.
+Starship ships 93 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,11 +12,11 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 13 |
+| `@stacbuild/starship/lint` | 24 |
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 11 |
 | `@stacbuild/starship/oracle` | 9 |
-| `@stacbuild/starship/cli` | 7 |
+| `@stacbuild/starship/cli` | 9 |
 
 ## `@stacbuild/starship/core`
 
@@ -866,6 +866,188 @@ finding: `syncPlacement` in packages/market/src/shell/placement.ts has 9 branch 
 fixed:   src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
 ```
 
+### `starship/io-imports`
+
+I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all. Type-only imports carry no I/O and pass.
+
+Fixes:
+
+- `[safe]` Change an import used only for types to `import type`.
+- `[care]` Move the code that reaches the database into src/repo/, or the code that speaks HTTP into src/http/, behind a service the rest of the package requires.
+- `[care]` Move I/O out of a shared package into the platform, domain, or vendor package that owns it.
+- `[person]` Ask the owner for a sunset waiveLint entry while the move lands.
+
+Example:
+
+```text
+finding: packages/accounts/src/accounts.ts imports DbClient from "@acme/db"
+fixed:   packages/accounts/src/repo/accounts.ts owns the DbClient queries, and src/accounts.ts re-exports the service
+```
+
+### `starship/adapter-io`
+
+Strict oracle ownership skips adapters because they do I/O; a file under src/repo/ or src/http/ that reaches no database or HTTP module is pure code hiding from its oracle.
+
+Fixes:
+
+- `[care]` Move the pure file out of src/repo/ or src/http/ into the package's core, where an oracle owns it.
+- `[care]` Merge the file into the adapter that does the I/O it supports.
+
+Example:
+
+```text
+finding: packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module
+fixed:   packages/tickets/src/parse.ts holds the parser, and an oracle owns it
+```
+
+### `starship/adapter-branches`
+
+An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.
+
+Fixes:
+
+- `[safe]` Write a default for an absent value with ??, which does not count as a branch.
+- `[care]` Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter.
+- `[care]` Split a fat adapter file along its tables or endpoints.
+- `[person]` Ask the owner to change Starship.ioWalls adapters caps, or to record a sunset waiveLint entry while the extraction lands.
+
+Example:
+
+```text
+finding: Adapter packages/market/src/repo/ledger.ts has 22 branch points, over the 12-branch file budget.
+fixed:   src/ledger-rules.ts#refusalOf decides, an oracle owns it, and the repo calls it
+```
+
+### `starship/no-test-doubles`
+
+A spy or mock function proves only that the code called what the test expected it to call, which restates the implementation; a fake Layer with real behavior lets the test check outcomes.
+
+Fixes:
+
+- `[care]` Provide a fake Layer whose service keeps state, and assert on the state or the program's result.
+- `[care]` Pass a plain function that records its input into an array the test reads.
+
+Example:
+
+```text
+finding: expect(send).toHaveBeenCalledWith(order)
+fixed:   expect(yield* Outbox.sent).toEqual([order])
+```
+
+### `starship/no-snapshot-tests`
+
+A snapshot records whatever the code produced and asserts it never changes, so it checks no rule and is accepted blindly on every update.
+
+Fixes:
+
+- `[care]` Assert the specific fields or properties the behavior promises.
+- `[care]` State the rule as an oracle law over generated inputs.
+
+Example:
+
+```text
+finding: expect(render(order)).toMatchSnapshot()
+fixed:   expect(summaryOf(order).total).toBe(1200)
+```
+
+### `starship/no-dom-render-tests`
+
+Rendering markup in a test checks the view's text, not its decisions; the decisions belong in a pure view-model an oracle owns, and real browsers belong in E2E tests.
+
+Fixes:
+
+- `[care]` Extract the decision the component makes into a pure view-model function and own it with an oracle.
+- `[care]` Cover the rendered page in an E2E test that drives a real browser.
+
+Example:
+
+```text
+finding: import { renderToStaticMarkup } from "react-dom/server"
+fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle owns it
+```
+
+### `starship/contract-boundary`
+
+A contract test exists to check our code against a real boundary; one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise.
+
+Fixes:
+
+- `[safe]` Rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
+- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it.
+- `[person]` Ask the owner to list the harness module in Starship.oracle contractBoundaries.
+
+Example:
+
+```text
+finding: src/repo/orders.contract.test.ts imports only the pure pricing module
+fixed:   src/repo/orders.contract.test.ts opens a test database through the Postgres harness
+```
+
+### `starship/no-test-imports`
+
+Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.
+
+Fixes:
+
+- `[care]` Move the shared value into a production module and import it from both sides.
+- `[care]` Pass the fake in through a Layer at the test's composition root.
+
+Example:
+
+```text
+finding: src/orders.ts imports "./orders.testkit.ts"
+fixed:   src/orders.testkit.ts imports src/orders.ts, never the reverse
+```
+
+### `starship/e2e-no-retries`
+
+A retry turns a flaky E2E test green and hides the fault; E2E tests run once and a failure is a fault to fix.
+
+Fixes:
+
+- `[safe]` Set retries to 0.
+- `[care]` Replace the race the retry hides with a wait for the condition, such as expect.poll or locator.waitFor().
+
+Example:
+
+```text
+finding: test.describe.configure({ retries: 2 })
+fixed:   test.describe.configure({ retries: 0 })
+```
+
+### `starship/e2e-no-blind-sleeps`
+
+A fixed sleep is too short on a slow run and wasted time on a fast one; an E2E test waits for the condition it needs.
+
+Fixes:
+
+- `[care]` Wait for the condition with expect.poll, toPass({ timeout }), or locator.waitFor().
+- `[care]` Bound a real wait with AbortSignal.timeout on the request that needs it.
+
+Example:
+
+```text
+finding: await page.waitForTimeout(2000)
+fixed:   await expect(page.getByText("Paid")).toBeVisible()
+```
+
+### `starship/e2e-no-internal-imports`
+
+E2E tests drive the deployed system from outside; importing domain, vendor, or app code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.
+
+Fixes:
+
+- `[care]` Drive the behavior through the public API or the browser instead of calling the package.
+- `[care]` Import shared wire types and clients, which E2E tests may use.
+- `[person]` Ask the owner to add the seeding module to Starship.e2e allowImports.
+
+Example:
+
+```text
+finding: tooling/e2e/src/checkout.e2e.test.ts imports "@acme/orders"
+fixed:   tooling/e2e/src/checkout.e2e.test.ts calls the orders endpoint through the typed API client
+```
+
 ## `@stacbuild/starship/lint preset`
 
 ### `typescript/consistent-type-definitions`
@@ -1157,19 +1339,20 @@ fixed:   globalThis.__oracleProbe?.(id, true)
 
 ### `oracle/require-oracle-tests`
 
-Packages of the oracle-only kinds prove their behavior with oracle laws, and the oracle-or-smoke kinds add real-runtime smoke tests, so no ordinary unit test hides there.
+A test file's name says what it proves: \*.oracle.test.\* states laws over pure behavior, \*.contract.test.\* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and \*.e2e.test.\* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in app workspaces with a ui, and nowhere in shared workspaces. Shared test support lives in \*.testkit.\* files, which register no tests, so production files hold no test code.
 
 Fixes:
 
-- `[care]` State the behavior in a \*.oracle.test.ts file with oracleProperty.
-- `[care]` Keep real-runtime checks in a \*.smoke.test.ts file where the kind allows it.
-- `[person]` Ask the owner to list a legacy suite under frozen while it migrates.
+- `[safe]` Rename a support module that registers no test to \<name>.testkit.\<ext>, and move a test registration out of a testkit into a test file that imports it.
+- `[care]` Rename a test that checks a real boundary to \<name>.contract.test.\<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a \<name>.oracle.test.\<ext> file with oracleProperty.
+- `[care]` Move test code out of a production file into a test file, and its shared fixtures into a \*.testkit.\* file.
+- `[person]` Ask the owner for a sunsets.yaml entry whose waiveLint lists oracle/require-oracle-tests and the paths of a suite still being migrated.
 
 Example:
 
 ```text
-finding: packages/orders/src/orders.test.ts in a domain package
-fixed:   packages/orders/src/orders.oracle.test.ts states the laws
+finding: packages/orders/src/orders.test.ts in a domain workspace
+fixed:   packages/orders/src/orders.oracle.test.ts states the laws, and packages/orders/src/repo/orders.contract.test.ts checks the Postgres queries
 ```
 
 ### `oracle/law-concise`
@@ -1314,4 +1497,35 @@ Example:
 ```text
 finding: Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash; em-dashes moved to the prose check step
 fixed:   Starship.prose({ exclude: ["changes/**"] })
+```
+
+### `starship/e2e-uncovered`
+
+Every API endpoint, file route, and opted-in job tag the system exposes is a path a user or caller takes; an E2E test drives each one through the deployed system, or the config says why it cannot.
+
+Fixes:
+
+- `[care]` Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path, visits the route, or sends the job tag.
+- `[person]` Add the target to Starship.e2e coverage.exempt with a `why` the owner agrees to.
+
+Example:
+
+```text
+finding: admin.listUsers (GET /admin/users) has no E2E test
+fixed:   tooling/e2e/src/admin.e2e.test.ts calls client.admin.listUsers()
+```
+
+### `starship/e2e-stale-exempt`
+
+An exemption outlives its reason once the target is gone or an E2E test covers it, and a stale entry hides the next target that reuses its name.
+
+Fixes:
+
+- `[safe]` Delete the entry from Starship.e2e coverage.exempt.
+
+Example:
+
+```text
+finding: coverage.exempt lists admin.ticketFairyEvent, which an E2E test now covers
+fixed:   coverage.exempt no longer lists admin.ticketFairyEvent
 ```

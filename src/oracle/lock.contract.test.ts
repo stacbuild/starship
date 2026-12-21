@@ -12,7 +12,7 @@ import {
   wordDiff,
   writeOracleLock,
 } from "./lock.ts";
-import { lines, scratchDirs, writeFiles } from "./runner-fixtures.ts";
+import { lines, scratchDirs, writeFiles } from "./runner.testkit.ts";
 
 const scratch = scratchDirs();
 

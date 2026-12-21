@@ -185,20 +185,25 @@ describe("starship.config.ts to Oxlint option parity", () => {
     expect(effectHits("no-effect-run", run, at("apps/api"), runPromise)).toEqual([]);
   });
 
-  test("a kind-aware rule the host enables through extraRules receives the workspace table, so require-oracle-tests sees each workspace's kind", () => {
+  test("a kind-aware rule the host enables through extraRules receives the workspace table, so require-oracle-tests places contract and oracle tests by each workspace's kind", () => {
     const root = repo(FILES);
     const rules =
       toOxlintConfig(CONFIG, {
         root,
         jsPlugins: [createOracleJsPlugin()],
-        extraRules: { "oracle/require-oracle-tests": ["error", { frozen: [] }] },
+        extraRules: { "oracle/require-oracle-tests": ["error", { harnesses: ["@x/testing"] }] },
       }).rules ?? {};
     const entry = rules["oracle/require-oracle-tests"];
-    expect(optionsOf(entry)[0]).toMatchObject({ frozen: [], root });
+    expect(optionsOf(entry)[0]).toMatchObject({ harnesses: ["@x/testing"], root });
 
-    expect(oracleHits(entry, join(root, "packages/orders/src/a.test.ts"))).toHaveLength(1);
-    expect(oracleHits(entry, join(root, "apps/api/src/a.smoke.test.ts"))).toEqual([]);
-    expect(oracleHits(entry, join(root, "apps/api/src/a.test.ts"))).toHaveLength(1);
+    const hits = (file: string): number => oracleHits(entry, join(root, file)).length;
+    expect(hits("packages/orders/src/a.test.ts")).toBe(1);
+    expect(hits("packages/orders/src/a.contract.test.ts")).toBe(1);
+    expect(hits("packages/orders/src/repo/a.contract.test.ts")).toBe(0);
+    expect(hits("packages/orders/src/a.oracle.test.ts")).toBe(0);
+    expect(hits("apps/api/src/a.contract.test.ts")).toBe(0);
+    expect(hits("apps/api/src/a.oracle.test.ts")).toBe(0);
+    expect(hits("apps/api/src/a.test.ts")).toBe(1);
   });
 
   test("effect and oracle format messages like @stacbuild/starship/core, so every Oxlint message names its explain command", () => {

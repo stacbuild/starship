@@ -19,6 +19,8 @@
 #                  [{ manifest: <package.json listed in paths>, specifier: "<package/subpath>" }]
 #   waiveLint:     (optional) lint rules switched off for exact paths while this entry exists (the Oxlint config
 #                  spreads `sunsetLintOverrides(root)` into `overrides`): [{ rule: <plugin/rule>, path: <path listed in paths> }]
+#   waiveOwnership: (optional) paths excluded from strict oracle ownership while this entry exists:
+#                  [{ path: <path listed in paths> }]
 #   remove:     exact cleanup instructions once triggered
 #   owner:      human responsible for retiring or explicitly renewing it
 

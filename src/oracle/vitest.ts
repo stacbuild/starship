@@ -1,4 +1,4 @@
-import { ORACLE_FILES_GLOB, SMOKE_FILES_GLOB } from "./files.ts";
+import { ORACLE_FILES_GLOB } from "./files.ts";
 
 export type OracleVitestOptions = {
   readonly include?: ReadonlyArray<string>;
@@ -23,7 +23,6 @@ export const SKIPPED_DIRS: ReadonlyArray<string> = ["node_modules", "dist", "bui
 export const ORACLE_VITEST_EXCLUDE: ReadonlyArray<string> = [
   ...SKIPPED_DIRS.map((dir) => `**/${dir}/**`),
   "**/.*/**",
-  SMOKE_FILES_GLOB,
 ];
 
 const GLOB_SYNTAX = /[\\*?[\]{}()!+@]/g;

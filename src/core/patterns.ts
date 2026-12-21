@@ -3,11 +3,18 @@ import { Schema } from "effect";
 const PACKAGE_PATTERN =
   /^(?:(?:@[a-z0-9*][a-z0-9._*-]*\/)?[a-z0-9*][a-z0-9._*-]*|[a-z][a-z0-9]*:[a-z0-9*][a-z0-9._*-]*)$/;
 
+const MODULE_PATTERN =
+  /^(?:(?:@[a-z0-9*][a-z0-9._*-]*\/)?[a-z0-9*][a-z0-9._*-]*|[a-z][a-z0-9]*:[a-z0-9*][a-z0-9._*-]*)(?:\/[a-z0-9*][a-z0-9._*-]*)*$/;
+
 const PATTERN_LITERAL = /[.+?^${}()|[\]\\]/g;
 
 export const PackagePattern = Schema.String.check(Schema.isPattern(PACKAGE_PATTERN));
 
 export type PackagePattern = typeof PackagePattern.Type;
+
+export const ModulePattern = Schema.String.check(Schema.isPattern(MODULE_PATTERN));
+
+export type ModulePattern = typeof ModulePattern.Type;
 
 export type PackageExports = Readonly<Record<string, ReadonlyArray<string>>>;
 
@@ -15,12 +22,23 @@ export function packageNameOf(specifier: string): string {
   return specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 }
 
+const isPathSpecifier = (specifier: string): boolean =>
+  specifier.startsWith(".") || specifier.startsWith("/");
+
+const patternSource = (pattern: string): string =>
+  pattern.replaceAll(PATTERN_LITERAL, String.raw`\$&`).replaceAll("*", "[^/]*");
+
 export function matchPackagePattern(pattern: string, specifier: string): boolean {
-  if (specifier.startsWith(".") || specifier.startsWith("/")) {
-    return false;
-  }
-  const source = pattern.replaceAll(PATTERN_LITERAL, String.raw`\$&`).replaceAll("*", "[^/]*");
-  return new RegExp(`^${source}$`).test(packageNameOf(specifier));
+  return (
+    !isPathSpecifier(specifier) &&
+    new RegExp(`^${patternSource(pattern)}$`).test(packageNameOf(specifier))
+  );
+}
+
+export function matchModulePattern(pattern: string, specifier: string): boolean {
+  return (
+    !isPathSpecifier(specifier) && new RegExp(`^${patternSource(pattern)}(?:/|$)`).test(specifier)
+  );
 }
 
 export function exportTargets(

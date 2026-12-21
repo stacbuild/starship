@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { Pack } from "./packs.ts";
 import type {
   AmbientEnvPack,
@@ -8,12 +8,15 @@ import type {
   CustomRulesPack,
   DatabasePack,
   DeadCodePack,
+  E2ePack,
   EffectPack,
   ExternalImportsPack,
   FileSizePack,
+  IoWallsPack,
   LintBugsPack,
   LintStylePack,
   OraclePack,
+  OracleStrictRule,
   OxlintPack,
   PapercutsPack,
   ProsePack,
@@ -22,7 +25,7 @@ import type {
   ThinShellPack,
   TsconfigPack,
 } from "./packs.ts";
-import { ISOLATED_KINDS, WorkspacesConfig } from "./schema.ts";
+import { ISOLATED_KINDS, STRICT_KINDS, WorkspacesConfig } from "./schema.ts";
 import type { WorkspaceDecl, ZoneRule } from "./schema.ts";
 
 const StarshipConfigShape = Schema.Struct({
@@ -54,6 +57,63 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
   ];
 }
 
+const STRICT_KIND_HINT =
+  "shared, domain, and vendor packages are always strict-owned; stage a temporary exclusion with a sunsets.yaml waiveOwnership entry";
+
+type Declared = ReadonlyMap<string, WorkspaceDecl>;
+
+function strictRuleProblems(
+  rule: OracleStrictRule,
+  index: number,
+  declared: Declared,
+): ReadonlyArray<string> {
+  const label = `Starship.oracle strict rule ${index}`;
+  return [
+    ...(rule.kind === undefined && rule.packages === undefined
+      ? [`${label} selects no package: give it "kind" or "packages"`]
+      : []),
+    ...(rule.kind ?? []).flatMap((kind) =>
+      STRICT_KINDS.includes(kind) ? [`${label} selects kind "${kind}": ${STRICT_KIND_HINT}`] : [],
+    ),
+    ...(rule.packages ?? []).flatMap((name) => {
+      const kind = declared.get(name)?.kind;
+      return kind !== undefined && STRICT_KINDS.includes(kind)
+        ? [`${label} names ${name}, a ${kind} package: ${STRICT_KIND_HINT}`]
+        : [];
+    }),
+  ];
+}
+
+function coveragePackages(coverage: E2ePack["coverage"]): ReadonlyArray<string> {
+  return !Predicate.isObject(coverage)
+    ? []
+    : [
+        ...(coverage.api === undefined ? [] : [coverage.api.package]),
+        ...(coverage.routes === undefined ? [] : [coverage.routes.package]),
+        ...(coverage.unions ?? []).map((union) => union.package),
+      ];
+}
+
+function e2eProblems(pack: E2ePack, declared: Declared): ReadonlyArray<string> {
+  return [
+    ...pack.workspaces.flatMap((name) => {
+      const kind = declared.get(name)?.kind;
+      return kind === undefined
+        ? [`Starship.e2e workspace ${name} is not declared in workspaces.packages`]
+        : kind === "tooling"
+          ? []
+          : [
+              `Starship.e2e workspace ${name} is kind "${kind}"; an E2E workspace is kind "tooling"`,
+            ];
+    }),
+    ...coveragePackages(pack.coverage).flatMap((name) =>
+      declared.has(name)
+        ? []
+        : [`Starship.e2e coverage names ${name}, which is not declared in workspaces.packages`],
+    ),
+  ];
+}
+
 function configProblems(config: typeof StarshipConfigShape.Type): ReadonlyArray<string> {
   const tags = config.packs.map((pack) => pack.pack);
   const declarations = [
@@ -66,6 +126,7 @@ function configProblems(config: typeof StarshipConfigShape.Type): ReadonlyArray<
   const strictRules = config.packs.flatMap((pack) =>
     pack.pack === "oracle" ? (pack.strict ?? []) : [],
   );
+  const declared: Declared = new Map(Object.entries(config.workspaces.packages));
   return [
     ...declarations.flatMap(([key, decl]) => declarationProblems(key, decl)),
     ...(tags.includes("core") || tags.includes("boundaries")
@@ -80,11 +141,8 @@ function configProblems(config: typeof StarshipConfigShape.Type): ReadonlyArray<
     ...ruleIds.flatMap((id, index) =>
       ruleIds.indexOf(id) === index ? [] : [`rule "${id}" is declared more than once`],
     ),
-    ...strictRules.flatMap((rule, index) =>
-      rule.kind === undefined && rule.packages === undefined
-        ? [`Starship.oracle strict rule ${index} selects no package: give it "kind" or "packages"`]
-        : [],
-    ),
+    ...strictRules.flatMap((rule, index) => strictRuleProblems(rule, index, declared)),
+    ...config.packs.flatMap((pack) => (pack.pack === "e2e" ? e2eProblems(pack, declared) : [])),
   ];
 }
 
@@ -156,4 +214,9 @@ export const Starship = {
     pack: "externalImports",
     bans,
   }),
+  ioWalls: (options: Omit<IoWallsPack, "pack"> = {}): IoWallsPack => ({
+    pack: "ioWalls",
+    ...options,
+  }),
+  e2e: (options: Omit<E2ePack, "pack">): E2ePack => ({ pack: "e2e", ...options }),
 };

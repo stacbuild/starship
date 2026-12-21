@@ -3,9 +3,10 @@
 `@stacbuild/starship` publishes 31 subpath exports and two binaries. Each module lives in
 `src/<module>/` and ships as bundled JavaScript with `.d.ts` types. `core` imports no other
 module; `dag`, `lint`, and `context` import only `core`; `tsconfig` imports `core` and `dag`;
-`deadcode` imports `core`, `dag`, and `tsconfig`; `effect`, `oracle`, `papercut`, and `sunset`
-import no other module and receive the workspace table as plain JSON rule options. Only `cli`
-composes the modules.
+`deadcode` imports `core`, `dag`, and `tsconfig`; `oracle` imports only `core`, for the test-file
+grammar and the placement matrix; `effect`, `papercut`, and `sunset` import no other module.
+`effect` and `oracle` receive the workspace table as plain JSON rule options. Only `cli` composes
+the modules.
 
 | Binary | Runs |
 | :--- | :--- |
@@ -17,11 +18,24 @@ composes the modules.
 | Export | Purpose |
 | :--- | :--- |
 | `@stacbuild/starship` | The same module as `/core`, so `starship.config.ts` imports `Starship` from the package root. |
-| `@stacbuild/starship/core` | The `starship.config.ts` Effect Schema and the `Starship` builders, the six kinds, the packs and `packLayers`, `compilePolicy`, the dependency, import, zone, shadowed-zone, allowed-path, workspace, and tsconfig-floor evaluators, the package patterns (`matchPackagePattern`, `exportTargets`), and `RuleMeta` with its Oxlint and CLI formatters. It imports no Bun or Node API. |
+| `@stacbuild/starship/core` | The `starship.config.ts` Effect Schema and the `Starship` builders (`Starship.ioWalls` and `Starship.e2e` included), the six kinds and `STRICT_KINDS`, the packs (`IoWallsPack`, `AdapterBudget`, `E2ePack`, `E2eCoverageConfig`, and the rest) and `packLayers`, `compilePolicy`, the dependency, import, zone, shadowed-zone, allowed-path, workspace, tsconfig-floor, and strict-ownership evaluators, the package and module patterns (`PackagePattern`, `matchPackagePattern`, `ModulePattern`, `matchModulePattern`, `exportTargets`), the test-file grammar (below), and `RuleMeta` with its Oxlint and CLI formatters. It imports no Bun or Node API. |
 
 Every other reader (the DAG check, lint, and the oracle runner) judges through these
 evaluators, so a rule means the same thing in `starship check` and in `starship lint`. See the
 [config reference](config.md) for every option.
+
+The test-file grammar lives in `src/core/test-kinds.ts`, and `/lint/test-files` and
+`/oracle/files` re-export it, so lint, the oracle runner, and a host's own test runner agree on
+what each file is:
+
+| Export | Purpose |
+| :--- | :--- |
+| `TEST_KINDS` | `["oracle", "contract", "e2e"]`, and the `TestKind` type. |
+| `TEST_FILES_GLOB`, `ORACLE_FILES_GLOB`, `CONTRACT_FILES_GLOB`, `E2E_FILES_GLOB`, `TESTKIT_FILES_GLOB` | Case-insensitive globs for every test file, each test kind, and testkits, over every TypeScript and JavaScript extension. Pass a kind's glob to `bun test --path-ignore-patterns` to keep it out of an ordinary run. |
+| `isTestFile`, `isOracleFile`, `isContractFile`, `isE2eFile`, `isTestkitFile`, `isTestSupportFile` | Path classifiers. `isTestSupportFile` is true for a test file or a testkit. |
+| `isSourceFile`, `isDeclarationFile`, `isProductionFile`, `SOURCE_EXTENSIONS` | A production file is a source file that is neither a `.d.ts` file nor test support, so `starship oracle` never mutates a testkit. |
+| `testKindOf` | The kind of a test file (`"oracle"`, `"contract"`, `"e2e"`, or `"generic"`), or `undefined` for a file that is not a test. |
+| `evaluateTestPlacement` | The placement matrix behind `oracle/require-oracle-tests`: given a workspace kind, a package-relative file, its `ui.serverPaths`, and whether the workspace is an E2E workspace, it returns `{ allowed: true }` or the reason and detail of the finding (`TestPlacement`, `TestPlacementInput`, `TestPlacementReason`). |
 
 ## dag
 
@@ -33,11 +47,11 @@ evaluators, so a rule means the same thing in `starship check` and in `starship 
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, config relocation and caching helpers (`relocateOxlintConfig`, `relocateOverrideGlob`, `rewriteArgsForRoot`, `escapeGlobPath`, `decodeOxlintRules`, `decodeOxlintOverrides`, `LINT_VALUE_FLAGS`, `writeLintConfigCache`, `pruneLintConfigCache`), and the runner functions. |
+| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, config relocation and caching helpers (`relocateOxlintConfig`, `relocateOverrideGlob`, `rewriteArgsForRoot`, `escapeGlobPath`, `decodeOxlintRules`, `decodeOxlintOverrides`, `LINT_VALUE_FLAGS`, `writeLintConfigCache`, `pruneLintConfigCache`), the runner functions, and `evaluateAdapterLocks` with `DEFAULT_ADAPTER_MAX_BRANCHES` (6) and `DEFAULT_ADAPTER_MAX_FILE_BRANCHES` (12): it parses one file and reports whether it is a `src/repo` or `src/http` adapter and whether it passes Lock B1 and Lock B2, the predicate `starship oracle` uses to leave passing adapters out of strict ownership. |
 | `@stacbuild/starship/lint/config` | `toOxlintConfig`, `createStarshipOxlintConfig`, and the plugin name constants, without the runner and rule metadata that `/lint` adds. |
-| `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zone`, `allowed-paths`, `no-prose-comments`, the test-integrity rules, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, and `thin-shell`. `createStarshipOxlintConfig` registers it. The plugin no longer defines `no-em-dash`: the `prose` check step owns em-dashes, and `starship check` flags a config or sunset that still names the retired rule (`starship/retired-lint-rule`). |
+| `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zone`, `allowed-paths`, `no-prose-comments`, the test-integrity rules, the anti-tautology rules (`no-test-doubles`, `no-snapshot-tests`, `no-dom-render-tests`), `contract-boundary`, `no-test-imports`, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, `thin-shell`, the I/O walls (`io-imports`, `adapter-io`, `adapter-branches`), and the E2E rules (`e2e-no-retries`, `e2e-no-blind-sleeps`, `e2e-no-internal-imports`). `createStarshipOxlintConfig` registers it. The plugin no longer defines `no-em-dash`: the `prose` check step owns em-dashes, and `starship check` flags a config or sunset that still names the retired rule (`starship/retired-lint-rule`). |
 | `@stacbuild/starship/lint/runner` | `runStarshipLint`: runs `bun lint` with the Starship flags (`--no-type-aware` instead of `--type-aware` when the generated config skips type information), `--doctor` verification, and the unlinted test file guard. |
-| `@stacbuild/starship/lint/test-files` | `TEST_FILES_GLOB` and `isTestFile`: the one definition of a test file that lint and its overrides share. |
+| `@stacbuild/starship/lint/test-files` | The test-file grammar from `core` (globs, `TEST_KINDS`, `testKindOf`, and the classifiers), plus `TEST_FILES` and `TEST_SUPPORT_FILES`, the glob lists of the test-file and test-support overrides. |
 | `@stacbuild/starship/lint/default-config` | Programmatic default Oxlint config object (`createStarshipOxlintConfig()`). When a directory has neither `starship.config.ts` nor a legacy Oxlint config, `starship lint` writes a relocated JSON fallback config instead of loading this module directly. |
 
 ## tsconfig
@@ -81,7 +95,7 @@ extends, and with `Starship.effect()` it also requires the Effect plugin.
 | `@stacbuild/starship/oracle/lock` | `checkOracleLock`, `writeOracleLock`, and `extractOracleLaws`: the law lock behind `starship check` and `starship oracle lock`. |
 | `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. `starship lint` loads the plugin automatically when `Starship.oracle()` is in `packs`. |
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at. |
-| `@stacbuild/starship/oracle/files` | `ORACLE_FILES_GLOB`, `SMOKE_FILES_GLOB`, and the file classifiers the runner and the lint rules share. |
+| `@stacbuild/starship/oracle/files` | The test-file grammar from `core` that the runner and the oracle lint rules share: the globs, `TEST_KINDS`, `testKindOf`, the classifiers, `isSourceFile`, `isDeclarationFile`, and `SOURCE_EXTENSIONS`. |
 | `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither. It needs Node 22.15.0 or later. |
 
 `@tanstack/oracles`, Vitest, fast-check, and esbuild are optional peer dependencies of
@@ -103,7 +117,7 @@ Starship, and every other repository skips them. Only `@stacbuild/starship/oracl
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, and the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `starship lint` wires into `toOxlintConfig`. |
+| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema (`OwnershipWaiver` included) and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `starship lint` wires into `toOxlintConfig`, and `sunsetOwnershipWaivers`, the `waiveOwnership` paths of every entry, which `starship oracle` leaves out of strict ownership. |
 
 ## papercut
 

@@ -76,7 +76,7 @@
     "typecheck": "bun check --no-script && bun check --no-script -p src/core",
     "effect": "effect-tsgo tsc --noEmit",
     "lint": "bun src/cli/cli.ts lint",
-    "test": "bun test --path-ignore-patterns='**/*.oracle*.test.*' --pass-with-no-tests",
+    "test": "bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*' --pass-with-no-tests",
     "oracle": "bun src/cli/cli.ts oracle",
     "format:check": "bun fmt --check",
     "starship": "bun src/cli/cli.ts",

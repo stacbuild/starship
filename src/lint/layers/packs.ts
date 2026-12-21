@@ -1,5 +1,7 @@
 import type {
   AmbientEnvPack,
+  CompiledPolicy,
+  E2ePack,
   EffectPack,
   FileSizePack,
   OraclePack,
@@ -9,9 +11,15 @@ import type {
   StarshipKind,
   ThinShellPack,
 } from "../../core/index.ts";
-import type { RuleEntry } from "../oxlint-types.ts";
+import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
+import {
+  DEFAULT_ADAPTER_MAX_BRANCHES,
+  DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
+} from "../rules/io-walls.ts";
+import type { LintWorkspace } from "../workspaces.ts";
+import { resolvablePackageOptions } from "../workspaces.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
 
 export const EFFECT_PLUGIN_NAME = "starship-effect";
@@ -27,6 +35,12 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship-effect/no-vendor-transport",
   "starship-effect/no-ambient-time-or-random",
   "oracle/require-oracle-tests",
+  "starship/io-imports",
+  "starship/adapter-io",
+  "starship/adapter-branches",
+  "starship/contract-boundary",
+  "starship/no-test-imports",
+  "starship/e2e-no-internal-imports",
 ];
 
 export type ExternalImportBan = {
@@ -40,6 +54,8 @@ type PacksLayerOptions = {
   readonly config: StarshipConfig;
   readonly root: string;
   readonly scope: RuleScope;
+  readonly policy: CompiledPolicy;
+  readonly discovered: ReadonlyArray<LintWorkspace>;
   readonly jsPluginNames: ReadonlySet<string>;
   readonly externalImports: ReadonlyArray<ExternalImportBan>;
 };
@@ -72,7 +88,11 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
   };
 }
 
-function oracleRules(pack: OraclePack): RuleTable {
+function oracleRules(
+  pack: OraclePack,
+  scope: RuleScope,
+  e2eWorkspaces: ReadonlyArray<string>,
+): RuleTable {
   const harnesses = pack.testHarnesses;
   const maxChars = pack.maxStatementChars;
   return {
@@ -83,7 +103,14 @@ function oracleRules(pack: OraclePack): RuleTable {
     "oracle/pure-model": "error",
     "oracle/replayable-seed": "error",
     "oracle/probe-form": "error",
-    "oracle/require-oracle-tests": "off",
+    "oracle/require-oracle-tests": [
+      "error",
+      definedFields({
+        ...scope,
+        e2e: [...e2eWorkspaces],
+        harnesses: harnesses === undefined ? undefined : [...harnesses],
+      }),
+    ],
     "oracle/law-concise": maxChars === undefined ? "off" : ["error", { maxChars }],
     "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
@@ -147,8 +174,90 @@ function externalImportsRule(bans: ReadonlyArray<ExternalImportBan>, scope: Rule
       ];
 }
 
+function ioWallsRules(config: StarshipConfig, policy: CompiledPolicy, scope: RuleScope): RuleTable {
+  const ioWalls = packOf(config, "ioWalls");
+  const options: RuleEntry = [
+    "error",
+    definedFields({
+      ...scope,
+      databasePackage: policy.database?.package,
+      ormPackages: [...policy.ormPackages],
+      httpPackages: [...(ioWalls?.httpPackages ?? [])],
+      maxBranches: ioWalls?.adapters?.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES,
+      maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
+    }),
+  ];
+  return {
+    "starship/io-imports": options,
+    "starship/adapter-io": options,
+    "starship/adapter-branches": options,
+  };
+}
+
+function testKindRules(
+  config: StarshipConfig,
+  policy: CompiledPolicy,
+  scope: RuleScope,
+  discovered: ReadonlyArray<LintWorkspace>,
+): RuleTable {
+  return {
+    "starship/no-test-imports": [
+      "error",
+      { ...scope, packages: resolvablePackageOptions(discovered) },
+    ],
+    "starship/contract-boundary": [
+      "error",
+      definedFields({
+        ...scope,
+        databasePackage: policy.database?.package,
+        ormPackages: [...policy.ormPackages],
+        httpPackages: [...(packOf(config, "ioWalls")?.httpPackages ?? [])],
+        contractBoundaries: [...(packOf(config, "oracle")?.contractBoundaries ?? [])],
+      }),
+    ],
+  };
+}
+
+function e2eOverrides(
+  e2e: E2ePack | undefined,
+  policy: CompiledPolicy,
+  scope: RuleScope,
+): ReadonlyArray<OxlintOverride> {
+  const dirs = policy.workspaces.flatMap((workspace) =>
+    e2e?.workspaces.includes(workspace.name) === true
+      ? [workspace.dir === "." ? "**" : `${workspace.dir}/**`]
+      : [],
+  );
+  return e2e === undefined || dirs.length === 0
+    ? []
+    : [
+        {
+          files: dirs,
+          rules: {
+            "starship/no-real-timers-in-tests": "off",
+            "starship/e2e-no-retries": "error",
+            "starship/e2e-no-blind-sleeps": "error",
+            "starship/e2e-no-internal-imports": [
+              "error",
+              definedFields({
+                ...scope,
+                e2eWorkspaces: [...e2e.workspaces],
+                databasePackage: policy.database?.package,
+                allowImports: [...(e2e.allowImports ?? [])],
+              }),
+            ],
+            "starship/no-module-mock": "error",
+            "starship/no-test-doubles": "error",
+            "starship/no-snapshot-tests": "error",
+            "starship/no-dom-render-tests": "error",
+          },
+        },
+      ];
+}
+
 export function packsLayer(options: PacksLayerOptions): LintLayer {
-  const { config, root, scope } = options;
+  const { config, root, scope, policy } = options;
+  const e2e = packOf(config, "e2e");
   const effect = options.jsPluginNames.has(EFFECT_PLUGIN_NAME)
     ? packOf(config, "effect")
     : undefined;
@@ -170,12 +279,14 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       "starship/file-size": fileSize === undefined ? "off" : fileSizeRule(fileSize, root),
       "starship/thin-shell": thinShell === undefined ? "off" : thinShellRule(thinShell, root),
     },
+    ioWallsRules(config, policy, scope),
+    testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
-    oracle === undefined ? none : oracleRules(oracle),
+    oracle === undefined ? none : oracleRules(oracle, scope, e2e?.workspaces ?? []),
   ];
   return {
     rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),
-    overrides: [],
+    overrides: e2eOverrides(e2e, policy, scope),
     jsPlugins: [],
   };
 }
