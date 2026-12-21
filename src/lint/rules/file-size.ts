@@ -6,7 +6,7 @@ import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstComment, RuleDefinition } from "./ast.ts";
 import { anatomyDiagnosis, fileAnatomy } from "./file-anatomy.ts";
-import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
+import { cachedOptions, isLintedFile, owningWorkspace, repoRelative } from "./scope.ts";
 
 const FileBudgetOption = Schema.Struct({
   max: Schema.Int,
@@ -97,7 +97,9 @@ export const fileSize: RuleDefinition = {
         if (first === undefined) {
           return;
         }
-        const diagnosis = anatomyDiagnosis(fileAnatomy(program, options.io), rel);
+        const guard =
+          options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
+        const diagnosis = anatomyDiagnosis(fileAnatomy(program, options.io), rel, guard);
         const detail = `${rel} has ${code.length} lines of code, over its ${budget.max}-line budget.`;
         context.report({
           loc: { start: { line: first, column: 0 }, end: { line: first, column: 1 } },

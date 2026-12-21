@@ -2760,7 +2760,7 @@ describe("refactoring steering", () => {
     const sizeOf = (file: string): string | undefined =>
       messageOf(diags, "starship(file-size)", `packages/orders/src/${file}`);
     const way =
-      " [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it. (run `starship explain starship/file-size`)";
+      " [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it. (run `starship explain starship/file-size`) Do not golf lines or rewrite branches to squeeze under the cap. Split or extract cleanly and re-run `starship check`.";
     expect(sizeOf("services.ts")).toBe(
       `packages/orders/src/services.ts has 5 lines of code, over its 3-line budget. It declares 4 Context.Service classes (Orders line 2, Refunds line 3, PayoutLedger line 4, and 1 more): move each into its own file: orders.ts, refunds.ts, payout-ledger.ts, and 1 more.${way}`,
     );
@@ -2856,7 +2856,7 @@ describe("refactoring steering", () => {
 
     const diags = lintJson(dir);
     const way =
-      " [care] Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`)";
+      " [care] Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Extract cleanly and re-run `starship check`.";
     const shells = diags.filter((diag) => diag.code === "starship(thin-shell)");
     expect(shells.map((diag) => diag.message).toSorted((a, b) => a.localeCompare(b))).toEqual(
       [
@@ -2868,7 +2868,7 @@ describe("refactoring steering", () => {
     expect(
       messageOf(diags, "starship(adapter-branches)", "packages/orders/src/repo/ledger.ts"),
     ).toBe(
-      "`pick` in adapter packages/orders/src/repo/ledger.ts has 3 branch points, over the 2-branch adapter budget. Branch points: line 3 (if), 6 (?:), 6 (&&). [care] Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter. (run `starship explain starship/adapter-branches`)",
+      "`pick` in adapter packages/orders/src/repo/ledger.ts has 3 branch points, over the 2-branch adapter budget. Branch points: line 3 (if), 6 (?:), 6 (&&). [care] Extract the decision into a pure function outside src/repo/ and src/http/, own it with an oracle, and call it from the adapter. (run `starship explain starship/adapter-branches`) Do not golf lines or rewrite branches to squeeze under the cap. Extract cleanly and re-run `starship check`.",
     );
   });
 
@@ -2939,7 +2939,7 @@ describe("refactoring steering", () => {
       " [care] Move the values both vendors share into a shared or platform package, and let the app compose @acme/stripe (vendor) and @acme/paypal (vendor). (run ",
     );
     expect(firstWay("packages/orders/src/kit.ts")).toBe(
-      " [care] Import @acme/kit (tooling) only from tests and list it in devDependencies, or move the code production needs out of @acme/kit (tooling) into a platform or shared package. (run ",
+      " [safe] Move the dependency to devDependencies and use it only from tests. (run ",
     );
   });
 
@@ -3017,11 +3017,15 @@ describe("refactoring steering", () => {
     expect(fileSize("packages/crypto/src/hash.ts")).toBe(
       `${golf} Oracles guard this module: split or extract cleanly and re-run \`starship check\`.`,
     );
-    expect(fileSize("packages/crypto/src/kms.ts")).toBe("");
+    expect(fileSize("packages/crypto/src/kms.ts")).toBe(
+      `${golf} Split or extract cleanly and re-run \`starship check\`.`,
+    );
     expect(fileSize("apps/api/src/big.ts")).toBe(
       `${golf} Tests guard this package: split or extract cleanly and re-run \`starship check\`.`,
     );
-    expect(fileSize("apps/web/src/big.ts")).toBe("");
+    expect(fileSize("apps/web/src/big.ts")).toBe(
+      `${golf} Split or extract cleanly and re-run \`starship check\`.`,
+    );
 
     const tail = (code: string, file: string): string | undefined =>
       messageOf(diags, code, file)?.split(/\(run `starship explain [^`]+`\)/)[1];

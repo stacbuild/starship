@@ -17,6 +17,7 @@ const WorkspaceGuard = Schema.Struct({
   dir: Schema.String,
   kind: StarshipKind,
   strict: Schema.optionalKey(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
+  allowedPaths: Schema.optionalKey(Schema.Array(Schema.String)),
   tests: Schema.Boolean,
 });
 
@@ -127,14 +128,31 @@ export function workspaceGuards(
       policy.workspaces.flatMap((other) => (other.dir === workspace.dir ? [] : [other.dir])),
     );
     const strict = strictOwnershipOf(config, workspace);
-    const guard = {
+    const base: WorkspaceGuard = {
       name: workspace.name,
       dir: workspace.dir,
       kind: workspace.kind,
       tests: holdsTestFile(root, workspace.dir, nested),
     };
-    return strict === undefined ? guard : { ...guard, strict: { exclude: [...strict.exclude] } };
+    const withPaths: WorkspaceGuard =
+      workspace.allowedPaths === undefined
+        ? base
+        : { ...base, allowedPaths: [...workspace.allowedPaths] };
+    return strict === undefined
+      ? withPaths
+      : { ...withPaths, strict: { exclude: [...strict.exclude] } };
   });
+}
+
+export function isAllowedWorkspacePath(
+  guard: WorkspaceGuard | undefined,
+  repoRel: string,
+): boolean {
+  if (guard?.allowedPaths === undefined) {
+    return true;
+  }
+  const rel = packageRelative(guard, repoRel);
+  return guard.allowedPaths.some((path) => matchGlobWithin(path, rel));
 }
 
 function strictCovers(guard: WorkspaceGuard, fileRel: string): boolean {
@@ -155,13 +173,17 @@ function coverageOf(oracles: boolean, tests: boolean): Coverage | undefined {
   return tests ? "tests" : undefined;
 }
 
-function guardNote(rule: GuardedRule, guard: WorkspaceGuard, fileRel: string): string | undefined {
+function capitalize(text: string): string {
+  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+}
+
+function guardNote(rule: GuardedRule, guard: WorkspaceGuard, fileRel: string): string {
   const note = GUARD_NOTES[rule];
   const oracles =
     note.scope === "package" ? guard.strict !== undefined : strictCovers(guard, fileRel);
   const coverage = coverageOf(oracles, guard.tests);
   return coverage === undefined
-    ? undefined
+    ? `${note.warning} ${capitalize(note.act)} and ${CHECK_AGAIN}.`
     : `${note.warning} ${SUBJECTS[note.scope][coverage]}: ${note.act} and ${CHECK_AGAIN}.`;
 }
 

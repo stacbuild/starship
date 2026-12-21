@@ -1,9 +1,12 @@
 import { basename, dirname, extname } from "node:path";
+import type { WorkspaceGuard } from "../guards.ts";
+import { isAllowedWorkspacePath } from "../guards.ts";
 import type { AstNode } from "./ast.ts";
 import { memberAccess, unwrapTypeWrappers } from "./ast.ts";
 import { isAstNode, walkAst } from "./branches.ts";
 import type { IoClass, IoSets } from "./io-modules.ts";
 import {
+  adapterOf,
   globalIoOf,
   inTypeContext,
   isBinding,
@@ -11,6 +14,7 @@ import {
   moduleIoOf,
   scanIo,
 } from "./io-modules.ts";
+import { packageRelative } from "./scope.ts";
 
 export type IoPackages = {
   readonly db: ReadonlyArray<string>;
@@ -34,10 +38,6 @@ type Declared = {
   readonly names: ReadonlyArray<string>;
   readonly kind: DeclarationKind;
 };
-
-const ANATOMY_DATABASE_PACKAGES: ReadonlyArray<string> = ["mysql2", "better-sqlite3", "bun:sqlite"];
-
-const ANATOMY_HTTP_PACKAGES: ReadonlyArray<string> = ["hono", "express", "fastify", "elysia"];
 
 const MAX_NAMES = 3;
 
@@ -187,10 +187,29 @@ type References = {
   readonly values: ReadonlySet<string>;
 };
 
+const JSX_COMPONENT = /^[A-Z]/;
+
+function jsxReferenceName(child: AstNode, ancestors: ReadonlyArray<AstNode>): string | undefined {
+  if (child.type !== "JSXIdentifier" || child.name === undefined) {
+    return undefined;
+  }
+  const parent = ancestors.at(-1);
+  if (parent?.type === "JSXOpeningElement") {
+    return JSX_COMPONENT.test(child.name) ? child.name : undefined;
+  }
+  return parent?.type === "JSXMemberExpression" && parent.object === child ? child.name : undefined;
+}
+
 function referencesOf(node: AstNode): References {
   const all = new Set<string>();
   const values = new Set<string>();
   walkAst(node, (child, ancestors) => {
+    const jsxName = jsxReferenceName(child, ancestors);
+    if (jsxName !== undefined) {
+      all.add(jsxName);
+      values.add(jsxName);
+      return;
+    }
     const name = child.type === "Identifier" ? child.name : undefined;
     if (name === undefined || isBinding(child, ancestors) || !isReference(child, ancestors)) {
       return;
@@ -232,11 +251,11 @@ export function fileAnatomy(
   io: IoPackages | undefined,
 ): ReadonlyArray<Declaration> {
   const sets: IoSets = {
-    ormPackages: [...(io?.db ?? []), ...ANATOMY_DATABASE_PACKAGES],
-    httpPackages: [...(io?.http ?? []), ...ANATOMY_HTTP_PACKAGES],
+    ormPackages: [...(io?.db ?? [])],
+    httpPackages: [...(io?.http ?? [])],
   };
   const locals = ioLocals(program, sets);
-  return statementsOf(program).flatMap((statement) =>
+  const initial = statementsOf(program).flatMap((statement) =>
     topLevelDeclared(statement).flatMap((declared) => {
       if (declared.names.length === 0) {
         return [];
@@ -249,10 +268,51 @@ export function fileAnatomy(
           kind: declared.kind,
           io: declarationIo(declared, references.values, locals, sets),
           references: references.all,
+          valueReferences: references.values,
         },
       ];
     }),
   );
+  const ioByName = new Map<string, AdapterIo>();
+  for (const item of initial) {
+    if (item.io !== undefined) {
+      for (const name of item.names) {
+        ioByName.set(name, item.io);
+      }
+    }
+  }
+  const resolved = initial.map((item) => ({ ...item }));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const item of resolved) {
+      if (item.kind === "type" || item.io !== undefined) {
+        continue;
+      }
+      const found = new Set<AdapterIo>();
+      for (const ref of item.valueReferences) {
+        const refIo = ioByName.get(ref);
+        if (refIo !== undefined) {
+          found.add(refIo);
+        }
+      }
+      const propagated = ADAPTERS.find(([kind]) => found.has(kind))?.[0];
+      if (propagated !== undefined) {
+        item.io = propagated;
+        for (const name of item.names) {
+          ioByName.set(name, propagated);
+        }
+        changed = true;
+      }
+    }
+  }
+  return resolved.map(({ names, line, kind, io: itemIo, references }) => ({
+    names,
+    line,
+    kind,
+    io: itemIo,
+    references,
+  }));
 }
 
 function capped(items: ReadonlyArray<string>, max: number): string {
@@ -300,9 +360,28 @@ function adapterDir(rel: string, adapter: "repo" | "http"): string {
   return parent === "." ? `${adapter}/` : `${parent}/${adapter}/`;
 }
 
-function adapterTarget(rel: string, adapter: "repo" | "http"): string | undefined {
+const ADAPTER_KINDS: ReadonlySet<string> = new Set(["domain", "vendor"]);
+
+function isInsideAdapterDir(rel: string, guard: WorkspaceGuard | undefined): boolean {
+  const pkgRel = guard === undefined ? rel : packageRelative(guard, rel);
+  return (
+    adapterOf(pkgRel) !== undefined ||
+    rel.startsWith(adapterDir(rel, "repo")) ||
+    rel.startsWith(adapterDir(rel, "http"))
+  );
+}
+
+function adapterTarget(
+  rel: string,
+  adapter: "repo" | "http",
+  guard: WorkspaceGuard | undefined,
+): string | undefined {
+  if (guard !== undefined && !ADAPTER_KINDS.has(guard.kind)) {
+    return undefined;
+  }
   const dir = adapterDir(rel, adapter);
-  return rel.startsWith(dir) ? undefined : `${dir}${basename(rel, extname(rel))}.ts`;
+  const candidate = `${dir}${basename(rel, extname(rel))}.ts`;
+  return rel.startsWith(dir) || !isAllowedWorkspacePath(guard, candidate) ? undefined : candidate;
 }
 
 type IoMove = {
@@ -312,10 +391,13 @@ type IoMove = {
 
 const KEEP_PURE = "keep the pure functions where an oracle can own them";
 
-function ioAction(moves: ReadonlyArray<IoMove>): string {
+function ioAction(moves: ReadonlyArray<IoMove>, inAdapter: boolean): string {
+  if (inAdapter) {
+    return "move the pure functions out of this adapter into a module named after their concept, where an oracle can own them";
+  }
   const [first, second] = moves;
   if (first === undefined) {
-    return "move the pure functions out of this adapter into a module named after their concept, where an oracle can own them";
+    return `move the I/O into a dedicated adapter module and ${KEEP_PURE}`;
   }
   return second === undefined
     ? `move the I/O into ${first.target} and ${KEEP_PURE}`
@@ -325,6 +407,7 @@ function ioAction(moves: ReadonlyArray<IoMove>): string {
 function mixedIoDiagnosis(
   declarations: ReadonlyArray<Declaration>,
   rel: string,
+  guard: WorkspaceGuard | undefined,
 ): string | undefined {
   const pure = declarations.filter(
     (declaration) =>
@@ -339,11 +422,14 @@ function mixedIoDiagnosis(
     return undefined;
   }
   const mixes = present.map(({ label, found }) => `${label} (${located(found)})`).join(" and ");
-  const moves = present.flatMap(({ adapter, label }) => {
-    const target = adapterTarget(rel, adapter);
-    return target === undefined ? [] : [{ label, target }];
-  });
-  return `It mixes ${mixes} with pure logic (${located(pure)}): ${ioAction(moves)}.`;
+  const inAdapter = isInsideAdapterDir(rel, guard);
+  const moves = inAdapter
+    ? []
+    : present.flatMap(({ adapter, label }) => {
+        const target = adapterTarget(rel, adapter, guard);
+        return target === undefined ? [] : [{ label, target }];
+      });
+  return `It mixes ${mixes} with pure logic (${located(pure)}): ${ioAction(moves, inAdapter)}.`;
 }
 
 function componentsOf(
@@ -396,10 +482,11 @@ function groupsDiagnosis(declarations: ReadonlyArray<Declaration>): string | und
 export function anatomyDiagnosis(
   declarations: ReadonlyArray<Declaration>,
   rel: string,
+  guard?: WorkspaceGuard,
 ): string | undefined {
   return (
     serviceDiagnosis(declarations) ??
-    mixedIoDiagnosis(declarations, rel) ??
+    mixedIoDiagnosis(declarations, rel, guard) ??
     groupsDiagnosis(declarations)
   );
 }

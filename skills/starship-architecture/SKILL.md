@@ -158,7 +158,7 @@ cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 under other I/O shell paths, such as an app's HTTP handlers
 (`starship/thin-shell`). It counts as B2 does: `if`, `?:`, a `case` with a
 test, loops, `&&`, and `||`. The finding lists each branch point and names a
-pure `<name>Decision` module outside the shell paths to move them into.
+pure `<name>Decision` function outside the shell paths to move them into.
 Paths are repository-relative, and the last budget whose paths match a file
 wins:
 

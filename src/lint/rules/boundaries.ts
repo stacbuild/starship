@@ -142,11 +142,9 @@ export const boundaryImports: RuleDefinition = {
       ) {
         context.report({
           node,
-          message: guarded(
-            formatOxlintMessage(
-              `Domain package ${current.name} must not call raw \`fetch\`.`,
-              CORE_RULE_META["starship/domain-no-fetch"],
-            ),
+          message: formatOxlintMessage(
+            `Domain package ${current.name} must not call raw \`fetch\`.`,
+            CORE_RULE_META["starship/domain-no-fetch"],
           ),
         });
       }

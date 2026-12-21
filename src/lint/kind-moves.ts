@@ -18,15 +18,6 @@ type KindMoveRow = {
   readonly text: string;
 };
 
-const EVERY_KIND: ReadonlyArray<StarshipKind> = [
-  "app",
-  "domain",
-  "vendor",
-  "platform",
-  "shared",
-  "tooling",
-];
-
 const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
   {
     rule: "starship/kind-matrix",
@@ -76,12 +67,6 @@ const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
     to: ["vendor"],
     text: "Move the values both vendors share into a shared or platform package, and let the app compose {from} and {to}.",
   },
-  {
-    rule: "starship/tooling-no-prod-import",
-    from: EVERY_KIND,
-    to: ["tooling"],
-    text: "Import {to} only from tests and list it in devDependencies, or move the code production needs out of {to} into a platform or shared package.",
-  },
 ];
 
 export function kindMove(rule: string, from: KindEnd, to: KindEnd): FixWay | undefined {
@@ -100,5 +85,11 @@ export function kindMove(rule: string, from: KindEnd, to: KindEnd): FixWay | und
 
 export function withKindMove(meta: RuleMeta, edge: KindEdge): RuleMeta {
   const move = kindMove(meta.id, edge.from, edge.to);
-  return move === undefined ? meta : { ...meta, ways: [move, ...meta.ways] };
+  if (move === undefined) {
+    return meta;
+  }
+  const safe = meta.ways.filter((way) => way.safety === "safe");
+  const rest = meta.ways.filter((way) => way.safety !== "safe");
+  const [first, ...others] = [...safe, move, ...rest];
+  return first === undefined ? meta : { ...meta, ways: [first, ...others] };
 }
