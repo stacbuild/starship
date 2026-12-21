@@ -1,5 +1,6 @@
 import type { ContextReport, ProseReport } from "../context/index.ts";
 import { checkContext, checkProse } from "../context/index.ts";
+import type { StarshipConfig } from "../core/index.ts";
 import { formatCliFinding } from "../core/index.ts";
 import type { DagFinding, DagFormat, DagReport } from "../dag/index.ts";
 import {
@@ -21,13 +22,28 @@ import type {
 } from "../sunset/index.ts";
 import { activeSunsets, checkSunsets, DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
 import { Result } from "effect";
-import { checkPlan, oracleLockOf } from "./packs.ts";
+import type { CheckStep } from "./check-args.ts";
+import { FAST_CHECK_STEPS } from "./check-args.ts";
+import { checkPlan, declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
+import type { SetupFinding, SetupReport } from "./setup.ts";
+import { checkSetup } from "./setup.ts";
+
+export { CHECK_STEPS, FAST_CHECK_STEPS, parseCheckArgs, shouldWarnDue } from "./check-args.ts";
+export type { CheckStep, ParsedCheckArgs } from "./check-args.ts";
 
 export type RunCheckOptions = {
-  readonly today?: string;
-  readonly runCommands?: boolean;
-  readonly warnDue?: boolean;
+  readonly today?: string | undefined;
+  readonly runCommands?: boolean | undefined;
+  readonly warnDue?: boolean | undefined;
+  readonly steps?: ReadonlyArray<CheckStep> | undefined;
+  readonly explicitOnly?: ReadonlyArray<CheckStep> | undefined;
+  readonly allowAsyncSteps?: boolean | undefined;
+  readonly checkLint?: boolean | undefined;
+  readonly checkOracle?: boolean | undefined;
+  readonly checkSkills?: boolean | undefined;
+  readonly bunVersion?: string | undefined;
+  readonly peerInstalled?: ((name: string) => boolean) | undefined;
 };
 
 export type RunDagOptions = {
@@ -99,6 +115,20 @@ function indent(text: string): string {
     .split("\n")
     .map((line) => `  ${line}`)
     .join("\n");
+}
+
+function setupLines(findings: ReadonlyArray<SetupFinding>): ReadonlyArray<string> {
+  return findings.map((finding) => `✗ setup ${indent(formatCliFinding(finding)).trimStart()}`);
+}
+
+function setupSection(report: SetupReport): Section {
+  if (report.findings.length === 0) {
+    return { lines: ["✓ setup: valid"], failures: 0 };
+  }
+  return {
+    lines: setupLines(report.findings),
+    failures: report.findings.length,
+  };
 }
 
 function dagLines(verdicts: ReadonlyArray<DagVerdict>, sunsetsFile: string): ReadonlyArray<string> {
@@ -225,43 +255,145 @@ function lockSection(root: string, lock: OracleLockOptions): Section {
     : { lines: [`✗ ${checked.message}`], failures: 1 };
 }
 
-export function runCheck(root: string, options: RunCheckOptions = {}): CliResult {
-  const today = options.today ?? todayIsoDate();
-  const config = Result.getOrUndefined(loadStarshipConfig(root));
+export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep> {
   const plan = checkPlan(config);
+  const steps = new Set<CheckStep>(["setup", "dag", "lint"]);
+  if (plan.sunsets !== undefined || plan.papercuts !== undefined) {
+    steps.add("ledgers");
+  }
+  if (plan.context !== undefined) {
+    steps.add("context");
+  }
+  if (oracleLockOf(config) !== undefined) {
+    steps.add("lock");
+  }
+  if (declaresOracle(config)) {
+    steps.add("oracle");
+  }
+  return steps;
+}
+
+export type FastCheckResult = CliResult & {
+  readonly config: StarshipConfig | undefined;
+  readonly blocksAll: boolean;
+  readonly blocksLint: boolean;
+  readonly blocksOracle: boolean;
+};
+
+export function runFastCheck(root: string, options: RunCheckOptions = {}): FastCheckResult {
+  const today = options.today ?? todayIsoDate();
+  const requested = options.steps ?? FAST_CHECK_STEPS;
+  const asyncRequested = requested.filter((step) => step === "lint" || step === "oracle");
+  if (options.allowAsyncSteps !== true && asyncRequested.length > 0) {
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: `starship check: synchronous runCheck cannot run async step(s) ${asyncRequested.join(", ")}; call runCheckCommand instead\n`,
+      config: undefined,
+      blocksAll: false,
+      blocksLint: false,
+      blocksOracle: false,
+    };
+  }
+  const wants = new Set<CheckStep>(["setup", ...requested]);
+  const setup = checkSetup(root, {
+    checkLint: options.checkLint ?? wants.has("lint"),
+    checkOracle: options.checkOracle ?? wants.has("oracle"),
+    checkSkills: options.checkSkills,
+    bunVersion: options.bunVersion,
+    peerInstalled: options.peerInstalled,
+  });
+
+  if (setup.blocksAll || setup.config === undefined) {
+    const enabled = setup.config === undefined ? undefined : enabledCheckSteps(setup.config);
+    const skipped = requested.filter(
+      (step) => step !== "setup" && (enabled === undefined || enabled.has(step)),
+    );
+    const lines = [
+      ...setupLines(setup.findings),
+      ...(skipped.length === 0 ? [] : [`- skipped ${skipped.join(", ")} (setup failed)`]),
+    ];
+    return {
+      exitCode: 2,
+      stdout: `${lines.join("\n")}\n`,
+      stderr: "",
+      config: setup.config,
+      blocksAll: true,
+      blocksLint: true,
+      blocksOracle: true,
+    };
+  }
+
+  const config = setup.config;
+  const enabled = enabledCheckSteps(config);
+  for (const step of options.explicitOnly ?? []) {
+    if (!enabled.has(step)) {
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: `starship check: step "${step}" is not enabled by starship.config.ts\n`,
+        config,
+        blocksAll: false,
+        blocksLint: setup.blocksLint,
+        blocksOracle: setup.blocksOracle,
+      };
+    }
+  }
+
+  const plan = checkPlan(config);
+  const needSunsets = plan.sunsets !== undefined && (wants.has("ledgers") || wants.has("dag"));
   const sunsets =
-    plan.sunsets === undefined
-      ? undefined
-      : {
+    needSunsets && plan.sunsets !== undefined
+      ? {
           file: plan.sunsets,
           report: checkSunsets(root, sunsetOptions(plan.sunsets, today, options)),
-        };
-  const dag = checkDag(root, config);
-  const lock = oracleLockOf(config);
+        }
+      : undefined;
+  const dag = wants.has("dag") || wants.has("context") ? checkDag(root, config) : undefined;
+  const lock = wants.has("lock") ? oracleLockOf(config) : undefined;
+
   const sections: ReadonlyArray<Section> = [
-    ...(sunsets === undefined ? [] : [sunsetSection(sunsets.file, sunsets.report)]),
-    ...(plan.papercuts === undefined
-      ? []
-      : [papercutSection(plan.papercuts, checkPapercuts(root, { today, file: plan.papercuts }))]),
-    dagSection(
-      dag,
-      judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS),
-      sunsets?.file ?? DEFAULT_SUNSETS_FILE,
-    ),
-    ...(plan.context === undefined
-      ? []
-      : [
+    setupSection(setup),
+    ...(wants.has("ledgers") && sunsets !== undefined
+      ? [sunsetSection(sunsets.file, sunsets.report)]
+      : []),
+    ...(wants.has("ledgers") && plan.papercuts !== undefined
+      ? [papercutSection(plan.papercuts, checkPapercuts(root, { today, file: plan.papercuts }))]
+      : []),
+    ...(wants.has("dag") && dag !== undefined
+      ? [
+          dagSection(
+            dag,
+            judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS),
+            sunsets?.file ?? DEFAULT_SUNSETS_FILE,
+          ),
+        ]
+      : []),
+    ...(wants.has("context") && plan.context !== undefined && dag !== undefined
+      ? [
           contextSection(checkContext(root, dag.policy ?? { workspaces: [] }, plan.context)),
           proseSection(checkProse(root)),
-        ]),
+        ]
+      : []),
     ...(lock === undefined ? [] : [lockSection(root, lock)]),
   ];
+
   const failures = sections.reduce((total, section) => total + section.failures, 0);
+  const exitCode = setup.blocksLint || setup.blocksOracle ? 2 : failures === 0 ? 0 : 1;
   return {
-    exitCode: failures === 0 ? 0 : 1,
+    exitCode,
     stdout: `${sections.flatMap((section) => section.lines).join("\n")}\n`,
     stderr: "",
+    config,
+    blocksAll: false,
+    blocksLint: setup.blocksLint,
+    blocksOracle: setup.blocksOracle,
   };
+}
+
+export function runCheck(root: string, options: RunCheckOptions = {}): CliResult {
+  const { exitCode, stdout, stderr } = runFastCheck(root, options);
+  return { exitCode, stdout, stderr };
 }
 
 export function runDag(root: string, format: DagFormat, options: RunDagOptions = {}): CliResult {

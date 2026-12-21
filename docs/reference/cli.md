@@ -31,18 +31,24 @@ An unknown command or flag prints the usage and exits 1.
 ## check
 
 ```text
-starship check [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--skip-commands] [--warn-due]
 ```
 
-Loads `starship.config.ts` and runs, in order: the sunsets check (with `Starship.sunsets()`), the
-papercuts check (with `Starship.papercuts()`), the workspace DAG, the context and prose checks
-(with `Starship.context()`), and the oracle lock (with `Starship.oracle({ lock })`). It prints one
-`✓`, `!`, or `✗` line per section or finding and exits 1 on any failure. A DAG finding prints the
-rule's reason, ranked fixes, and example. An active sunset's `waiveDagEdges` entry turns a
-matching DAG finding into a warning.
+Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 when linting, oracle peer
+dependencies when running oracles, no stale standalone Oxlint configs, no `[lint]` section in
+`bunfig.toml`, linked Starship skills, and resolved ledger schema headers), then runs every enabled
+step in order: `ledgers` (`Starship.sunsets()`, `Starship.papercuts()`), `dag`, `context` (including
+template placeholder checks and prose), `lock` (`Starship.oracle({ lock })`), `lint`, and `oracle`.
+It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
+all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
+setup or lint/oracle refusal errors, and `3` on an internal oracle gap-check error. A blocking
+config failure skips the remaining steps and exits `2`; Bun-version or oracle-peer failures skip
+only `lint` or `oracle` respectively while still running unaffected steps.
 
 | Option | Effect |
 | :--- | :--- |
+| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `context`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
+| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `context`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
 
@@ -90,20 +96,23 @@ starship lint [bun lint arguments...]
 ```
 
 Runs the `bun lint` built into the Bun that runs Starship, with
-`--no-script --flavor=oxlint --type-aware --no-inline-config --all` and the given arguments. It
-uses the first `oxlint.config.{ts,mts,mjs,js}` or `.oxlintrc.json{,c}` found from the working
-directory up to the repository root, or Starship's default config, unless `-c` or `--config`
-names one. It refuses Bun older than 1.5.0 with exit code 2.
+`--no-script --flavor=oxlint --type-aware --no-inline-config --all` and the given arguments. When
+`starship.config.ts` exists and neither `-c` nor `--config` is passed, Starship compiles a JSON
+Oxlint config into `node_modules/.starship/`, auto-wiring `sunsets.yaml` waivers and the Effect and
+oracle plugins from the declared packs. Otherwise it uses the first legacy `oxlint.config.*` or
+`.oxlintrc.json{,c}` found up to the repository root, or a relocated JSON fallback built from
+Starship's default preset. It refuses Bun older than 1.5.0 with exit code 2. Pass
+`--print-config <file>` to inspect the resolved config.
 
 Two checks run beside the lint:
 
-- `bun lint --doctor` must report an Oxlint config that is not ignored, no file it cannot lint,
-  and no configured rule that does not run.
+- `bun lint --doctor` must report an Oxlint config that is not ignored, no `bunfig.toml` `[lint]`
+  override, no file it cannot lint, and no configured rule that does not run.
 - Every test file `bun test` would run under the targets must appear in `bun lint --list-files`.
 
 When either check finds a problem, `starship lint` prints it and exits 2 even if the lint passed.
 `--no-inline-config` makes Oxlint ignore every `oxlint-disable` comment: turn a rule off only
-through `oxlint.config.ts` overrides or a sunset `waiveLint` entry.
+through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset `waiveLint` entry.
 
 The `starship-lint` binary runs the same command.
 
@@ -164,10 +173,9 @@ starship init [--force]
 ```
 
 Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts` (declaring every
-discovered workspace as kind `tooling`), `oxlint.config.ts`, `AGENTS.md`, `CONTEXT-MAP.md`, and
-`GLOSSARY.md`. Then it links each Starship skill into `.agents/skills/<name>` and
-`.claude/skills/<name>`. It skips files and links that exist; `--force` overwrites the files and
-relinks the skills. It never replaces a real directory with a link. When it creates a file, it
+discovered workspace as kind `tooling`), `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`. Then it
+links each Starship skill into `.agents/skills/<name>` and `.claude/skills/<name>`. It skips files
+and links that exist; `--force` overwrites the files and relinks the skills. It never replaces a real directory with a link. When it creates a file, it
 ends by reminding you to run your formatter (for example `bun fmt`), since the templates follow
 Starship's format rather than the repository's formatter config.
 

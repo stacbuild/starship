@@ -1,0 +1,348 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Result } from "effect";
+import { INIT_TEMPLATE_PLACEHOLDERS } from "../context/index.ts";
+import { checkSetup, parseCheckArgs, runCheck, runCheckCommand, runCli, runInit } from "./index.ts";
+import { PACKAGE_ROOT } from "./package-root.ts";
+
+const dirs: Array<string> = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), "starship-setup-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
+  symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
+  runInit(dir);
+  writeFileSync(
+    join(dir, "AGENTS.md"),
+    "# Acme\n\nMinimal app. See `packages/<domain-name>/CONTEXT.md` and `Map<Term>`.\n",
+  );
+  writeFileSync(
+    join(dir, "CONTEXT-MAP.md"),
+    "# Acme context map\n\n| Workspace | Kind | Owns |\n| :--- | :--- | :--- |\n| `.` | `tooling` | Root |\n",
+  );
+  writeFileSync(join(dir, "GLOSSARY.md"), "# Acme Glossary\n\n- **Order:** A purchase.\n");
+  return dir;
+}
+
+function captureIo() {
+  const out: Array<string> = [];
+  const err: Array<string> = [];
+  return {
+    io: {
+      stdout: (text: string) => {
+        out.push(text);
+      },
+      stderr: (text: string) => {
+        err.push(text);
+      },
+    },
+    stdout: () => out.join(""),
+    stderr: () => err.join(""),
+  };
+}
+
+describe("setup self-check and unified check command", () => {
+  test("every INIT_TEMPLATE_PLACEHOLDERS token appears in templates/ outside code spans", () => {
+    const templatesDir = join(PACKAGE_ROOT, "templates");
+    const combined = readdirSync(templatesDir)
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => readFileSync(join(templatesDir, name), "utf8"))
+      .join("\n");
+    for (const token of INIT_TEMPLATE_PLACEHOLDERS) {
+      expect(combined.includes(token), `placeholder missing from templates: ${token}`).toBe(true);
+    }
+  });
+
+  test("skills link through stable node_modules path and survive .claude/skills symlinked to .agents/skills", () => {
+    const dir = makeRepo();
+    expect(readlinkSync(join(dir, ".agents/skills/writing"))).toBe(
+      "../../node_modules/@stacbuild/starship/skills/writing",
+    );
+
+    const shared = mkdtempSync(join(tmpdir(), "starship-shared-skills-"));
+    dirs.push(shared);
+    mkdirSync(join(shared, "node_modules/@stacbuild"), { recursive: true });
+    symlinkSync(PACKAGE_ROOT, join(shared, "node_modules/@stacbuild/starship"), "dir");
+    mkdirSync(join(shared, ".agents/skills"), { recursive: true });
+    mkdirSync(join(shared, ".claude"), { recursive: true });
+    symlinkSync("../.agents/skills", join(shared, ".claude/skills"), "dir");
+
+    expect(runInit(shared).exitCode).toBe(0);
+    expect(runInit(shared, { force: true }).exitCode).toBe(0);
+    expect(lstatSync(join(shared, ".agents/skills/writing")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(shared, ".agents/skills/writing"))).toBe(
+      "../../node_modules/@stacbuild/starship/skills/writing",
+    );
+    expect(checkSetup(shared)).toMatchObject({ blocksAll: false, findings: [] });
+
+    const danglingShared = mkdtempSync(join(tmpdir(), "starship-dangling-shared-"));
+    dirs.push(danglingShared);
+    mkdirSync(join(danglingShared, "node_modules/@stacbuild"), { recursive: true });
+    symlinkSync(PACKAGE_ROOT, join(danglingShared, "node_modules/@stacbuild/starship"), "dir");
+    mkdirSync(join(danglingShared, ".claude"), { recursive: true });
+    symlinkSync("../.agents/skills", join(danglingShared, ".claude/skills"), "dir");
+    expect(runInit(danglingShared, { force: true }).exitCode).toBe(0);
+    expect(readlinkSync(join(danglingShared, ".agents/skills/writing"))).toBe(
+      "../../node_modules/@stacbuild/starship/skills/writing",
+    );
+    expect(existsSync(join(danglingShared, ".agents/skills/writing/SKILL.md"))).toBe(true);
+    expect(checkSetup(danglingShared)).toMatchObject({ blocksAll: false, findings: [] });
+
+    const deepDir = mkdtempSync(join(tmpdir(), "starship-deep-skills-"));
+    dirs.push(deepDir);
+    mkdirSync(join(deepDir, "node_modules/@stacbuild"), { recursive: true });
+    symlinkSync(PACKAGE_ROOT, join(deepDir, "node_modules/@stacbuild/starship"), "dir");
+    mkdirSync(join(deepDir, "tools/ai/skills"), { recursive: true });
+    mkdirSync(join(deepDir, ".agents"), { recursive: true });
+    symlinkSync("../tools/ai/skills", join(deepDir, ".agents/skills"), "dir");
+    expect(runInit(deepDir).exitCode).toBe(0);
+    expect(readlinkSync(join(deepDir, ".agents/skills/writing"))).toBe(
+      "../../../node_modules/@stacbuild/starship/skills/writing",
+    );
+    expect(existsSync(join(deepDir, ".agents/skills/writing/SKILL.md"))).toBe(true);
+    expect(checkSetup(deepDir)).toMatchObject({ blocksAll: false, findings: [] });
+
+    unlinkSync(join(deepDir, ".agents/skills/writing"));
+    symlinkSync(
+      "../../node_modules/@stacbuild/starship/skills/writing",
+      join(deepDir, ".agents/skills/writing"),
+      "dir",
+    );
+    expect(checkSetup(deepDir).findings.length).toBeGreaterThan(0);
+    expect(runInit(deepDir, { force: true }).stdout).toContain(
+      "✓ relinked .agents/skills/writing -> ../../../node_modules/@stacbuild/starship/skills/writing",
+    );
+    expect(checkSetup(deepDir)).toMatchObject({ blocksAll: false, findings: [] });
+  });
+
+  test("detects stale Oxlint configs, bunfig [lint], bad skill links, invalid oxlint rules, ledger placeholders, and scoped blocking", () => {
+    const dir = makeRepo();
+    expect(checkSetup(dir)).toMatchObject({ blocksAll: false, findings: [] });
+    expect(runCheck(dir, { today: "2026-06-01" }).exitCode).toBe(0);
+
+    writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
+    writeFileSync(join(dir, "bunfig.toml"), "# [lint] comment only\n[fmt]\nsemi = true\n");
+    const stale = checkSetup(dir);
+    expect(stale.blocksAll).toBe(false);
+    expect(stale.findings.map((finding) => finding.rule)).toEqual(["starship/stale-oxlint-config"]);
+
+    rmSync(join(dir, "oxlint.config.ts"));
+    writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
+    expect(checkSetup(dir).findings.map((finding) => finding.rule)).toEqual([
+      "starship/bunfig-lint",
+    ]);
+    rmSync(join(dir, "bunfig.toml"));
+
+    unlinkSync(join(dir, ".agents/skills/writing"));
+    symlinkSync(
+      join(dir, "node_modules/@stacbuild/starship/skills/gone"),
+      join(dir, ".agents/skills/gone"),
+    );
+    const skillIssues = checkSetup(dir);
+    expect(
+      skillIssues.findings.some((f) =>
+        f.detail.includes("missing skill symlink .agents/skills/writing"),
+      ),
+    ).toBe(true);
+    expect(
+      skillIssues.findings.some((f) => f.detail.includes("broken Starship skill symlink")),
+    ).toBe(true);
+    rmSync(join(dir, ".agents/skills/gone"));
+    runInit(dir);
+
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      "# yaml-language-server: $schema=__STARSHIP_SUNSETS_SCHEMA__\n[]\n",
+    );
+    expect(checkSetup(dir).findings.map((finding) => finding.rule)).toEqual([
+      "starship/ledger-schema-placeholder",
+    ]);
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+
+    const oldBun = checkSetup(dir, { checkLint: true, bunVersion: "1.4.4" });
+    expect(oldBun.blocksAll).toBe(false);
+    expect(oldBun.blocksLint).toBe(true);
+    expect(oldBun.blocksOracle).toBe(false);
+    expect(oldBun.findings[0]?.rule).toBe("starship/bun-version");
+
+    const badOxlintDir = makeRepo();
+    writeFileSync(
+      join(badOxlintDir, "starship.config.ts"),
+      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oxlint({ overrides: [{ files: ["src/a.ts"], rules: { "no-console": "loud" } }] })] });\n',
+    );
+    expect(checkSetup(badOxlintDir)).toMatchObject({ blocksAll: true });
+
+    const oracleDir = makeRepo();
+    writeFileSync(
+      join(oracleDir, "starship.config.ts"),
+      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle()] });\n',
+    );
+    const missingPeers = checkSetup(oracleDir, {
+      checkOracle: true,
+      peerInstalled: () => false,
+    });
+    expect(missingPeers.blocksAll).toBe(false);
+    expect(missingPeers.blocksLint).toBe(false);
+    expect(missingPeers.blocksOracle).toBe(true);
+    expect(missingPeers.findings[0]?.rule).toBe("starship/oracle-peers");
+  });
+
+  test("parseCheckArgs parses --help, --fast, --only, and rejects invalid combinations", () => {
+    expect(Result.getOrUndefined(parseCheckArgs(["--help"]))?.help).toBe(true);
+    expect(Result.getOrUndefined(parseCheckArgs(["--fast"]))).toEqual({
+      help: false,
+      fast: true,
+      only: undefined,
+      skipCommands: false,
+      warnDue: false,
+    });
+    expect(Result.getOrUndefined(parseCheckArgs(["--only", "dag,lint", "--warn-due"]))).toEqual({
+      help: false,
+      fast: false,
+      only: ["dag", "lint"],
+      skipCommands: false,
+      warnDue: true,
+    });
+    expect(Result.getOrUndefined(parseCheckArgs(["--only=setup,context"]))?.only).toEqual([
+      "setup",
+      "context",
+    ]);
+    expect(Result.isFailure(parseCheckArgs(["--fast", "--only=dag"]))).toBe(true);
+    expect(Result.isFailure(parseCheckArgs(["--only=bogus"]))).toBe(true);
+    expect(Result.isFailure(parseCheckArgs(["--only=dag,"]))).toBe(true);
+    expect(Result.isFailure(parseCheckArgs(["--only"]))).toBe(true);
+  });
+
+  test("synchronous runCheck and runCli reject async lint/oracle steps clearly", () => {
+    const dir = makeRepo();
+    const syncCheck = runCheck(dir, { steps: ["lint"] });
+    expect(syncCheck.exitCode).toBe(1);
+    expect(syncCheck.stderr).toContain("runCheckCommand");
+
+    const syncCli = runCli(["check", "--only=lint"], dir);
+    expect(syncCli.exitCode).toBe(1);
+    expect(syncCli.stderr).toContain("runCheckCommand");
+    expect(runCli(["check", "--help"], dir).exitCode).toBe(0);
+  });
+
+  test("runCheckCommand scopes blocking to affected steps, runs unaffected steps, and keeps highest exit code", async () => {
+    const dir = makeRepo();
+    writeFileSync(
+      join(dir, "starship.config.ts"),
+      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle(), Starship.sunsets(), Starship.papercuts(), Starship.context()] });\n',
+    );
+
+    const calls: Array<string> = [];
+    const io1 = captureIo();
+    const ok = await runCheckCommand([], dir, {
+      io: io1.io,
+      today: "2026-06-01",
+      bunVersion: "1.5.0",
+      peerInstalled: () => true,
+      runLintStep: async () => {
+        calls.push("lint");
+        return 0;
+      },
+      runOracleStep: async () => {
+        calls.push("oracle");
+        return 0;
+      },
+    });
+    expect(ok).toBe(0);
+    expect(calls).toEqual(["lint", "oracle"]);
+    expect(io1.stdout()).toContain("✓ check: passed");
+
+    calls.length = 0;
+    const ioHelp = captureIo();
+    expect(await runCheckCommand(["--help"], dir, { io: ioHelp.io })).toBe(0);
+    expect(ioHelp.stdout()).toContain("Usage: starship");
+
+    const ioFast = captureIo();
+    const fast = await runCheckCommand(["--fast"], dir, {
+      io: ioFast.io,
+      today: "2026-06-01",
+      runLintStep: async () => {
+        calls.push("lint");
+        return 0;
+      },
+      runOracleStep: async () => {
+        calls.push("oracle");
+        return 0;
+      },
+    });
+    expect(fast).toBe(0);
+    expect(calls).toEqual([]);
+
+    const ioMissingPeers = captureIo();
+    const peersBlocked = await runCheckCommand([], dir, {
+      io: ioMissingPeers.io,
+      today: "2026-06-01",
+      bunVersion: "1.5.0",
+      peerInstalled: () => false,
+      runLintStep: async () => {
+        calls.push("lint");
+        return 0;
+      },
+      runOracleStep: async () => {
+        calls.push("oracle");
+        return 0;
+      },
+    });
+    expect(peersBlocked).toBe(2);
+    expect(calls).toEqual(["lint"]);
+    expect(ioMissingPeers.stdout()).toContain("✓ dag:");
+    expect(ioMissingPeers.stdout()).toContain("- skipped oracle (setup failed)");
+
+    calls.length = 0;
+    writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
+    const ioNonBlocking = captureIo();
+    const maxExit = await runCheckCommand([], dir, {
+      io: ioNonBlocking.io,
+      today: "2026-06-01",
+      bunVersion: "1.5.0",
+      peerInstalled: () => true,
+      runLintStep: async () => {
+        calls.push("lint");
+        return 2;
+      },
+      runOracleStep: async () => {
+        calls.push("oracle");
+        return 1;
+      },
+    });
+    expect(maxExit).toBe(2);
+    expect(calls).toEqual(["lint", "oracle"]);
+    expect(ioNonBlocking.stdout()).toContain("starship/stale-oxlint-config");
+    expect(ioNonBlocking.stdout()).toContain("✗ check: failed (exit 2)");
+    rmSync(join(dir, "oxlint.config.ts"));
+
+    const ioDisabled = captureIo();
+    const disabled = await runCheckCommand(["--only=lock"], dir, {
+      io: ioDisabled.io,
+      today: "2026-06-01",
+    });
+    expect(disabled).toBe(1);
+    expect(ioDisabled.stderr()).toContain('step "lock" is not enabled by starship.config.ts');
+  });
+});

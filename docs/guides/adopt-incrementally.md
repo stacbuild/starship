@@ -56,13 +56,14 @@ trim, then lower it again.
 
 ## 5. Lint
 
-`starship lint` with the `oxlint.config.ts` that `init` writes turns on the strict preset, kind
-boundaries, zero prose comments, and test integrity at once. On a large codebase:
+`starship lint` compiles the policy directly from `starship.config.ts` and turns on the strict
+preset, kind boundaries, zero prose comments, and test integrity at once. On a large codebase:
 
 1. Run `starship lint` and group the findings by rule id.
 2. Fix the mechanical ones first: em-dashes, junk-drawer file names, and casts.
-3. Record a sunset with `waiveLint` for each path you cannot fix in this PR, and spread
-   `sunsetLintOverrides(root)` into `lintOverrides` (see [getting started](../getting-started.md#oxlintconfigts)).
+3. Record a sunset with `waiveLint` for each path you cannot fix in this PR; `starship lint` reads
+   the declared `Starship.sunsets()` ledger automatically (see
+   [getting started](../getting-started.md#lint-configuration-in-starshipconfigts)).
 
 Then add `zones` and `allowedPaths` to the workspaces whose internal layers you want to hold
 apart.
@@ -76,15 +77,15 @@ the general budget first and the exceptions after it.
 
 ## 7. Effect
 
-Add `Starship.effect()` to `packs` and `createEffectJsPlugin()` to `jsPlugins` once business code
-uses Effect services. Name the packages that run Effects or own the runtime in `hosts`, and extend
-`@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
+Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
+the Effect plugin automatically. Name the packages that run Effects or own the runtime in `hosts`,
+and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
 
 ## 8. Oracles
 
-Add `Starship.oracle()` and `createOracleJsPlugin()`, then follow the `oracles-setup` skill for one
-package. `starship oracle --allow-gaps` explores; only a run with no gaps closes the work. Then
-tighten in this order:
+Add `Starship.oracle()` to `packs` (`starship lint` loads the oracle plugin automatically), then
+follow the `oracles-setup` skill for one package. `starship oracle --allow-gaps` explores; only a
+run with no gaps closes the work. Then tighten in this order:
 
 1. `strict` rules for the packages whose code every oracle must own.
 2. `lock: {}` and a first `starship oracle lock`, with the laws approved by a human.

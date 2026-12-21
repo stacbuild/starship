@@ -14,7 +14,7 @@ vulnerability. Include the affected version, the steps to reproduce, and the imp
 ## Threat model
 
 Starship runs inside a repository's own toolchain with the permissions of the user or CI job that
-runs it. It imports and executes `starship.config.ts`, `oxlint.config.ts`, and oracle files, and
+runs it. It imports and executes `starship.config.ts` and oracle files, and
 runs the `command` triggers in `sunsets.yaml` as shell commands, so all of them are trusted host
 code. A report that needs an attacker to control those files is out of scope. In scope: Starship
 writing outside the repository and its temporary directories, or executing anything from a file

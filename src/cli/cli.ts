@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
-import { runCli, runLint, runOracleCommand } from "./commands.ts";
+import { runCheckCommand, runCli, runLint, runOracleCommand } from "./commands.ts";
 
 const args = process.argv.slice(2);
-if (args[0] === "lint") {
+if (args[0] === "check") {
+  process.exitCode = await runCheckCommand(args.slice(1), process.cwd());
+} else if (args[0] === "lint") {
   process.exitCode = await runLint(args.slice(1), process.cwd());
 } else if (args[0] === "oracle" && args[1] !== "lock") {
   process.exitCode = await runOracleCommand(args.slice(1), process.cwd());

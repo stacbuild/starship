@@ -9,8 +9,10 @@ import type {
   CustomRulesPack,
   DatabasePack,
   EffectPack,
+  ExternalImportsPack,
   FileSizePack,
   OraclePack,
+  OxlintPack,
   Pack,
   PapercutsPack,
   RuleSelector,
@@ -57,6 +59,8 @@ type PackPlan = {
   readonly fileSize: PackMode;
   readonly thinShell: PackMode;
   readonly rules: PackMode;
+  readonly oxlint: PackMode;
+  readonly externalImports: PackMode;
 };
 
 const CORRUPTIONS = [
@@ -135,6 +139,8 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
     fileSize: fc.constantFrom("absent", "full"),
     thinShell: fc.constantFrom("absent", "full"),
     rules: fc.constantFrom("absent", "full"),
+    oxlint: modeArbitrary,
+    externalImports: fc.constantFrom("absent", "full"),
   }),
   corruption: fc.oneof(
     { weight: 3, arbitrary: fc.constant(null) },
@@ -224,6 +230,35 @@ const THIN_SHELL_FULL = {
   ],
 } satisfies Omit<ThinShellPack, "pack">;
 
+const OXLINT_FULL = {
+  ignorePatterns: ["**/dist/**", "./generated/**"],
+  rules: {
+    "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
+  },
+  overrides: [
+    {
+      files: ["apps/api/src/index.ts"],
+      rules: { "typescript/consistent-type-definitions": "off" },
+      plugins: ["typescript"],
+      env: { browser: false },
+    },
+  ],
+} satisfies Omit<OxlintPack, "pack">;
+
+const EXTERNAL_IMPORTS_FULL: ExternalImportsPack["bans"] = [
+  {
+    packages: ["react", "@tanstack/*"],
+    from: { kind: ["domain", "vendor"] },
+    why: "Domains stay transport-neutral.",
+  },
+  {
+    packages: ["@sentry/cloudflare"],
+    from: memberName(0),
+    why: "Use the telemetry wrapper.",
+    allowTests: true,
+  },
+];
+
 const uiOf = (plan: UiPlan): UiWorkspaceConfig => ({
   serverPaths: ["src/server", "./src/api/"],
   allowServer: plan.allowServer ? [memberName(0)] : [],
@@ -292,6 +327,14 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
     packs.fileSize === "absent" ? null : { pack: "fileSize", ...FILE_SIZE_FULL },
     packs.thinShell === "absent" ? null : { pack: "thinShell", ...THIN_SHELL_FULL },
     packs.rules === "absent" ? null : { pack: "rules", rules: FULL_RULES },
+    packs.oxlint === "absent"
+      ? null
+      : packs.oxlint === "bare"
+        ? { pack: "oxlint" }
+        : { pack: "oxlint", ...OXLINT_FULL },
+    packs.externalImports === "absent"
+      ? null
+      : { pack: "externalImports", bans: EXTERNAL_IMPORTS_FULL },
   ]);
 };
 
@@ -336,6 +379,12 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
     packs.fileSize === "absent" ? null : Starship.fileSize(FILE_SIZE_FULL),
     packs.thinShell === "absent" ? null : Starship.thinShell(THIN_SHELL_FULL),
     packs.rules === "absent" ? null : Starship.rules(FULL_RULES),
+    packs.oxlint === "absent"
+      ? null
+      : packs.oxlint === "bare"
+        ? Starship.oxlint()
+        : Starship.oxlint(OXLINT_FULL),
+    packs.externalImports === "absent" ? null : Starship.externalImports(EXTERNAL_IMPORTS_FULL),
   ]);
 };
 
@@ -527,6 +576,8 @@ const FULL_PACKS: PackPlan = {
   fileSize: "full",
   thinShell: "full",
   rules: "full",
+  oxlint: "full",
+  externalImports: "full",
 };
 
 const NO_PACKS: PackPlan = {
@@ -540,6 +591,8 @@ const NO_PACKS: PackPlan = {
   fileSize: "absent",
   thinShell: "absent",
   rules: "absent",
+  oxlint: "absent",
+  externalImports: "absent",
 };
 
 const EVERY_KIND: ReadonlyArray<MemberPlan> = [

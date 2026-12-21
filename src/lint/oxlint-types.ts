@@ -1,4 +1,4 @@
-export type RuleLevel = "off" | "warn" | "error" | 0 | 1 | 2;
+export type RuleLevel = "off" | "warn" | "error" | "allow" | "deny" | 0 | 1 | 2;
 
 export type RuleOptionValue =
   | string

@@ -28,6 +28,16 @@ const README_FILE = "README.md";
 const DOCS_DIR = "docs";
 const SKIPPED_DOC_DIRS = new Set(["node_modules"]);
 
+export const INIT_TEMPLATE_PLACEHOLDERS: ReadonlyArray<string> = [
+  "<Project Name>",
+  "<One-paragraph summary of the system, stack, and deployment cadence.>",
+  "<What this workspace owns>",
+  "<Term>",
+  "<One-to-two sentence exact definition matching schema and API types.>",
+  "<domain-name>",
+  "<What business capability this domain owns, and what it explicitly does NOT own.>",
+];
+
 export function needsContextDoc(workspace: CompiledWorkspace): boolean {
   return workspace.kind === "domain" || (workspace.kind === "vendor" && workspace.db !== undefined);
 }
@@ -226,6 +236,22 @@ function linkFindings(
   });
 }
 
+function placeholderFindings(relPath: string, content: string): ReadonlyArray<ContextFinding> {
+  const prose = stripInlineCodeSpans(stripFencedCodeBlocks(content));
+  return INIT_TEMPLATE_PLACEHOLDERS.flatMap((token): ReadonlyArray<ContextFinding> =>
+    prose.includes(token)
+      ? [
+          {
+            level: "fail",
+            file: relPath,
+            detail: `unfilled template placeholder: ${token}`,
+            fix: `Replace ${token} in ${relPath} with real repository information.`,
+          },
+        ]
+      : [],
+  );
+}
+
 function checkMarkdownFile(
   root: string,
   relPath: string,
@@ -263,7 +289,7 @@ function checkMarkdownFile(
     });
   }
 
-  findings.push(...linkFindings(root, relPath, content));
+  findings.push(...linkFindings(root, relPath, content), ...placeholderFindings(relPath, content));
   return content;
 }
 

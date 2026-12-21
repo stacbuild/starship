@@ -21,11 +21,29 @@ export type { OxlintConfig, OxlintOverride, RuleEntry, RuleLevel } from "./oxlin
 export type { StarshipLintPlugin } from "./plugin.ts";
 export { clearQuarantineCache, starshipPlugin } from "./plugin.ts";
 export { clearScopeCaches } from "./rules/scope.ts";
+export type { GeneratedLintConfig, WriteLintConfigCacheOptions } from "./cache.ts";
+export {
+  DEFAULT_CACHE_MAX_AGE_MS,
+  GENERATED_LINT_DIR,
+  pruneLintConfigCache,
+  writeLintConfigCache,
+} from "./cache.ts";
+export type { RelocatedOxlintConfig } from "./relocate.ts";
+export {
+  escapeGlobPath,
+  LINT_VALUE_FLAGS,
+  relocateOverrideGlob,
+  relocateOxlintConfig,
+  rewriteArgsForRoot,
+} from "./relocate.ts";
+export { decodeOxlintOverrides, decodeOxlintRules } from "./rule-entries.ts";
 export {
   bunVersionProblem,
   doctorArgsOf,
   doctorProblems,
+  findLegacyOxlintConfig,
   hasExplicitConfig,
+  LEGACY_OXLINT_CONFIGS,
   LINT_FLAGS,
   lintTargetsOf,
   listFilesArgsOf,

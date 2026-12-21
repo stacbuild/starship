@@ -1,0 +1,263 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Result } from "effect";
+import { Starship } from "../core/index.ts";
+import { GENERATED_LINT_DIR, toOxlintConfig } from "../lint/index.ts";
+import { generateLintConfig, runLint } from "./index.ts";
+import { PACKAGE_ROOT } from "./package-root.ts";
+
+const dirs: Array<string> = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    const out = join(dir, "node_modules/.starship");
+    if (existsSync(out)) {
+      chmodSync(out, 0o755);
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function fixture(files: Readonly<Record<string, string>>): string {
+  const dir = mkdtempSync(join(tmpdir(), "starship-lint-config-"));
+  dirs.push(dir);
+  mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
+  symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
+  for (const [name, text] of Object.entries(files)) {
+    const target = join(dir, name);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
+  return dir;
+}
+
+describe("generated Oxlint config from starship.config.ts", () => {
+  test("applies overrides, wildcard ignores, sunset waivers, UI hooks, and externalImports from root and nested workspaces", async () => {
+    const tsconfig = JSON.stringify({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve", jsx: "react-jsx" },
+    });
+    const dir = fixture({
+      "package.json": JSON.stringify({
+        name: "acme",
+        private: true,
+        workspaces: ["apps/*", "packages/*"],
+      }),
+      "tsconfig.json": tsconfig,
+      "starship.config.ts": [
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({",
+        "  workspaces: {",
+        "    packages: {",
+        '      "@acme/api": { kind: "app" },',
+        '      "@acme/web": { kind: "app", ui: { serverPaths: ["src/server"], allowServer: [] } },',
+        '      "@acme/model": { kind: "shared" },',
+        "    },",
+        "  },",
+        "  packs: [",
+        "    Starship.core(),",
+        "    Starship.sunsets(),",
+        '    Starship.oxlint({ ignorePatterns: ["**/routeTree.gen.ts", "apps/*/gen/**", "*.gen.ts", "apps/web/legacy"], overrides: [{ files: ["apps/api/src/index.ts"], rules: { "typescript/consistent-type-definitions": "off" } }] }),',
+        '    Starship.externalImports([{ packages: ["react"], from: { kind: ["shared"] }, why: "shared stays framework-free" }]),',
+        "  ],",
+        "});",
+        "",
+      ].join("\n"),
+      "sunsets.yaml": [
+        "- id: legacy-console",
+        "  paths: [apps/web/src/legacy.ts]",
+        "  reason: Temporary migration logging.",
+        "  trigger: { kind: state, check: Removed }",
+        '  expires: "2099-01-01"',
+        "  remove: Drop legacy logging.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: apps/web/src/legacy.ts, rule: no-console }",
+        "",
+      ].join("\n"),
+      "apps/api/package.json": JSON.stringify({ name: "@acme/api" }),
+      "apps/api/tsconfig.json": tsconfig,
+      "apps/api/src/index.ts": "export interface GlobalAugment { readonly ok: boolean; }\n",
+      "apps/web/package.json": JSON.stringify({ name: "@acme/web" }),
+      "apps/web/tsconfig.json": tsconfig,
+      "apps/web/src/server/ok.ts": "export const ok = 1;\n",
+      "apps/web/src/legacy.ts": "console.log('waived');\n",
+      "apps/web/src/routeTree.gen.ts": 'export const bad = "em \u2014 dash";\n',
+      "apps/web/src/a.gen.ts": 'export const bad = "em \u2014 dash";\n',
+      "apps/web/gen/skip.ts": 'export const bad = "em \u2014 dash";\n',
+      "apps/web/legacy/deep/skip.ts": 'export const bad = "em \u2014 dash";\n',
+      "packages/model/package.json": JSON.stringify({ name: "@acme/model" }),
+      "packages/model/tsconfig.json": tsconfig,
+      "packages/model/src/index.ts": "export const value = 1;\n",
+    });
+
+    expect(await runLint(["."], dir)).toBe(0);
+    expect(await runLint(["."], join(dir, "apps/api"))).toBe(0);
+    expect(await runLint(["."], join(dir, "apps/web"))).toBe(0);
+    expect(await runLint([], join(dir, "apps/web"))).toBe(0);
+    expect(await runLint([".", "../../src/server/ok.ts"], join(dir, "apps/web/legacy/deep"))).toBe(
+      0,
+    );
+    expect(await runLint(["."], join(dir, "packages/model"))).toBe(0);
+    expect(await runLint(["--print-config", "src/index.ts"], join(dir, "apps/api"))).toBe(0);
+    expect(
+      await runLint(["--cache", "--cache-location", ".eslintcache"], join(dir, "apps/web")),
+    ).toBe(0);
+    expect(await runLint(["--cache-strategy", "content"], join(dir, "apps/web"))).toBe(0);
+
+    writeFileSync(join(dir, "apps/api/src/bad.ts"), 'export const s = "bad \u2014 dash";\n');
+    expect(
+      await runLint(["--cache", "--cache-location", ".eslintcache"], join(dir, "apps/web")),
+    ).toBe(0);
+    rmSync(join(dir, "apps/api/src/bad.ts"));
+
+    writeFileSync(join(dir, "apps/web/src/skip.ts"), 'export const s = "bad \u2014 dash";\n');
+    expect(await runLint(["--ignore-pattern", "src/skip.ts"], join(dir, "apps/web"))).toBe(0);
+    rmSync(join(dir, "apps/web/src/skip.ts"));
+
+    writeFileSync(
+      join(dir, "apps/web/src/bad-hook.ts"),
+      "export function useBroken(flag: boolean) { if (flag) { useState(0); } }\ndeclare function useState(v: number): number;\n",
+    );
+    expect(await runLint(["."], join(dir, "apps/web"))).toBe(1);
+    rmSync(join(dir, "apps/web/src/bad-hook.ts"));
+
+    writeFileSync(join(dir, "packages/model/src/bad.ts"), 'import "react";\nexport const x = 1;\n');
+    expect(await runLint(["."], join(dir, "packages/model"))).toBe(1);
+    rmSync(join(dir, "packages/model/src/bad.ts"));
+
+    writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
+    expect(await runLint(["."], dir)).toBe(2);
+  });
+
+  test("generateLintConfig fails cleanly when node_modules/.starship is read-only", () => {
+    const dir = fixture({});
+    const outDir = join(dir, "node_modules/.starship");
+    mkdirSync(outDir, { recursive: true });
+    chmodSync(outDir, 0o555);
+
+    const config = Starship.define({
+      workspaces: { packages: {} },
+      packs: [Starship.core()],
+    });
+    const result = generateLintConfig(dir, config);
+    expect(Result.isFailure(result)).toBe(true);
+  });
+
+  test("severity-only overrides in Starship.oxlint preserve pack rule options", () => {
+    const dir = fixture({
+      "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["packages/*"] }),
+      "packages/model/package.json": JSON.stringify({ name: "@acme/model" }),
+    });
+    const config = Starship.define({
+      workspaces: { packages: { "@acme/model": { kind: "shared" } } },
+      packs: [
+        Starship.core(),
+        Starship.ambientEnv({
+          envModules: [{ source: "cloudflare:workers", imports: ["env"] }],
+          allow: [],
+        }),
+        Starship.externalImports([
+          { packages: ["react"], from: { kind: ["shared"] }, why: "shared stays pure" },
+        ]),
+        Starship.oxlint({
+          rules: {
+            "starship/external-imports": ["warn"],
+            "starship/no-ambient-env": "warn",
+            "typescript/consistent-type-definitions": ["warn"],
+          },
+          overrides: [
+            {
+              files: ["packages/model/**"],
+              rules: {
+                "starship/external-imports": "warn",
+                "typescript/consistent-type-definitions": "warn",
+              },
+            },
+          ],
+        }),
+      ],
+    });
+    const built = toOxlintConfig(config, { root: dir });
+    expect(built.rules?.["starship/external-imports"]).toMatchObject([
+      "warn",
+      { bans: [{ packages: ["react"], why: "shared stays pure" }] },
+    ]);
+    expect(built.rules?.["starship/no-ambient-env"]).toMatchObject([
+      "warn",
+      { envModules: [{ source: "cloudflare:workers", imports: ["env"] }] },
+    ]);
+    expect(built.rules?.["typescript/consistent-type-definitions"]).toEqual(["warn", "type"]);
+    const userOverride = built.overrides?.find((item) => item.files.includes("packages/model/**"));
+    expect(userOverride?.rules?.["starship/external-imports"]).toMatchObject([
+      "warn",
+      { bans: [{ packages: ["react"], why: "shared stays pure" }] },
+    ]);
+    expect(userOverride?.rules?.["typescript/consistent-type-definitions"]).toEqual([
+      "warn",
+      "type",
+    ]);
+  });
+
+  test("fallback lint config without starship.config.ts ignores node_modules and cleans up ephemeral caches", async () => {
+    const tsconfig = JSON.stringify({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+    });
+    const withModules = mkdtempSync(join(tmpdir(), "starship-fallback-nm-"));
+    dirs.push(withModules);
+    mkdirSync(join(withModules, "node_modules/fake-dep"), { recursive: true });
+    writeFileSync(join(withModules, "package.json"), JSON.stringify({ name: "plain" }));
+    writeFileSync(join(withModules, "tsconfig.json"), tsconfig);
+    writeFileSync(join(withModules, "ok.ts"), "export const ok = 1;\n");
+    writeFileSync(
+      join(withModules, "node_modules/fake-dep/bad.ts"),
+      'export const bad = "em \u2014 dash";\n',
+    );
+    expect(await runLint(["."], withModules)).toBe(0);
+    expect(existsSync(join(withModules, GENERATED_LINT_DIR))).toBe(true);
+
+    const bare = mkdtempSync(join(tmpdir(), "starship-fallback-bare-"));
+    dirs.push(bare);
+    writeFileSync(join(bare, "tsconfig.json"), tsconfig);
+    writeFileSync(join(bare, "ok.ts"), "export const ok = 1;\n");
+    expect(await runLint(["."], bare)).toBe(0);
+    expect(existsSync(join(bare, "node_modules"))).toBe(false);
+  });
+
+  test("generateLintConfig prunes old generated JSON and stale temp files", () => {
+    const dir = fixture({});
+    const cacheDir = join(dir, GENERATED_LINT_DIR);
+    mkdirSync(cacheDir, { recursive: true });
+    const oldJson = join(cacheDir, "oxlint-0000000000000000.json");
+    const oldTmp = join(cacheDir, ".oxlint-1-deadbeef.tmp");
+    const keepUser = join(cacheDir, "custom.json");
+    writeFileSync(oldJson, "{}\n");
+    writeFileSync(oldTmp, "{}\n");
+    writeFileSync(keepUser, "{}\n");
+    const past = new Date(Date.now() - 120_000);
+    utimesSync(oldJson, past, past);
+    utimesSync(oldTmp, past, past);
+
+    const config = Starship.define({
+      workspaces: { packages: {} },
+      packs: [Starship.core()],
+    });
+    const generated = generateLintConfig(dir, config);
+    expect(Result.isSuccess(generated)).toBe(true);
+    const remaining = readdirSync(cacheDir);
+    expect(remaining).not.toContain("oxlint-0000000000000000.json");
+    expect(remaining).not.toContain(".oxlint-1-deadbeef.tmp");
+    expect(remaining).toContain("custom.json");
+  });
+});

@@ -122,23 +122,19 @@ command prints.
 accept every property id. Call `configureOracles` only to change that, in a
 Vitest setup file that runs before any oracle module loads. With another
 prefix, pass it to the lint rules and the gap check too:
-`extraRules: { "oracle/replayable-seed": ["error", { envPrefix: "APP" }] }` in
-`toOxlintConfig`, and `starship oracle --env-prefix APP`.
+`Starship.oxlint({ rules: { "oracle/replayable-seed": ["error", { envPrefix: "APP" }] } })` in
+`starship.config.ts`, and `starship oracle --env-prefix APP`.
 
-**Lint.** Add `Starship.oracle()` to the packs in `starship.config.ts`, and
-register the plugin in the repository's `oxlint.config.ts`, next to the other
-Starship plugins; `toOxlintConfig` configures the `oracle/*` rules only when
-the plugin is loaded:
+**Lint.** Add `Starship.oracle()` to the packs in `starship.config.ts`.
+`starship lint` automatically loads the oracle Oxlint plugin and configures
+the `oracle/*` rules whenever `Starship.oracle()` is declared:
 
 ```ts
-import { createEffectJsPlugin } from "@stacbuild/starship/effect";
-import { toOxlintConfig } from "@stacbuild/starship/lint";
-import { createOracleJsPlugin } from "@stacbuild/starship/oracle/lint";
-import config from "./starship.config.ts";
+import { Starship } from "@stacbuild/starship";
 
-export default toOxlintConfig(config, {
-  root: import.meta.dir,
-  jsPlugins: [createEffectJsPlugin(), createOracleJsPlugin()],
+export default Starship.define({
+  workspaces: { /* ... */ },
+  packs: [Starship.core(), Starship.oracle()],
 });
 ```
 
@@ -210,9 +206,9 @@ the last three are opt-in:
 | `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 
 `oracle/require-oracle-tests` is off in `ORACLE_RULES`. A repository that has
-moved its behavior tests to oracles turns it on through `toOxlintConfig`'s
-`extraRules` with `"oracle/require-oracle-tests": ["error", { frozen }]`;
-`toOxlintConfig` adds the workspace table from `starship.config.ts`, so the
+moved its behavior tests to oracles turns it on through `Starship.oxlint` in
+`starship.config.ts` with `rules: { "oracle/require-oracle-tests": ["error", { frozen }] }`;
+Starship adds the workspace table from `starship.config.ts`, so the
 rule knows each file's kind. In the oracle-only kinds (default `domain`,
 `shared`, and `vendor`), only `*.oracle.test.*` files may hold tests. In the
 oracle-or-smoke kinds (default `platform` and `app`), `*.smoke.test.*` files

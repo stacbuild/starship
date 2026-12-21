@@ -1,8 +1,25 @@
-export type { DagVerdict, RunCheckOptions } from "./check.ts";
-export { judgeDagFindings, runCheck, runDag, runPapercutTriage } from "./check.ts";
-export type { RuleSource } from "./commands.ts";
+export type {
+  CheckStep,
+  DagVerdict,
+  FastCheckResult,
+  ParsedCheckArgs,
+  RunCheckOptions,
+} from "./check.ts";
+export {
+  CHECK_STEPS,
+  enabledCheckSteps,
+  FAST_CHECK_STEPS,
+  judgeDagFindings,
+  parseCheckArgs,
+  runCheck,
+  runDag,
+  runFastCheck,
+  runPapercutTriage,
+} from "./check.ts";
+export type { CheckCommandDeps, RuleSource } from "./commands.ts";
 export {
   oracleStrictPackages,
+  runCheckCommand,
   runCli,
   ruleSources,
   runExplain,
@@ -11,7 +28,16 @@ export {
   runOracleLock,
   runSchemas,
 } from "./commands.ts";
+export { generateLintConfig } from "./lint-config.ts";
 export type { RunInitOptions } from "./init.ts";
 export { runInit } from "./init.ts";
 export { starshipVersion } from "./package-root.ts";
 export type { CliResult } from "./result.ts";
+export type {
+  CheckSetupOptions,
+  SetupBlockScope,
+  SetupFinding,
+  SetupReport,
+  SetupRuleId,
+} from "./setup.ts";
+export { checkSetup, SETUP_RULE_META } from "./setup.ts";

@@ -29,7 +29,7 @@ import {
   runSchemas,
 } from "./index.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
-import { starshipSkills } from "./skills.ts";
+import { linkStarshipSkills, starshipSkills } from "./skills.ts";
 
 const dirs: Array<string> = [];
 
@@ -72,12 +72,24 @@ function writeConfig(dir: string, config: StarshipConfigInput) {
   );
 }
 
-function lintBinary(dir: string) {
-  const proc = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), "lint"], {
-    cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+function fillStarterDocs(dir: string) {
+  writeFileSync(join(dir, "AGENTS.md"), "# Acme\n\nMinimal app.\n");
+  writeFileSync(
+    join(dir, "CONTEXT-MAP.md"),
+    "# Acme context map\n\n| Workspace | Kind | Owns |\n| :--- | :--- | :--- |\n| `.` | `tooling` | Root |\n",
+  );
+  writeFileSync(join(dir, "GLOSSARY.md"), "# Acme Glossary\n\n- **Order:** A customer purchase.\n");
+}
+
+function lintBinary(dir: string, extraArgs: ReadonlyArray<string> = []) {
+  const proc = Bun.spawnSync(
+    [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), "lint", ...extraArgs],
+    {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   return { exitCode: proc.exitCode, stderr: proc.stderr.toString("utf8") };
 }
 
@@ -101,7 +113,7 @@ const APPS: StarshipConfigInput = {
 };
 
 describe("@stacbuild/starship/cli", () => {
-  test("init scaffolds starter templates with resolvable schema headers that pass check immediately", () => {
+  test("init scaffolds starter templates without oxlint.config.ts, flags unfilled placeholders, and passes once filled", () => {
     const dir = makeInstalledRepo();
     writeFileSync(join(dir, "GLOSSARY.md"), "# Custom Glossary\n");
 
@@ -112,12 +124,12 @@ describe("@stacbuild/starship/cli", () => {
       "papercuts.yaml",
       "AGENTS.md",
       "starship.config.ts",
-      "oxlint.config.ts",
       "CONTEXT-MAP.md",
     ]) {
       expect(existsSync(join(dir, file)), file).toBe(true);
       expect(init.stdout).toContain(`✓ created ${file}`);
     }
+    expect(existsSync(join(dir, "oxlint.config.ts"))).toBe(false);
     expect(init.stdout).toContain(
       "- skipped GLOSSARY.md (already exists; pass --force to overwrite)",
     );
@@ -135,8 +147,15 @@ describe("@stacbuild/starship/cli", () => {
       expect(existsSync(target), `${ledger} schema target missing: ${target}`).toBe(true);
     }
 
+    const unfilled = runCheck(dir, { today: "2026-06-01" });
+    expect(unfilled.exitCode).toBe(1);
+    expect(unfilled.stdout).toContain("✓ setup: valid");
+    expect(unfilled.stdout).toContain("unfilled template placeholder: <Project Name>");
+
+    fillStarterDocs(dir);
     const check = runCheck(dir, { today: "2026-06-01" });
     expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ setup: valid");
     expect(check.stdout).toContain("✓ sunsets.yaml");
     expect(check.stdout).toContain("✓ papercuts.yaml");
     expect(check.stdout).toContain("✓ dag: 0 workspace(s), 0 production edge(s), acyclic");
@@ -212,6 +231,7 @@ describe("@stacbuild/starship/cli", () => {
   test("check fails loudly on expired sunset and warns when warnDue is true", () => {
     const dir = makeInstalledRepo();
     runInit(dir);
+    fillStarterDocs(dir);
     mkdirSync(join(dir, "src"), { recursive: true });
     writeFileSync(join(dir, "src/temp.ts"), "export const x = 1;\n");
     writeFileSync(
@@ -512,8 +532,9 @@ describe("@stacbuild/starship/cli", () => {
     runInit(dir);
     rmSync(join(dir, "starship.config.ts"));
     const missing = runCheck(dir, { today: "2026-06-01" });
-    expect(missing.exitCode).toBe(1);
-    expect(missing.stdout).toContain("✗ dag starship/config: starship.config.ts is missing");
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stdout).toContain("✗ setup starship/config: starship.config.ts is missing");
+    expect(missing.stdout).toContain("- skipped ledgers, dag, context, lock (setup failed)");
 
     const repo = makeTempDir();
     runInit(repo);
@@ -650,6 +671,7 @@ describe("@stacbuild/starship/cli", () => {
   test("resolves repo root from subdirectory and rejects unknown commands and flags", () => {
     const dir = makeInstalledRepo();
     runInit(dir);
+    fillStarterDocs(dir);
     const sub = join(dir, "packages/sub");
     mkdirSync(sub, { recursive: true });
 
@@ -690,25 +712,32 @@ describe("@stacbuild/starship/cli", () => {
     );
     expect(invalid.stderr).toContain("  explain: starship explain starship/config\n");
     expect(runCheck(dir, { today: "2026-06-01" }).stdout).toContain(
-      "✗ dag starship/config: starship.config.ts cannot be loaded:",
+      "✗ setup starship/config: starship.config.ts cannot be loaded:",
     );
     for (const raw of ["SchemaError", "--doctor exited"]) {
       expect(invalid.stderr).not.toContain(raw);
     }
 
     runInit(dir, { force: true });
-    writeFileSync(join(dir, "oxlint.config.ts"), 'throw new Error("ledger is broken");\n');
-    const unloadable = lintBinary(dir);
+    writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
+    const brokenLedger = lintBinary(dir);
+    expect(brokenLedger.exitCode).toBe(2);
+    expect(brokenLedger.stderr).toContain("sunsets.yaml is invalid");
+
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+    writeFileSync(join(dir, "bad.oxlint.ts"), 'throw new Error("ledger is broken");\n');
+    const unloadable = lintBinary(dir, ["-c", "bad.oxlint.ts"]);
     expect(unloadable.exitCode).toBe(2);
     expect(unloadable.stderr).toContain("ledger is broken");
     expect(unloadable.stderr).toContain(
-      `starship lint: bun lint cannot load ${realpathSync(join(dir, "oxlint.config.ts"))}; fix the error it printed above.`,
+      `starship lint: bun lint cannot load ${realpathSync(join(dir, "bad.oxlint.ts"))}; fix the error it printed above.`,
     );
     expect(unloadable.stderr).not.toContain("--doctor exited");
   });
 
   test("check skips the sunsets, papercuts, context, and prose checks that starship.config.ts declares no pack for", () => {
     const dir = makeTempDir();
+    linkStarshipSkills(dir, true);
     writeConfig(dir, { workspaces: { packages: {} }, packs: [{ pack: "core" }] });
     writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
     writeFileSync(
@@ -719,12 +748,13 @@ describe("@stacbuild/starship/cli", () => {
     const check = runCheck(dir, { today: "2026-06-01" });
     expect(check).toEqual({
       exitCode: 0,
-      stdout: "✓ dag: 0 workspace(s), 0 production edge(s), acyclic\n",
+      stdout: "✓ setup: valid\n✓ dag: 0 workspace(s), 0 production edge(s), acyclic\n",
       stderr: "",
     });
     expect(runDag(dir, "text", { today: "2026-06-01" }).exitCode).toBe(0);
 
     const declared = makeTempDir();
+    linkStarshipSkills(declared, true);
     writeConfig(declared, {
       workspaces: { packages: {} },
       packs: [{ pack: "core" }, { pack: "sunsets" }, { pack: "papercuts" }, { pack: "context" }],
@@ -740,6 +770,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("check, dag, and papercut triage read the files Starship.sunsets({ file }) and Starship.papercuts({ file }) name", () => {
     const dir = makeTempDir();
+    linkStarshipSkills(dir, true);
     writeConfig(dir, {
       ...APPS,
       packs: [
@@ -845,9 +876,11 @@ describe("@stacbuild/starship/cli", () => {
       "acme-app": { kind: "tooling" },
     });
 
+    fillStarterDocs(dir);
     const check = runCli(["check"], dir);
     expect(check.stderr).toBe("");
     expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ setup: valid");
     expect(check.stdout).toContain("✓ sunsets.yaml: 0 active, none due");
     expect(check.stdout).toContain("✓ papercuts.yaml: 0 open, schema valid");
     expect(check.stdout).toContain("✓ dag: 1 workspace(s), 0 production edge(s), acyclic");
@@ -876,9 +909,11 @@ describe("@stacbuild/starship/cli", () => {
     expect(init.exitCode).toBe(0);
     expect(init.stdout).toContain('declares 3 workspace(s) as kind "tooling"');
 
+    fillStarterDocs(dir);
     const check = runCli(["check"], dir);
     expect(check.stderr).toBe("");
     expect(check.exitCode).toBe(0);
+    expect(check.stdout).toContain("✓ setup: valid");
     expect(check.stdout).toContain("✓ dag: 3 workspace(s), 2 production edge(s), acyclic");
     expect(check.stdout).toContain("✓ context: 3 file(s) valid");
     expect(check.stdout).not.toContain("✗");

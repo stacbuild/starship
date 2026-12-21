@@ -32,18 +32,18 @@ evaluators, so a rule means the same thing in `starship check` and in `starship 
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, and the runner functions. |
+| `@stacbuild/starship/lint` | `toOxlintConfig`, `createStarshipOxlintConfig`, the plugin names, rule metadata, config relocation and caching helpers (`relocateOxlintConfig`, `relocateOverrideGlob`, `rewriteArgsForRoot`, `escapeGlobPath`, `decodeOxlintRules`, `decodeOxlintOverrides`, `LINT_VALUE_FLAGS`, `writeLintConfigCache`, `pruneLintConfigCache`), and the runner functions. |
 | `@stacbuild/starship/lint/config` | `toOxlintConfig`, `createStarshipOxlintConfig`, and the plugin name constants, without the runner and rule metadata that `/lint` adds. |
 | `@stacbuild/starship/lint/plugin` | The Starship Oxlint JS plugin module: `boundary-imports`, `import-zone`, `allowed-paths`, `no-prose-comments`, `no-em-dash`, the test-integrity rules, `no-quarantined-imports`, `validator-not-function`, `external-imports`, `no-ambient-env`, `no-junk-drawer-files`, `file-size`, and `thin-shell`. `createStarshipOxlintConfig` registers it. |
 | `@stacbuild/starship/lint/runner` | `runStarshipLint`: runs `bun lint` with the Starship flags, `--doctor` verification, and the unlinted test file guard. |
 | `@stacbuild/starship/lint/test-files` | `TEST_FILES_GLOB` and `isTestFile`: the one definition of a test file that lint and its overrides share. |
-| `@stacbuild/starship/lint/default-config` | The Oxlint config `starship lint` uses when it finds no `oxlint.config.*` or `.oxlintrc.json*` up to the repository root. |
+| `@stacbuild/starship/lint/default-config` | Programmatic default Oxlint config object (`createStarshipOxlintConfig()`). When a directory has neither `starship.config.ts` nor a legacy Oxlint config, `starship lint` writes a relocated JSON fallback config instead of loading this module directly. |
 
 ## effect
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/effect` | `createEffectJsPlugin`, `EFFECT_RULES`, and `EFFECT_RULE_META`. Pass the plugin to `toOxlintConfig` and add `Starship.effect()` to turn on the `starship-effect/*` rules. |
+| `@stacbuild/starship/effect` | `createEffectJsPlugin`, `EFFECT_RULES`, and `EFFECT_RULE_META`. `starship lint` loads the plugin automatically when `Starship.effect()` is in `packs`. |
 | `@stacbuild/starship/effect/plugin` | The Effect Oxlint JS plugin module that `createEffectJsPlugin` points at. |
 | `@stacbuild/starship/effect/tsconfig.json` | The tsconfig a host extends. It extends `tsconfig.base.json` and adds nothing. |
 | `@stacbuild/starship/effect/tsconfig.base.json` | The compiler options: strict mode, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`, bundler resolution, and the `@effect/language-service` plugin that `effect-tsgo` reads. |
@@ -62,7 +62,7 @@ and a host may too. Run diagnostics with `effect-tsgo tsc --noEmit` from `@effec
 | `@stacbuild/starship/oracle/vitest` | `createOracleVitestConfig` and `renderOracleVitestConfig`, for a custom `--config` that adds setup files. |
 | `@stacbuild/starship/oracle/runner` | `runOracle` and `parseOracleArgs`: the gap check behind `starship oracle`. |
 | `@stacbuild/starship/oracle/lock` | `checkOracleLock`, `writeOracleLock`, and `extractOracleLaws`: the law lock behind `starship check` and `starship oracle lock`. |
-| `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. Pass the plugin to `toOxlintConfig` and add `Starship.oracle()` to turn on the `oracle/*` rules. |
+| `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. `starship lint` loads the plugin automatically when `Starship.oracle()` is in `packs`. |
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at. |
 | `@stacbuild/starship/oracle/files` | `ORACLE_FILES_GLOB`, `SMOKE_FILES_GLOB`, and the file classifiers the runner and the lint rules share. |
 | `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither. It needs Node 22.15.0 or later. |
@@ -86,7 +86,7 @@ Starship, and every other repository skips them. Only `@stacbuild/starship/oracl
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, and the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `oxlint.config.ts` passes to `toOxlintConfig`. |
+| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, and the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `starship lint` wires into `toOxlintConfig`. |
 
 ## papercut
 
@@ -98,5 +98,5 @@ Starship, and every other repository skips them. Only `@stacbuild/starship/oracl
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/cli` | The commands as functions: `runCli`, `runCheck`, `runDag`, `runExplain`, `runInit`, `runLint`, `runOracleCommand`, `runOracleLock`, `runSchemas`, `runPapercutTriage`, `ruleSources`, and `starshipVersion`. |
+| `@stacbuild/starship/cli` | Command entrypoints and helpers: `runCheckCommand` (full async `starship check` including `lint` and `oracle`), `runLint`, `runOracleCommand`, the synchronous subset (`runCli`, `runCheck`, `runFastCheck`, `runDag`, `runExplain`, `runInit`, `runOracleLock`, `runSchemas`, `runPapercutTriage`), plus `checkSetup`, `SETUP_RULE_META`, `generateLintConfig`, `parseCheckArgs`, `CHECK_STEPS`, `FAST_CHECK_STEPS`, `enabledCheckSteps`, `ruleSources`, and `starshipVersion`. |
 | `@stacbuild/starship/package.json` | The package manifest. Starship resolves its own skills, templates, schemas, and version through it. |

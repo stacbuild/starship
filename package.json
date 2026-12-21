@@ -35,7 +35,7 @@
   },
   "bin": {
     "starship": "./src/cli/cli.ts",
-    "starship-lint": "./src/lint/bin.ts"
+    "starship-lint": "./src/cli/bin-lint.ts"
   },
   "exports": {
     ".": "./src/core/index.ts",
@@ -76,7 +76,7 @@
     "oracle": "bun src/cli/cli.ts oracle",
     "format:check": "bun fmt --check",
     "starship": "bun src/cli/cli.ts",
-    "starship:check": "bun src/cli/cli.ts check",
+    "starship:check": "bun src/cli/cli.ts check --fast",
     "docs:rules": "bun scripts/rules-doc.ts",
     "docs:rules:check": "bun scripts/rules-doc.ts --check"
   },

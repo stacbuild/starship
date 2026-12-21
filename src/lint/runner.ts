@@ -1,7 +1,12 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import type { GeneratedLintConfig } from "./cache.ts";
+import { writeLintConfigCache } from "./cache.ts";
+import { createStarshipOxlintConfig } from "./config.ts";
+import { LINT_VALUE_FLAGS, rewriteArgsForRoot } from "./relocate.ts";
 import { isTestFile } from "./test-files.ts";
+
+export type { GeneratedLintConfig } from "./cache.ts";
 
 export const MIN_BUN_VERSION = "1.5.0";
 
@@ -12,18 +17,56 @@ export const LINT_FLAGS: ReadonlyArray<string> = [
   "--no-inline-config",
 ];
 
-const CONFIG_FILENAMES = [
+export const LEGACY_OXLINT_CONFIGS: ReadonlyArray<string> = [
   "oxlint.config.ts",
   "oxlint.config.mts",
-  "oxlint.config.mjs",
+  "oxlint.config.cts",
   "oxlint.config.js",
+  "oxlint.config.mjs",
+  "oxlint.config.cjs",
   ".oxlintrc.json",
   ".oxlintrc.jsonc",
-] as const;
+];
 
-const DEFAULT_CONFIG_PATH = fileURLToPath(
-  import.meta.resolve("@stacbuild/starship/lint/default-config"),
-);
+function resolveFallbackRoot(cwd: string): string {
+  let current = resolve(cwd);
+  let manifestRoot: string | undefined;
+  while (true) {
+    if (existsSync(join(current, ".git"))) {
+      return current;
+    }
+    if (existsSync(join(current, "package.json"))) {
+      manifestRoot = current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return manifestRoot ?? resolve(cwd);
+}
+
+export function findLegacyOxlintConfig(cwd: string): string | undefined {
+  let current = resolve(cwd);
+  while (true) {
+    for (const filename of LEGACY_OXLINT_CONFIGS) {
+      const candidate = join(current, filename);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    if (existsSync(join(current, ".git"))) {
+      break;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return undefined;
+}
 
 export function bunVersionProblem(version: string): string | undefined {
   return Bun.semver.order(version, MIN_BUN_VERSION) < 0
@@ -36,6 +79,7 @@ type DoctorReport = {
     readonly path: string | null;
     readonly kind: string;
     readonly ignored: string | null;
+    readonly bunfig: string | null;
   };
   readonly files: {
     readonly not_linted: Readonly<Record<string, number>>;
@@ -69,10 +113,12 @@ function parseDoctorReport(raw: string): DoctorReport | undefined {
   const pathVal = config.get("path");
   const kindVal = config.get("kind");
   const ignoredVal = config.get("ignored");
+  const bunfigVal = config.get("bunfig");
   if (
     (typeof pathVal !== "string" && pathVal !== null) ||
     typeof kindVal !== "string" ||
-    (typeof ignoredVal !== "string" && ignoredVal !== null)
+    (typeof ignoredVal !== "string" && ignoredVal !== null) ||
+    (bunfigVal !== undefined && typeof bunfigVal !== "string" && bunfigVal !== null)
   ) {
     return undefined;
   }
@@ -100,7 +146,7 @@ function parseDoctorReport(raw: string): DoctorReport | undefined {
     }
   }
   return {
-    config: { path: pathVal, kind: kindVal, ignored: ignoredVal },
+    config: { path: pathVal, kind: kindVal, ignored: ignoredVal, bunfig: bunfigVal ?? null },
     files: { not_linted: notLinted },
     rules: { not_run: notRun },
   };
@@ -117,6 +163,11 @@ export function doctorProblems(report: string): Array<string> {
   }
   if (doctor.config.ignored !== null) {
     problems.push(`the config ${doctor.config.ignored} is ignored`);
+  }
+  if (doctor.config.bunfig !== null) {
+    problems.push(
+      `bunfig ${doctor.config.bunfig} overrides the Starship lint config; remove its [lint] section`,
+    );
   }
   for (const [extension, count] of Object.entries(doctor.files.not_linted)) {
     if (count > 0) {
@@ -159,31 +210,31 @@ export function hasExplicitConfig(args: ReadonlyArray<string>): boolean {
 }
 
 export function resolveOxlintConfigPath(cwd: string): string {
-  let current = resolve(cwd);
-  while (true) {
-    for (const filename of CONFIG_FILENAMES) {
-      const candidate = join(current, filename);
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-    if (existsSync(join(current, ".git"))) {
-      break;
-    }
-    const parent = dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-  return DEFAULT_CONFIG_PATH;
+  return (
+    findLegacyOxlintConfig(cwd) ??
+    writeLintConfigCache(resolveFallbackRoot(cwd), createStarshipOxlintConfig()).configPath
+  );
 }
 
-export function withResolvedConfig(args: ReadonlyArray<string>, cwd: string): Array<string> {
+export function withResolvedConfig(
+  args: ReadonlyArray<string>,
+  cwd: string,
+  generated?: GeneratedLintConfig,
+): Array<string> {
   if (hasExplicitConfig(args)) {
     return [...args];
   }
-  return ["-c", resolveOxlintConfigPath(cwd), ...args];
+  if (generated !== undefined) {
+    const rewritten = rewriteArgsForRoot(args, generated.root, cwd);
+    return ["-c", generated.configPath, ...generated.ignoreFlags, ...rewritten];
+  }
+  const legacy = findLegacyOxlintConfig(cwd);
+  if (legacy !== undefined) {
+    return ["-c", legacy, ...args];
+  }
+  const fallback = writeLintConfigCache(resolveFallbackRoot(cwd), createStarshipOxlintConfig());
+  const rewritten = rewriteArgsForRoot(args, fallback.root, cwd);
+  return ["-c", fallback.configPath, ...fallback.ignoreFlags, ...rewritten];
 }
 
 function selectionArgsOf(args: ReadonlyArray<string>): Array<string> {
@@ -210,62 +261,28 @@ export function listFilesArgsOf(args: ReadonlyArray<string>): Array<string> {
   return ["lint", ...LINT_FLAGS, "--list-files", ...selectionArgsOf(args)];
 }
 
-const VALUE_FLAGS = new Set([
-  "-c",
-  "--config",
-  "--rule",
-  "--explain",
-  "--global",
-  "--print-config",
-  "--ignore-pattern",
-  "--ignore-path",
-  "--ext",
-  "--stdin-filename",
-  "--cwd",
-  "-f",
-  "--format",
-  "-o",
-  "--output-file",
-  "--max-warnings",
-  "--fix-type",
-  "--tsconfig",
-  "-p",
-  "--project",
-  "--parser-options",
-  "--parser",
-  "--plugin",
-  "--native-plugin-rules",
-  "--report-unused-disable-directives-severity",
-  "--report-unused-inline-configs",
-  "--suppress-rule",
-  "--suppressions-location",
-  "--threads",
-  "--concurrency",
-  "-A",
-  "--allow",
-  "-W",
-  "--warn",
-  "-D",
-  "--deny",
-  "--flavor",
-  "--env",
-  "--rulesdir",
-  "--resolve-plugins-relative-to",
-]);
-
 const PARTIAL_SELECTION = /^(?:--stdin|--staged|--changed)(?:=|$)/;
 
 export function lintTargetsOf(args: ReadonlyArray<string>): ReadonlyArray<string> | undefined {
   const targets: Array<string> = [];
+  let afterDoubleDash = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) {
       continue;
     }
+    if (afterDoubleDash) {
+      targets.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
     if (PARTIAL_SELECTION.test(arg)) {
       return undefined;
     }
-    if (VALUE_FLAGS.has(arg)) {
+    if (LINT_VALUE_FLAGS.has(arg)) {
       i++;
     } else if (!arg.startsWith("-")) {
       targets.push(arg);
@@ -349,7 +366,7 @@ function tail(text: string): string {
   return text.trim().split("\n").slice(-3).join(" | ");
 }
 
-const CONFIG_LOAD_ERROR = /Cannot load the configuration file (.+?):?$/m;
+const CONFIG_LOAD_ERROR = /Cannot (?:load|use|read) the configuration file (.+?):?$/m;
 
 export function unloadableConfig(diagnostics: string): string | undefined {
   return CONFIG_LOAD_ERROR.exec(diagnostics)?.[1];
@@ -359,63 +376,94 @@ export async function runStarshipLint(
   args: ReadonlyArray<string>,
   cwd = process.cwd(),
   bun = process.execPath,
+  generated?: GeneratedLintConfig,
 ): Promise<number> {
   const unsupported = bunVersionProblem(Bun.version);
   if (unsupported !== undefined) {
     process.stderr.write(`starship lint: ${unsupported}\n`);
     return 2;
   }
-  const effectiveArgs = withResolvedConfig(args, cwd);
-  const targets = lintTargetsOf(effectiveArgs);
-  const lint = Bun.spawn([bun, "lint", ...LINT_FLAGS, "--all", ...effectiveArgs], {
-    cwd,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  const doctor = Bun.spawn([bun, ...doctorArgsOf(effectiveArgs)], {
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const listed = Bun.spawn([bun, ...listFilesArgsOf(effectiveArgs)], {
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [status, report, diagnostics, doctorStatus, listedFiles, listedErrors, listedStatus] =
-    await Promise.all([
-      lint.exited,
-      new Response(doctor.stdout).text(),
-      new Response(doctor.stderr).text(),
-      doctor.exited,
-      new Response(listed.stdout).text(),
-      new Response(listed.stderr).text(),
-      listed.exited,
-    ]);
-  const unloadable = doctorStatus === 0 ? undefined : unloadableConfig(diagnostics);
-  if (unloadable !== undefined) {
+  let activeGenerated = generated;
+  let ownsFallback = false;
+  if (
+    !hasExplicitConfig(args) &&
+    activeGenerated === undefined &&
+    findLegacyOxlintConfig(cwd) === undefined
+  ) {
+    activeGenerated = writeLintConfigCache(resolveFallbackRoot(cwd), createStarshipOxlintConfig(), {
+      allowTempFallback: true,
+    });
+    ownsFallback = true;
+  }
+  const runCwd =
+    !hasExplicitConfig(args) && activeGenerated !== undefined ? activeGenerated.root : cwd;
+  const effectiveArgs = withResolvedConfig(args, cwd, activeGenerated);
+  try {
+    if (
+      effectiveArgs.some((arg) => arg === "--print-config" || arg.startsWith("--print-config="))
+    ) {
+      const printed = Bun.spawn([bun, "lint", ...LINT_FLAGS, ...effectiveArgs], {
+        cwd: runCwd,
+        stdout: "inherit",
+        stderr: "inherit",
+      });
+      return await printed.exited;
+    }
+    const targets = lintTargetsOf(effectiveArgs);
+    const lint = Bun.spawn([bun, "lint", ...LINT_FLAGS, "--all", ...effectiveArgs], {
+      cwd: runCwd,
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    const doctor = Bun.spawn([bun, ...doctorArgsOf(effectiveArgs)], {
+      cwd: runCwd,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const listed = Bun.spawn([bun, ...listFilesArgsOf(effectiveArgs)], {
+      cwd: runCwd,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [status, report, diagnostics, doctorStatus, listedFiles, listedErrors, listedStatus] =
+      await Promise.all([
+        lint.exited,
+        new Response(doctor.stdout).text(),
+        new Response(doctor.stderr).text(),
+        doctor.exited,
+        new Response(listed.stdout).text(),
+        new Response(listed.stderr).text(),
+        listed.exited,
+      ]);
+    const unloadable = doctorStatus === 0 ? undefined : unloadableConfig(diagnostics);
+    if (unloadable !== undefined) {
+      process.stderr.write(
+        `starship lint: bun lint cannot load ${unloadable}; fix the error it printed above.\n`,
+      );
+      return status === 0 ? 2 : status;
+    }
+    const problems = [
+      ...(doctorStatus === 0
+        ? doctorProblems(report)
+        : [`bun lint --doctor exited ${doctorStatus}: ${tail(diagnostics)}`]),
+      ...(targets === undefined
+        ? []
+        : listedStatus === 0
+          ? unlintedTestProblems(runnableTestFiles(targets, runCwd), listedFiles, runCwd)
+          : [`bun lint --list-files exited ${listedStatus}: ${tail(listedErrors)}`]),
+    ];
+    if (problems.length === 0) {
+      return status;
+    }
     process.stderr.write(
-      `starship lint: bun lint cannot load ${unloadable}; fix the error it printed above.\n`,
+      "starship lint: bun lint does not run everything the config asks for:\n" +
+        problems.map((problem) => `  ${problem}\n`).join("") +
+        "  Fix the config or file problem listed above.\n",
     );
     return status === 0 ? 2 : status;
+  } finally {
+    if (ownsFallback) {
+      activeGenerated?.cleanup?.();
+    }
   }
-  const problems = [
-    ...(doctorStatus === 0
-      ? doctorProblems(report)
-      : [`bun lint --doctor exited ${doctorStatus}: ${tail(diagnostics)}`]),
-    ...(targets === undefined
-      ? []
-      : listedStatus === 0
-        ? unlintedTestProblems(runnableTestFiles(targets, cwd), listedFiles, cwd)
-        : [`bun lint --list-files exited ${listedStatus}: ${tail(listedErrors)}`]),
-  ];
-  if (problems.length === 0) {
-    return status;
-  }
-  process.stderr.write(
-    "starship lint: bun lint does not run everything the config asks for:\n" +
-      problems.map((problem) => `  ${problem}\n`).join("") +
-      "  Fix or remove the unsupported rule/file in your Oxlint config.\n",
-  );
-  return status === 0 ? 2 : status;
 }

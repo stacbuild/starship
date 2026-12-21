@@ -13,7 +13,10 @@ import type {
   ThinShellPack,
 } from "../core/index.ts";
 import { compilePolicy } from "../core/index.ts";
+import { Result } from "effect";
 import type { OxlintConfig, OxlintOverride, RuleEntry, RuleOptionValue } from "./oxlint-types.ts";
+import type { RuleOptionObject, RuleScope } from "./rule-entries.ts";
+import { decodeOxlintOverrides, decodeOxlintRules, mergeRuleEntry } from "./rule-entries.ts";
 import { TEST_FILES } from "./test-files.ts";
 import { discoverLintWorkspaces } from "./workspaces.ts";
 
@@ -93,8 +96,6 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/.turbo/**",
 ];
 
-type RuleOptionObject = { readonly [key: string]: RuleOptionValue };
-
 function isTestRelaxationOverride(override: OxlintOverride): boolean {
   const rules = override.rules;
   return (
@@ -133,7 +134,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
     rules.set(name, "off");
   }
   for (const [name, entry] of Object.entries(options.rules ?? {})) {
-    rules.set(name, entry);
+    rules.set(name, mergeRuleEntry(rules.get(name), entry));
   }
 
   const reactHookOverride: OxlintOverride = {
@@ -164,6 +165,20 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
     },
   };
 
+  const mergedUserOverrides = (options.overrides ?? []).map((override): OxlintOverride =>
+    override.rules === undefined
+      ? override
+      : {
+          ...override,
+          rules: Object.fromEntries(
+            Object.entries(override.rules).map(([name, entry]) => [
+              name,
+              mergeRuleEntry(rules.get(name), entry),
+            ]),
+          ),
+        },
+  );
+
   return {
     ...cloudflareConfig,
     ignorePatterns: [
@@ -178,12 +193,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
       { name: STARSHIP_PLUGIN_NAME, specifier: STARSHIP_PLUGIN_SPECIFIER },
       ...(options.jsPlugins ?? []),
     ],
-    overrides: [
-      ...baseOverrides,
-      reactHookOverride,
-      testIntegrityOverride,
-      ...(options.overrides ?? []),
-    ],
+    overrides: [...baseOverrides, reactHookOverride, testIntegrityOverride, ...mergedUserOverrides],
     rules: Object.fromEntries(rules),
   };
 }
@@ -221,12 +231,7 @@ function definedFields(
   );
 }
 
-type Scope = {
-  readonly root: string;
-  readonly workspaces: ReadonlyArray<RuleOptionObject>;
-};
-
-function scopeOf(root: string, policy: CompiledPolicy): Scope {
+function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
   return {
     root,
     workspaces: policy.workspaces.map(({ name, dir, kind, db }) =>
@@ -235,7 +240,7 @@ function scopeOf(root: string, policy: CompiledPolicy): Scope {
   };
 }
 
-function effectRules(pack: EffectPack, scope: Scope) {
+function effectRules(pack: EffectPack, scope: RuleScope) {
   const deterministicKinds = [...(pack.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS)];
   const hosts = [...(pack.hosts ?? [])];
   return {
@@ -295,7 +300,7 @@ function thinShellRule(pack: ThinShellPack, root: string): RuleEntry {
   ];
 }
 
-function ambientEnvRule(pack: AmbientEnvPack, scope: Scope): RuleEntry {
+function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
   return [
     "error",
     {
@@ -312,7 +317,7 @@ function ambientEnvRule(pack: AmbientEnvPack, scope: Scope): RuleEntry {
 
 function externalImportsRule(
   bans: ReadonlyArray<ExternalImportBan> | undefined,
-  scope: Scope,
+  scope: RuleScope,
 ): RuleEntry {
   return bans === undefined || bans.length === 0
     ? "off"
@@ -330,22 +335,6 @@ function externalImportsRule(
           ),
         },
       ];
-}
-
-function isOptionList(value: RuleOptionValue): value is ReadonlyArray<RuleOptionValue> {
-  return Array.isArray(value);
-}
-
-function isOptionObject(value: RuleOptionValue | undefined): value is RuleOptionObject {
-  return typeof value === "object" && value !== null && !isOptionList(value);
-}
-
-function withScope(entry: RuleEntry, scope: Scope): RuleEntry {
-  if (typeof entry !== "object") {
-    return entry === "off" || entry === 0 ? entry : [entry, scope];
-  }
-  const [level, first, ...rest] = entry;
-  return [level, isOptionObject(first) ? { ...first, ...scope } : scope, ...rest];
 }
 
 function manifestPath(dir: string): string {
@@ -366,6 +355,20 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   const ambientEnv = packOf(config, "ambientEnv");
   const fileSize = packOf(config, "fileSize");
   const thinShell = packOf(config, "thinShell");
+  const oxlintPack = packOf(config, "oxlint");
+  const externalImportsPack = packOf(config, "externalImports");
+  const packRules = decodeOxlintRules(oxlintPack?.rules ?? {});
+  if (Result.isFailure(packRules)) {
+    throw new Error(packRules.failure);
+  }
+  const packOverrides = decodeOxlintOverrides(oxlintPack?.overrides ?? []);
+  if (Result.isFailure(packOverrides)) {
+    throw new Error(packOverrides.failure);
+  }
+  const externalImports = [
+    ...(externalImportsPack?.bans ?? []),
+    ...(options.externalImports ?? []),
+  ];
 
   const rules = new Map<string, RuleEntry>(
     Object.entries({
@@ -415,7 +418,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
           ),
         },
       ],
-      "starship/external-imports": externalImportsRule(options.externalImports, scope),
+      "starship/external-imports": externalImportsRule(externalImports, scope),
       "starship/no-ambient-env":
         ambientEnv === undefined ? "off" : ambientEnvRule(ambientEnv, scope),
       "starship/file-size": fileSize === undefined ? "off" : fileSizeRule(fileSize, options.root),
@@ -431,8 +434,17 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   for (const [name, entry] of extras.flatMap((table) => Object.entries(table))) {
     rules.set(name, entry);
   }
+  for (const [name, entry] of Object.entries(packRules.success)) {
+    rules.set(
+      name,
+      mergeRuleEntry(rules.get(name), entry, KIND_AWARE_RULES.includes(name) ? scope : undefined),
+    );
+  }
   for (const [name, entry] of Object.entries(options.extraRules ?? {})) {
-    rules.set(name, KIND_AWARE_RULES.includes(name) ? withScope(entry, scope) : entry);
+    rules.set(
+      name,
+      mergeRuleEntry(rules.get(name), entry, KIND_AWARE_RULES.includes(name) ? scope : undefined),
+    );
   }
 
   return createStarshipOxlintConfig({
@@ -440,9 +452,13 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
     reactHookFiles: policy.workspaces.flatMap((workspace) =>
       workspace.ui === undefined ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
     ),
-    ignorePatterns: options.ignorePatterns,
+    ignorePatterns: [...(oxlintPack?.ignorePatterns ?? []), ...(options.ignorePatterns ?? [])],
     jsPlugins: options.jsPlugins,
-    overrides: [...(options.overrides ?? []), ...(options.lintOverrides ?? [])],
+    overrides: [
+      ...packOverrides.success,
+      ...(options.overrides ?? []),
+      ...(options.lintOverrides ?? []),
+    ],
     rules: Object.fromEntries(rules),
   });
 }

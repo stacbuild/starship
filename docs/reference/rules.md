@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 59 rules, grouped below by the export that reports them.
+Starship ships 65 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -14,6 +14,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 11 |
 | `@stacbuild/starship/oracle` | 9 |
+| `@stacbuild/starship/cli` | 6 |
 
 ## `@stacbuild/starship/core`
 
@@ -970,4 +971,99 @@ Example:
 ```text
 finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"
 fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
+```
+
+## `@stacbuild/starship/cli`
+
+### `starship/bun-version`
+
+Starship lint uses bun lint built into Bun 1.5.0 and later.
+
+Fixes:
+
+- `[safe]` Upgrade Bun to 1.5.0 or later with `bun upgrade`.
+- `[person]` Pin `packageManager` and `engines.bun` to >= 1.5.0.
+
+Example:
+
+```text
+finding: bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4
+fixed:   Bun 1.5.0 active on PATH
+```
+
+### `starship/oracle-peers`
+
+Starship.oracle() requires its optional peer dependencies to run mutation gap checks.
+
+Fixes:
+
+- `[safe]` Install the missing oracle peer dependencies reported in the finding.
+- `[person]` Remove Starship.oracle() from starship.config.ts if this repository does not run oracles.
+
+Example:
+
+```text
+finding: Starship.oracle() needs missing peer dependency @tanstack/oracles
+fixed:   bun add -d @tanstack/oracles vitest fast-check esbuild
+```
+
+### `starship/stale-oxlint-config`
+
+Starship compiles Oxlint config directly from starship.config.ts, so standalone Oxlint configs drift and mislead editors.
+
+Fixes:
+
+- `[safe]` Move ignorePatterns, rules, overrides, and externalImports into starship.config.ts (Starship.oxlint / Starship.externalImports) and delete the standalone Oxlint config.
+
+Example:
+
+```text
+finding: stale Oxlint config oxlint.config.ts conflicts with starship.config.ts
+fixed:   oxlint.config.ts deleted; settings moved to Starship.oxlint(...) in starship.config.ts
+```
+
+### `starship/bunfig-lint`
+
+A \[lint\] section in bunfig.toml overrides Starship's generated Oxlint config without warning.
+
+Fixes:
+
+- `[safe]` Delete the \[lint\] section from bunfig.toml and configure lint through starship.config.ts.
+
+Example:
+
+```text
+finding: bunfig.toml defines a [lint] section that overrides Starship's generated lint config
+fixed:   [lint] removed from bunfig.toml
+```
+
+### `starship/skills-links`
+
+Linked skills in .agents/skills and .claude/skills keep coding agents aligned with the installed @stacbuild/starship version.
+
+Fixes:
+
+- `[safe]` Run `bunx starship init` (or `bunx starship init --force` to fix wrong targets).
+- `[safe]` Remove any broken symlink pointing into @stacbuild/starship/skills.
+
+Example:
+
+```text
+finding: missing skill symlink .agents/skills/writing
+fixed:   bunx starship init links every shipped Starship skill
+```
+
+### `starship/ledger-schema-placeholder`
+
+Unresolved template schema placeholders break editor YAML schema validation on sunsets.yaml and papercuts.yaml.
+
+Fixes:
+
+- `[safe]` Run `bunx starship init --force` or replace the placeholder with the relative path to node_modules/@stacbuild/starship/schemas/.
+
+Example:
+
+```text
+finding: sunsets.yaml still contains unresolved placeholder __STARSHIP_SUNSETS_SCHEMA__
+fixed:   # yaml-language-server: $schema=./node_modules/@stacbuild/starship/schemas/sunsets.schema.json
 ```

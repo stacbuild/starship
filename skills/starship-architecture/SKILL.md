@@ -51,7 +51,7 @@ Inside one workspace:
   (`typescript/consistent-type-definitions`). Only a global augmentation that
   TypeScript merges, such as `declare global { namespace Cloudflare { interface
   Env { ... } } }`, keeps `interface`, with the rule off for that exact file in
-  the root `oxlint.config.ts` overrides.
+  `Starship.oxlint({ overrides })` in `starship.config.ts`.
 
 ## Split along a real seam
 

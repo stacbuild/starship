@@ -17,7 +17,7 @@ import {
   STARSHIP_CONFIG_FILE,
 } from "../dag/index.ts";
 import { EFFECT_RULE_META } from "../effect/index.ts";
-import { LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
+import { hasExplicitConfig, LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
 import { runStarshipLint } from "../lint/runner.ts";
 import { ORACLE_RULE_META } from "../oracle/lint.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
@@ -27,11 +27,25 @@ import { ORACLE_USAGE, oracleDocsDir, parseOracleArgs, runOracle } from "../orac
 import { DEFAULT_PAPERCUTS_FILE, papercutsJsonSchema } from "../papercut/index.ts";
 import { DEFAULT_SUNSETS_FILE, sunsetsJsonSchema } from "../sunset/index.ts";
 import { Result } from "effect";
-import { lockWorkspaces, runCheck, runDag, runPapercutTriage } from "./check.ts";
+import type { CheckStep } from "./check.ts";
+import {
+  CHECK_STEPS,
+  enabledCheckSteps,
+  FAST_CHECK_STEPS,
+  lockWorkspaces,
+  parseCheckArgs,
+  runCheck,
+  runDag,
+  runFastCheck,
+  runPapercutTriage,
+  shouldWarnDue,
+} from "./check.ts";
 import { runInit } from "./init.ts";
+import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
 import { declaresOracle, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
+import { SETUP_RULE_META } from "./setup.ts";
 
 const SCHEMA_TARGETS: ReadonlyArray<{
   readonly name: string;
@@ -117,6 +131,7 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
     { title: "@stacbuild/starship/lint preset", rules: Object.values(PRESET_RULE_META) },
     { title: "@stacbuild/starship/effect", rules: Object.values(EFFECT_RULE_META) },
     { title: "@stacbuild/starship/oracle", rules: Object.values(ORACLE_RULE_META) },
+    { title: "@stacbuild/starship/cli", rules: Object.values(SETUP_RULE_META) },
     { title: "starship.config.ts", rules: customRules(config).map(customRuleMeta) },
   ];
 }
@@ -179,28 +194,32 @@ export function runSchemas(options: { readonly check?: boolean } = {}): CliResul
   };
 }
 
-function lintConfigProblem(root: string): string | undefined {
+export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<number> {
+  const root = findRepoRoot(cwd);
   if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
-    return undefined;
+    return runStarshipLint(args, cwd);
   }
   const loaded = loadStarshipConfig(root);
-  return Result.isFailure(loaded)
-    ? `✗ ${formatCliFinding({
+  if (Result.isFailure(loaded)) {
+    process.stderr.write(
+      `✗ ${formatCliFinding({
         rule: "starship/config",
         file: STARSHIP_CONFIG_FILE,
         detail: loaded.failure,
         meta: DAG_RULE_META["starship/config"],
-      })}\n`
-    : undefined;
-}
-
-export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<number> {
-  const problem = lintConfigProblem(findRepoRoot(cwd));
-  if (problem !== undefined) {
-    process.stderr.write(problem);
+      })}\n`,
+    );
     return Promise.resolve(2);
   }
-  return runStarshipLint(args, cwd);
+  if (hasExplicitConfig(args)) {
+    return runStarshipLint(args, cwd);
+  }
+  const generated = generateLintConfig(root, loaded.success);
+  if (Result.isFailure(generated)) {
+    process.stderr.write(`starship lint: ${generated.failure}\n`);
+    return Promise.resolve(2);
+  }
+  return runStarshipLint(args, cwd, process.execPath, generated.success);
 }
 
 export function oracleStrictPackages(
@@ -283,20 +302,109 @@ const USAGE = [
   "Usage: starship <command>",
   "",
   "Commands:",
-  "  check [--skip-commands] [--warn-due]  Verify starship.config.ts, the workspace DAG, and the sunsets, papercuts, context, and oracle lock its packs declare",
+  "  check [--only <steps> | --fast] [--skip-commands] [--warn-due]",
+  "                                        Verify Starship setup and run every enabled check end to end (`--fast` skips lint and oracle for parallel CI)",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
-  "  lint [args...]                        Run Oxlint with --type-aware and --doctor verification",
+  "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --type-aware and --doctor verification",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
   "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",
   "  papercut triage                       Group open papercuts by area",
-  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, oxlint.config.ts, starter docs and ledgers, and link Starship's skills into .agents/skills and .claude/skills",
+  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, starter docs and ledgers, and link Starship's skills into .agents/skills and .claude/skills",
   "",
   "Options:",
   "  -h, --help                            Print this usage",
   "  -V, --version                         Print the @stacbuild/starship version",
 ].join("\n");
+
+export type CheckCommandDeps = {
+  readonly io?: OracleIo;
+  readonly runLintStep?: (root: string) => Promise<number>;
+  readonly runOracleStep?: (root: string) => Promise<number>;
+  readonly checkSkills?: boolean;
+  readonly bunVersion?: string;
+  readonly peerInstalled?: (name: string) => boolean;
+  readonly today?: string;
+};
+
+export async function runCheckCommand(
+  args: ReadonlyArray<string>,
+  cwd: string,
+  deps: CheckCommandDeps = {},
+): Promise<number> {
+  const io = deps.io ?? processIo;
+  const parsed = parseCheckArgs(args);
+  if (Result.isFailure(parsed)) {
+    io.stderr(`${parsed.failure}\n\n${USAGE}\n`);
+    return 1;
+  }
+  if (parsed.success.help) {
+    io.stdout(`${USAGE}\n`);
+    return 0;
+  }
+  const { fast, only, skipCommands, warnDue: warnFlag } = parsed.success;
+  const warnDue = shouldWarnDue(warnFlag);
+  const root = findRepoRoot(cwd);
+
+  const selected: ReadonlyArray<CheckStep> =
+    only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
+  const wantsLint = selected.includes("lint");
+  const wantsOracle = selected.includes("oracle");
+
+  const fastResult = runFastCheck(root, {
+    today: deps.today,
+    runCommands: !skipCommands,
+    warnDue,
+    steps: selected,
+    explicitOnly: only,
+    allowAsyncSteps: true,
+    checkLint: wantsLint,
+    checkOracle: wantsOracle,
+    checkSkills: deps.checkSkills,
+    bunVersion: deps.bunVersion,
+    peerInstalled: deps.peerInstalled,
+  });
+  if (fastResult.stdout.length > 0) {
+    io.stdout(fastResult.stdout);
+  }
+  if (fastResult.stderr.length > 0) {
+    io.stderr(fastResult.stderr);
+  }
+  if (fastResult.blocksAll || fastResult.config === undefined || fastResult.stderr.length > 0) {
+    return fastResult.exitCode;
+  }
+
+  const enabled = enabledCheckSteps(fastResult.config);
+  const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
+  const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
+
+  let maxExit = fastResult.exitCode;
+  let streamed = false;
+
+  if (wantsLint && enabled.has("lint")) {
+    if (fastResult.blocksLint) {
+      io.stdout("- skipped lint (setup failed)\n");
+    } else {
+      streamed = true;
+      io.stdout("\n$ starship lint\n");
+      maxExit = Math.max(maxExit, await runLintStep(root));
+    }
+  }
+  if (wantsOracle && enabled.has("oracle")) {
+    if (fastResult.blocksOracle) {
+      io.stdout("- skipped oracle (setup failed)\n");
+    } else {
+      streamed = true;
+      io.stdout("\n$ starship oracle\n");
+      maxExit = Math.max(maxExit, await runOracleStep(root));
+    }
+  }
+  if (streamed) {
+    io.stdout(maxExit === 0 ? "\n✓ check: passed\n" : `\n✗ check: failed (exit ${maxExit})\n`);
+  }
+  return maxExit;
+}
 
 function validateFlags(
   args: ReadonlyArray<string>,
@@ -322,22 +430,19 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
       : { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
   }
   if (command === "check") {
-    const rest = args.slice(1);
-    const bad = validateFlags(rest, new Set(["--skip-commands", "--warn-due"]));
-    if (bad !== undefined) {
-      return { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+    const parsed = parseCheckArgs(args.slice(1));
+    if (Result.isFailure(parsed)) {
+      return { exitCode: 1, stdout: "", stderr: `${parsed.failure}\n\n${USAGE}\n` };
     }
-    const isMainReleaseCi =
-      process.env.GITHUB_REF === "refs/heads/main" &&
-      (process.env.GITHUB_EVENT_NAME === "push" ||
-        process.env.GITHUB_EVENT_NAME === "workflow_dispatch");
-    const warnDue =
-      rest.includes("--warn-due") ||
-      process.env.STARSHIP_WARN_DUE_SUNSETS === "1" ||
-      isMainReleaseCi;
+    if (parsed.success.help) {
+      return { exitCode: 0, stdout: `${USAGE}\n`, stderr: "" };
+    }
+    const { only, skipCommands, warnDue: warnFlag } = parsed.success;
     return runCheck(findRepoRoot(cwd), {
-      runCommands: !rest.includes("--skip-commands"),
-      warnDue,
+      runCommands: !skipCommands,
+      warnDue: shouldWarnDue(warnFlag),
+      steps: only ?? FAST_CHECK_STEPS,
+      explicitOnly: only,
     });
   }
   if (command === "dag") {
