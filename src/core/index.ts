@@ -10,8 +10,38 @@ export {
 } from "./diagnostics.ts";
 export type { DependencyField, PolicyEdge, PolicyFinding } from "./diagnostics.ts";
 export { globCovers, matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
+export { nextRung, RungId, rungStates } from "./ladder.ts";
+export type { RepoSignals, RungObjectiveInput, RungStates, SignalWorkspace } from "./ladder.ts";
 export { packLayers, PYRAMID_TAGS } from "./layers.ts";
 export type { PackLayers, PyramidPack, PyramidTag } from "./layers.ts";
+export {
+  chooseObjective,
+  classifyRule,
+  clusterFindings,
+  FixClass,
+  NEXT_RULES,
+  NextError,
+  NextOutput,
+  NextReport,
+  NextStep,
+  Objective,
+  PyramidLayer,
+  rankClusters,
+  SetupBlocks,
+} from "./objective.ts";
+export type {
+  ChooseObjectiveInput,
+  ClusterFile,
+  ClusterSample,
+  ClusterScope,
+  FindingCluster,
+  LawIds,
+  LockGateInput,
+  NextFinding,
+  RuleClass,
+  RungConfig,
+  SetupCandidate,
+} from "./objective.ts";
 export {
   AdapterBudget,
   AmbientEnvPack,

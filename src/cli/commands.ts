@@ -74,7 +74,7 @@ const ROOT_MARKERS: ReadonlyArray<string> = [
   DEFAULT_PAPERCUTS_FILE,
 ];
 
-function findRepoRoot(startDir: string): string {
+export function findRepoRoot(startDir: string): string {
   let current = resolve(startDir);
   while (true) {
     if (ROOT_MARKERS.some((marker) => existsSync(join(current, marker)))) {
@@ -248,7 +248,7 @@ export function oracleStrictPackages(
   return strictPackagesOf(root, config, policy);
 }
 
-const processIo: OracleIo = {
+export const processIo: OracleIo = {
   stdout: (text) => {
     process.stdout.write(text);
   },
@@ -308,6 +308,7 @@ const USAGE = [
   "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, lint, oracle",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
+  "  next [--json] [--daemon]              Print the one next objective toward Full Starship (exit 0 when there is none)",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
@@ -351,6 +352,7 @@ export async function runCheckCommand(
 
   const selected: ReadonlyArray<CheckStep> =
     only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
+  const explicitSetup = only !== undefined && only.includes("setup");
   const wantsLint = selected.includes("lint");
   const wantsOracle = selected.includes("oracle");
 
@@ -361,8 +363,8 @@ export async function runCheckCommand(
     steps: selected,
     explicitOnly: only,
     allowAsyncSteps: true,
-    checkLint: wantsLint,
-    checkOracle: wantsOracle,
+    checkLint: wantsLint || explicitSetup,
+    checkOracle: wantsOracle || explicitSetup,
     checkSkills: deps.checkSkills,
     bunVersion: deps.bunVersion,
     peerInstalled: deps.peerInstalled,

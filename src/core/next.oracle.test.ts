@@ -1,0 +1,1874 @@
+import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
+import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
+import { Schema } from "effect";
+import type { RepoSignals, RungId, RungObjectiveInput, RungStates } from "./ladder.ts";
+import type {
+  FindingCluster,
+  FixClass,
+  LockGateInput,
+  NextError,
+  NextFinding,
+  NextOutput,
+  NextReport,
+  NextStep,
+  Objective,
+  PyramidLayer,
+  RungConfig,
+  SetupBlocks,
+  SetupCandidate,
+} from "./objective.ts";
+import type { OraclePack, Pack } from "./packs.ts";
+import type { FixSafety, FixWay, StarshipKind } from "./schema.ts";
+import { Starship } from "./starship.ts";
+import type { StarshipConfig } from "./starship.ts";
+
+const ORDER_LAW = {
+  statement:
+    "chooseObjective returns the first of: a Setup for the setup finding that blocks most (all, lint, oracle, none; ties keep input order); the oracle-lock HumanGate when the lock differs; the top cluster, ranked by layer (inputs, architecture, static, specs, context), fix class (blocking, structural, local, cosmetic), workspace kind (shared, platform, domain or vendor, app, tooling, none), more findings, rule id, then key, or a person-only HumanGate when no way of its rule is safe or care; the next rung; else Done. classifyRule gives each rule a layer and fix class. A cluster groups findings by rule and group, keeps 5 files (most findings, then path) and 10 samples, and counts the rest as omitted. NextOutput survives a JSON round trip.",
+  authority:
+    "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules.",
+  limits:
+    "Findings come from a fourteen-rule pool that spans every layer and fix class, five groups, three workspaces, and eight files; classifyRule is judged on every listed id plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from small fixed shapes.",
+} satisfies OracleLaw;
+
+const THREW = "threw";
+
+const attempt = <A>(run: () => A): A | typeof THREW => {
+  try {
+    return run();
+  } catch {
+    return THREW;
+  }
+};
+
+const observed = (
+  observations: ReadonlyArray<Observation>,
+  checkpoint: string,
+): Observation | undefined =>
+  observations.find((observation) => observation.checkpoint === checkpoint);
+
+type Draft<T> = { -readonly [Key in keyof T]: T[Key] };
+
+const importObjectives = () => import("./objective.ts");
+
+type Objectives = Awaited<ReturnType<typeof importObjectives>>;
+
+const loaded = async <A>(load: () => Promise<A>): Promise<A | typeof THREW> => {
+  try {
+    return await load();
+  } catch {
+    return THREW;
+  }
+};
+
+const pick = <A>(items: ReadonlyArray<A>, index: number): A => {
+  const item = items[index];
+  if (item === undefined) {
+    throw new Error(`no item at ${index}`);
+  }
+  return item;
+};
+
+const range = (count: number): ReadonlyArray<number> => Array.from({ length: count }, (_, i) => i);
+
+const LAYERS: ReadonlyArray<PyramidLayer> = [
+  "inputs",
+  "architecture",
+  "static",
+  "specs",
+  "context",
+];
+
+const CLASSES: ReadonlyArray<FixClass> = ["blocking", "structural", "local", "cosmetic"];
+
+const KIND_TIERS: ReadonlyArray<ReadonlyArray<StarshipKind | undefined>> = [
+  ["shared"],
+  ["platform"],
+  ["domain", "vendor"],
+  ["app"],
+  ["tooling"],
+  [undefined],
+];
+
+const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray<string>]> = [
+  ["inputs", "blocking", ["starship/ledger-schema", "starship/lock-invalid"]],
+  [
+    "architecture",
+    "structural",
+    [
+      "starship/config",
+      "starship/workspace-manifest",
+      "starship/duplicate-name",
+      "starship/unknown-dependency",
+      "starship/undeclared-workspace",
+      "starship/stale-workspace",
+      "starship/unused-glob",
+      "starship/ambiguous-glob",
+      "starship/ui-server-paths",
+      "starship/cycle",
+      "starship/kind-matrix",
+      "starship/domain-vendor-isolation",
+      "starship/tooling-no-prod-import",
+      "starship/ui-browser-boundary",
+      "starship/shared-browser-safe",
+      "starship/domain-no-fetch",
+      "starship/db-owner-required",
+      "starship/db-slice-isolation",
+      "starship/db-unique-owner",
+      "starship/db-missing-export",
+      "starship/db-runtime-subpath",
+      "starship/db-no-orm-in-apps",
+      "starship/import-zone",
+      "starship/allowed-paths",
+      "starship/boundary-imports",
+      "starship/external-imports",
+      "starship/no-ambient-env",
+      "starship/no-quarantined-imports",
+      "starship/shadowed-zone",
+      "starship/io-imports",
+      "starship/adapter-io",
+      "starship/no-test-imports",
+      "starship/e2e-no-internal-imports",
+      "starship/retired-lint-rule",
+      "starship-effect/no-effect-run",
+      "starship-effect/no-service-constructor-imports",
+      "starship-effect/no-vendor-transport",
+      "starship-effect/no-ambient-time-or-random",
+    ],
+  ],
+  ["static", "blocking", ["starship/lint-run"]],
+  [
+    "static",
+    "structural",
+    [
+      "starship/file-size",
+      "starship/thin-shell",
+      "starship/adapter-branches",
+      "starship/no-junk-drawer-files",
+      "starship/tsconfig-missing",
+      "starship/tsconfig-unresolved",
+      "starship/tsconfig-floor",
+      "starship/tsconfig-effect-plugin",
+      "starship/dead-file",
+      "starship/unused-export",
+      "starship-effect/one-http-api-group",
+      "starship-effect/prefer-inferred-service",
+    ],
+  ],
+  ["specs", "blocking", ["oracle/failure", "oracle/problem"]],
+  [
+    "specs",
+    "structural",
+    ["oracle/gap", "oracle/unowned", "starship/e2e-uncovered", "starship/e2e-stale-exempt"],
+  ],
+  ["context", "structural", ["starship/sunset"]],
+  [
+    "context",
+    "cosmetic",
+    [
+      "starship/context",
+      "starship/no-em-dash",
+      "starship/ai-hype-vocab",
+      "starship/chat-residue",
+      "starship/copula-inflation",
+      "starship/negative-parallelism",
+      "starship/placeholder-residue",
+      "starship/throat-clearing",
+      "starship/trailing-analysis",
+      "starship/no-prose-comments",
+    ],
+  ],
+];
+
+type RuleClassView = { readonly layer: PyramidLayer; readonly fixClass: FixClass };
+
+const LISTED_CLASSES: ReadonlyMap<string, RuleClassView> = new Map(
+  CLASS_TABLE.flatMap(([layer, fixClass, ids]) =>
+    ids.map((id): readonly [string, RuleClassView] => [id, { layer, fixClass }]),
+  ),
+);
+
+const CUSTOM_IDS: ReadonlyArray<string> = ["acme/no-a", "acme/no-b", "oracle/acme-ban"];
+
+const CLASSIFIED: ReadonlyArray<string> = [
+  ...LISTED_CLASSES.keys(),
+  ...CUSTOM_IDS,
+  "oracle/require-oracle-tests",
+  "oracle/pure-model",
+  "typescript/no-explicit-any",
+  "no-console",
+  "starship/no-module-mock",
+];
+
+const classOf = (rule: string, custom: ReadonlyArray<string>): RuleClassView =>
+  LISTED_CLASSES.get(rule) ??
+  (custom.includes(rule)
+    ? { layer: "architecture", fixClass: "structural" }
+    : { layer: rule.startsWith("oracle/") ? "specs" : "static", fixClass: "local" });
+
+const FINDING_RULES: ReadonlyArray<string> = [
+  "starship/ledger-schema",
+  "starship/kind-matrix",
+  "starship/import-zone",
+  "starship/lint-run",
+  "starship/file-size",
+  "typescript/no-explicit-any",
+  "acme/no-a",
+  "oracle/failure",
+  "oracle/gap",
+  "oracle/pure-model",
+  "starship/sunset",
+  "starship/no-em-dash",
+  "jsdoc/require-param",
+  "jsdoc/require-param-type",
+];
+
+const PREFIXED_RULE = FINDING_RULES.indexOf("jsdoc/require-param");
+
+const STEPS: ReadonlyArray<NextStep> = [
+  "setup",
+  "ledgers",
+  "dag",
+  "tsconfig",
+  "context",
+  "prose",
+  "deadcode",
+  "e2e",
+  "lock",
+  "lint",
+  "oracle",
+];
+
+const KINDS: ReadonlyArray<StarshipKind> = [
+  "shared",
+  "platform",
+  "domain",
+  "vendor",
+  "app",
+  "tooling",
+];
+
+const FINDING_WORKSPACES: ReadonlyArray<string> = ["@acme/a", "@acme/b", "@acme/c"];
+
+const FILES: ReadonlyArray<string> = [
+  "src/a.ts",
+  "src/b.ts",
+  "src/c.ts",
+  "src/d.ts",
+  "src/e.ts",
+  "src/f.ts",
+  "src/g.ts",
+  "src/h.ts",
+];
+
+const SAFETIES: ReadonlyArray<FixSafety> = ["safe", "care", "person"];
+
+const SETUP_RULES: ReadonlyArray<string> = [
+  "starship/config",
+  "starship/bun-version",
+  "starship/oracle-peers",
+];
+
+const BLOCKS: ReadonlyArray<SetupBlocks> = ["all", "lint", "oracle", "none"];
+
+const BLOCK_RANK: Readonly<Record<SetupBlocks, number>> = { all: 0, lint: 1, oracle: 2, none: 3 };
+
+const SETUP_COMMANDS: ReadonlyArray<string> = ["bunx starship init", "bun upgrade"];
+
+const RUNG_INPUTS: ReadonlyArray<RungObjectiveInput> = [
+  {
+    rung: "sunsets",
+    layer: "inputs",
+    why: "Record every exception first.",
+    config: { file: "starship.config.ts", at: "packs", snippet: "Starship.sunsets()," },
+    skill: "sunsets",
+    verify: "starship check --only ledgers",
+  },
+  {
+    rung: "oracle-lock",
+    layer: "specs",
+    why: "Lock the reviewed laws.",
+    config: {
+      file: "starship.config.ts",
+      at: "pack-options",
+      target: "oracle",
+      snippet: "lock: {},",
+    },
+    install: "bun add --dev --exact vitest@4.1.12",
+    skill: "oracles-review",
+    verify: "starship check --only lock",
+  },
+  {
+    rung: "oracle-first-law",
+    layer: "specs",
+    why: "Write the first law.",
+    skill: "oracles-explore",
+    verify: "starship oracle",
+  },
+];
+
+type FindingPlan = {
+  readonly step: number;
+  readonly rule: number;
+  readonly group: number;
+  readonly workspace: number;
+  readonly kind: number;
+  readonly file: number;
+  readonly line: number;
+  readonly message: number;
+};
+
+type SetupPlan = { readonly rule: number; readonly blocks: number; readonly commands: number };
+
+type LockPlan = { readonly added: number; readonly changed: number; readonly removed: number };
+
+type OrderHistory = {
+  readonly setup: ReadonlyArray<SetupPlan>;
+  readonly lock: LockPlan | null;
+  readonly findings: ReadonlyArray<FindingPlan>;
+  readonly custom: ReadonlyArray<boolean>;
+  readonly ways: ReadonlyArray<ReadonlyArray<number>>;
+  readonly guarded: ReadonlyArray<boolean>;
+  readonly rung: number;
+};
+
+type OrderPlan = {
+  readonly setup: ReadonlyArray<SetupCandidate>;
+  readonly lock: LockGateInput | undefined;
+  readonly findings: ReadonlyArray<NextFinding>;
+  readonly custom: ReadonlyArray<string>;
+  readonly ways: ReadonlyMap<string, ReadonlyArray<FixWay>>;
+  readonly guarded: ReadonlyArray<string>;
+  readonly rung: RungObjectiveInput | undefined;
+};
+
+const setupOf = (plan: SetupPlan, index: number): SetupCandidate => ({
+  rule: pick(SETUP_RULES, plan.rule),
+  file: `setup-${index}.json`,
+  detail: `setup problem ${index}`,
+  blocks: pick(BLOCKS, plan.blocks),
+  fix: { safety: index % 2 === 0 ? "safe" : "care", text: `setup fix ${index}` },
+  commands: SETUP_COMMANDS.slice(0, plan.commands),
+});
+
+const findingOf = (plan: FindingPlan): NextFinding => {
+  const workspace = FINDING_WORKSPACES[plan.workspace];
+  const kind = KINDS[plan.kind];
+  const file = FILES[plan.file];
+  const scope: Draft<NextFinding["scope"]> = {};
+  const sample: Draft<NextFinding["sample"]> = { message: `message ${plan.message}` };
+  if (workspace !== undefined) {
+    scope.workspace = workspace;
+  }
+  if (kind !== undefined) {
+    scope.kind = kind;
+  }
+  if (file !== undefined) {
+    sample.file = file;
+  }
+  if (plan.line !== 0) {
+    sample.line = plan.line * 10;
+  }
+  return {
+    step: pick(STEPS, plan.step),
+    rule: pick(FINDING_RULES, plan.rule),
+    group: `g${plan.group}`,
+    scope,
+    sample,
+  };
+};
+
+const resolveOrder = (history: OrderHistory): OrderPlan => ({
+  setup: history.setup.map(setupOf),
+  lock:
+    history.lock === null
+      ? undefined
+      : {
+          file: "oracles.lock",
+          laws: {
+            added: range(history.lock.added).map((i) => `added-law-${i}`),
+            changed: range(history.lock.changed).map((i) => `changed-law-${i}`),
+            removed: range(history.lock.removed).map((i) => `removed-law-${i}`),
+          },
+        },
+  findings: history.findings.map(findingOf),
+  custom: CUSTOM_IDS.filter((_, index) => history.custom[index] === true),
+  ways: new Map(
+    FINDING_RULES.map((rule, index): readonly [string, ReadonlyArray<FixWay>] => [
+      rule,
+      (history.ways[index] ?? []).map((safety, n) => ({
+        safety: pick(SAFETIES, safety),
+        text: `${rule} way ${n}`,
+      })),
+    ]),
+  ),
+  guarded: FINDING_RULES.filter((_, index) => history.guarded[index] === true),
+  rung: history.rung === 0 ? undefined : pick(RUNG_INPUTS, history.rung - 1),
+});
+
+const guardOf = (rule: string): string => `oracles guard ${rule}`;
+
+const keyOf = (finding: NextFinding): string => `${finding.rule}|${finding.group}`;
+
+const byCountThenPath = (
+  a: { readonly file: string; readonly findings: number },
+  b: { readonly file: string; readonly findings: number },
+): number => (a.findings === b.findings ? (a.file < b.file ? -1 : 1) : b.findings - a.findings);
+
+const modelCluster = (plan: OrderPlan, key: string): FindingCluster => {
+  const members = plan.findings.filter((finding) => keyOf(finding) === key);
+  const first = pick(members, 0);
+  const files = [
+    ...new Set(members.flatMap(({ sample }) => (sample.file === undefined ? [] : [sample.file]))),
+  ]
+    .map((file) => ({
+      file,
+      findings: members.filter(({ sample }) => sample.file === file).length,
+    }))
+    .toSorted(byCountThenPath);
+  return {
+    key,
+    step: first.step,
+    rule: first.rule,
+    ...classOf(first.rule, plan.custom),
+    scope: files.length === 1 ? { ...first.scope, file: pick(files, 0).file } : first.scope,
+    findings: members.length,
+    files: files.slice(0, 5),
+    samples: members.slice(0, 10).map(({ sample }) => sample),
+    omitted: { files: Math.max(0, files.length - 5), samples: Math.max(0, members.length - 10) },
+  };
+};
+
+type RankTuple = readonly [number, number, number, number, string, string];
+
+const tupleOf = (cluster: FindingCluster): RankTuple => [
+  LAYERS.indexOf(cluster.layer),
+  CLASSES.indexOf(cluster.fixClass),
+  KIND_TIERS.findIndex((tier) => tier.includes(cluster.scope.kind)),
+  -cluster.findings,
+  cluster.rule,
+  cluster.key,
+];
+
+const firstDifference = (a: RankTuple, b: RankTuple): number =>
+  a.findIndex((value, index) => value !== b[index]);
+
+const compareTuples = (a: RankTuple, b: RankTuple): number => {
+  const index = firstDifference(a, b);
+  const left = a[index];
+  const right = b[index];
+  return left === undefined || right === undefined ? 0 : left < right ? -1 : 1;
+};
+
+const verifyModel = (cluster: FindingCluster): string =>
+  cluster.step === "lint"
+    ? ["starship", "lint", ...cluster.files.map(({ file }) => file)].join(" ")
+    : cluster.step === "oracle"
+      ? cluster.scope.workspace === undefined
+        ? "starship oracle"
+        : `starship oracle ${cluster.scope.workspace}`
+      : `starship check --only ${cluster.step}`;
+
+type Stage = "setup" | "lock" | "cluster" | "person" | "rung" | "done";
+
+type Choice = { readonly stage: Stage; readonly objective: Objective };
+
+const lockChoice = ({ file, laws }: LockGateInput): Choice => ({
+  stage: "lock",
+  objective: {
+    _tag: "HumanGate",
+    gate: "oracle-lock",
+    detail: `${file} differs from the laws in the oracle files: ${laws.added.length} added, ${laws.changed.length} changed, ${laws.removed.length} removed`,
+    ask: "A human reviews each law, then runs bunx starship oracle lock.",
+    never: [`edit ${file}`, "run starship oracle lock"],
+    laws,
+    resume: "starship next",
+  },
+});
+
+type ClusterObjective = Extract<Objective, { readonly _tag: "Cluster" }>;
+
+const clusterChoice = (cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Choice => {
+  const fix = ways.find(({ safety }) => safety === "safe" || safety === "care");
+  const objective: Draft<ClusterObjective> = {
+    _tag: "Cluster",
+    step: cluster.step,
+    layer: cluster.layer,
+    fixClass: cluster.fixClass,
+    rule: cluster.rule,
+    scope: cluster.scope,
+    findings: cluster.findings,
+    files: cluster.files,
+    samples: cluster.samples,
+    omitted: cluster.omitted,
+    verify: verifyModel(cluster),
+  };
+  if (cluster.guard !== undefined) {
+    objective.guard = cluster.guard;
+  }
+  if (fix !== undefined) {
+    objective.fix = fix;
+    objective.explain = `starship explain ${cluster.rule}`;
+  }
+  return ways.length > 0 && fix === undefined
+    ? {
+        stage: "person",
+        objective: {
+          _tag: "HumanGate",
+          gate: "person-only",
+          detail: `${cluster.rule} has ${cluster.findings} finding(s) that only a person can fix`,
+          ask: ways.map(({ text }) => text).join(" "),
+          never: [`disable ${cluster.rule}`, `waive ${cluster.rule} without its owner`],
+          rule: cluster.rule,
+          files: cluster.files.map(({ file }) => file),
+          resume: "starship next",
+        },
+      }
+    : { stage: "cluster", objective };
+};
+
+const withGuard = (plan: OrderPlan, cluster: FindingCluster): FindingCluster =>
+  plan.guarded.includes(cluster.rule) ? { ...cluster, guard: guardOf(cluster.rule) } : cluster;
+
+const modelChoice = (plan: OrderPlan, ranked: ReadonlyArray<FindingCluster>): Choice => {
+  const [setup] = plan.setup.toSorted((a, b) => BLOCK_RANK[a.blocks] - BLOCK_RANK[b.blocks]);
+  const [top] = ranked;
+  return setup !== undefined
+    ? {
+        stage: "setup",
+        objective: { _tag: "Setup", ...setup, verify: "starship check --only setup" },
+      }
+    : plan.lock !== undefined
+      ? lockChoice(plan.lock)
+      : top !== undefined
+        ? clusterChoice(withGuard(plan, top), plan.ways.get(top.rule) ?? [])
+        : plan.rung === undefined
+          ? { stage: "done", objective: { _tag: "Done" } }
+          : { stage: "rung", objective: { _tag: "Rung", ...plan.rung } };
+};
+
+const reportOf = (objective: Objective): NextReport => ({
+  version: 1,
+  status: "work",
+  objective,
+  remaining: { clusters: 2, findings: 7 },
+  rungs: {
+    on: ["sunsets"],
+    missing: ["kinds"],
+    skipped: [{ rung: "ui", reason: "no app depends on a UI framework" }],
+  },
+  evaluated: ["setup", "dag", "lint"],
+  skippedSteps: [{ step: "oracle", reason: "a lint cluster remains" }],
+});
+
+const ERROR_OUTPUT: NextError = {
+  version: 1,
+  status: "error",
+  error: "starship next: unknown argument --nope",
+};
+
+const roundTrip = ({ NextOutput }: Objectives, output: NextReport | NextError): NextOutput => {
+  const json = Schema.fromJsonString(NextOutput);
+  return Schema.decodeSync(json)(Schema.encodeSync(json)(output));
+};
+
+type OrderExpected = {
+  readonly classes: ReadonlyArray<readonly [string, RuleClassView]>;
+  readonly clusters: ReadonlyArray<FindingCluster>;
+  readonly ranked: ReadonlyArray<string>;
+  readonly choice: Choice;
+  readonly report: NextReport;
+};
+
+const modelOrder = (plan: OrderPlan): OrderExpected => {
+  const clusters = [...new Set(plan.findings.map(keyOf))].map((key) => modelCluster(plan, key));
+  const ranked = clusters.toSorted((a, b) => compareTuples(tupleOf(a), tupleOf(b)));
+  const choice = modelChoice(plan, ranked);
+  return {
+    classes: CLASSIFIED.map((id): readonly [string, RuleClassView] => [
+      id,
+      classOf(id, plan.custom),
+    ]),
+    clusters,
+    ranked: ranked.map(({ key }) => key),
+    choice,
+    report: reportOf(choice.objective),
+  };
+};
+
+const S_SETUP = "setup-first";
+const S_SETUP_BLOCKS = "setup-blocks-outrank-input-order";
+const S_LOCK = "lock-gate";
+const S_CLUSTER = "cluster-objective";
+const S_PERSON = "person-only-gate";
+const S_RUNG = "rung-objective";
+const S_DONE = "done";
+const S_FILES_CAP = "files-capped";
+const S_SAMPLES_CAP = "samples-capped";
+const S_SINGLE_FILE = "single-file-scope";
+const S_CUSTOM = "custom-rule";
+const S_VERIFY_LINT = "lint-cluster-verify";
+const S_VERIFY_ORACLE = "oracle-cluster-verify";
+const S_VERIFY_PACKAGE = "oracle-cluster-without-workspace";
+const S_RANK_RULE = "rule-decides-rank";
+const RANK_STATES: ReadonlyArray<string> = [
+  "layer-decides-rank",
+  "class-decides-rank",
+  "kind-decides-rank",
+  "findings-decide-rank",
+  S_RANK_RULE,
+  "key-decides-rank",
+];
+
+const STAGE_STATES: Readonly<Record<Stage, string>> = {
+  setup: S_SETUP,
+  lock: S_LOCK,
+  cluster: S_CLUSTER,
+  person: S_PERSON,
+  rung: S_RUNG,
+  done: S_DONE,
+};
+
+const verifyStates = (expected: OrderExpected): ReadonlyArray<string> => {
+  const top = expected.clusters.find(({ key }) => key === expected.ranked[0]);
+  return expected.choice.stage !== "cluster" || top === undefined
+    ? []
+    : top.step === "lint"
+      ? [S_VERIFY_LINT]
+      : top.step === "oracle"
+        ? [top.scope.workspace === undefined ? S_VERIFY_PACKAGE : S_VERIFY_ORACLE]
+        : [];
+};
+
+const orderStates = (plan: OrderPlan, expected: OrderExpected): ReadonlyArray<string> => {
+  const ranked = expected.ranked.flatMap((key) =>
+    expected.clusters.filter((cluster) => cluster.key === key),
+  );
+  return [
+    STAGE_STATES[expected.choice.stage],
+    ...(expected.choice.stage === "setup" &&
+    plan.setup.some(({ blocks }) => BLOCK_RANK[blocks] < BLOCK_RANK[pick(plan.setup, 0).blocks])
+      ? [S_SETUP_BLOCKS]
+      : []),
+    ...(expected.clusters.some(({ omitted }) => omitted.files > 0) ? [S_FILES_CAP] : []),
+    ...(expected.clusters.some(({ omitted }) => omitted.samples > 0) ? [S_SAMPLES_CAP] : []),
+    ...(expected.clusters.some(({ scope }) => scope.file !== undefined) ? [S_SINGLE_FILE] : []),
+    ...(plan.custom.length > 0 ? [S_CUSTOM] : []),
+    ...verifyStates(expected),
+    ...ranked.slice(1).flatMap((cluster, index) => {
+      const state = RANK_STATES[firstDifference(tupleOf(pick(ranked, index)), tupleOf(cluster))];
+      return state === undefined ? [] : [state];
+    }),
+  ];
+};
+
+const findingArbitrary: fc.Arbitrary<FindingPlan> = fc.record({
+  step: fc.nat({ max: STEPS.length - 1 }),
+  rule: fc.nat({ max: FINDING_RULES.length - 1 }),
+  group: fc.nat({ max: 4 }),
+  workspace: fc.nat({ max: FINDING_WORKSPACES.length }),
+  kind: fc.nat({ max: KINDS.length }),
+  file: fc.nat({ max: FILES.length }),
+  line: fc.nat({ max: 3 }),
+  message: fc.nat({ max: 3 }),
+});
+
+const setupArbitrary: fc.Arbitrary<SetupPlan> = fc.record({
+  rule: fc.nat({ max: SETUP_RULES.length - 1 }),
+  blocks: fc.nat({ max: BLOCKS.length - 1 }),
+  commands: fc.nat({ max: SETUP_COMMANDS.length }),
+});
+
+const orderArbitrary: fc.Arbitrary<OrderHistory> = fc.record({
+  setup: fc.oneof(
+    { arbitrary: fc.array(setupArbitrary, { maxLength: 0 }), weight: 3 },
+    { arbitrary: fc.array(setupArbitrary, { minLength: 1, maxLength: 3 }), weight: 1 },
+  ),
+  lock: fc.oneof(
+    { arbitrary: fc.constant(null), weight: 3 },
+    {
+      arbitrary: fc.record({
+        added: fc.nat({ max: 2 }),
+        changed: fc.nat({ max: 2 }),
+        removed: fc.nat({ max: 2 }),
+      }),
+      weight: 1,
+    },
+  ),
+  findings: fc.array(findingArbitrary, { maxLength: 40 }),
+  custom: fc.array(fc.boolean(), { minLength: CUSTOM_IDS.length, maxLength: CUSTOM_IDS.length }),
+  ways: fc.array(fc.array(fc.nat({ max: SAFETIES.length - 1 }), { maxLength: 3 }), {
+    minLength: FINDING_RULES.length,
+    maxLength: FINDING_RULES.length,
+  }),
+  guarded: fc.array(fc.boolean(), {
+    minLength: FINDING_RULES.length,
+    maxLength: FINDING_RULES.length,
+  }),
+  rung: fc.nat({ max: RUNG_INPUTS.length }),
+});
+
+const finding = (
+  rule: number,
+  group: number,
+  kind: number,
+  file: number,
+  step = 2,
+  workspace = 0,
+): FindingPlan => ({ step, rule, group, workspace, kind, file, line: 1, message: 0 });
+
+const repeat = (count: number, make: (index: number) => FindingPlan): ReadonlyArray<FindingPlan> =>
+  range(count).map(make);
+
+const NO_KIND = KINDS.length;
+
+const NO_FILE = FILES.length;
+
+const quiet = (
+  findings: ReadonlyArray<FindingPlan>,
+  overrides: Partial<OrderHistory> = {},
+): OrderHistory => ({
+  setup: [],
+  lock: null,
+  findings,
+  custom: [false, false, false],
+  ways: FINDING_RULES.map(() => [1]),
+  guarded: FINDING_RULES.map(() => false),
+  rung: 0,
+  ...overrides,
+});
+
+const RANK_FINDINGS: ReadonlyArray<FindingPlan> = [
+  finding(2, 2, 4, 0),
+  finding(1, 3, 4, 1),
+  ...repeat(2, (i) => finding(1, 2, 2, i)),
+  finding(2, 1, 4, 2),
+  finding(1, 0, 0, 3, 9),
+  ...repeat(3, (i) => finding(2, 0, 3, i)),
+  ...repeat(2, (i) => finding(1, 1, 1, i)),
+  finding(2, 3, NO_KIND, 4),
+  finding(1, 4, 5, 5),
+  ...repeat(2, (i) => finding(1, 3, 4, i + 2)),
+  ...repeat(2, (i) => finding(2, 2, 4, i + 3)),
+  ...repeat(2, (i) => finding(2, 1, 4, i + 5)),
+  finding(4, 0, 0, 6),
+  finding(3, 0, 0, NO_FILE),
+  finding(11, 0, 0, 7),
+  finding(5, 0, 0, 7),
+];
+
+const OVERFLOW_FINDINGS: ReadonlyArray<FindingPlan> = [
+  0,
+  1,
+  1,
+  1,
+  2,
+  2,
+  3,
+  3,
+  3,
+  4,
+  5,
+  5,
+  6,
+  6,
+  NO_FILE,
+].map((file, i) => finding(5, 0, 5, file, 9, i % 4));
+
+const observeOrder = (
+  next: Objectives,
+  plan: OrderPlan,
+  observe: (checkpoint: string, value: unknown) => void,
+): void => {
+  observe(
+    "classes",
+    attempt(() =>
+      CLASSIFIED.map((id): readonly [string, unknown] => [id, next.classifyRule(id, plan.custom)]),
+    ),
+  );
+  const clusters = attempt(() => next.clusterFindings(plan.findings, plan.custom));
+  observe("clusters", clusters);
+  observe(
+    "ranked",
+    clusters === THREW ? THREW : attempt(() => next.rankClusters(clusters).map(({ key }) => key)),
+  );
+  const objective =
+    clusters === THREW
+      ? THREW
+      : attempt(() =>
+          next.chooseObjective({
+            setup: plan.setup,
+            lock: plan.lock,
+            clusters: clusters.map((cluster) =>
+              plan.guarded.includes(cluster.rule)
+                ? { ...cluster, guard: guardOf(cluster.rule) }
+                : cluster,
+            ),
+            rung: plan.rung,
+            waysOf: (rule) => plan.ways.get(rule) ?? [],
+          }),
+        );
+  observe("objective", objective);
+  observe(
+    "round-trip",
+    objective === THREW ? THREW : attempt(() => roundTrip(next, reportOf(objective))),
+  );
+  observe(
+    "error-round-trip",
+    attempt(() => roundTrip(next, ERROR_OUTPUT)),
+  );
+};
+
+oracleProperty({
+  id: "next-objective-order",
+  owns: ["src/core/objective.ts"],
+  law: ORDER_LAW,
+  histories: {
+    arbitrary: orderArbitrary,
+    runs: 100,
+    fixedSeeds: [1],
+    bases: 1,
+    states: [
+      S_SETUP,
+      S_SETUP_BLOCKS,
+      S_LOCK,
+      S_CLUSTER,
+      S_PERSON,
+      S_RUNG,
+      S_DONE,
+      S_FILES_CAP,
+      S_SAMPLES_CAP,
+      S_SINGLE_FILE,
+      S_CUSTOM,
+      S_VERIFY_LINT,
+      S_VERIFY_ORACLE,
+      S_VERIFY_PACKAGE,
+      ...RANK_STATES,
+    ],
+    constructed: [
+      {
+        name: "a setup finding that blocks lint outranks an earlier one that blocks nothing, ahead of a differing lock",
+        enters: [S_SETUP, S_SETUP_BLOCKS, S_SINGLE_FILE],
+        build: (): OrderHistory =>
+          quiet([finding(1, 0, 0, 0)], {
+            setup: [
+              { rule: 0, blocks: 3, commands: 1 },
+              { rule: 1, blocks: 1, commands: 2 },
+              { rule: 2, blocks: 1, commands: 0 },
+            ],
+            lock: { added: 1, changed: 1, removed: 1 },
+          }),
+      },
+      {
+        name: "a differing lock stops before the clusters",
+        enters: [S_LOCK, S_SINGLE_FILE],
+        build: (): OrderHistory =>
+          quiet([finding(7, 0, 0, 0, 10)], { lock: { added: 2, changed: 0, removed: 1 } }),
+      },
+      {
+        name: "every rank axis decides between neighbors",
+        enters: [S_CLUSTER, S_SINGLE_FILE, S_VERIFY_LINT, ...RANK_STATES],
+        build: (): OrderHistory =>
+          quiet(RANK_FINDINGS, { guarded: FINDING_RULES.map((_, index) => index === 1) }),
+      },
+      {
+        name: "an overflowing cluster keeps five files and ten samples",
+        enters: [S_CLUSTER, S_FILES_CAP, S_SAMPLES_CAP, S_VERIFY_LINT],
+        build: (): OrderHistory => quiet(OVERFLOW_FINDINGS, { ways: FINDING_RULES.map(() => []) }),
+      },
+      {
+        name: "a custom rule whose every way needs a person becomes a human gate",
+        enters: [S_PERSON, S_CUSTOM, S_SINGLE_FILE],
+        build: (): OrderHistory =>
+          quiet([finding(6, 0, 4, 0), finding(6, 0, 4, 0), finding(4, 0, 0, 1)], {
+            custom: [true, false, true],
+            ways: FINDING_RULES.map((_, index) => (index === 6 ? [2, 2] : [2, 0])),
+          }),
+      },
+      {
+        name: "an oracle cluster verifies its own package",
+        enters: [S_CLUSTER, S_VERIFY_ORACLE, S_SINGLE_FILE],
+        build: (): OrderHistory => quiet([finding(7, 1, 2, 0, 10, 1)]),
+      },
+      {
+        name: "an oracle cluster without a workspace verifies every package",
+        enters: [S_CLUSTER, S_VERIFY_PACKAGE],
+        build: (): OrderHistory =>
+          quiet([finding(8, 1, 2, NO_FILE, 10, FINDING_WORKSPACES.length)], {
+            ways: FINDING_RULES.map(() => [2, 1, 0]),
+          }),
+      },
+      ...RUNG_INPUTS.map((_, index) => ({
+        name: `with nothing left to fix, rung input ${index + 1} is the objective`,
+        enters: [S_RUNG],
+        build: (): OrderHistory => quiet([], { rung: index + 1 }),
+      })),
+      {
+        name: "nothing left is done",
+        enters: [S_DONE],
+        build: (): OrderHistory => quiet([]),
+      },
+      {
+        name: "a rule id that prefixes another ranks first although its key sorts later",
+        enters: [S_CLUSTER, S_RANK_RULE, S_VERIFY_LINT, S_SINGLE_FILE],
+        build: (): OrderHistory =>
+          quiet([finding(PREFIXED_RULE + 1, 0, 3, 1, 9), finding(PREFIXED_RULE, 0, 3, 0, 9)]),
+      },
+    ],
+  },
+  resolve: resolveOrder,
+  model: (plan): OrderExpected => modelOrder(plan),
+  driver: async (plan, observe) => {
+    const next = await loaded(importObjectives);
+    observe("load", next === THREW ? THREW : "loaded");
+    if (next !== THREW) {
+      observeOrder(next, plan, observe);
+    }
+  },
+  check: (_plan, observations, expected) =>
+    differs("load", "module load", observed(observations, "load")?.value, "loaded") ??
+    differs(
+      "classes",
+      "rule classes",
+      observed(observations, "classes")?.value,
+      expected.classes,
+    ) ??
+    differs("clusters", "clusters", observed(observations, "clusters")?.value, expected.clusters) ??
+    differs("ranked", "cluster rank", observed(observations, "ranked")?.value, expected.ranked) ??
+    differs(
+      "objective",
+      "objective priority",
+      observed(observations, "objective")?.value,
+      expected.choice.objective,
+    ) ??
+    differs(
+      "round-trip",
+      "json round trip",
+      observed(observations, "round-trip")?.value,
+      expected.report,
+    ) ??
+    differs(
+      "error-round-trip",
+      "json round trip",
+      observed(observations, "error-round-trip")?.value,
+      ERROR_OUTPUT,
+    ) ??
+    pass,
+  reached: (plan, _trace, expected) => orderStates(plan, expected),
+  calibrations: [
+    {
+      name: "a lock gate that waits behind the clusters fails",
+      law: "objective priority",
+      history: { constructed: "a differing lock stops before the clusters" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "objective"
+            ? { ...observation, value: { _tag: "Done" } }
+            : observation,
+        ),
+    },
+    {
+      name: "an uncapped sample list fails",
+      law: "clusters",
+      history: { constructed: "an overflowing cluster keeps five files and ten samples" },
+      corrupt: (observations, plan) =>
+        observations.map((observation) =>
+          observation.checkpoint === "clusters"
+            ? {
+                ...observation,
+                value: modelOrder(plan).clusters.map((cluster) => ({
+                  ...cluster,
+                  samples: plan.findings.map(({ sample }) => sample),
+                })),
+              }
+            : observation,
+        ),
+    },
+  ],
+});
+
+const LADDER_LAW = {
+  statement:
+    "rungStates puts each rung of the ladder (sunsets, papercuts, kinds, ui, database, ambientEnv, tsconfig, lintBugs, lintStyle, deadCode, testing, effect, effect-transport, fileSize, thinShell, oracle, oracle-first-law, oracle-strict, oracle-lock, oracle-law-hygiene, e2e, prose, context) in on when its guard is configured, else in missing when its repository signal applies, else in skipped with a reason, each list in ladder order. nextRung returns the first missing rung with its layer, skill, verify command, the peer install when oracle peers are missing, and a comment-free starship.config.ts snippet sized from the signals, or nothing when no rung is missing.",
+  authority:
+    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages.",
+  limits:
+    "One to 24 repositories per history, each with one to four workspaces over a seven-entry dependency pool; why texts and skip reasons are judged as present, not by wording; every config declares one fixed tooling workspace that the e2e pack and strict rules name.",
+} satisfies OracleLaw;
+
+type WorkspaceKind = StarshipKind | "none";
+
+type WorkspacePlan = {
+  readonly kind: WorkspaceKind;
+  readonly ui: boolean;
+  readonly deps: ReadonlyArray<number>;
+  readonly uses: ReadonlyArray<number>;
+  readonly servers: number;
+  readonly shell: boolean;
+  readonly e2e: boolean;
+  readonly oracleFiles: number;
+};
+
+type PackFlags = {
+  readonly sunsets: boolean;
+  readonly papercuts: boolean;
+  readonly database: boolean;
+  readonly ambientEnv: boolean;
+  readonly effect: boolean;
+  readonly fileSize: boolean;
+  readonly thinShell: boolean;
+  readonly oracle: boolean;
+  readonly e2e: boolean;
+  readonly context: boolean;
+  readonly tsconfig: boolean;
+  readonly lintBugs: boolean;
+  readonly lintStyle: boolean;
+  readonly deadCode: boolean;
+  readonly testing: boolean;
+  readonly prose: boolean;
+};
+
+type Scenario = {
+  readonly core: boolean;
+  readonly packs: PackFlags;
+  readonly ban: number;
+  readonly strict: number;
+  readonly lock: boolean;
+  readonly maxChars: boolean;
+  readonly banFake: boolean;
+  readonly workspaces: ReadonlyArray<WorkspacePlan>;
+  readonly rootEffect: boolean;
+  readonly maxCodeLines: number;
+  readonly maxShellBranches: number;
+  readonly install: boolean;
+};
+
+type LadderHistory = { readonly scenarios: ReadonlyArray<Scenario> };
+
+type Repository = { readonly scenario: Scenario; readonly signals: RepoSignals };
+
+type LadderPlan = { readonly repositories: ReadonlyArray<Repository> };
+
+const DEPS: ReadonlyArray<string> = [
+  "effect",
+  "react",
+  "vue",
+  "drizzle-orm",
+  "pg",
+  "lodash",
+  "zod",
+];
+
+const DEP = { effect: 0, react: 1, vue: 2, drizzle: 3, pg: 4, lodash: 5 } as const;
+
+const UI_DEPS: ReadonlySet<string> = new Set([
+  "react",
+  "react-dom",
+  "preact",
+  "solid-js",
+  "vue",
+  "svelte",
+  "next",
+  "astro",
+  "@tanstack/react-start",
+  "react-router",
+]);
+
+const DB_DEPS: ReadonlySet<string> = new Set([
+  "drizzle-orm",
+  "@effect/sql",
+  "@effect/sql-pg",
+  "@effect/sql-mysql2",
+  "@effect/sql-sqlite-bun",
+  "@effect/sql-sqlite-node",
+  "@effect/sql-d1",
+  "@effect/sql-drizzle",
+  "postgres",
+  "pg",
+  "kysely",
+  "@prisma/client",
+  "mysql2",
+  "better-sqlite3",
+  "@libsql/client",
+  "@neondatabase/serverless",
+  "@planetscale/database",
+]);
+
+const WORKSPACE_NAMES: ReadonlyArray<string> = ["@acme/w0", "@acme/w1", "@acme/w2", "@acme/w3"];
+
+const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.7 vitest@4.1.12";
+
+const E2E_WORKSPACE = "@acme/e2e";
+
+const signalsOf = (scenario: Scenario): RepoSignals => ({
+  workspaces: scenario.workspaces.map((workspace, index) => ({
+    name: pick(WORKSPACE_NAMES, index),
+    kind: workspace.kind === "none" ? undefined : workspace.kind,
+    ui: workspace.ui,
+    dependencies: [
+      ...workspace.deps.map((dep) => pick(DEPS, dep)),
+      ...workspace.uses
+        .filter((use) => use !== index && use < scenario.workspaces.length)
+        .map((use) => pick(WORKSPACE_NAMES, use)),
+    ],
+    serverPaths:
+      workspace.servers === 0
+        ? []
+        : workspace.servers === 1
+          ? ["src/server"]
+          : ["src/server", "src/server.ts"],
+    shellDir: workspace.shell,
+    e2e: workspace.e2e,
+    oracleFiles: workspace.oracleFiles,
+  })),
+  rootDependencies: scenario.rootEffect ? ["effect"] : ["lodash"],
+  maxCodeLines: scenario.maxCodeLines,
+  maxShellBranches: scenario.maxShellBranches,
+  oracleInstall: scenario.install ? INSTALL : undefined,
+});
+
+const when = (flag: boolean, pack: Pack): ReadonlyArray<Pack> => (flag ? [pack] : []);
+
+const oracleOptions = ({ strict, lock, maxChars, banFake }: Scenario): Omit<OraclePack, "pack"> => {
+  const options: Draft<Omit<OraclePack, "pack">> = {};
+  if (strict !== 0) {
+    options.strict = strict === 1 ? [] : [{ packages: [E2E_WORKSPACE] }];
+  }
+  if (lock) {
+    options.lock = {};
+  }
+  if (maxChars) {
+    options.maxStatementChars = 750;
+  }
+  if (banFake) {
+    options.banFakeAttribution = true;
+  }
+  return options;
+};
+
+const configOf = (scenario: Scenario): StarshipConfig => {
+  const { core, packs, ban } = scenario;
+  return Starship.define({
+    workspaces: { packages: { [E2E_WORKSPACE]: { kind: "tooling" } } },
+    packs: [
+      core ? Starship.core() : Starship.boundaries(),
+      ...when(packs.tsconfig, Starship.tsconfig()),
+      ...when(packs.lintBugs, Starship.lintBugs()),
+      ...when(packs.lintStyle, Starship.lintStyle()),
+      ...when(packs.deadCode, Starship.deadCode()),
+      ...when(packs.testing, Starship.testing()),
+      ...when(packs.prose, Starship.prose()),
+      ...when(packs.sunsets, Starship.sunsets()),
+      ...when(packs.papercuts, Starship.papercuts()),
+      ...when(packs.database, Starship.database({ package: "@acme/db" })),
+      ...when(packs.ambientEnv, Starship.ambientEnv()),
+      ...when(packs.effect, Starship.effect(ban === 0 ? {} : { banVendorTransport: ban === 2 })),
+      ...when(packs.fileSize, Starship.fileSize({ budgets: [{ max: 500, paths: ["src/**"] }] })),
+      ...when(
+        packs.thinShell,
+        Starship.thinShell({ budgets: [{ maxBranches: 6, paths: ["src/shell/**"] }] }),
+      ),
+      ...when(packs.oracle, Starship.oracle(oracleOptions(scenario))),
+      ...when(packs.e2e, Starship.e2e({ workspaces: [E2E_WORKSPACE] })),
+      ...when(packs.context, Starship.context()),
+    ],
+  });
+};
+
+type RungView = Omit<RungObjectiveInput, "why"> & { readonly why: boolean };
+
+type ModelRung = {
+  readonly id: RungId;
+  readonly on: boolean;
+  readonly applies: boolean;
+  readonly view: RungView;
+};
+
+const LEDGERS = "starship check --only ledgers";
+const DAG = "starship check --only dag";
+const LINT = "starship lint";
+const ORACLE = "starship oracle";
+
+const inPacks = (snippet: string): RungConfig => ({
+  file: "starship.config.ts",
+  at: "packs",
+  snippet,
+});
+
+const inOptions = (target: string, snippet: string): RungConfig => ({
+  file: "starship.config.ts",
+  at: "pack-options",
+  target,
+  snippet,
+});
+
+const inWorkspaces = (snippet: string): RungConfig => ({
+  file: "starship.config.ts",
+  at: "workspaces",
+  snippet,
+});
+
+const rung = (
+  id: RungId,
+  layer: PyramidLayer,
+  skill: string,
+  verify: string,
+  state: { readonly on: boolean; readonly applies?: boolean },
+  config?: RungConfig,
+  install?: string,
+): ModelRung => {
+  const view: Draft<RungView> = { rung: id, layer, why: true, skill, verify };
+  if (config !== undefined) {
+    view.config = config;
+  }
+  if (install !== undefined) {
+    view.install = install;
+  }
+  return { id, on: state.on, applies: state.applies ?? true, view };
+};
+
+const strings = (names: ReadonlyArray<string>): string =>
+  names.map((name) => `"${name}"`).join(", ");
+
+const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<ModelRung> => {
+  const workspaces = signals.workspaces;
+  const names = new Set(workspaces.map(({ name }) => name));
+  const product = workspaces.some(({ kind }) => kind !== undefined && kind !== "tooling");
+  const apps = workspaces.filter(
+    ({ kind, serverPaths, dependencies }) =>
+      kind === "app" && serverPaths.length > 0 && dependencies.some((dep) => UI_DEPS.has(dep)),
+  );
+  const dbUsers = workspaces.filter(({ dependencies }) =>
+    dependencies.some((dep) => DB_DEPS.has(dep)),
+  );
+  const dependentsOf = (name: string): number =>
+    workspaces.filter(({ dependencies }) => dependencies.includes(name)).length;
+  const most = Math.max(0, ...dbUsers.map(({ name }) => dependentsOf(name)));
+  const database = dbUsers.find(({ name }) => dependentsOf(name) === most)?.name;
+  const effectUsed =
+    signals.rootDependencies.includes("effect") ||
+    workspaces.some(({ dependencies }) => dependencies.includes("effect"));
+  const { packs, core } = scenario;
+  const strictKind = workspaces.some(
+    ({ kind }) => kind === "shared" || kind === "domain" || kind === "vendor",
+  );
+  return [
+    rung(
+      "sunsets",
+      "inputs",
+      "sunsets",
+      LEDGERS,
+      { on: packs.sunsets },
+      inPacks("Starship.sunsets(),"),
+    ),
+    rung(
+      "papercuts",
+      "inputs",
+      "log-papercut",
+      LEDGERS,
+      { on: packs.papercuts },
+      inPacks("Starship.papercuts(),"),
+    ),
+    rung(
+      "kinds",
+      "architecture",
+      "starship-architecture",
+      DAG,
+      { on: product, applies: workspaces.length >= 2 },
+      inWorkspaces(
+        workspaces
+          .filter(({ dependencies }) => dependencies.every((dep) => !names.has(dep)))
+          .map(({ name }) => `"${name}": { kind: "shared" },`)
+          .join("\n"),
+      ),
+    ),
+    rung(
+      "ui",
+      "architecture",
+      "starship-architecture",
+      DAG,
+      { on: apps.length > 0 && apps.every(({ ui }) => ui), applies: apps.length > 0 },
+      inWorkspaces(
+        apps
+          .filter(({ ui }) => !ui)
+          .map(
+            ({ name, serverPaths }) =>
+              `"${name}": { kind: "app", ui: { serverPaths: [${strings(serverPaths)}], allowServer: [] } },`,
+          )
+          .join("\n"),
+      ),
+    ),
+    rung(
+      "database",
+      "architecture",
+      "starship-architecture",
+      DAG,
+      { on: packs.database, applies: dbUsers.length > 0 },
+      inPacks(database === undefined ? "" : `Starship.database({ package: "${database}" }),`),
+    ),
+    rung(
+      "ambientEnv",
+      "architecture",
+      "starship-effect",
+      LINT,
+      { on: packs.ambientEnv, applies: product },
+      inPacks('Starship.ambientEnv({ allow: [{ kind: ["app", "tooling"] }] }),'),
+    ),
+    rung(
+      "tsconfig",
+      "static",
+      "starship-architecture",
+      "starship check --only tsconfig",
+      { on: core || packs.tsconfig },
+      inPacks("Starship.tsconfig(),"),
+    ),
+    rung(
+      "lintBugs",
+      "static",
+      "starship-architecture",
+      LINT,
+      { on: core || packs.lintBugs },
+      inPacks("Starship.lintBugs(),"),
+    ),
+    rung(
+      "lintStyle",
+      "static",
+      "starship-architecture",
+      LINT,
+      { on: core || packs.lintStyle },
+      inPacks("Starship.lintStyle(),"),
+    ),
+    rung(
+      "deadCode",
+      "static",
+      "starship-architecture",
+      "starship check --only deadcode",
+      { on: core || packs.deadCode },
+      inPacks("Starship.deadCode(),"),
+    ),
+    rung(
+      "testing",
+      "specs",
+      "starship-architecture",
+      LINT,
+      { on: core || packs.testing },
+      inPacks("Starship.testing(),"),
+    ),
+    rung(
+      "effect",
+      "architecture",
+      "starship-effect",
+      LINT,
+      { on: packs.effect, applies: effectUsed },
+      inPacks("Starship.effect(),"),
+    ),
+    rung(
+      "effect-transport",
+      "architecture",
+      "starship-effect",
+      LINT,
+      {
+        on: packs.effect && scenario.ban === 2,
+        applies: effectUsed && workspaces.some(({ kind }) => kind === "vendor"),
+      },
+      inOptions("effect", "banVendorTransport: true,"),
+    ),
+    rung(
+      "fileSize",
+      "static",
+      "starship-architecture",
+      LINT,
+      { on: packs.fileSize },
+      inPacks(
+        `Starship.fileSize({ budgets: [{ max: ${50 * Math.max(1, Math.ceil(signals.maxCodeLines / 50))}, paths: ["**/src/**"] }] }),`,
+      ),
+    ),
+    rung(
+      "thinShell",
+      "static",
+      "starship-architecture",
+      LINT,
+      { on: packs.thinShell, applies: workspaces.some(({ shellDir }) => shellDir) },
+      inPacks(
+        `Starship.thinShell({ budgets: [{ maxBranches: ${signals.maxShellBranches < 6 ? 6 : signals.maxShellBranches}, paths: ["**/src/shell/**"] }] }),`,
+      ),
+    ),
+    rung(
+      "oracle",
+      "specs",
+      "oracles-setup",
+      ORACLE,
+      { on: packs.oracle },
+      inPacks("Starship.oracle(),"),
+      signals.oracleInstall,
+    ),
+    rung("oracle-first-law", "specs", "oracles-explore", ORACLE, {
+      on: workspaces.some(({ oracleFiles }) => oracleFiles !== 0),
+    }),
+    rung(
+      "oracle-strict",
+      "specs",
+      "oracles-design",
+      ORACLE,
+      { on: packs.oracle && (scenario.strict === 2 || strictKind) },
+      inOptions(
+        "oracle",
+        `strict: [{ packages: [${strings(
+          workspaces.filter(({ oracleFiles }) => oracleFiles !== 0).map(({ name }) => name),
+        )}] }],`,
+      ),
+    ),
+    rung(
+      "oracle-lock",
+      "specs",
+      "oracles-review",
+      "starship check --only lock",
+      { on: packs.oracle && scenario.lock },
+      inOptions("oracle", "lock: {},"),
+    ),
+    rung(
+      "oracle-law-hygiene",
+      "specs",
+      "oracles-design",
+      LINT,
+      { on: packs.oracle && scenario.maxChars && scenario.banFake },
+      inOptions("oracle", "maxStatementChars: 750, banFakeAttribution: true,"),
+    ),
+    rung(
+      "e2e",
+      "specs",
+      "starship-architecture",
+      "starship check --only e2e",
+      { on: packs.e2e, applies: workspaces.some(({ e2e }) => e2e) },
+      inPacks(
+        `Starship.e2e({ workspaces: [${strings(
+          workspaces.filter(({ e2e }) => e2e).map(({ name }) => name),
+        )}], coverage: false }),`,
+      ),
+    ),
+    rung(
+      "prose",
+      "context",
+      "writing",
+      "starship check --only prose",
+      { on: core || packs.prose },
+      inPacks("Starship.prose(),"),
+    ),
+    rung(
+      "context",
+      "context",
+      "writing",
+      "starship check --only context",
+      { on: packs.context },
+      inPacks("Starship.context(),"),
+    ),
+  ];
+};
+
+type StatesView = {
+  readonly on: ReadonlyArray<RungId>;
+  readonly missing: ReadonlyArray<RungId>;
+  readonly skipped: ReadonlyArray<{ readonly rung: RungId; readonly reason: boolean }>;
+};
+
+type LadderExpected = {
+  readonly states: ReadonlyArray<StatesView>;
+  readonly next: ReadonlyArray<RungView | null>;
+};
+
+const modelStates = (rungs: ReadonlyArray<ModelRung>): StatesView => ({
+  on: rungs.flatMap(({ id, on }) => (on ? [id] : [])),
+  missing: rungs.flatMap(({ id, on, applies }) => (!on && applies ? [id] : [])),
+  skipped: rungs.flatMap(({ id, on, applies }) =>
+    !on && !applies ? [{ rung: id, reason: true }] : [],
+  ),
+});
+
+const modelLadder = (plan: LadderPlan): LadderExpected => {
+  const rungs = plan.repositories.map(({ scenario, signals }) => modelRungs(scenario, signals));
+  return {
+    states: rungs.map(modelStates),
+    next: rungs.map((list) => list.find(({ on, applies }) => !on && applies)?.view ?? null),
+  };
+};
+
+const statesView = ({ on, missing, skipped }: RungStates): StatesView => ({
+  on,
+  missing,
+  skipped: skipped.map(({ rung: id, reason }) => ({
+    rung: id,
+    reason: typeof reason === "string" && reason.length > 0,
+  })),
+});
+
+const nextView = (next: RungObjectiveInput | undefined): RungView | null =>
+  next === undefined ? null : { ...next, why: typeof next.why === "string" && next.why.length > 0 };
+
+const ladderStates = (plan: LadderPlan): ReadonlyArray<string> =>
+  plan.repositories.flatMap(({ scenario, signals }) => {
+    const rungs = modelRungs(scenario, signals);
+    const first = rungs.find(({ on, applies }) => !on && applies);
+    return [
+      first === undefined ? "complete" : `next:${first.id}`,
+      ...rungs.filter(({ on, applies }) => !on && !applies).map(({ id }) => `skipped:${id}`),
+      ...(rungs.some(({ on, applies }) => on && !applies) ? ["on-without-signal"] : []),
+    ];
+  });
+
+const RUNG_IDS: ReadonlyArray<RungId> = [
+  "sunsets",
+  "papercuts",
+  "kinds",
+  "ui",
+  "database",
+  "ambientEnv",
+  "tsconfig",
+  "lintBugs",
+  "lintStyle",
+  "deadCode",
+  "testing",
+  "effect",
+  "effect-transport",
+  "fileSize",
+  "thinShell",
+  "oracle",
+  "oracle-first-law",
+  "oracle-strict",
+  "oracle-lock",
+  "oracle-law-hygiene",
+  "e2e",
+  "prose",
+  "context",
+];
+
+const CONDITIONAL_RUNGS: ReadonlyArray<RungId> = [
+  "kinds",
+  "ui",
+  "database",
+  "ambientEnv",
+  "effect",
+  "effect-transport",
+  "thinShell",
+  "e2e",
+];
+
+const likely = fc.oneof(
+  { arbitrary: fc.constant(true), weight: 5 },
+  { arbitrary: fc.constant(false), weight: 1 },
+);
+
+const workspaceArbitrary: fc.Arbitrary<WorkspacePlan> = fc.record({
+  kind: fc.constantFrom<WorkspaceKind>(
+    "none",
+    "shared",
+    "platform",
+    "domain",
+    "vendor",
+    "app",
+    "tooling",
+  ),
+  ui: fc.boolean(),
+  deps: fc.uniqueArray(fc.nat({ max: DEPS.length - 1 }), { maxLength: 3 }),
+  uses: fc.uniqueArray(fc.nat({ max: WORKSPACE_NAMES.length - 1 }), { maxLength: 2 }),
+  servers: fc.integer({ min: 0, max: 2 }),
+  shell: fc.boolean(),
+  e2e: fc.boolean(),
+  oracleFiles: fc.nat({ max: 2 }),
+});
+
+const scenarioArbitrary: fc.Arbitrary<Scenario> = fc.record({
+  core: fc.boolean(),
+  packs: fc.record({
+    sunsets: likely,
+    papercuts: likely,
+    database: likely,
+    ambientEnv: likely,
+    effect: likely,
+    fileSize: likely,
+    thinShell: likely,
+    oracle: likely,
+    e2e: likely,
+    context: likely,
+    tsconfig: likely,
+    lintBugs: likely,
+    lintStyle: likely,
+    deadCode: likely,
+    testing: likely,
+    prose: likely,
+  }),
+  ban: fc.nat({ max: 2 }),
+  strict: fc.nat({ max: 2 }),
+  lock: likely,
+  maxChars: likely,
+  banFake: likely,
+  workspaces: fc.array(workspaceArbitrary, { minLength: 1, maxLength: WORKSPACE_NAMES.length }),
+  rootEffect: fc.boolean(),
+  maxCodeLines: fc.nat({ max: 600 }),
+  maxShellBranches: fc.nat({ max: 12 }),
+  install: fc.boolean(),
+});
+
+const ALL_PACKS: PackFlags = {
+  sunsets: true,
+  papercuts: true,
+  database: true,
+  ambientEnv: true,
+  effect: true,
+  fileSize: true,
+  thinShell: true,
+  oracle: true,
+  e2e: true,
+  context: true,
+  tsconfig: true,
+  lintBugs: true,
+  lintStyle: true,
+  deadCode: true,
+  testing: true,
+  prose: true,
+};
+
+const space = (kind: WorkspaceKind, overrides: Partial<WorkspacePlan> = {}): WorkspacePlan => ({
+  kind,
+  ui: false,
+  deps: [],
+  uses: [],
+  servers: 1,
+  shell: false,
+  e2e: false,
+  oracleFiles: 0,
+  ...overrides,
+});
+
+const FULL: Scenario = {
+  core: true,
+  packs: ALL_PACKS,
+  ban: 2,
+  strict: 2,
+  lock: true,
+  maxChars: true,
+  banFake: true,
+  workspaces: [
+    space("app", { ui: true, deps: [DEP.react, DEP.effect, DEP.drizzle], uses: [1] }),
+    space("vendor", { deps: [DEP.pg], shell: true, oracleFiles: 1 }),
+    space("tooling", { e2e: true, uses: [0] }),
+  ],
+  rootEffect: true,
+  maxCodeLines: 420,
+  maxShellBranches: 9,
+  install: true,
+};
+
+const without = (flags: Partial<PackFlags>, rest: Partial<Scenario> = {}): Scenario => ({
+  ...FULL,
+  ...rest,
+  packs: { ...FULL.packs, ...flags },
+});
+
+const pyramid = (flags: Partial<PackFlags>): Scenario => without(flags, { core: false });
+
+const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
+  sunsets: without({ sunsets: false }),
+  papercuts: without({ papercuts: false }),
+  kinds: without(
+    {},
+    {
+      workspaces: [
+        space("tooling", { uses: [1], deps: [DEP.effect] }),
+        space("tooling", { deps: [DEP.lodash] }),
+        space("none", { e2e: true, shell: true, oracleFiles: 2 }),
+      ],
+    },
+  ),
+  ui: without(
+    {},
+    {
+      workspaces: [
+        space("app", { ui: true, deps: [DEP.react] }),
+        space("app", { deps: [DEP.vue, DEP.effect], servers: 2, oracleFiles: 1 }),
+        space("app", { deps: [DEP.lodash] }),
+        space("shared", { deps: [DEP.react] }),
+      ],
+    },
+  ),
+  database: without(
+    { database: false },
+    {
+      workspaces: [
+        space("app", { ui: true, deps: [DEP.react, DEP.drizzle], uses: [1] }),
+        space("platform", { deps: [DEP.pg] }),
+        space("vendor", { deps: [DEP.drizzle], uses: [1], oracleFiles: 1 }),
+      ],
+    },
+  ),
+  ambientEnv: without({ ambientEnv: false }),
+  tsconfig: pyramid({ tsconfig: false }),
+  lintBugs: pyramid({ lintBugs: false }),
+  lintStyle: pyramid({ lintStyle: false }),
+  deadCode: pyramid({ deadCode: false }),
+  testing: pyramid({ testing: false }),
+  effect: without({ effect: false }),
+  "effect-transport": without({}, { ban: 1 }),
+  fileSize: without({ fileSize: false }),
+  thinShell: without({ thinShell: false }, { maxShellBranches: 3 }),
+  oracle: without({ oracle: false }),
+  "oracle-first-law": without(
+    {},
+    {
+      workspaces: [
+        space("app", { ui: true, deps: [DEP.react] }),
+        space("vendor", { deps: [DEP.effect] }),
+      ],
+    },
+  ),
+  "oracle-strict": without(
+    {},
+    {
+      strict: 0,
+      workspaces: [
+        space("app", { ui: true, deps: [DEP.react] }),
+        space("platform", { oracleFiles: 1 }),
+        space("tooling", { oracleFiles: 2, e2e: true }),
+      ],
+    },
+  ),
+  "oracle-lock": without({}, { lock: false }),
+  "oracle-law-hygiene": without({}, { banFake: false }),
+  e2e: without({ e2e: false }),
+  prose: pyramid({ prose: false }),
+  context: without({ context: false }),
+};
+
+const STARSHIP_SHAPED: Scenario = {
+  ...FULL,
+  packs: { ...ALL_PACKS, database: false, ambientEnv: false, thinShell: false, e2e: false },
+  ban: 0,
+  workspaces: [space("tooling", { deps: [DEP.effect], oracleFiles: 2 })],
+  install: false,
+};
+
+const NO_EFFECT: Scenario = {
+  ...STARSHIP_SHAPED,
+  packs: { ...STARSHIP_SHAPED.packs, effect: false },
+  rootEffect: false,
+  workspaces: [space("tooling", { deps: [DEP.lodash], oracleFiles: 1 })],
+};
+
+const SIGNAL_FREE: Scenario = {
+  ...FULL,
+  workspaces: [space("shared", { oracleFiles: 1 })],
+  rootEffect: false,
+  install: false,
+};
+
+oracleProperty({
+  id: "next-rung-ladder",
+  owns: ["src/core/ladder.ts"],
+  law: LADDER_LAW,
+  histories: {
+    arbitrary: fc.record({
+      scenarios: fc.array(scenarioArbitrary, { minLength: 1, maxLength: RUNG_IDS.length + 1 }),
+    }),
+    runs: 100,
+    fixedSeeds: [1],
+    bases: 1,
+    states: [
+      ...RUNG_IDS.map((id) => `next:${id}`),
+      "complete",
+      ...CONDITIONAL_RUNGS.map((id) => `skipped:${id}`),
+      "on-without-signal",
+    ],
+    constructed: [
+      {
+        name: "each rung in turn is the first missing one",
+        enters: RUNG_IDS.map((id) => `next:${id}`),
+        build: (): LadderHistory => ({ scenarios: RUNG_IDS.map((id) => FIRST_MISSING[id]) }),
+      },
+      {
+        name: "a single tooling package with Effect and oracles is complete with the rest skipped",
+        enters: [
+          "complete",
+          "skipped:kinds",
+          "skipped:ui",
+          "skipped:database",
+          "skipped:ambientEnv",
+          "skipped:effect",
+          "skipped:effect-transport",
+          "skipped:thinShell",
+          "skipped:e2e",
+        ],
+        build: (): LadderHistory => ({ scenarios: [STARSHIP_SHAPED, NO_EFFECT, FULL] }),
+      },
+      {
+        name: "a configured pack stays on without its repository signal",
+        enters: ["complete", "on-without-signal"],
+        build: (): LadderHistory => ({ scenarios: [SIGNAL_FREE] }),
+      },
+    ],
+  },
+  resolve: (history): LadderPlan => ({
+    repositories: history.scenarios.map((scenario) => ({
+      scenario,
+      signals: signalsOf(scenario),
+    })),
+  }),
+  model: (plan): LadderExpected => modelLadder(plan),
+  driver: async (plan, observe) => {
+    const ladder = await loaded(() => import("./ladder.ts"));
+    observe("load", ladder === THREW ? THREW : "loaded");
+    const runs = plan.repositories.map(({ scenario, signals }) => {
+      const config = attempt(() => configOf(scenario));
+      return ladder === THREW || config === THREW
+        ? { states: THREW, next: THREW }
+        : {
+            states: attempt(() => statesView(ladder.rungStates(config, signals))),
+            next: attempt(() => nextView(ladder.nextRung(config, signals))),
+          };
+    });
+    observe(
+      "states",
+      runs.map(({ states }) => states),
+    );
+    observe(
+      "next",
+      runs.map(({ next }) => next),
+    );
+  },
+  check: (_plan, observations, expected) =>
+    differs("load", "module load", observed(observations, "load")?.value, "loaded") ??
+    differs("states", "rung states", observed(observations, "states")?.value, expected.states) ??
+    differs("next", "next rung", observed(observations, "next")?.value, expected.next) ??
+    pass,
+  reached: (plan) => ladderStates(plan),
+  calibrations: [
+    {
+      name: "a ladder that never skips a rung fails",
+      law: "rung states",
+      history: {
+        constructed:
+          "a single tooling package with Effect and oracles is complete with the rest skipped",
+      },
+      corrupt: (observations, plan) =>
+        observations.map((observation) =>
+          observation.checkpoint === "states"
+            ? {
+                ...observation,
+                value: modelLadder(plan).states.map((states) => ({
+                  ...states,
+                  missing: [...states.missing, ...states.skipped.map(({ rung: id }) => id)],
+                  skipped: [],
+                })),
+              }
+            : observation,
+        ),
+    },
+    {
+      name: "a next rung that ignores the ladder order fails",
+      law: "next rung",
+      history: { constructed: "each rung in turn is the first missing one" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "next" ? { ...observation, value: [] } : observation,
+        ),
+    },
+  ],
+});

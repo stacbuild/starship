@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   missingOraclePeers,
   ORACLE_PEERS,
+  oraclePeerInstallCommand,
   oraclePeerInstalled,
   oraclePeersProblem,
 } from "./peers.ts";
@@ -25,5 +26,12 @@ describe("oracle peers", () => {
       /^ {2}bun add --dev --exact @tanstack\/oracles@\d+\.\d+\.\d+ vitest@\d+\.\d+\.\d+ fast-check@\d+\.\d+\.\d+ esbuild@\d+\.\d+\.\d+$/,
     );
     expect(oraclePeersProblem(["vitest"])).toStartWith("starship oracle: vitest is not installed.");
+  });
+
+  test("gives the same install command the refusal prints, and none when nothing is missing", () => {
+    const [, line] = oraclePeersProblem(["fast-check"]).split("\n");
+    expect(oraclePeerInstallCommand(["fast-check"])).toBe(line?.trim());
+    expect(oraclePeerInstallCommand(["esbuild", "vitest"])).toBe(line?.trim());
+    expect(oraclePeerInstallCommand([])).toBeUndefined();
   });
 });

@@ -29,6 +29,8 @@ export {
   runSchemas,
 } from "./commands.ts";
 export { generateLintConfig } from "./lint-config.ts";
+export type { NextCommandDeps, NextRun } from "./next.ts";
+export { runNextCommand } from "./next.ts";
 export type { RunInitOptions } from "./init.ts";
 export { runInit } from "./init.ts";
 export { starshipVersion } from "./package-root.ts";
