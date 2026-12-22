@@ -5,8 +5,17 @@ import { findDeadCode } from "./graph.ts";
 import type { GraphEntry, GraphModule } from "./graph.ts";
 
 const LAW = {
-  statement:
-    "findDeadCode(modules, entries, options) lists as dead exactly the reportable files no chain of import, re-export, dynamic-import, or path-reference edges reaches from an entry. It lists as unused exactly the exports of reached, reportable, non-public modules that no reached module imports by name or default, loads through a namespace or dynamic import, or re-exports by name or through export * from a module whose matching export is itself used or public, following cycles; type exports appear only when options.types holds. Every export of a public entry counts as used.",
+  statement: [
+    "The dead list holds exactly the reportable files that no chain of edges reaches from an entry.",
+    "- Imports, re-exports, dynamic imports, and path references are edges.",
+    "The unused list holds each export without a use, in a reportable, non-public module that an entry reaches.",
+    "- A reached module uses the exports it imports by name or default.",
+    "- A namespace or dynamic import uses every export of its target.",
+    "- A named or star re-export passes on a use only when its own export has one or is public.",
+    "- Re-export cycles follow the same rules.",
+    "- Every export of a public entry has a use.",
+    "- Type exports appear only when the options ask for types.",
+  ].join("\n"),
   authority:
     "Starship M2 blueprint, sections 1.7 (the dead-code graph step, its entries, and the dead-file and unused-export findings) and 1.9 (the dead-code-graph law).",
   limits:

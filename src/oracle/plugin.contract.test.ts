@@ -131,6 +131,21 @@ function placed(
     ]);
 }
 
+const readability = (
+  statement: string,
+  options: ReadonlyArray<unknown> = [],
+  file = ORACLE_FILE,
+): ReadonlyArray<string> =>
+  lint(
+    "law-readability",
+    file,
+    lines(
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `oracleProperty({ id: "law", law: { statement: ${JSON.stringify(statement)} } });`,
+    ),
+    options,
+  );
+
 describe("oracle Oxlint plugin", () => {
   test("ORACLE_RULES and oracleRules name exactly the rules the plugin defines, and allow the probe's short circuit", () => {
     const defined = Object.keys(oraclePlugin.rules)
@@ -1037,6 +1052,110 @@ describe("oracle Oxlint plugin", () => {
         expect.stringContaining("has 751 characters, over the 750-character limit"),
       ]);
       expect(lint("law-concise", "/repo/src/clamp.test.ts", source)).toEqual([]);
+    });
+  });
+
+  describe("oracle/law-readability", () => {
+    test("is on by default and accepts short active sentences, bullets, templates, URLs, and protocol names", () => {
+      expect(ORACLE_RULES["oracle/law-readability"]).toBe("error");
+      expect(
+        readability(
+          [
+            "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
+            "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
+            'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
+            "Callers get read access. Buyers get released tickets. Sellers get named errors.",
+            "",
+            "* A star bullet stands on its own line",
+            "* So two star bullets never merge into one long sentence",
+            "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
+            "- A buyer pays in rUSD. The seller signs with ed25519.",
+            `- ${"word ".repeat(19)}end.`,
+          ].join("\n"),
+        ),
+      ).toEqual([]);
+    });
+
+    test("counts words per sentence and per line, without the bullet mark, against maxWords, including wrapped lines", () => {
+      const twentyOne = `${"word ".repeat(20)}end.`;
+      expect(readability(`A refund pays once. ${twentyOne}\n- ${twentyOne}`)).toEqual([
+        expect.stringContaining("has 21 words, over the 20-word limit"),
+        expect.stringContaining("has 21 words, over the 20-word limit"),
+      ]);
+      expect(readability(`${"word ".repeat(10).trim()}\n${"word ".repeat(10)}end.`)).toEqual([
+        expect.stringContaining("has 21 words, over the 20-word limit"),
+      ]);
+      expect(readability("- One two three.\n- One two three four.", [{ maxWords: 3 }])).toEqual([
+        expect.stringContaining('"One two three four." has 4 words, over the 3-word limit'),
+      ]);
+    });
+
+    test("reports semicolons, proof preambles, passive verbs, formulas, and internal identifiers, each once per sentence", () => {
+      expect(readability("The refund pays once; the ledger balances.")).toEqual([
+        expect.stringContaining("joins clauses with a semicolon"),
+      ]);
+      for (const word of ["For every", "for each", "FOR ALL", "For any"]) {
+        expect(readability(`Refunds pay. ${word} order, it ships.`), word).toEqual([
+          expect.stringContaining("opens like a formal proof"),
+        ]);
+      }
+      expect(readability("It ships for every order.")).toEqual([]);
+      expect(
+        readability(
+          "A fee is deducted and orders Were  Refused. Keys are never ignored, a row isn't stored, items are being fetched, and data is no longer stored.",
+        ),
+      ).toEqual([
+        expect.stringContaining("uses the passive voice (`is deducted`, `Were Refused`)"),
+        expect.stringContaining(
+          "uses the passive voice (`are never ignored`, `isn't stored`, `are being fetched`, `is no longer stored`)",
+        ),
+      ]);
+      expect(readability("The order is late and the seller was asleep.")).toEqual([]);
+      for (const formula of [
+        "a = b",
+        "a && b",
+        "a || b",
+        "a <= b",
+        "a >= b",
+        "a === b",
+        "a !== b",
+        "a == b",
+        "a != b",
+        "a => b",
+      ]) {
+        expect(readability(`The total holds ${formula}.`), formula).toEqual([
+          expect.stringContaining("holds a code formula"),
+        ]);
+      }
+      const named = readability(
+        "The offer copies priceMinor, sameSecret, settle(), and priceMinor.",
+      );
+      expect(named).toEqual([
+        expect.stringContaining(
+          "names internal identifiers (`priceMinor`, `sameSecret`, `settle()`)",
+        ),
+      ]);
+      expect(named[0]).toEndWith("(run `starship explain oracle/law-readability`)");
+    });
+
+    test("adds allowTerms to the built-in terms, and ignores opaque statements and other files", () => {
+      const options = [{ allowTerms: ["priceMinor"] }];
+      expect(readability("The offer copies priceMinor in base64url.", options)).toEqual([]);
+      expect(readability("The offer copies feeMinor.", options)).toHaveLength(1);
+      expect(readability("a = b;", [], "/repo/src/clamp.test.ts")).toEqual([]);
+      expect(
+        lint(
+          "law-readability",
+          ORACLE_FILE,
+          lines(
+            'import { oracleProperty } from "@stacbuild/starship/oracle";',
+            String.raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
+            "oracleProperty({ id: 'const', law: { statement: RULES } });",
+            "oracleProperty({ id: 'opaque', law: { statement: make('a = b;') } });",
+            "notOracle({ law: { statement: 'a = b;' } });",
+          ),
+        ),
+      ).toEqual([expect.stringContaining('"Fees are paid" uses the passive voice (`are paid`)')]);
     });
   });
 

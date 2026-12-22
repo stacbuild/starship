@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
 import {
   isAstNode,
@@ -6,144 +6,31 @@ import {
   list,
   memberName,
   programStatements,
-  stringValue,
+  single,
   unwrap,
+  walk,
 } from "./ast.ts";
-
-function importedEffectModule(program: AstNode, module: string): ReadonlySet<string> {
-  const names = new Set<string>();
-  const subpath = `effect/${module}`;
-  for (const statement of programStatements(program)) {
-    if (statement.type !== "ImportDeclaration") {
-      continue;
-    }
-    const source = stringValue(statement.source);
-    if (source !== "effect" && source !== subpath) {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      const local = specifier?.local?.name;
-      if (
-        local !== undefined &&
-        ((specifier?.type === "ImportSpecifier" && keyName(specifier.imported) === module) ||
-          (specifier?.type === "ImportNamespaceSpecifier" && source === subpath))
-      ) {
-        names.add(local);
-      }
-    }
-  }
-  return names;
-}
-
-function importedValueNames(program: AstNode): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const statement of programStatements(program)) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      const local = specifier?.local?.name;
-      if (local !== undefined && specifier?.importKind !== "type") {
-        names.add(local);
-      }
-    }
-  }
-  return names;
-}
-
-const HTTP_API_MODULES = new Set([
-  "HttpApi",
-  "HttpApiEndpoint",
-  "HttpApiGroup",
-  "HttpApiMiddleware",
-  "HttpApiSchema",
-  "HttpApiSecurity",
-]);
-
-function importedEffectHttpApi(program: AstNode) {
-  const names = new Set<string>();
-  const namespaces = new Set<string>();
-  for (const statement of programStatements(program)) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") {
-      continue;
-    }
-    if (stringValue(statement.source) !== "effect/http-api") {
-      continue;
-    }
-    for (const specifier of statement.specifiers ?? []) {
-      if (specifier === null || specifier === undefined) {
-        continue;
-      }
-      const local = specifier.local?.name;
-      if (local === undefined || specifier.importKind === "type") {
-        continue;
-      }
-      if (
-        specifier.type === "ImportSpecifier" &&
-        HTTP_API_MODULES.has(keyName(specifier.imported) ?? "")
-      ) {
-        names.add(local);
-      } else if (specifier.type === "ImportNamespaceSpecifier") {
-        namespaces.add(local);
-      }
-    }
-  }
-  return { names, namespaces };
-}
-
-type DeclarativeScope = {
-  readonly schemaNames: ReadonlySet<string>;
-  readonly contextNames: ReadonlySet<string>;
-  readonly errorReporterNames: ReadonlySet<string>;
-  readonly httpApiNames: ReadonlySet<string>;
-  readonly httpApiNamespaces: ReadonlySet<string>;
-  readonly imported: ReadonlySet<string>;
-  readonly declared: ReadonlySet<string>;
-  readonly localValues: ReadonlySet<string>;
-};
+import type { DeclarativeScope } from "./declarative-imports.ts";
+import {
+  importedEffectHttpApi,
+  importedEffectModule,
+  importedValueNames,
+  isAbstractPort,
+  isErrorReporterIgnoreMember,
+  isHttpApiCallee,
+  isHttpApiNamespaceMember,
+  memberRoot,
+} from "./declarative-imports.ts";
+import { parseProgram } from "./law-calls.ts";
+import type { LoadProgram } from "./module-links.ts";
+import { importedSite, patternNames, programLoader } from "./module-links.ts";
 
 const SCHEMA_METHODS = new Set(["pipe", "check", "annotate"]);
 
-function memberRoot(node: AstNode | null | undefined): AstNode | undefined {
-  let current = unwrap(node);
-  while (current?.type === "MemberExpression") {
-    current = unwrap(current.object);
-  }
-  return current;
-}
+const PREDICATE_FILTERS = new Set(["makeFilter", "makeFilterGroup"]);
 
-function isHttpApiNamespaceMember(
-  node: AstNode | null | undefined,
-  scope: DeclarativeScope,
-): boolean {
-  let current = unwrap(node);
-  while (current?.type === "MemberExpression") {
-    const object = unwrap(current.object);
-    if (object?.type === "Identifier") {
-      return (
-        scope.httpApiNamespaces.has(object.name ?? "") &&
-        HTTP_API_MODULES.has(memberName(current) ?? "")
-      );
-    }
-    current = object;
-  }
-  return false;
-}
-
-function isHttpApiCallee(node: AstNode | null | undefined, scope: DeclarativeScope): boolean {
-  const inner = unwrap(node);
-  if (inner?.type === "CallExpression") {
-    return isHttpApiCallee(inner.callee, scope);
-  }
-  if (isHttpApiNamespaceMember(inner, scope)) {
-    return true;
-  }
-  const root = memberRoot(inner);
-  if (root?.type === "Identifier" && scope.httpApiNames.has(root.name ?? "")) {
-    return true;
-  }
-  return inner?.type === "MemberExpression" && isHttpApiCallee(inner.object, scope);
-}
+const SCHEMA_RUNNER =
+  /^(?:is|asserts|make(?:Sync|Option|Effect|Unsafe)?|(?:decode|encode)(?:Unknown)?(?:Sync|Effect|Promise|Option|Result|Exit))$/;
 
 function hasDeclarativeMemberProperties(
   node: AstNode | null | undefined,
@@ -180,7 +67,16 @@ function isSchemaCallee(
   if (isHttpApiNamespaceMember(inner, scope)) {
     return true;
   }
+  if (inner?.type === "Identifier" && scope.isCombinator(inner.name ?? "")) {
+    return true;
+  }
   const root = memberRoot(inner);
+  if (PREDICATE_FILTERS.has(memberName(inner) ?? "")) {
+    return false;
+  }
+  if (root?.type === "Identifier" && scope.params.has(root.name ?? "")) {
+    return false;
+  }
   if (
     root?.type === "Identifier" &&
     (scope.schemaNames.has(root.name ?? "") || scope.httpApiNames.has(root.name ?? ""))
@@ -193,6 +89,20 @@ function isSchemaCallee(
   return (
     (root?.type === "CallExpression" || SCHEMA_METHODS.has(keyName(inner.property) ?? "")) &&
     isDeclarativeNode(inner.object, scope, inSchemaCall, inHttpApiCall)
+  );
+}
+
+function isPureHelperCall(call: AstNode, scope: DeclarativeScope): boolean {
+  const callee = unwrap(call.callee);
+  const object = callee?.type === "MemberExpression" ? unwrap(callee.object) : undefined;
+  const name = object?.type === "Identifier" ? (object.name ?? "") : "";
+  const method = memberName(callee);
+  return (
+    (scope.effectNames.has(name) && method === "succeed") ||
+    (name === "Object" &&
+      method === "keys" &&
+      !scope.imported.has(name) &&
+      !scope.localBindings.has(name))
   );
 }
 
@@ -217,7 +127,7 @@ function isDeclarativeNode(
         (scope.schemaNames.has(inner.name) ||
           scope.httpApiNames.has(inner.name) ||
           scope.declared.has(inner.name) ||
-          (inSchemaCall && scope.imported.has(inner.name)) ||
+          (inSchemaCall && (scope.imported.has(inner.name) || scope.params.has(inner.name))) ||
           (inHttpApiCall && scope.localValues.has(inner.name)))
       );
     case "TemplateLiteral":
@@ -252,7 +162,18 @@ function isDeclarativeNode(
           declarative(typeof prop.value === "object" ? prop.value : undefined)
         );
       });
+    case "NewExpression":
+      return (
+        unwrap(inner.callee)?.type === "Identifier" &&
+        unwrap(inner.callee)?.name === "RegExp" &&
+        !scope.imported.has("RegExp") &&
+        !scope.localBindings.has("RegExp") &&
+        (inner.arguments ?? []).every(declarative)
+      );
     case "CallExpression": {
+      if (inSchemaCall && isPureHelperCall(inner, scope)) {
+        return inner.arguments?.length === 1 && declarative(inner.arguments[0]);
+      }
       const nextHttpApi = isHttpApiCallee(inner.callee, scope);
       return (
         isSchemaCallee(inner.callee, scope, inSchemaCall, nextHttpApi) &&
@@ -262,43 +183,6 @@ function isDeclarativeNode(
     default:
       return false;
   }
-}
-
-function isAbstractPort(superClass: AstNode | null | undefined, scope: DeclarativeScope): boolean {
-  const named = unwrap(superClass);
-  const factory = named?.type === "CallExpression" ? unwrap(named.callee) : undefined;
-  const service = factory?.type === "CallExpression" ? unwrap(factory.callee) : undefined;
-  const context = service?.type === "MemberExpression" ? unwrap(service.object) : undefined;
-  const id = named?.arguments ?? [];
-  return (
-    factory?.arguments?.length === 0 &&
-    memberName(service) === "Service" &&
-    context?.type === "Identifier" &&
-    scope.contextNames.has(context.name ?? "") &&
-    id.length === 1 &&
-    stringValue(id[0]) !== undefined
-  );
-}
-
-function isErrorReporterIgnoreMember(member: AstNode, scope: DeclarativeScope): boolean {
-  if (
-    member.type !== "PropertyDefinition" ||
-    member.static === true ||
-    member.computed !== true ||
-    (member.decorators?.length ?? 0) > 0
-  ) {
-    return false;
-  }
-  const key = unwrap(member.key);
-  const object = key?.type === "MemberExpression" ? unwrap(key.object) : undefined;
-  const value = unwrap(isAstNode(member.value) ? member.value : undefined);
-  return (
-    object?.type === "Identifier" &&
-    scope.errorReporterNames.has(object.name ?? "") &&
-    memberName(key) === "ignore" &&
-    value?.type === "Literal" &&
-    typeof value.value === "boolean"
-  );
 }
 
 function isDeclarativeClass(node: AstNode, scope: DeclarativeScope): boolean {
@@ -317,24 +201,144 @@ function isFunctionValue(node: AstNode | null | undefined): boolean {
   return inner?.type === "ArrowFunctionExpression" || inner?.type === "FunctionExpression";
 }
 
-export function declarativeBindings(filePath: string, code: string): ReadonlySet<string> {
-  const parsed = parseSync(filePath, code);
-  if (parsed.errors.length > 0 || !isAstNode(parsed.program)) {
-    return new Set();
+function appliesSchema(body: AstNode, scope: DeclarativeScope): boolean {
+  let applies = false;
+  walk(body, (node) => {
+    if (node.type !== "MemberExpression") {
+      return !applies;
+    }
+    const root = memberRoot(node);
+    const onSchema =
+      scope.schemaNames.has(root?.name ?? "") ||
+      root?.type === "CallExpression" ||
+      scope.declared.has(root?.name ?? "");
+    applies ||=
+      onSchema && !isHttpApiCallee(node, scope) && SCHEMA_RUNNER.test(memberName(node) ?? "");
+    return !applies;
+  });
+  return applies;
+}
+
+function isSchemaCombinator(
+  node: AstNode | null | undefined,
+  scope: DeclarativeScope,
+): node is AstNode {
+  const arrow = unwrap(node);
+  const body = unwrap(isAstNode(arrow?.body) ? arrow.body : undefined);
+  const params = (arrow?.params ?? []).map((param) =>
+    param?.type === "Identifier" ? param.name : undefined,
+  );
+  const reserved = (name: string): boolean =>
+    scope.imported.has(name) || name === "Object" || name === "RegExp";
+  if (
+    arrow?.type !== "ArrowFunctionExpression" ||
+    arrow.async === true ||
+    body?.type !== "CallExpression" ||
+    unwrap(body.callee)?.type === "CallExpression" ||
+    isHttpApiCallee(body.callee, scope) ||
+    !params.every((name) => name !== undefined && !reserved(name))
+  ) {
+    return false;
   }
-  const program = parsed.program;
+  const paramSet = new Set(params.flatMap((name) => name ?? []));
+  const innerScope: DeclarativeScope = {
+    ...scope,
+    declared: new Set([...scope.declared].filter((name) => !paramSet.has(name))),
+    params: paramSet,
+    isCombinator: (name) => !paramSet.has(name) && scope.isCombinator(name),
+  };
+  return !appliesSchema(body, innerScope) && isDeclarativeNode(body, innerScope, false);
+}
+
+type ModuleBindings = {
+  readonly declared: ReadonlySet<string>;
+  readonly combinators: ReadonlySet<string>;
+};
+
+type ModuleReader = {
+  readonly load: LoadProgram;
+  readonly modules: Map<string, ModuleBindings>;
+};
+
+const NO_BINDINGS: ModuleBindings = { declared: new Set(), combinators: new Set() };
+
+export function declarativeBindings(filePath: string, code: string): ReadonlySet<string> {
+  const program = parseProgram(filePath, code);
+  if (program === undefined) {
+    return NO_BINDINGS.declared;
+  }
+  const path = resolve(filePath);
+  const read = programLoader();
+  const load: LoadProgram = (file) => (file === path ? program : read(file));
+  return moduleBindings(path, program, { load, modules: new Map() }).declared;
+}
+
+function importedCombinator(path: string, name: string, reader: ModuleReader): boolean {
+  const site = importedSite(path, name, reader.load);
+  const program = site === undefined ? undefined : reader.load(site.path);
+  return (
+    site !== undefined &&
+    program !== undefined &&
+    moduleBindings(site.path, program, reader).combinators.has(site.name)
+  );
+}
+
+function moduleBindings(path: string, program: AstNode, reader: ModuleReader): ModuleBindings {
+  const known = reader.modules.get(path);
+  if (known !== undefined) {
+    return known;
+  }
+  reader.modules.set(path, NO_BINDINGS);
+  const bindings = readBindings(path, program, reader);
+  reader.modules.set(path, bindings);
+  return bindings;
+}
+
+function topLevelBindingNames(program: AstNode): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const raw of programStatements(program)) {
+    const statement =
+      (raw.type === "ExportNamedDeclaration" || raw.type === "ExportDefaultDeclaration") &&
+      raw.declaration !== null &&
+      raw.declaration !== undefined
+        ? raw.declaration
+        : raw;
+    if (statement.type === "VariableDeclaration") {
+      for (const declarator of statement.declarations ?? []) {
+        for (const name of patternNames(declarator.id)) {
+          names.add(name);
+        }
+      }
+    } else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") {
+      const id = single(statement.id);
+      if (id?.type === "Identifier" && id.name !== undefined) {
+        names.add(id.name);
+      }
+    }
+  }
+  return names;
+}
+
+function readBindings(path: string, program: AstNode, reader: ModuleReader): ModuleBindings {
   const declared = new Set<string>();
+  const combinators = new Set<string>();
   const localValues = new Set<string>();
+  const localBindings = topLevelBindingNames(program);
   const httpApi = importedEffectHttpApi(program);
   const scope: DeclarativeScope = {
     schemaNames: importedEffectModule(program, "Schema"),
+    effectNames: importedEffectModule(program, "Effect"),
     contextNames: importedEffectModule(program, "Context"),
     errorReporterNames: importedEffectModule(program, "ErrorReporter"),
     httpApiNames: httpApi.names,
     httpApiNamespaces: httpApi.namespaces,
     imported: importedValueNames(program),
     declared,
+    params: new Set(),
     localValues,
+    localBindings,
+    isCombinator: (name) =>
+      combinators.has(name) || (scope.imported.has(name) && importedCombinator(path, name, reader)),
   };
   let allTopLevelDeclarative = true;
   let hasDeclarativeClass = false;
@@ -366,6 +370,13 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
         if (name !== undefined && isDeclarativeNode(declarator.init, scope, false)) {
           declared.add(name);
         } else if (
+          name !== undefined &&
+          statement.kind === "const" &&
+          isSchemaCombinator(declarator.init, scope)
+        ) {
+          declared.add(name);
+          combinators.add(name);
+        } else if (
           name === undefined ||
           declarator.init === null ||
           declarator.init === undefined
@@ -393,5 +404,5 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
   if (allTopLevelDeclarative && hasDeclarativeClass) {
     declared.add("<module>");
   }
-  return declared;
+  return { declared, combinators };
 }

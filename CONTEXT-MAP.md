@@ -19,7 +19,7 @@ into zones, one per module under `src/`.
 | [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
 | [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
-| [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts`), oracle Oxlint rules (test-kind placement and the same-file callee graph of `oracle/no-redundant-callee-law` included) |
+| [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts`), oracle Oxlint rules (test-kind placement, the plain-rule check of `readability.ts`, and the package-wide call graph and law index behind `oracle/no-redundant-callee-law` and `oracle/no-sibling-law-sprawl` included) |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
 | [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint and ownership waivers, quarantines |
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), skill links, and command output |

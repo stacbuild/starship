@@ -140,8 +140,16 @@ const roundTrip = (policy: CompiledPolicy): CompiledPolicy =>
   Schema.decodeSync(Schema.fromJsonString(CompiledPolicy))(JSON.stringify(policy));
 
 const GLOB_LAW = {
-  statement:
-    "matchGlob(pattern, path) holds exactly when the pattern's segments match the path's segments, where both are split on / or \\ with empty and . segments dropped, * matches any run of characters within one segment, ? matches one character, ** matches zero or more whole segments, and every other character matches itself. matchGlobWithin(pattern, path) is matchGlob(pattern + '/**', path), and pathSegments returns the path's segments.",
+  statement: [
+    "A glob matches a path exactly when its segments match the path's segments.",
+    "- Both split on slashes and backslashes, and drop empty and single-dot segments.",
+    "- A star matches any run of characters within one segment.",
+    "- A question mark matches one character.",
+    "- A double star matches zero or more whole segments.",
+    "- Every other character matches itself.",
+    "A glob holds a path when the glob, extended by a double-star segment, matches the path.",
+    "Splitting a path returns exactly these segments.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.1 (globs and ui.serverPaths), approved for SV1: a pure, dependency-free matcher.",
   limits:
@@ -187,11 +195,7 @@ const STATE_EMPTY_PATH = "empty-path";
 
 oracleProperty({
   id: "glob-matching",
-  owns: [
-    "src/core/glob.ts#matchGlob",
-    "src/core/glob.ts#matchGlobWithin",
-    "src/core/glob.ts#pathSegments",
-  ],
+  owns: ["src/core/glob.ts"],
   law: GLOB_LAW,
   histories: {
     arbitrary: fc.record({
@@ -357,8 +361,15 @@ oracleProperty({
 });
 
 const ZONE_LAW = {
-  statement:
-    "evaluateZoneImport finds each file's zone as the first zone with a path that holds it. An import from a file in no zone, or between files of the same zone, is allowed. An import from zone Z into a file in no zone is a starship/import-zone finding exactly when Z sets allowExternal to false. An import from zone Z into zone Y is a finding exactly when Z's denyZones lists Y or Z's allowZones exists and omits Y. A finding names both files and carries the import-zone metadata.",
+  statement: [
+    "A file belongs to the first zone with a path that holds it.",
+    "- A file outside every zone may import any file.",
+    "- Files of one zone may import each other.",
+    "- A zone may import a file outside every zone, unless it forbids external files.",
+    "- A zone may import another zone, unless it denies that zone or its allow list omits it.",
+    "Any other import is an import-zone finding.",
+    "The finding names both files and carries the rule's metadata.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.1 (ui zones), approved for SV1 as intra-package import-zones.",
   limits:
@@ -565,8 +576,14 @@ oracleProperty({
 });
 
 const ALLOWED_LAW = {
-  statement:
-    "evaluateAllowedPath allows every file of a workspace that declares no allowedPaths, and every test file. In a workspace that declares allowedPaths, a file is allowed exactly when one of those paths holds it as matchGlobWithin judges it, so a path names a file, a directory, or a glob of either; any other file is a starship/allowed-paths finding that names the file, the workspace, and the allowed paths joined by commas, and carries the allowed-paths metadata.",
+  statement: [
+    "A workspace that declares no allowed paths accepts every file.",
+    "Every workspace accepts its test files.",
+    "A workspace with allowed paths accepts any other file exactly when one path holds it.",
+    "- A path names a file, a directory, or a glob of either.",
+    "- A file outside them becomes an allowed-paths finding with that rule's metadata.",
+    "- The finding names the file, the workspace, and the allowed paths joined by commas.",
+  ].join("\n"),
   authority:
     "Track E F0 brief: allowedPaths on any workspace entry, enforced on every linted file by starship/allowed-paths.",
   limits:
@@ -1093,8 +1110,18 @@ const waivedBy = (
   );
 
 const DEPENDENCY_LAW = {
-  statement:
-    "For a declared source workspace, evaluateDependency reports the first violation among: tooling-no-prod-import (non-tooling prod dep on tooling), domain-vendor-isolation (domain or vendor on domain or vendor), kind-matrix (not strictly lower in app > domain = vendor > platform > shared, except platform/shared to own kind), ui-browser-boundary (UI app on non-shared/non-tooling outside ui.allowServer), db-owner-required (domain/vendor without db on db package), and matching custom rules (unless allowTests on devDependencies). Tooling and undeclared sources pass; only an exact active dag-edge waiver suppresses a finding. JSON-round-tripped policies evaluate identically.",
+  statement: [
+    "A dependency of a declared workspace gets the first violation in this order:",
+    "- tooling-no-prod-import: non-tooling needs tooling in production.",
+    "- domain-vendor-isolation: a domain or vendor needs another domain or vendor.",
+    "- kind-matrix: the target is not lower in app, domain or vendor, platform, shared.",
+    "- ui-browser-boundary: a UI app needs another kind than shared or tooling, off its server allowlist.",
+    "- db-owner-required: a domain or vendor without a slice needs the database package.",
+    "- A custom rule denies it, except a dev dependency when the rule allows tests.",
+    "Platform and shared may use their own kind. Tooling and undeclared sources pass.",
+    "Only an exact, active dependency waiver hides a finding.",
+    "JSON round trips change no answer.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, sections 1.1 (six kinds, downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1.",
   limits:
@@ -1548,8 +1575,18 @@ oracleProperty({
 });
 
 const IMPORT_LAW = {
-  statement:
-    "For a declared package importing another, evaluateImport reports the first violation among: shared-browser-safe (node:/bun: in shared non-test), db-no-orm-in-apps (banned ORM in app non-test), dependency rules (tests as devDependencies; UI ui.allowServer allowed only under ui.serverPaths), db-runtime-subpath (runtime subpath outside app/host/tooling/test), db-slice-isolation (db owner outside root, own slice, or allowedSubpaths), and matching custom rules (unless allowTests in tests). Same-package and undeclared imports pass; only an exact active import waiver suppresses a finding. JSON-round-tripped policies evaluate identically.",
+  statement: [
+    "An import between two declared packages gets the first violation in this order:",
+    "- shared-browser-safe: shared production code imports a Node or Bun module.",
+    "- db-no-orm-in-apps: app production code imports a banned ORM.",
+    "- A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.",
+    "- db-runtime-subpath: production code outside apps, hosts, and tooling imports the runtime subpath.",
+    "- db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.",
+    "- A custom rule denies it, unless the rule allows tests and a test imports it.",
+    "Same-package and undeclared imports pass.",
+    "Only an exact, active import waiver hides a finding.",
+    "JSON round trips change no answer.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, sections 1.1 (UI apps, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInApps; effect hosts; rules; active sunset waivers only), approved for SV1.",
   limits:
@@ -1997,8 +2034,18 @@ oracleProperty({
 });
 
 const COVERAGE_LAW = {
-  statement:
-    "compilePolicy matches each workspace to its exact packages entry or single matching glob; workspaceOf returns that declaration (with zones and allowedPaths) or nothing. evaluateWorkspaces reports undeclared-workspace, ambiguous-glob, stale-workspace (unused packages entry or missing db package), unused-glob, db-unique-owner (repeated db slice), and db-missing-export (db slice absent from the db package's exports), each carrying its rule metadata and subjects. JSON-round-tripped policies evaluate identically.",
+  statement: [
+    "Each workspace takes its exact package entry, else the single glob that matches it.",
+    "- A lookup returns that declaration, with its zones and allowed paths, or nothing.",
+    "The coverage check reports each problem with its rule metadata and subjects:",
+    "- undeclared-workspace: no entry or glob covers it.",
+    "- ambiguous-glob: several globs match it.",
+    "- stale-workspace: a package entry or the database package has no workspace.",
+    "- unused-glob: a glob covers no workspace.",
+    "- db-unique-owner: several workspaces own one database slice.",
+    "- db-missing-export: the database package does not export a slice.",
+    "A policy gives the same answers after a JSON round trip.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.1 (packages and globs, fail-closed coverage, unique db slices verified against exports), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry).",
   limits:
@@ -2514,8 +2561,15 @@ oracleProperty({
 });
 
 const STRICT_LAW = {
-  statement:
-    "strictOwnershipOf returns undefined for every workspace when the config has no Starship.oracle pack. With that pack, a shared, domain, or vendor workspace is always strict with an empty exclude list, whatever the strict rules say. A platform, app, or tooling workspace is strict only when a strict rule selects it: the rule's packages list names the workspace or its kind list holds the workspace's kind. It then gets the exclude globs of every selecting rule, in rule order with each glob once, and an empty list when no selecting rule declares exclude.",
+  statement: [
+    "Without the oracle pack, no workspace has strict ownership.",
+    "With the oracle pack:",
+    "- Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.",
+    "- A platform, app, or tooling workspace is strict only when a strict rule selects it.",
+    "- A rule selects a workspace by its name or by its kind.",
+    "- A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.",
+    "- It excludes nothing when no selecting rule declares a glob.",
+  ].join("\n"),
   authority:
     "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and platform, app, and tooling opt in through strict rules).",
   limits:

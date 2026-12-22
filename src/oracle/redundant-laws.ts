@@ -1,73 +1,63 @@
-import { readFileSync } from "node:fs";
-import { basename, join, posix, resolve } from "node:path";
-import type { SameFileGraph } from "./callee-graph.ts";
-import { sameFileGraph } from "./callee-graph.ts";
+import { basename, posix, resolve } from "node:path";
+import type { OwnedCode, PackageGraph } from "./callee-graph.ts";
+import { codeKey } from "./callee-graph.ts";
 import { isOracleFile } from "./files.ts";
-import { lawOwnsInProgram, parseProgram } from "./law-calls.ts";
 import { oracleMessage } from "./meta.ts";
-import { discoverOracleFiles, nearestPackage } from "./package-files.ts";
+import { nearestPackage } from "./package-files.ts";
+import type { OwnedLaw } from "./package-laws.ts";
+import { graphOfPackage, lawsInProgram, siblingLaws } from "./package-laws.ts";
 import type { RuleDefinition } from "./rule.ts";
 
-type OwnedLaw = {
-  readonly id: string;
-  readonly owns: ReadonlyArray<string>;
-};
-
 type CalleeCover = {
-  readonly file: string;
-  readonly callee: string;
+  readonly callee: OwnedCode;
   readonly law: string;
-  readonly caller: string;
+  readonly caller: OwnedCode;
 };
 
-type GraphOf = (file: string) => SameFileGraph | undefined;
-
-type OwnedFunction = {
-  readonly file: string;
-  readonly name: string;
-};
-
-const lawsCache = new Map<string, ReadonlyArray<OwnedLaw>>();
-
-const graphCache = new Map<string, SameFileGraph | undefined>();
-
-export function clearRedundantLawCaches(): void {
-  lawsCache.clear();
-  graphCache.clear();
+export function ownedCode(entry: string): OwnedCode | undefined {
+  const at = entry.indexOf("#");
+  const raw = (at < 0 ? entry : entry.slice(0, at)).replaceAll("\\", "/");
+  const file = posix.normalize(raw);
+  const name = at < 0 ? undefined : entry.slice(at + 1);
+  return raw.length === 0 || name === "" || file.startsWith("../") ? undefined : { file, name };
 }
 
-function ownedFunction(entry: string): OwnedFunction | undefined {
-  const at = entry.indexOf("#");
-  const raw = at < 0 ? "" : entry.slice(0, at).replaceAll("\\", "/");
-  const file = posix.normalize(raw);
-  const name = at < 0 ? "" : entry.slice(at + 1);
-  return raw.length === 0 || name.length === 0 || file.startsWith("../")
-    ? undefined
-    : { file, name };
+function callsBack(callee: OwnedCode, caller: OwnedCode, graph: PackageGraph): boolean {
+  const back = graph.reachOf(callee);
+  return caller.name === undefined
+    ? [...back].some((key) => key.startsWith(`${caller.file}#`))
+    : back.has(codeKey(caller));
+}
+
+function coverSize(callee: OwnedCode, caller: OwnedCode, graph: PackageGraph): number {
+  if (caller.name === undefined && caller.file === callee.file) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const reach = graph.reachOf(caller);
+  return codeKey(caller) !== codeKey(callee) &&
+    reach.has(codeKey(callee)) &&
+    !callsBack(callee, caller, graph)
+    ? reach.size
+    : 0;
 }
 
 function coverOf(
   law: OwnedLaw,
-  callee: OwnedFunction,
+  callee: OwnedCode,
   laws: ReadonlyArray<OwnedLaw>,
-  graph: SameFileGraph,
+  graph: PackageGraph,
 ): CalleeCover | undefined {
   let best: CalleeCover | undefined;
-  let bestReach = 0;
+  let bestSize = 0;
   for (const other of laws) {
     if (other === law || other.id === law.id) {
       continue;
     }
-    for (const caller of other.owns.flatMap((entry) => ownedFunction(entry) ?? [])) {
-      const reach = caller.file === callee.file ? graph.reachOf(caller.name) : new Set<string>();
-      if (
-        caller.name !== callee.name &&
-        reach.has(callee.name) &&
-        !graph.reachOf(callee.name).has(caller.name) &&
-        reach.size > bestReach
-      ) {
-        best = { file: callee.file, callee: callee.name, law: other.id, caller: caller.name };
-        bestReach = reach.size;
+    for (const caller of other.owns.flatMap((entry) => ownedCode(entry) ?? [])) {
+      const size = coverSize(callee, caller, graph);
+      if (size > bestSize) {
+        best = { callee, law: other.id, caller };
+        bestSize = size;
       }
     }
   }
@@ -77,17 +67,16 @@ function coverOf(
 function calleeCovers(
   law: OwnedLaw,
   laws: ReadonlyArray<OwnedLaw>,
-  graphOf: GraphOf,
+  graph: PackageGraph,
 ): ReadonlyArray<CalleeCover> | undefined {
   if (law.owns.length === 0) {
     return undefined;
   }
   const covers: Array<CalleeCover> = [];
   for (const entry of law.owns) {
-    const callee = ownedFunction(entry);
-    const graph = callee === undefined ? undefined : graphOf(callee.file);
+    const callee = ownedCode(entry);
     const cover =
-      callee === undefined || graph === undefined || !graph.units.has(callee.name)
+      callee?.name === undefined || !graph.isFunction(callee)
         ? undefined
         : coverOf(law, callee, laws, graph);
     if (cover === undefined) {
@@ -98,56 +87,28 @@ function calleeCovers(
   return covers;
 }
 
-function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-function lawsOfFile(path: string): ReadonlyArray<OwnedLaw> {
-  const cached = lawsCache.get(path);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const text = readText(path);
-  const program = text === undefined ? undefined : parseProgram(path, text);
-  const laws =
-    program === undefined ? [] : lawOwnsInProgram(program).map(({ id, owns }) => ({ id, owns }));
-  lawsCache.set(path, laws);
-  return laws;
-}
-
-function graphOfFile(path: string): SameFileGraph | undefined {
-  if (graphCache.has(path)) {
-    return graphCache.get(path);
-  }
-  const text = readText(path);
-  const program = text === undefined ? undefined : parseProgram(path, text);
-  const graph = program === undefined ? undefined : sameFileGraph(program);
-  graphCache.set(path, graph);
-  return graph;
-}
-
-function siblingLaws(packageDir: string, current: string): ReadonlyArray<OwnedLaw> {
-  return discoverOracleFiles(packageDir)
-    .map((file) => resolve(packageDir, file))
-    .filter((path) => path !== current)
-    .flatMap(lawsOfFile);
-}
-
-function describeCovers(covers: ReadonlyArray<CalleeCover>): string {
-  return covers
-    .map(
-      (cover) =>
-        `${cover.file}#${cover.callee} is in the call tree of ${cover.file}#${cover.caller}, which law "${cover.law}" owns`,
-    )
-    .join("; ");
+function describeCover({ callee, caller, law }: CalleeCover): string {
+  return caller.name === undefined && caller.file === callee.file
+    ? `${codeKey(callee)} is in ${caller.file}, which law "${law}" owns whole`
+    : `${codeKey(callee)} is in the call tree of ${codeKey(caller)}, which law "${law}" owns`;
 }
 
 function enclosingLaws(covers: ReadonlyArray<CalleeCover>): string {
   return [...new Set(covers.map((cover) => `"${cover.law}"`))].join(" and ");
+}
+
+function unjudgedCallees(covers: ReadonlyArray<CalleeCover>): ReadonlyArray<string> {
+  return covers.flatMap(({ callee, caller }) =>
+    caller.name === undefined && caller.file !== callee.file ? [codeKey(callee)] : [],
+  );
+}
+
+function evidence(covers: ReadonlyArray<CalleeCover>): string {
+  const enclosing = enclosingLaws(covers);
+  const unjudged = unjudgedCallees(covers);
+  return unjudged.length === 0
+    ? `@tanstack/oracles mutates every function in an owned function's static call tree, so ${enclosing} already judges these mutants, and the gap check reports any it does not kill.`
+    : `A whole-file owns entry covers only that file's own functions, so add ${unjudged.join(", ")} to the owns list of ${enclosing}, and the gap check reports any mutant it does not kill.`;
 }
 
 export const noRedundantCalleeLaw: RuleDefinition = {
@@ -155,7 +116,7 @@ export const noRedundantCalleeLaw: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Flag an oracleProperty whose owns entries are all functions that another law of the same package already reaches through a function it owns in the same source file; @tanstack/oracles mutates an owned function's whole static call tree, so the callee law repeats the caller law.",
+        "Flag an oracleProperty whose owns entries are all functions that another law of the same package already reaches through the code it owns, following calls across the package's relative imports; the callee law repeats the caller law.",
     },
     schema: [],
   },
@@ -167,20 +128,20 @@ export const noRedundantCalleeLaw: RuleDefinition = {
     }
     return {
       Program(node) {
-        const local = lawOwnsInProgram(node);
+        const local = lawsInProgram(filename, node);
         if (local.every((law) => law.owns.length === 0)) {
           return;
         }
         const laws: ReadonlyArray<OwnedLaw> = [...local, ...siblingLaws(owner.dir, filename)];
-        const graphOf: GraphOf = (file) => graphOfFile(join(owner.dir, file));
+        const graph = graphOfPackage(owner.dir);
         for (const law of local) {
-          const covers = calleeCovers(law, laws, graphOf);
+          const covers = calleeCovers(law, laws, graph);
           if (covers !== undefined) {
             const enclosing = enclosingLaws(covers);
             context.report({
               node: law.node,
               message: oracleMessage(
-                `Law "${law.id}" owns only functions another law already reaches in the same file: ${describeCovers(covers)}. @tanstack/oracles mutates every function in an owned function's static call tree, so ${enclosing} already judges these mutants, and the gap check reports any it does not kill. Fold "${law.id}" into ${enclosing}: move any promise its statement adds into the statement or model of ${enclosing}, then delete "${law.id}".`,
+                `Law "${law.id}" owns only functions another law of this package already reaches: ${covers.map(describeCover).join("; ")}. ${evidence(covers)} Fold "${law.id}" into ${enclosing}: move any promise its statement adds into the statement or model of ${enclosing}, then delete "${law.id}".`,
                 "oracle/no-redundant-callee-law",
               ),
             });

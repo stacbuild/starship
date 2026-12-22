@@ -186,6 +186,26 @@ export const EFFECT_RULE_META = {
         "src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds, and src/api.ts adds both",
     },
   },
+  "starship-effect/http-api-error-reporter-ignore": {
+    id: "starship-effect/http-api-error-reporter-ignore",
+    why: "A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Add `override readonly [ErrorReporter.ignore] = true;` to the class body and import ErrorReporter from effect.",
+      },
+      {
+        safety: "care",
+        text: "Remove httpApiStatus from an error no endpoint returns, so it stays a reported fault.",
+      },
+    ],
+    example: {
+      finding:
+        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}',
+      fixed:
+        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
+    },
+  },
 } satisfies { readonly [id: string]: EffectRuleMeta };
 
 export type EffectRuleId = keyof typeof EFFECT_RULE_META;

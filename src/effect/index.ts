@@ -29,6 +29,7 @@ export const EFFECT_RULES = {
   "starship-effect/no-ambient-time-or-random": "error",
   "starship-effect/prefer-inferred-service": "error",
   "starship-effect/one-http-api-group": "error",
+  "starship-effect/http-api-error-reporter-ignore": "error",
 } as const;
 
 export function createEffectJsPlugin(): EffectJsPluginDescriptor {

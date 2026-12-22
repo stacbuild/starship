@@ -92,12 +92,11 @@ the prose lives in the oracle's own strings and names, never in a comment:
 
 - **Each `oracleProperty` carries one law**, so a failure names the law it
   breaks. Its `law` option holds that law's prose:
-  - `statement` is three to five sentences, short enough to review at a
-    glance, in the domain terms `GLOSSARY.md` defines: the
-    promise over its domain ("For every ..."), the edges where it is easy to
-    get wrong, and what a caller sees when it breaks. Histories, mechanics,
-    and edge lists belong in the model, the constructed histories, or
-    `limits`.
+  - `statement` is a few plain rules, short enough to review at a glance, in
+    the domain terms `GLOSSARY.md` defines: the promise, the edges where it is
+    easy to get wrong, and what a caller sees when it breaks. Histories,
+    mechanics, and edge lists belong in the model, the constructed histories,
+    or `limits`. Follow [Write plain rules](#write-plain-rules).
   - `authority` points to where the rule is written: `GLOSSARY.md`, a
     `CONTEXT.md`, an ADR, or an external spec, in its own words where you
     can. It never names a person, a date, or a GitHub login. When the
@@ -107,7 +106,8 @@ the prose lives in the oracle's own strings and names, never in a comment:
   - `limits` is what the property does not establish, each limit with its
     reason about the code ("`slugify` drops every character outside ASCII"),
     never about who has not decided yet.
-  - Two lint rules enforce these limits, and both are opt-in through the
+  - `oracle/law-readability` checks the plain rules in every repository with
+    `Starship.oracle()`. Two more rules are opt-in through the
     oracle pack in `starship.config.ts`: `oracle/law-concise` caps each
     `statement` once `Starship.oracle({ maxStatementChars: 750 })` sets a
     limit, and `oracle/no-fake-attribution` rejects a person's approval
@@ -131,6 +131,42 @@ the prose lives in the oracle's own strings and names, never in a comment:
   `call // → result`) belongs with the package's own docs, such as its
   `CONTEXT.md`, when the team wants one outside the code. It never shows how
   production computes the answer.
+
+### Write plain rules
+
+A person approves the statement without reading the code, so
+`oracle/law-readability` holds each sentence to these rules:
+
+- Use at most 20 words. Each line, bullet, and sentence counts on its own.
+- Put the actor first and use the active voice and present tense: "The ledger
+  ignores a repeated request", never "Repeated requests are ignored".
+- State the rule. Leave out the proof preamble: "A refund pays once", never
+  "For every order, a refund pays once".
+- Write two sentences instead of joining clauses with a semicolon.
+- Say a comparison or an assignment in words: "at most the paid amount", never
+  `refund <= paid`.
+- Use the domain term, never a function or field name such as `priceMinor`.
+  Protocol and product names such as `base64url` and `iOS` pass, and the
+  rule's `allowTerms` option adds yours.
+
+**Give each promise its own bullet.** The lock file, `starship laws`, and
+`starship laws --diff` keep the line breaks of a statement, so write it as an
+array of lines:
+
+```ts
+statement: [
+  "A refund returns the paid amount to the buyer once.",
+  "- A second request for the same order returns the first refund.",
+  "- A refund never exceeds the paid amount.",
+  "- An unpaid order gets a refusal that names the order.",
+].join("\n"),
+```
+
+**Never restate a dependency's law in a wrapper.** When a one-line function
+passes its arguments to a function another package owns, that package's law
+already states the arithmetic. The wrapper's law states only what the wrapper
+adds, such as which amount it passes, and it belongs in the law of the
+workflow that calls the wrapper.
 
 Avoid the two generic openings: a statement that says the code does what its
 documentation promises, and a law that restates the implementation. A model
@@ -444,13 +480,22 @@ Techniques: `guide.md`, "Histories", in the reference docs.
     investigate it as step 8 says.
   - Several oracles may own the same function. A mutant counts as killed when
     any of its owners kills it.
-  - Never mint a law for a helper that another law's owned function already
-    calls in the same file: owning `settle` already mutates the
-    `retryDelaySeconds` and `isLastTry` it calls, so separate `retry-delay`
-    and `last-try` laws repeat `settle`. State the helper's promise in the
-    caller's law instead (lint `oracle/no-redundant-callee-law`). A helper in
-    its own module that other modules call, such as `admin-rules.ts` beside
-    `admin.ts`, keeps its own law.
+  - Never mint a law for helpers that another law's owned code already calls,
+    in the same file or in a module it imports by relative path: owning
+    `settle` already mutates the `retryDelaySeconds` and `isLastTry` it calls,
+    so separate `retry-delay` and `last-try` laws repeat `settle`. State the
+    helper's promise in the caller's law instead (lint
+    `oracle/no-redundant-callee-law`).
+  - A whole-file entry (`src/admin.ts`) owns that file's functions and not the
+    functions they call in other files. List those too:
+    `owns: ["src/admin.ts", "src/admin-rules.ts"]`.
+  - A module that several workflows share, such as a glob matcher, may keep one
+    law of its own when that law owns the whole file (`src/glob.ts`).
+  - Group cohesive promises into one law (lint `oracle/no-sibling-law-sprawl`).
+    Laws in one file that share an `owns` list and a driver must stay at 3 or
+    fewer, and two of them whose statements total at most 700 characters are
+    one law. The same 700-character limit applies to laws anywhere in the
+    package that own only one source file of at most 120 non-blank lines.
 
 An oracle file registers its tests only through `oracleProperty`, or through a
 project helper that forwards a literal `owns` list to it. Import every part of

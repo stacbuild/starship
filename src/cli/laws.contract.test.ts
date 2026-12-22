@@ -153,6 +153,60 @@ describe("starship laws", () => {
     );
   });
 
+  test("keeps the line breaks of a statement and wraps each bullet under its own text, in full and in a diff", () => {
+    const dir = repo(
+      CONFIG,
+      LOCK.replace(
+        "For every order, the old rule held.",
+        `|-\n    The old rule:\n\n    - ${"held for every order and ".repeat(5)}stopped.`,
+      ),
+    );
+    const file = join(dir, "packages/stripe/src/http/client.oracle.test.ts");
+    const bullet = `${"the client waits and ".repeat(5)}retries.`;
+    writeFileSync(
+      file,
+      `${IMPORT}\n${lawCall("stripe-retry", ["src/http/client.ts#retry"], `A failed call:\n- ${bullet}\n- fails.`)}\n`,
+    );
+    const added = lawCall("stripe-calls", ["src/http/client.ts"], `Calls:\n\n- ${bullet}\n- end.`);
+    writeFileSync(join(dir, "packages/stripe/src/calls.oracle.test.ts"), `${IMPORT}\n${added}\n`);
+
+    const text = laws(dir, "--diff").stdout;
+    expect(text).toContain(
+      [
+        "          The old rule:",
+        "",
+        "          - held for every order and held for every order and held for every order and held for",
+        "            every order and held for every order and stopped.",
+        "",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      [
+        "      • calls  [1 owns]  [NEW]",
+        "          Calls:",
+        "",
+        "          - the client waits and the client waits and the client waits and the client waits and",
+        "            the client waits and retries.",
+        "          - end.",
+        "",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      [
+        "          - For every failed call, the client retries twice.",
+        "          + A failed call:",
+        "            - the client waits and the client waits and the client waits and the client waits",
+        "              and the client waits and retries.",
+        "            - fails.",
+        "",
+      ].join("\n"),
+    );
+    expect(text.split("\n").every((line) => line === line.trimEnd())).toBe(true);
+    expect(JSON.parse(laws(dir, "--json", "--package", "stripe").stdout)).toMatchObject({
+      laws: [{ statement: `Calls:\n\n- ${bullet}\n- end.` }, {}],
+    });
+  });
+
   test("--diff --brief prints only pending laws, one line each, and --diff reports a clean lock in one line", () => {
     const dir = repo(CONFIG, LOCK);
     expect(laws(dir, "--diff", "--brief").stdout).toBe(

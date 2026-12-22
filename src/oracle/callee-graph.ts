@@ -1,9 +1,24 @@
+import { join, relative } from "node:path";
 import type { AstNode } from "./ast.ts";
-import { isValueWrapper, programStatements, single, unwrap } from "./ast.ts";
+import { isAstNode, isValueWrapper, list, programStatements, single, unwrap } from "./ast.ts";
+import type { LoadProgram } from "./module-links.ts";
+import { importedSite, importLinks } from "./module-links.ts";
 
-export type SameFileGraph = {
-  readonly units: ReadonlySet<string>;
-  readonly reachOf: (caller: string) => ReadonlySet<string>;
+export type OwnedCode = {
+  readonly file: string;
+  readonly name: string | undefined;
+};
+
+export type PackageGraph = {
+  readonly isFunction: (code: OwnedCode) => boolean;
+  readonly reachOf: (caller: OwnedCode) => ReadonlySet<string>;
+};
+
+type FileUnits = {
+  readonly functions: ReadonlyMap<string, ReadonlyArray<AstNode>>;
+  readonly data: ReadonlyMap<string, AstNode>;
+  readonly classes: ReadonlyMap<string, AstNode>;
+  readonly statements: ReadonlyArray<AstNode>;
 };
 
 const FUNCTION_VALUES: ReadonlySet<string> = new Set([
@@ -36,26 +51,58 @@ function declarationOf(statement: AstNode): AstNode {
     : statement;
 }
 
-function functionUnits(program: AstNode): ReadonlyMap<string, ReadonlyArray<AstNode>> {
-  const units = new Map<string, Array<AstNode>>();
+function isRuntimeStatement(statement: AstNode): boolean {
+  return (
+    statement.type !== "ImportDeclaration" &&
+    statement.type !== "ExportAllDeclaration" &&
+    statement.type !== "ExportNamedDeclaration"
+  );
+}
+
+function classFunctions(node: AstNode): ReadonlyArray<readonly [string, AstNode]> {
+  const members = isAstNode(node.body) ? list(node.body.body) : [];
+  return members.flatMap((member) => {
+    const value = unwrap(single(member.value));
+    const name = member.computed === true ? undefined : member.key?.name;
+    return name !== undefined && value !== undefined && FUNCTION_VALUES.has(value.type)
+      ? [[`${node.id?.name ?? "<class>"}.${name}`, value] as const]
+      : [];
+  });
+}
+
+function fileUnits(program: AstNode): FileUnits {
+  const functions = new Map<string, Array<AstNode>>();
+  const data = new Map<string, AstNode>();
+  const classes = new Map<string, AstNode>();
+  const statements = programStatements(program).map(declarationOf).filter(isRuntimeStatement);
   const add = (name: string | undefined, node: AstNode): void => {
     if (name !== undefined) {
-      units.set(name, [...(units.get(name) ?? []), node]);
+      functions.set(name, [...(functions.get(name) ?? []), node]);
     }
   };
-  for (const statement of programStatements(program).map(declarationOf)) {
+  for (const statement of statements) {
     if (statement.type === "FunctionDeclaration" && single(statement.body) !== undefined) {
       add(statement.id?.name, statement);
     } else if (statement.type === "VariableDeclaration" && statement.kind === "const") {
       for (const declarator of statement.declarations ?? []) {
         const init = unwrap(declarator.init);
-        if (declarator.id?.type === "Identifier" && FUNCTION_VALUES.has(init?.type ?? "")) {
-          add(declarator.id.name, init ?? declarator);
+        if (declarator.id?.type !== "Identifier" || init === undefined) {
+          continue;
         }
+        if (FUNCTION_VALUES.has(init.type)) {
+          add(declarator.id.name, init);
+        } else {
+          data.set(declarator.id.name ?? "", init);
+        }
+      }
+    } else if (statement.type === "ClassDeclaration") {
+      classes.set(statement.id?.name ?? "default", statement);
+      for (const [name, body] of classFunctions(statement)) {
+        add(name, body);
       }
     }
   }
-  return units;
+  return { functions, data, classes, statements };
 }
 
 function bindPattern(pattern: AstNode | null | undefined, bound: Set<string>): void {
@@ -116,7 +163,13 @@ function bindingsOf(node: AstNode, bound: Set<string>): void {
   }
 }
 
-function freeNames(unit: AstNode): ReadonlySet<string> {
+type NameScan = {
+  readonly unit: AstNode;
+  readonly text: AstNode | undefined;
+  readonly intoFunctions: boolean;
+};
+
+function freeNames({ unit, text, intoFunctions }: NameScan): ReadonlySet<string> {
   const referenced = new Set<string>();
   const bound = new Set<string>();
   const visit = (node: AstNode | null | undefined): void => {
@@ -130,16 +183,29 @@ function freeNames(unit: AstNode): ReadonlySet<string> {
     if (node.type.startsWith("TS") && node.type !== "TSParameterProperty") {
       return;
     }
+    if (!intoFunctions && FUNCTION_VALUES.has(node.type)) {
+      return;
+    }
     bindingsOf(node, bound);
     switch (node.type) {
       case "Identifier":
+      case "JSXIdentifier":
         referenced.add(node.name ?? "");
         return;
       case "MemberExpression":
+        if (node.object?.type === "Identifier" && node.computed !== true) {
+          referenced.add(`${node.object.name ?? ""}.${node.property?.name ?? ""}`);
+        }
         visit(node.object);
         if (node.computed === true) {
           visit(node.property);
         }
+        return;
+      case "JSXAttribute":
+        visit(single(node.value));
+        return;
+      case "JSXMemberExpression":
+        visit(node.object);
         return;
       case "LabeledStatement":
         visit(single(node.body));
@@ -164,8 +230,8 @@ function freeNames(unit: AstNode): ReadonlySet<string> {
     }
   };
   bindingsOf(unit, bound);
-  visit(single(unit.body));
-  return new Set([...referenced].filter((name) => !bound.has(name)));
+  visit(text);
+  return new Set([...referenced].filter((name) => !bound.has(name.split(".")[0] ?? "")));
 }
 
 function childrenOf(value: unknown): ReadonlyArray<AstNode> {
@@ -176,31 +242,104 @@ function childrenOf(value: unknown): ReadonlyArray<AstNode> {
   return Array.isArray(value) ? value.flatMap((item: unknown) => childrenOf(item)) : [];
 }
 
-export function sameFileGraph(program: AstNode): SameFileGraph {
-  const units = functionUnits(program);
-  const names = new Set(units.keys());
-  const edges = new Map(
-    [...units].map(([name, nodes]) => [
-      name,
-      new Set(nodes.flatMap((node) => [...freeNames(node)].filter((free) => names.has(free)))),
-    ]),
-  );
+export function codeKey({ file, name }: OwnedCode): string {
+  return name === undefined ? file : `${file}#${name}`;
+}
+
+function functionNames(node: AstNode): ReadonlySet<string> {
+  return freeNames({ unit: node, text: single(node.body), intoFunctions: true });
+}
+
+function wholeNames(node: AstNode): ReadonlySet<string> {
+  return freeNames({ unit: node, text: node, intoFunctions: true });
+}
+
+export function packageGraph(packageDir: string, load: LoadProgram): PackageGraph {
+  const files = new Map<string, FileUnits | undefined>();
+  const edges = new Map<string, ReadonlyArray<OwnedCode>>();
   const reachable = new Map<string, ReadonlySet<string>>();
-  const reachOf = (start: string): ReadonlySet<string> => {
-    const cached = reachable.get(start);
+
+  const unitsOf = (file: string): FileUnits | undefined => {
+    if (!files.has(file)) {
+      const program = load(join(packageDir, file));
+      files.set(file, program === undefined ? undefined : fileUnits(program));
+    }
+    return files.get(file);
+  };
+
+  const isUnit = ({ file, name = "" }: OwnedCode): boolean => {
+    const units = unitsOf(file);
+    return units?.functions.has(name) === true || units?.data.has(name) === true;
+  };
+
+  const resolved = (file: string, names: Iterable<string>): ReadonlyArray<OwnedCode> => {
+    const path = join(packageDir, file);
+    const program = load(path);
+    const links = program === undefined ? undefined : importLinks(program);
+    return [...names].flatMap((name) => {
+      const site =
+        links?.has(name.split(".")[0] ?? "") === true
+          ? importedSite(path, name, load)
+          : { path, name };
+      const code =
+        site === undefined
+          ? undefined
+          : {
+              file: relative(packageDir, site.path).replaceAll("\\", "/"),
+              name: site.name,
+            };
+      return code !== undefined && isUnit(code) ? [code] : [];
+    });
+  };
+
+  const namesOf = ({ file, name }: OwnedCode): ReadonlyArray<string> => {
+    const units = unitsOf(file);
+    if (units === undefined) {
+      return [];
+    }
+    if (name === undefined) {
+      return units.statements.flatMap((statement) => [...wholeNames(statement)]);
+    }
+    const functions = units.functions.get(name) ?? [];
+    const data = units.data.get(name);
+    const declared = units.classes.get(name);
+    return [
+      ...functions.flatMap((node) => [...functionNames(node)]),
+      ...(data === undefined ? [] : freeNames({ unit: data, text: data, intoFunctions: false })),
+      ...(declared === undefined ? [] : wholeNames(declared)),
+    ];
+  };
+
+  const edgesOf = (code: OwnedCode): ReadonlyArray<OwnedCode> => {
+    const key = codeKey(code);
+    const known = edges.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const found = resolved(code.file, new Set(namesOf(code)));
+    edges.set(key, found);
+    return found;
+  };
+
+  const reachOf = (start: OwnedCode): ReadonlySet<string> => {
+    const cached = reachable.get(codeKey(start));
     if (cached !== undefined) {
       return cached;
     }
     const seen = new Set<string>();
-    const queue = [...(edges.get(start) ?? [])];
+    const queue = [...edgesOf(start)];
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      if (!seen.has(next)) {
-        seen.add(next);
-        queue.push(...(edges.get(next) ?? []));
+      if (!seen.has(codeKey(next))) {
+        seen.add(codeKey(next));
+        queue.push(...edgesOf(next));
       }
     }
-    reachable.set(start, seen);
+    reachable.set(codeKey(start), seen);
     return seen;
   };
-  return { units: names, reachOf };
+
+  return {
+    isFunction: ({ file, name = "" }) => unitsOf(file)?.functions.has(name) === true,
+    reachOf,
+  };
 }

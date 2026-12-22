@@ -145,7 +145,7 @@ const GOOD_ORACLE = lines(
   'import { isAdult } from "./adult.ts";',
   "oracleProperty({",
   '  id: "adult",',
-  '  law: { statement: "For every age.", authority: "Fixture.", limits: "None." },',
+  '  law: { statement: "An age of 18 or more is adult.", authority: "Fixture.", limits: "None." },',
   '  owns: ["src/adult.ts#isAdult"],',
   "  model: (age: number) => age >= 18,",
   "  histories: { arbitrary: fc.integer({ min: 0, max: 120 }), runs: 10, fixedSeeds: [1] },",
@@ -342,7 +342,7 @@ describe("starship lint with the opt-in oracle law rules", () => {
       'import { oracleProperty } from "@stacbuild/starship/oracle";',
       'const WHO = "Ada (GitHub ada)";',
       "const LAW = {",
-      '  statement: ["For every order, a refund pays once", "and never more than was paid."].join(" "),',
+      '  statement: ["A refund of any order pays once,", "and never over the paid amount."].join(" "),',
       "  authority: `Decision by ${WHO}, 2026-01-02`,",
       "};",
       'oracleProperty({ id: "refund", law: LAW });',
@@ -380,7 +380,7 @@ describe("starship lint with the opt-in oracle law rules", () => {
     expect(
       diagnostics.some((diagnostic) =>
         diagnostic.message.includes(
-          "This law.statement has 65 characters, over the 40-character limit.",
+          "This law.statement has 64 characters, over the 40-character limit.",
         ),
       ),
     ).toBe(true);

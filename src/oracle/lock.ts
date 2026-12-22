@@ -74,6 +74,12 @@ const WRAP_WIDTH = 88;
 
 const BLOCK_INDENT = "    ";
 
+const BULLET = "- ";
+
+const BULLET_CONTINUATION = "  ";
+
+const LINE_BREAK_MARK = "\u23ce";
+
 const PLAIN_KEY = /^[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)*$/;
 
 const YAML_WORDS: ReadonlySet<string> = new Set([
@@ -212,10 +218,30 @@ export function wrapWords(text: string, width: number): ReadonlyArray<string> {
   return lines;
 }
 
-function foldedField(name: string, text: string): ReadonlyArray<string> {
+export function wrapLawText(text: string, width: number): ReadonlyArray<string> {
+  return text.split("\n").flatMap((line) => {
+    if (line.length === 0) {
+      return [""];
+    }
+    return line.startsWith(BULLET)
+      ? wrapWords(line.slice(BULLET.length), width - BULLET.length).map(
+          (part, index) => `${index === 0 ? BULLET : BULLET_CONTINUATION}${part}`,
+        )
+      : wrapWords(line, width);
+  });
+}
+
+function blockLine(line: string): string {
+  return line.length === 0 ? "" : `${BLOCK_INDENT}${line}`;
+}
+
+function textField(name: string, text: string): ReadonlyArray<string> {
   const normalized = normalizeLawText(text);
   if (normalized.length === 0) {
     return [`  ${name}: ""`];
+  }
+  if (normalized.includes("\n")) {
+    return [`  ${name}: |-`, ...normalized.split("\n").map(blockLine)];
   }
   return [
     `  ${name}: >-`,
@@ -249,8 +275,8 @@ export function formatOracleLock(laws: ReadonlyArray<LockedLaw>): string {
       "",
       `${yamlKey(law.id)}:`,
       `  package: ${JSON.stringify(law.package)}`,
-      ...foldedField("statement", law.statement),
-      ...(law.limits === undefined ? [] : foldedField("limits", law.limits)),
+      ...textField("statement", law.statement),
+      ...(law.limits === undefined ? [] : textField("limits", law.limits)),
     );
   }
   return `${lines.join("\n")}\n`;
@@ -315,7 +341,7 @@ export function diffOracleLock(
 }
 
 function lockWords(text: string): ReadonlyArray<string> {
-  return text.length === 0 ? [] : text.split(" ");
+  return text.length === 0 ? [] : text.replaceAll("\n", ` ${LINE_BREAK_MARK} `).split(/ +/);
 }
 
 type DiffRun = {
@@ -357,10 +383,18 @@ export function wordHunks(before: string, after: string, context = 4): ReadonlyA
   return current === undefined ? hunks : [...hunks, current.join(" ")];
 }
 
+function detailLines(name: string, text: string): ReadonlyArray<string> {
+  const [first = "", ...rest] = text.split("\n");
+  return [
+    `      ${name}: ${first}`,
+    ...rest.map((line) => (line.length === 0 ? "" : `        ${line}`)),
+  ];
+}
+
 function lawLines(law: LockedLaw): ReadonlyArray<string> {
   return [
-    `      statement: ${law.statement}`,
-    ...(law.limits === undefined ? [] : [`      limits: ${law.limits}`]),
+    ...detailLines("statement", law.statement),
+    ...(law.limits === undefined ? [] : detailLines("limits", law.limits)),
   ];
 }
 

@@ -248,7 +248,7 @@ builders outside apps, tooling, the effect pack's `hosts`, and tests;
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
 randomness; `no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
-`one-http-api-group`; and the opt-in `no-vendor-transport`) wired into
+`one-http-api-group`; `http-api-error-reporter-ignore`; and the opt-in `no-vendor-transport`) wired into
 [`@stacbuild/starship/lint`](reference/exports.md#lint).
 
 ---
@@ -450,17 +450,19 @@ that cannot rename every file in one PR stages the rest with a sunset
    workspace outside an E2E workspace), written with
    `@stacbuild/starship/oracle`:**
    - **Laws:** each `oracleProperty` states one human-approved law (its `law`:
-     a "For every ..." statement, the authority behind it, and its limits) and
+     a statement in plain rules, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
      changes one. `Starship.oracle({ maxStatementChars })` turns on
      `oracle/law-concise`, which keeps each statement short enough to review
      at a glance, and `Starship.oracle({ banFakeAttribution: true })` turns on
      `oracle/no-fake-attribution`, which rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
-     cannot prove who approved a law. `oracle/no-redundant-callee-law`
-     rejects a law that owns only helpers another law's owned function
-     already calls in the same file: the gap check mutates that caller's
-     whole call tree, so the helper law repeats it.
+     cannot prove who approved a law. `oracle/law-readability`
+     holds statements to short active sentences and bullets.
+     `oracle/no-redundant-callee-law` rejects a law that owns only helpers
+     another law's code already calls anywhere in the package, and
+     `oracle/no-sibling-law-sprawl` rejects several short laws over one
+     harness or one small module.
    - **The law lock:** with `Starship.oracle({ lock: {} })`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle

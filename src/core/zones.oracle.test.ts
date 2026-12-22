@@ -7,8 +7,15 @@ import type { CompiledPolicy, CompiledWorkspace, RuleMeta, ZoneRule } from "./sc
 import { evaluateZones, shadowedZonePaths } from "./zones.ts";
 
 const LAW = {
-  statement:
-    "shadowedZonePaths(zones) reports, in declaration order, each path P of a zone for which an earlier zone has a path Q with globCovers(Q, P), naming both zones and paths and taking the first such Q. globCovers(Q, P) holds only when every file matchGlobWithin(P, file) accepts, matchGlobWithin(Q, file) accepts too, and it holds exactly when matchGlobWithin(Q, P) does for a P without * or ?. evaluateZones turns each report into a starship/shadowed-zone finding on starship.config.ts with its metadata; zones without overlap yield none.",
+  statement: [
+    "The zone check reports each path that a path of an earlier zone covers.",
+    "- Reports follow declaration order and name both zones and both paths.",
+    "- When several earlier paths cover it, the report takes the first.",
+    "- One glob covers another only when it holds every file the other holds.",
+    "- A glob covers a path without wildcards exactly when it holds that path.",
+    "- Each report becomes a shadowed-zone finding on starship.config.ts, with the rule's metadata.",
+    "- Zones without overlap give no report.",
+  ].join("\n"),
   authority:
     "Starship M2 blueprint, sections 0 (D6: shadowed zones are a dag-step finding and first match still wins) and 1.4 (globCovers and shadowedZonePaths).",
   limits:

@@ -88,6 +88,7 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-ambient-time-or-random": ["error", { ...scope, deterministicKinds, hosts }],
     "starship-effect/prefer-inferred-service": "error",
     "starship-effect/one-http-api-group": "error",
+    "starship-effect/http-api-error-reporter-ignore": "error",
   };
 }
 
@@ -116,7 +117,12 @@ function oracleRules(
     ],
     "oracle/law-concise": maxChars === undefined ? "off" : ["error", { maxChars }],
     "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
+    "oracle/law-readability": "error",
     "oracle/no-redundant-callee-law": "error",
+    "oracle/no-sibling-law-sprawl":
+      maxChars === undefined
+        ? "error"
+        : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }

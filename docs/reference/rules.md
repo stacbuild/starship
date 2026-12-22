@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 94 rules, grouped below by the export that reports them.
+Starship ships 97 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -14,8 +14,8 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/deadcode` | 2 |
 | `@stacbuild/starship/lint` | 24 |
 | `@stacbuild/starship/lint preset` | 1 |
-| `@stacbuild/starship/effect` | 11 |
-| `@stacbuild/starship/oracle` | 10 |
+| `@stacbuild/starship/effect` | 12 |
+| `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 9 |
 
 ## `@stacbuild/starship/core`
@@ -1239,6 +1239,22 @@ finding: src/api.ts declares the Orders and Refunds groups
 fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds, and src/api.ts adds both
 ```
 
+### `starship-effect/http-api-error-reporter-ignore`
+
+A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.
+
+Fixes:
+
+- `[safe]` Add `override readonly [ErrorReporter.ignore] = true;` to the class body and import ErrorReporter from effect.
+- `[care]` Remove httpApiStatus from an error no endpoint returns, so it stays a reported fault.
+
+Example:
+
+```text
+finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}
+fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
+```
+
 ## `@stacbuild/starship/oracle`
 
 ### `oracle/no-direct-tanstack`
@@ -1365,7 +1381,7 @@ Example:
 
 ```text
 finding: This law.statement has 1240 characters, over the 750-character limit.
-fixed:   statement: For every order, a refund returns the paid amount once and never more than was paid.
+fixed:   statement: A refund returns the paid amount once. It never exceeds that amount.
 ```
 
 ### `oracle/no-fake-attribution`
@@ -1384,21 +1400,56 @@ finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exc
 fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
 ```
 
+### `oracle/law-readability`
+
+A person approves every law in oracles.lock, often without the code open. Short active sentences and bullets in domain terms let them check each promise at a glance; formulas, proof preambles, passive verbs, and internal names make them read the implementation first.
+
+Fixes:
+
+- `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`
+- `[care]` Say formulas in words and replace internal names with the GLOSSARY.md term.
+- `[person]` Ask the owner to add a public protocol or product name to the rule's allowTerms option.
+
+Example:
+
+```text
+finding: For every order, refundMinor <= paidMinor; repeated requests are ignored by the ledger.
+fixed:   A refund never exceeds the paid amount. The ledger ignores a repeated request.
+```
+
 ### `oracle/no-redundant-callee-law`
 
-@tanstack/oracles mutates the whole static call tree of every function a law owns, so a law that owns only helpers another law's function already calls in the same file repeats that law: it splits one module's promise into micro-laws a person must approve one by one.
+A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.
 
 Fixes:
 
 - `[safe]` Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.
-- `[care]` When the helper is a rule of its own that other modules call, move it to its own module, such as \<name>-rules.ts; a law that owns a function in another file than its caller is never flagged because a separate module states a separate promise.
+- `[safe]` When the caller law owns a whole file and the helper lives in another one, add the helper to the caller law's owns list before you delete the callee law.
+- `[care]` When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
 Example:
 
 ```text
-finding: law "retry-delay" owns src/jobs-policy.ts#retryDelaySeconds, which settle calls, and law "settle" owns src/jobs-policy.ts#settle
-fixed:   law "settle" owns src/jobs-policy.ts#settle and states the retry delay; "retry-delay" is gone
+finding: law "partner-check" owns src/admin-rules.ts#approvalPartner, and law "admin" owns src/admin.ts, which imports and calls it
+fixed:   law "admin" owns src/admin.ts and src/admin-rules.ts#approvalPartner and states the partner check; "partner-check" is gone
+```
+
+### `oracle/no-sibling-law-sprawl`
+
+Several short laws over one harness or one tiny module split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. One law with a bullet per promise reads better and runs once.
+
+Fixes:
+
+- `[care]` Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.
+- `[care]` When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.
+- `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines
+fixed:   law "tokens" owns src/tokens.ts and states the three promises as bullets
 ```
 
 ## `@stacbuild/starship/cli`

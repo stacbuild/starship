@@ -35,17 +35,31 @@ function pkg(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-function findings(dir: string, oracleFile: string): ReadonlyArray<string> {
-  const rule = oraclePlugin.rules["no-redundant-callee-law"];
+function findings(
+  dir: string,
+  oracleFile: string,
+  name = "no-redundant-callee-law",
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> {
+  const rule = oraclePlugin.rules[name];
   const path = join(dir, oracleFile);
   const program = parseProgram(path, readFileSync(path, "utf8"));
   if (rule === undefined || program === undefined) {
     throw new Error(`cannot lint ${oracleFile}`);
   }
   const messages: Array<string> = [];
-  rule
-    .create({ filename: path, report: (report) => messages.push(report.message) })
-    .Program?.(program);
+  const context =
+    options === undefined
+      ? {
+          filename: path,
+          report: (report: { readonly message: string }) => messages.push(report.message),
+        }
+      : {
+          filename: path,
+          options,
+          report: (report: { readonly message: string }) => messages.push(report.message),
+        };
+  rule.create(context).Program?.(program);
   return messages;
 }
 
@@ -142,38 +156,178 @@ describe("oracle/no-redundant-callee-law", () => {
     }
   });
 
-  test("stays silent on cross-file callers, whole-file owns, partly covered laws, and mutual recursion", () => {
+  test("follows calls across relative imports, aliases, namespaces, re-exports, classes, and module data", () => {
     const dir = pkg({
-      "src/admin-rules.ts": lines(
-        "export const approvedNotice = (name: string) => `approved ${name}`;",
-        "export const declinedNotice = (name: string) => `declined ${name}`;",
+      "src/rules.ts": lines(
+        "export const partner = (id: string) => `partner ${id}`;",
+        "export const notice = (name: string) => `notice ${name}`;",
+        "export const rate = (n: number) => n * 2;",
+        "export default function plan(n: number) { return n + 1; }",
+        "export const unused = (n: number) => n;",
+      ),
+      "src/index.ts": lines(
+        'export * from "./rules.ts";',
+        'export { rate as fee } from "./rules.ts";',
       ),
       "src/admin.ts": lines(
-        'import { approvedNotice } from "./admin-rules.ts";',
-        "export const approve = (name: string) => approvedNotice(name);",
+        'import plan, { partner as approvalPartner } from "./rules.ts";',
+        'import * as Rules from "./index.ts";',
+        'import { fee } from "./index.js";',
+        'import type { unused } from "./rules.ts";',
+        "const TABLE = { double: fee(2) };",
+        "export class Admin extends Service()({",
+        "  make: gen(function* () { return { approve: (id: string) => approvalPartner(id) }; }),",
+        "}) {",
+        "  tell(name: string) { return Rules.notice(name); }",
+        "}",
+        "export const priced = (n: number) => TABLE.double + plan(n);",
+        "export type Unused = typeof unused;",
       ),
+      "src/admin.oracle.test.ts": lines(
+        IMPORT,
+        law("admin", ["src/admin.ts#Admin"]),
+        law("priced", ["src/admin.ts#priced"]),
+      ),
+      "src/rules.oracle.test.ts": lines(
+        IMPORT,
+        law("partner", ["src/rules.ts#partner"]),
+        law("notice", ["src/rules.ts#notice"]),
+        law("rate", ["src/rules.ts#rate"]),
+        law("plan", ["src/rules.ts#plan"]),
+        law("unused", ["src/rules.ts#unused"]),
+        law("mixed", ["src/rules.ts#partner", "src/rules.ts#unused"]),
+      ),
+    });
+
+    expect(flaggedLaws(dir, "src/rules.oracle.test.ts")).toEqual([
+      "partner",
+      "notice",
+      "rate",
+      "plan",
+    ]);
+    const messages = findings(dir, "src/rules.oracle.test.ts");
+    expect(messages[0]).toContain(
+      'src/rules.ts#partner is in the call tree of src/admin.ts#Admin, which law "admin" owns',
+    );
+    expect(messages[2]).toContain('Fold "rate" into "priced"');
+    expect(flaggedLaws(dir, "src/admin.oracle.test.ts")).toEqual([]);
+  });
+
+  test("prefers an explicit export over an earlier export star even when the explicit export cannot resolve locally", () => {
+    const dir = pkg({
+      "src/r.ts": lines(
+        "export const rule = (n: number) => n + 1;",
+        "export const ext = (n: number) => n + 2;",
+        "export const destr = (n: number) => n + 3;",
+        "export const Ns = (n: number) => n + 4;",
+      ),
+      "src/b.ts": "export const x = 1;\n",
+      "src/index.ts": lines(
+        'export * from "./r.ts";',
+        "export const rule = (n: number) => n * 2;",
+        'export { ext } from "ext-pkg";',
+        "export const { destr } = { destr: (n: number) => n };",
+        'export * as Ns from "./b.ts";',
+      ),
+      "src/caller.ts": lines(
+        'import { destr, ext, Ns, rule } from "./index.ts";',
+        "export const call = (n: number) => rule(n) + ext(n) + destr(n) + Number(Boolean(Ns));",
+      ),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("caller", ["src/caller.ts#call"]),
+        law("remote-rule", ["src/r.ts#rule"]),
+        law("remote-ext", ["src/r.ts#ext"]),
+        law("remote-destr", ["src/r.ts#destr"]),
+        law("remote-ns", ["src/r.ts#Ns"]),
+        law("local", ["src/index.ts#rule"]),
+      ),
+    });
+
+    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual(["local"]);
+  });
+
+  test("treats a whole-file owner as the owner of its functions and the caller of what they reach, and says which owns entries to add", () => {
+    const dir = pkg({
+      "src/admin-rules.ts": lines(
+        "export const approvalPartner = (id: string) => `partner ${id}`;",
+      ),
+      "src/admin.ts": lines(
+        'import { approvalPartner } from "./admin-rules.ts";',
+        "export const approve = wrap(function () { return approvalPartner('a'); });",
+        "export const local = (n: number) => n;",
+        "function wrap<A>(body: () => A): () => A { return body; }",
+      ),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("admin", ["./src/admin.ts"]),
+        law("partner", ["src/admin-rules.ts#approvalPartner"]),
+        law("local", ["src/admin.ts#local"]),
+        law("rules-module", ["src/admin-rules.ts"]),
+      ),
+    });
+
+    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual(["partner", "local"]);
+    const [, local = ""] = findings(dir, "src/laws.oracle.test.ts");
+    expect(local).toContain('src/admin.ts#local is in src/admin.ts, which law "admin" owns whole');
+    writeFiles(dir, {
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("admin", ["src/admin.ts"]),
+        law("partner", ["src/admin-rules.ts#approvalPartner"]),
+      ),
+    });
+    expect(findings(dir, "src/laws.oracle.test.ts")[0]).toContain(
+      'so add src/admin-rules.ts#approvalPartner to the owns list of "admin"',
+    );
+  });
+
+  test("stays silent on callers outside the package, whole-file callee laws, partly covered laws, and mutual recursion within and across files", () => {
+    const dir = pkg({
       "src/jobs-policy.ts": JOBS_POLICY,
       "src/parity.ts": lines(
         "export const isEven = (n: number): boolean => (n === 0 ? true : isOdd(n - 1));",
         "export const isOdd = (n: number): boolean => (n === 0 ? false : isEven(n - 1));",
       ),
+      "src/ping.ts": lines(
+        'import { pong } from "./pong.ts";',
+        "export const ping = (n: number): number => (n === 0 ? 0 : pong(n - 1));",
+      ),
+      "src/pong.ts": lines(
+        'import { ping } from "./ping.ts";',
+        "export const pong = (n: number): number => (n === 0 ? 1 : ping(n - 1));",
+      ),
+      "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
+      "nested/src/host.ts": lines(
+        'import { readsTicketFairy } from "../../src/jobs-policy.ts";',
+        "export const host = (n: number) => readsTicketFairy(n);",
+      ),
       "src/laws.oracle.test.ts": lines(
         IMPORT,
-        law("admin-notices", ["src/admin.ts#approve"]),
-        law("approved-notice", ["src/admin-rules.ts#approvedNotice"]),
-        law("whole-policy", ["src/jobs-policy.ts"]),
-        law("retry-delay", ["src/jobs-policy.ts#retryDelaySeconds"]),
-        law("settle-and-read", [
-          "src/jobs-policy.ts#isLastTry",
-          "src/jobs-policy.ts#readsTicketFairy",
-        ]),
+        law("policy-module", ["src/jobs-policy.ts"]),
         law("even", ["src/parity.ts#isEven"]),
         law("odd", ["src/parity.ts#isOdd"]),
+        law("ping", ["src/ping.ts"]),
+        law("pong", ["src/pong.ts#pong"]),
         law("missing", ["src/missing.ts#gone"]),
+      ),
+      "partial/package.json": JSON.stringify({ name: "@acme/partial" }),
+      "partial/src/jobs-policy.ts": JOBS_POLICY,
+      "partial/src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("settle", ["src/jobs-policy.ts#settle"]),
+        law("try-and-read", ["src/jobs-policy.ts#isLastTry", "src/missing.ts#gone"]),
+      ),
+      "nested/src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("host", ["src/host.ts#host"]),
+        law("reads", ["../src/jobs-policy.ts#readsTicketFairy"]),
       ),
     });
 
     expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual([]);
+    expect(flaggedLaws(dir, "partial/src/laws.oracle.test.ts")).toEqual([]);
+    expect(flaggedLaws(dir, "nested/src/laws.oracle.test.ts")).toEqual([]);
   });
 
   test("ignores names a caller shadows, reads only as a type or a property, or reaches through a wrapping call", () => {
@@ -224,5 +378,132 @@ describe("oracle/no-redundant-callee-law", () => {
       ),
     });
     expect(findings(loose, "src/jobs.oracle.test.ts")).toEqual([]);
+  });
+});
+
+type SprawlLaw = {
+  readonly owns: ReadonlyArray<string>;
+  readonly length: number;
+  readonly driver?: string;
+};
+
+const sized = (id: string, { owns, length, driver }: SprawlLaw): string =>
+  `oracleProperty({ id: "${id}", owns: ${JSON.stringify(owns)}, ${driver === undefined ? "" : `driver: ${driver}, `}law: { statement: "${"s".repeat(length)}" } });`;
+
+const moduleOf = (count: number): string =>
+  lines(
+    ...Array.from({ length: count }, (_, index) => `export const f${index} = () => ${index};\n`),
+  );
+
+const tokenLaws = (count: number, second: number): string =>
+  pkg({
+    "src/tokens.ts": moduleOf(count),
+    "src/other.ts": moduleOf(3),
+    "src/a.oracle.test.ts": lines(
+      IMPORT,
+      sized("hash", { owns: ["src/tokens.ts#f0", "src/tokens.ts#f1"], length: 300 }),
+    ),
+    "src/b.oracle.test.ts": lines(
+      IMPORT,
+      sized("code", { owns: ["src/tokens.ts"], length: second }),
+      sized("both", { owns: ["src/tokens.ts", "src/other.ts"], length: 10 }),
+      sized("other", { owns: ["src/other.ts#f0"], length: 10 }),
+    ),
+  });
+
+const sprawl = (
+  dir: string,
+  file: string,
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> => findings(dir, file, "no-sibling-law-sprawl", options);
+
+const folded = (
+  dir: string,
+  file: string,
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> =>
+  sprawl(dir, file, options)
+    .map((message) => /Fold "([^"]+)" into "([^"]+)"/.exec(message))
+    .map((match) => `${match?.[1] ?? ""} into ${match?.[2] ?? ""}`);
+
+const harness = (sizes: ReadonlyArray<number>, driver = "drive"): string =>
+  pkg({
+    "src/a.ts": moduleOf(200),
+    "src/b.ts": moduleOf(200),
+    "src/laws.oracle.test.ts": lines(
+      IMPORT,
+      "const drive = async () => undefined;",
+      ...sizes.map((length, index) =>
+        sized(`law-${index}`, {
+          owns: index % 2 === 0 ? ["src/a.ts", "src/b.ts#f1"] : ["./src/b.ts#f1", "src/a.ts"],
+          length,
+          driver,
+        }),
+      ),
+    ),
+  });
+
+describe("oracle/no-sibling-law-sprawl", () => {
+  test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
+    expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
+    expect(folded(harness([350, 700, 350]), "src/laws.oracle.test.ts")).toEqual([
+      "law-2 into law-0",
+    ]);
+    expect(folded(harness([700, 600, 100]), "src/laws.oracle.test.ts")).toEqual([
+      "law-2 into law-1",
+    ]);
+    expect(folded(harness([351, 700, 350]), "src/laws.oracle.test.ts")).toEqual([]);
+    expect(
+      folded(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+    ).toEqual([]);
+    expect(
+      folded(harness([150, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+    ).toEqual(["law-0 into law-1"]);
+    const fourShort = harness([100, 100, 100, 100]);
+    expect(folded(fourShort, "src/laws.oracle.test.ts")).toEqual([
+      "law-1 into law-0",
+      "law-2 into law-0",
+      "law-3 into law-0",
+    ]);
+    const fourLong = harness([700, 700, 700, 700]);
+    const longMessages = sprawl(fourLong, "src/laws.oracle.test.ts");
+    expect(longMessages).toHaveLength(3);
+    expect(longMessages[0]).toContain("more than 3 laws run one harness");
+    expect(longMessages[0]).toContain("Give distinct workflows their own driver or owns list");
+    expect(longMessages[0]).toEndWith("(run `starship explain oracle/no-sibling-law-sprawl`)");
+    expect(folded(harness([10, 10], "async (h) => h.run()"), "src/laws.oracle.test.ts")).toEqual([
+      "law-1 into law-0",
+    ]);
+  });
+
+  test("keeps laws with another driver, another owns set, no driver, or no static statement apart", () => {
+    const dir = pkg({
+      "src/a.ts": moduleOf(200),
+      "src/b.ts": moduleOf(200),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        "const drive = async () => undefined;",
+        "const other = async () => undefined;",
+        sized("first", { owns: ["src/a.ts", "src/b.ts"], length: 10, driver: "drive" }),
+        sized("driver", { owns: ["src/a.ts", "src/b.ts"], length: 10, driver: "other" }),
+        sized("inline", { owns: ["src/a.ts", "src/b.ts"], length: 10, driver: "async () => 1" }),
+        sized("owns", { owns: ["src/a.ts"], length: 10, driver: "drive" }),
+        sized("bare", { owns: ["src/a.ts", "src/b.ts"], length: 10 }),
+        'oracleProperty({ id: "opaque", owns: ["src/a.ts", "src/b.ts"], driver: drive, law: { statement: make() } });',
+      ),
+    });
+    expect(folded(dir, "src/laws.oracle.test.ts")).toEqual([]);
+  });
+
+  test("flags laws in any oracle file of the package that own only one module of at most 120 non-blank lines", () => {
+    const small = tokenLaws(120, 400);
+    expect(folded(small, "src/a.oracle.test.ts")).toEqual(["hash into code"]);
+    expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
+    expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
+      "each own only src/tokens.ts, a module of 120 non-blank lines",
+    );
+    expect(folded(tokenLaws(121, 400), "src/a.oracle.test.ts")).toEqual([]);
+    expect(folded(tokenLaws(120, 401), "src/a.oracle.test.ts")).toEqual([]);
+    expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 650 }])).toEqual([]);
   });
 });

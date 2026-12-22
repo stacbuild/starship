@@ -6,27 +6,29 @@
 
 allowed-paths:
   package: "@stacbuild/starship"
-  statement: >-
-    evaluateAllowedPath allows every file of a workspace that declares no allowedPaths,
-    and every test file. In a workspace that declares allowedPaths, a file is allowed
-    exactly when one of those paths holds it as matchGlobWithin judges it, so a path
-    names a file, a directory, or a glob of either; any other file is a
-    starship/allowed-paths finding that names the file, the workspace, and the allowed
-    paths joined by commas, and carries the allowed-paths metadata.
+  statement: |-
+    A workspace that declares no allowed paths accepts every file.
+    Every workspace accepts its test files.
+    A workspace with allowed paths accepts any other file exactly when one path holds it.
+    - A path names a file, a directory, or a glob of either.
+    - A file outside them becomes an allowed-paths finding with that rule's metadata.
+    - The finding names the file, the workspace, and the allowed paths joined by commas.
   limits: >-
     One workspace with up to three allowed paths from a fixed pool of a file, a
     directory, and globs; files come from a fixed pool of package-relative paths.
 
 dead-code-graph:
   package: "@stacbuild/starship"
-  statement: >-
-    findDeadCode(modules, entries, options) lists as dead exactly the reportable files
-    no chain of import, re-export, dynamic-import, or path-reference edges reaches from
-    an entry. It lists as unused exactly the exports of reached, reportable, non-public
-    modules that no reached module imports by name or default, loads through a namespace
-    or dynamic import, or re-exports by name or through export * from a module whose
-    matching export is itself used or public, following cycles; type exports appear only
-    when options.types holds. Every export of a public entry counts as used.
+  statement: |-
+    The dead list holds exactly the reportable files that no chain of edges reaches from an entry.
+    - Imports, re-exports, dynamic imports, and path references are edges.
+    The unused list holds each export without a use, in a reportable, non-public module that an entry reaches.
+    - A reached module uses the exports it imports by name or default.
+    - A namespace or dynamic import uses every export of its target.
+    - A named or star re-export passes on a use only when its own export has one or is public.
+    - Re-export cycles follow the same rules.
+    - Every export of a public entry has a use.
+    - Type exports appear only when the options ask for types.
   limits: >-
     Histories hold up to five modules over six files (the sixth is never a module, as a
     JSON or CSS target is not), export names a, b, and default, edges and re-exports
@@ -38,16 +40,17 @@ dead-code-graph:
 
 dependency-edges:
   package: "@stacbuild/starship"
-  statement: >-
-    For a declared source workspace, evaluateDependency reports the first violation
-    among: tooling-no-prod-import (non-tooling prod dep on tooling),
-    domain-vendor-isolation (domain or vendor on domain or vendor), kind-matrix (not
-    strictly lower in app > domain = vendor > platform > shared, except platform/shared
-    to own kind), ui-browser-boundary (UI app on non-shared/non-tooling outside
-    ui.allowServer), db-owner-required (domain/vendor without db on db package), and
-    matching custom rules (unless allowTests on devDependencies). Tooling and undeclared
-    sources pass; only an exact active dag-edge waiver suppresses a finding.
-    JSON-round-tripped policies evaluate identically.
+  statement: |-
+    A dependency of a declared workspace gets the first violation in this order:
+    - tooling-no-prod-import: non-tooling needs tooling in production.
+    - domain-vendor-isolation: a domain or vendor needs another domain or vendor.
+    - kind-matrix: the target is not lower in app, domain or vendor, platform, shared.
+    - ui-browser-boundary: a UI app needs another kind than shared or tooling, off its server allowlist.
+    - db-owner-required: a domain or vendor without a slice needs the database package.
+    - A custom rule denies it, except a dev dependency when the rule allows tests.
+    Platform and shared may use their own kind. Tooling and undeclared sources pass.
+    Only an exact, active dependency waiver hides a finding.
+    JSON round trips change no answer.
   limits: >-
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
@@ -55,13 +58,15 @@ dependency-edges:
 
 dependency-resolution:
   package: "@stacbuild/starship"
-  statement: >-
-    resolveDependency({ name, spec }, lookup) classifies a dependency spec: a valid
-    `workspace:<alias>@<range>` resolves by alias (workspace if in lookup.names, else
-    missing); `file:`, `link:`, `./`, `../`, or `/` paths call lookup.canonicalize once
-    with the protocol stripped and resolve via lookup.byCanonicalDir (else external);
-    `npm:` is external; any other spec resolves by name (workspace if in lookup.names,
-    missing for `workspace:`, else external). canonicalize runs only for path specs.
+  statement: |-
+    A dependency resolves by the form of its spec:
+    - A valid workspace alias resolves by the alias, and is missing when no workspace has that name.
+    - A file, link, relative, or absolute path resolves by its canonical directory, without its protocol.
+    - A path outside every workspace is external.
+    - An npm spec is external.
+    - Any other spec resolves by the dependency name.
+    - An unknown name is missing under the workspace protocol and external otherwise.
+    The resolver canonicalizes each path once, and never canonicalizes another spec.
   limits: >-
     Names come from a four-name pool (a, @s/b, c, x), paths from a five-path pool whose
     canonical directories a fixed table gives, and ranges from short fixed lists.
@@ -71,14 +76,15 @@ dependency-resolution:
 
 elementary-cycles:
   package: "@stacbuild/starship"
-  statement: >-
-    findCycles(graph, limit) lists elementary cycles across all keys and edge targets
-    (deduplicating repeated edges): each cycle starts at its least localeCompare vertex
-    with no repeated interior vertices and no duplicate rotations, ordered by ascending
-    localeCompare DFS up to limit (default MAX_REPORTED_CYCLES, 100). truncated holds
-    exactly when more than limit cycles exist, so acyclic graphs yield no cycles and
-    truncated false. Johnson's blocking, single-vertex skip, and stop-on-truncation
-    never exceed the baseline work bound.
+  statement: |-
+    The search lists the elementary cycles over all keys and edge targets of a graph.
+    - Repeated edges count once.
+    - Each cycle starts at its alphabetically first vertex and repeats no vertex inside.
+    - No two cycles are rotations of each other.
+    - Cycles come in alphabetical depth-first order, up to the limit, which defaults to 100.
+    - The result reports truncation exactly when more cycles exist than the limit.
+    - An acyclic graph gives no cycles and no truncation.
+    - Blocking, single-vertex skips, and early stops never cost more work than the baseline search.
   limits: >-
     Vertices are the six lowercase names a to f, whose localeCompare order is
     alphabetical, and explicit limits are whole numbers from 0 to 6 or 1000; the model
@@ -88,28 +94,32 @@ elementary-cycles:
 
 glob-matching:
   package: "@stacbuild/starship"
-  statement: >-
-    matchGlob(pattern, path) holds exactly when the pattern's segments match the path's
-    segments, where both are split on / or \ with empty and . segments dropped, *
-    matches any run of characters within one segment, ? matches one character, **
-    matches zero or more whole segments, and every other character matches itself.
-    matchGlobWithin(pattern, path) is matchGlob(pattern + '/**', path), and pathSegments
-    returns the path's segments.
+  statement: |-
+    A glob matches a path exactly when its segments match the path's segments.
+    - Both split on slashes and backslashes, and drop empty and single-dot segments.
+    - A star matches any run of characters within one segment.
+    - A question mark matches one character.
+    - A double star matches zero or more whole segments.
+    - Every other character matches itself.
+    A glob holds a path when the glob, extended by a double-star segment, matches the path.
+    Splitting a path returns exactly these segments.
   limits: >-
     Patterns and paths are built from a small vocabulary of segments with ., +, *, and ?
     characters; no brace or class syntax.
 
 import-boundaries:
   package: "@stacbuild/starship"
-  statement: >-
-    For a declared package importing another, evaluateImport reports the first violation
-    among: shared-browser-safe (node:/bun: in shared non-test), db-no-orm-in-apps
-    (banned ORM in app non-test), dependency rules (tests as devDependencies; UI
-    ui.allowServer allowed only under ui.serverPaths), db-runtime-subpath (runtime
-    subpath outside app/host/tooling/test), db-slice-isolation (db owner outside root,
-    own slice, or allowedSubpaths), and matching custom rules (unless allowTests in
-    tests). Same-package and undeclared imports pass; only an exact active import waiver
-    suppresses a finding. JSON-round-tripped policies evaluate identically.
+  statement: |-
+    An import between two declared packages gets the first violation in this order:
+    - shared-browser-safe: shared production code imports a Node or Bun module.
+    - db-no-orm-in-apps: app production code imports a banned ORM.
+    - A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.
+    - db-runtime-subpath: production code outside apps, hosts, and tooling imports the runtime subpath.
+    - db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.
+    - A custom rule denies it, unless the rule allows tests and a test imports it.
+    Same-package and undeclared imports pass.
+    Only an exact, active import waiver hides a finding.
+    JSON round trips change no answer.
   limits: >-
     Up to six declared packages, one database package with default or custom prefix and
     runtime subpath, two custom rules whose deny is one selector or a list of exact
@@ -119,17 +129,18 @@ import-boundaries:
 
 module-specifiers:
   package: "@stacbuild/starship"
-  statement: >-
-    matchPackagePattern(pattern, specifier) holds exactly when the pattern matches
-    packageNameOf(specifier), where * matches any run of characters other than / and
-    every other character matches itself, so @scope/* matches every package of the scope
-    and node:fs matches node:fs/promises; matchModulePattern holds when the pattern
-    matches the specifier or a prefix of it ending before a /, so @a/b/* matches
-    @a/b/c/d but not @a/b. Relative and absolute specifiers match no pattern.
-    exportTargets(exports, main, subpath) returns the exact key's targets, else the
-    targets of every single-* key whose prefix and suffix bracket the subpath, with *
-    replaced by the middle; without exports it returns main (else index) for the root
-    and the subpath otherwise.
+  statement: |-
+    A package pattern matches a specifier exactly when it matches the specifier's package name.
+    - A star matches any run of characters except a slash.
+    - Every other character matches itself.
+    A module pattern matches a specifier, or a prefix of it that ends before a slash.
+    - So @a/b/* matches @a/b/c/d but not @a/b.
+    Relative and absolute specifiers match no pattern.
+    An export lookup returns the targets of the exact key.
+    - Without that key, it returns the targets of every single-star key that brackets the subpath.
+    - The bracketed middle replaces the star in those targets.
+    - Without an exports map, the root returns the main file, else index.
+    - Any other subpath then returns itself.
   limits: >-
     Patterns and specifiers come from a fixed vocabulary of package names, scope globs,
     node: and bun: modules, relative and absolute paths, and names with . + ?
@@ -138,16 +149,20 @@ module-specifiers:
 
 next-objective-order:
   package: "@stacbuild/starship"
-  statement: >-
-    chooseObjective returns the first of: a Setup for the setup finding that blocks most
-    (all, lint, oracle, none; ties keep input order); the oracle-lock HumanGate when the
-    lock differs; the top cluster, ranked by layer (inputs, architecture, static, specs,
-    context), fix class (blocking, structural, local, cosmetic), workspace kind (shared,
-    platform, domain or vendor, app, tooling, none), more findings, rule id, then key,
-    or a person-only HumanGate when no way of its rule is safe or care; the next rung;
-    else Done. classifyRule gives each rule a layer and fix class. A cluster groups
-    findings by rule and group, keeps 5 files (most findings, then path) and 10 samples,
-    and counts the rest as omitted. NextOutput survives a JSON round trip.
+  statement: |-
+    The next command picks the first objective that applies:
+    - The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.
+    - A person's approval, when the oracle lock differs.
+    - The top cluster, or a person's decision without a safe or care fix.
+    - The next rung, else done.
+    Clusters rank by layer, fix class, kind, most findings, rule id, then key.
+    - Layers: inputs, architecture, static, specs, context.
+    - Fix classes: blocking, structural, local, cosmetic.
+    - Kinds: shared, platform, domain or vendor, app, tooling, none.
+    Every rule has a layer and a fix class.
+    A cluster groups findings by rule and group.
+    It keeps 10 samples and 5 files, most findings then path, and counts the rest.
+    The output survives a JSON round trip.
   limits: >-
     Findings come from a fourteen-rule pool that spans every layer and fix class, five
     groups, three workspaces, and eight files; classifyRule is judged on every listed id
@@ -156,16 +171,18 @@ next-objective-order:
 
 next-rung-ladder:
   package: "@stacbuild/starship"
-  statement: >-
-    rungStates puts each rung of the ladder (sunsets, papercuts, kinds, ui, database,
-    ambientEnv, tsconfig, lintBugs, lintStyle, deadCode, testing, effect,
-    effect-transport, fileSize, thinShell, oracle, oracle-first-law, oracle-strict,
-    oracle-lock, oracle-law-hygiene, e2e, prose, context) in on when its guard is
-    configured, else in missing when its repository signal applies, else in skipped with
-    a reason, each list in ladder order. nextRung returns the first missing rung with
-    its layer, skill, verify command, the peer install when oracle peers are missing,
-    and a comment-free starship.config.ts snippet sized from the signals, or nothing
-    when no rung is missing.
+  statement: |-
+    The ladder sorts every rung into one list, in ladder order:
+    - On, when the config sets its guard.
+    - Missing, when the guard is absent and the repository needs it.
+    - Skipped, with a reason, otherwise.
+    The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
+    Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.
+    Oracle lock, law hygiene, e2e, prose, and context come last.
+    The next rung is the first missing one, or nothing.
+    - It carries a layer, a skill, and a verify command.
+    - It adds the peer install when oracle peers are missing.
+    - Its config snippet has no comments and takes its sizes from the repository.
   limits: >-
     One to 24 repositories per history, each with one to four workspaces over a
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
@@ -174,44 +191,49 @@ next-rung-ladder:
 
 pack-layers:
   package: "@stacbuild/starship"
-  statement: >-
-    packLayers(config) returns, for each pyramid tag (boundaries, tsconfig, lintBugs,
-    lintStyle, testing, prose, deadCode), the pack the config declares under that tag;
-    when it declares none there and declares Starship.core(), that tag's builder
-    default; otherwise nothing. Packs outside the pyramid never change the result, and
-    JSON-round-tripped configs resolve identically.
+  statement: |-
+    Each pyramid layer resolves to one pack or to nothing.
+    - A pack the config declares for the layer wins.
+    - Without one, the core pack supplies the layer's default.
+    - Without either, the layer has no pack.
+    The layers are boundaries, tsconfig, lint bugs, lint style, testing, prose, and dead code.
+    Packs outside the pyramid never change the result.
+    A config resolves the same way after a JSON round trip.
   limits: >-
     One shared workspace; each pyramid pack is absent, built bare, or built with a fixed
     set of options; up to five packs outside the pyramid; pack order varies by rotation.
 
 rule-diagnostics:
   package: "@stacbuild/starship"
-  statement: >-
-    Every built-in rule id resolves via lookupRuleMeta to metadata with its id, a
-    one-line why, one-line fix ways ordered safe, care, then person, and a one-line
-    example finding and fix; a custom rule id resolves to its own metadata, and unknown
-    ids resolve to nothing. formatOxlintMessage formats `<detail> [<first safety>]
-    <first way> (run `starship explain <id>`)`. formatRuleExplanation renders the id, `
-    why:`, ` fix:` lines in order, and any ` example:` finding and fixed lines.
-    formatCliFinding prints `<rule>: <detail>`, optional ` file:`, the explanation body,
-    and ` explain: starship explain <id>`.
+  statement: |-
+    Every built-in rule id returns metadata with that id.
+    - The reason, each fix, and both sides of the example take one line.
+    - Fixes run safe, care, then person.
+    A custom rule id returns its own metadata, and an unknown id returns nothing.
+    Each message prints its parts in a fixed order:
+    - A lint message prints the detail, the first fix with its safety, and the explain command.
+    - An explanation prints the id, the reason, the fixes in order, and any example.
+    - A command-line finding prints the rule with its detail, any file, the explanation, and the explain command.
   limits: >-
     Texts come from a small pool of single-line phrases; the built-in registry is judged
     by shape and order, not by its wording.
 
 starship-config-decode:
   package: "@stacbuild/starship"
-  statement: >-
-    Starship.define accepts valid configs as plain data, round-tripping every builder,
-    kind, zone, and allowedPaths. It throws SchemaError without Starship.core() or
-    Starship.boundaries(), or when a pack or custom rule id repeats, db is off
-    domain/vendor or lacks Starship.database(), ui is off app, a zone repeats or names
-    an undeclared zone, allowedPaths or lock.exclude is empty, a strict rule selects
-    nothing or a shared/domain/vendor kind or declared package, a statement limit,
-    budget, or adapter cap is below 1, a budget has no paths, a custom rule uses
-    starship/ or denies nothing, an externalImports ban lists no package, Starship.e2e
-    names no workspace, an undeclared or non-tooling one, or an undeclared coverage
-    package, or a key is unknown.
+  statement: |-
+    A valid config becomes plain data with every builder, kind, zone, and allowed path.
+    Any of these throws a schema error:
+    - Neither the core pack nor boundaries.
+    - A pack, custom rule id, or zone repeats. A key is unknown.
+    - A database slice sits outside domain and vendor, or lacks the database pack.
+    - A ui sits outside an app.
+    - A zone names an undeclared zone.
+    - Allowed paths, lock exclusions, or budget paths are empty.
+    - A strict rule selects nothing or a shared, domain, or vendor kind or package.
+    - A statement limit, budget, or adapter cap is below 1.
+    - A custom rule takes a starship id or denies nothing.
+    - An external import ban lists no package.
+    - The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; regular-expression
@@ -220,28 +242,30 @@ starship-config-decode:
 
 strict-ownership:
   package: "@stacbuild/starship"
-  statement: >-
-    strictOwnershipOf returns undefined for every workspace when the config has no
-    Starship.oracle pack. With that pack, a shared, domain, or vendor workspace is
-    always strict with an empty exclude list, whatever the strict rules say. A platform,
-    app, or tooling workspace is strict only when a strict rule selects it: the rule's
-    packages list names the workspace or its kind list holds the workspace's kind. It
-    then gets the exclude globs of every selecting rule, in rule order with each glob
-    once, and an empty list when no selecting rule declares exclude.
+  statement: |-
+    Without the oracle pack, no workspace has strict ownership.
+    With the oracle pack:
+    - Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.
+    - A platform, app, or tooling workspace is strict only when a strict rule selects it.
+    - A rule selects a workspace by its name or by its kind.
+    - A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.
+    - It excludes nothing when no selecting rule declares a glob.
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
     of four, and queries whose name comes from those three or one no rule names.
 
 sunset-revocation:
   package: "@stacbuild/starship"
-  statement: >-
-    An entry stays active exactly when no fail finding carries its id, so any schema
-    error, orphan, broken command, or (without warnDue) due trigger or expiry revokes
-    every waiver for that id; under warnDue, due entries stay active. Active waivers
-    preserve entry order with normalized manifests, sorted lint rules per in-repo path
-    ([path, path/**]), and each normalized in-repo ownership path once. sunsetWaivers
-    applies the same rules across all entries without widening any waiver beyond clean
-    entries.
+  statement: |-
+    An entry stays active exactly when no failing finding carries its id.
+    - A schema error, an orphan, or a broken command revokes every waiver of that id.
+    - A due trigger or expiry revokes them too, unless due entries only warn.
+    Active waivers keep entry order:
+    - Manifests come in normal form.
+    - Each path inside the repository gets sorted lint rules, for itself and everything below it.
+    - Each owned path inside the repository appears once, in normal form.
+    The waiver list applies these rules across all entries.
+    It never widens a waiver beyond the clean entries.
   limits: >-
     Same pools and injected facts as the verdicts law. The law covers what
     evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
@@ -249,15 +273,17 @@ sunset-revocation:
 
 sunset-verdicts:
   package: "@stacbuild/starship"
-  statement: >-
-    evaluateSunsets(entries, facts) checks today as a real YYYY-MM-DD date first, then
-    evaluates each entry in order, reporting duplicate ids, invalid expires, uncovered
-    or repo-escaping waivers, orphaned paths (never matching empty, relative-escape, or
-    absolute paths), semver trigger syntax/versions/satisfaction, command triggers (run
-    once per id: 0 due, 1 pending, else command-error with code/signal and stderr), and
-    passed expires. Findings include owner and handoff (plus reason and remove when
-    due). Under warnDue, due findings downgrade to warnings; all other failures stay
-    fail.
+  statement: |-
+    The check first confirms that today is a real date.
+    It then judges each entry in order and reports:
+    - Duplicate ids, invalid expiry dates, and passed ones.
+    - Waivers outside the entry's paths or outside the repository.
+    - Orphaned paths. An empty, escaping, or absolute path never matches.
+    - Version triggers with bad syntax, a bad version, or a satisfied range.
+    - Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.
+    - Any other exit, with its code or signal and its error output.
+    A finding names the owner and handoff. A due finding adds the reason and what to remove.
+    When due entries only warn, due findings become warnings. All other failures still fail.
   limits: >-
     Entries come from fixed pools of four ids, ten entry paths, four manifests, eight
     lint paths, three rules, six expiry dates, four todays, thirteen ranges, three
@@ -269,17 +295,20 @@ sunset-verdicts:
 
 test-kind-placement:
   package: "@stacbuild/starship"
-  statement: >-
-    testKindOf gives a test file ([._]test or [._]spec before a source extension, any
-    case) kind oracle, contract, or e2e when it ends .<kind>.test.<ext>, else generic;
-    testkits (.testkit.<ext>) and others get none. Each *_FILES_GLOB matches exactly
-    what its predicate accepts; isProductionFile accepts source files but .d.<ext>,
-    test, and testkit files. evaluateTestPlacement allows kindless files; E2E workspaces
-    allow only e2e files; elsewhere generic and e2e files are refused, oracle files
-    allowed, and contract files allowed in platform, tooling, and ui-less apps, under
-    ui.serverPaths in ui apps, under src/repo or src/http in domain and vendor, never in
-    shared. A refusal has a reason and a detail naming the file and any allowed contract
-    paths.
+  statement: |-
+    A test file's name gives its kind, in any letter case.
+    - An oracle, contract, or e2e part before the test suffix sets it.
+    - Any other test or spec file is generic.
+    - Testkits and other files have no kind.
+    Each file glob matches exactly what its predicate accepts.
+    Production files are source files but not declarations, tests, or testkits.
+    Files without a kind go anywhere. E2E workspaces take only e2e tests.
+    Other workspaces refuse generic and e2e tests, allow oracle tests, and limit contract tests:
+    - Platform, tooling, and apps without a ui allow them.
+    - UI apps allow them under server paths.
+    - Domain and vendor allow them under src/repo and src/http.
+    - Shared never allows them.
+    A refusal gives a reason, the file, and allowed contract paths.
   limits: >-
     Paths use forward slashes and come from fixed pools of thirteen directories,
     thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
@@ -289,16 +318,16 @@ test-kind-placement:
 
 tsconfig-floor:
   package: "@stacbuild/starship"
-  statement: >-
-    evaluateTsconfigs reports tsconfig-missing for each workspace with a TypeScript file
-    and no tsconfig.json, tsconfig-unresolved for each checked tsconfig whose extends
-    chain cannot be read, and for every other one a tsconfig-floor finding per floor
-    flag (strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes,
-    verbatimModuleSyntax, isolatedModules, noImplicitOverride,
-    noFallthroughCasesInSwitch) not resolved to true unless relax lists it, and per
-    strict sub-flag resolved to false; with the Effect pack, tsconfig-effect-plugin when
-    no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to
-    false. Each finding names the file and the chain file that set the value.
+  statement: |-
+    A workspace with a TypeScript file and no tsconfig gets a missing finding.
+    A tsconfig with an unreadable extends chain gets an unresolved finding.
+    Every other tsconfig gets one floor finding for each of these:
+    - A floor flag that does not resolve to true, unless the config relaxes it.
+    - A strict sub-flag that resolves to false.
+    The floor covers strict mode, unchecked indexed access, exact optional properties, and verbatim module syntax.
+    It also covers isolated modules, implicit overrides, and switch fallthrough.
+    With the Effect pack, a tsconfig needs the Effect plugin with suggestions that fail the build.
+    Each finding names the file and the chain file that set the value.
   limits: >-
     Up to three workspaces with up to two resolved tsconfigs each; option values are
     true, false, the string true, or unset; plugins come from a fixed pool of lists and
@@ -307,41 +336,45 @@ tsconfig-floor:
 
 workspace-coverage:
   package: "@stacbuild/starship"
-  statement: >-
-    compilePolicy matches each workspace to its exact packages entry or single matching
-    glob; workspaceOf returns that declaration (with zones and allowedPaths) or nothing.
-    evaluateWorkspaces reports undeclared-workspace, ambiguous-glob, stale-workspace
-    (unused packages entry or missing db package), unused-glob, db-unique-owner
-    (repeated db slice), and db-missing-export (db slice absent from the db package's
-    exports), each carrying its rule metadata and subjects. JSON-round-tripped policies
-    evaluate identically.
+  statement: |-
+    Each workspace takes its exact package entry, else the single glob that matches it.
+    - A lookup returns that declaration, with its zones and allowed paths, or nothing.
+    The coverage check reports each problem with its rule metadata and subjects:
+    - undeclared-workspace: no entry or glob covers it.
+    - ambiguous-glob: several globs match it.
+    - stale-workspace: a package entry or the database package has no workspace.
+    - unused-glob: a glob covers no workspace.
+    - db-unique-owner: several workspaces own one database slice.
+    - db-missing-export: the database package does not export a slice.
+    A policy gives the same answers after a JSON round trip.
   limits: >-
     Up to six workspaces in a fixed set of directories, two stale entries, globs from a
     fixed pool, and one database package.
 
 zone-imports:
   package: "@stacbuild/starship"
-  statement: >-
-    evaluateZoneImport finds each file's zone as the first zone with a path that holds
-    it. An import from a file in no zone, or between files of the same zone, is allowed.
-    An import from zone Z into a file in no zone is a starship/import-zone finding
-    exactly when Z sets allowExternal to false. An import from zone Z into zone Y is a
-    finding exactly when Z's denyZones lists Y or Z's allowZones exists and omits Y. A
-    finding names both files and carries the import-zone metadata.
+  statement: |-
+    A file belongs to the first zone with a path that holds it.
+    - A file outside every zone may import any file.
+    - Files of one zone may import each other.
+    - A zone may import a file outside every zone, unless it forbids external files.
+    - A zone may import another zone, unless it denies that zone or its allow list omits it.
+    Any other import is an import-zone finding.
+    The finding names both files and carries the rule's metadata.
   limits: >-
     Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone
     paths are literal directories.
 
 zone-shadowing:
   package: "@stacbuild/starship"
-  statement: >-
-    shadowedZonePaths(zones) reports, in declaration order, each path P of a zone for
-    which an earlier zone has a path Q with globCovers(Q, P), naming both zones and
-    paths and taking the first such Q. globCovers(Q, P) holds only when every file
-    matchGlobWithin(P, file) accepts, matchGlobWithin(Q, file) accepts too, and it holds
-    exactly when matchGlobWithin(Q, P) does for a P without * or ?. evaluateZones turns
-    each report into a starship/shadowed-zone finding on starship.config.ts with its
-    metadata; zones without overlap yield none.
+  statement: |-
+    The zone check reports each path that a path of an earlier zone covers.
+    - Reports follow declaration order and name both zones and both paths.
+    - When several earlier paths cover it, the report takes the first.
+    - One glob covers another only when it holds every file the other holds.
+    - A glob covers a path without wildcards exactly when it holds that path.
+    - Each report becomes a shadowed-zone finding on starship.config.ts, with the rule's metadata.
+    - Zones without overlap give no report.
   limits: >-
     Up to ten glob pairs come from a fixed pool of literal paths and *, ?, and ** globs;
     soundness is judged on every file of up to three segments over a five-segment

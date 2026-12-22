@@ -23,8 +23,21 @@ import {
 import type { TestPlacement } from "./test-kinds.ts";
 
 const LAW = {
-  statement:
-    "testKindOf gives a test file ([._]test or [._]spec before a source extension, any case) kind oracle, contract, or e2e when it ends .<kind>.test.<ext>, else generic; testkits (.testkit.<ext>) and others get none. Each *_FILES_GLOB matches exactly what its predicate accepts; isProductionFile accepts source files but .d.<ext>, test, and testkit files. evaluateTestPlacement allows kindless files; E2E workspaces allow only e2e files; elsewhere generic and e2e files are refused, oracle files allowed, and contract files allowed in platform, tooling, and ui-less apps, under ui.serverPaths in ui apps, under src/repo or src/http in domain and vendor, never in shared. A refusal has a reason and a detail naming the file and any allowed contract paths.",
+  statement: [
+    "A test file's name gives its kind, in any letter case.",
+    "- An oracle, contract, or e2e part before the test suffix sets it.",
+    "- Any other test or spec file is generic.",
+    "- Testkits and other files have no kind.",
+    "Each file glob matches exactly what its predicate accepts.",
+    "Production files are source files but not declarations, tests, or testkits.",
+    "Files without a kind go anywhere. E2E workspaces take only e2e tests.",
+    "Other workspaces refuse generic and e2e tests, allow oracle tests, and limit contract tests:",
+    "- Platform, tooling, and apps without a ui allow them.",
+    "- UI apps allow them under server paths.",
+    "- Domain and vendor allow them under src/repo and src/http.",
+    "- Shared never allows them.",
+    "A refusal gives a reason, the file, and allowed contract paths.",
+  ].join("\n"),
   authority:
     "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace).",
   limits:

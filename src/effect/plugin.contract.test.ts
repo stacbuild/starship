@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { parseSync } from "oxc-parser";
 import {
   clearScopeCache,
   EFFECT_PLUGIN_NAME,
@@ -163,6 +164,41 @@ afterEach(() => {
   clearScopeCache();
 });
 
+const IGNORE_IMPORT = 'import { ErrorReporter, Schema } from "effect";';
+
+const httpError = (name: string, body: string, options = "{ httpApiStatus: 404 }"): string =>
+  `export class ${name} extends Schema.TaggedError<${name}>()("${name}", {}, ${options}) {${body}}`;
+
+function isNode(value: unknown): value is AstNode {
+  return (
+    typeof value === "object" && value !== null && "type" in value && typeof value.type === "string"
+  );
+}
+
+function astStatements(program: { readonly body: ReadonlyArray<unknown> }): ReadonlyArray<AstNode> {
+  return program.body
+    .map((statement) =>
+      typeof statement === "object" &&
+      statement !== null &&
+      "declaration" in statement &&
+      statement.declaration !== null
+        ? statement.declaration
+        : statement,
+    )
+    .filter(isNode);
+}
+
+function unignored(source: ReadonlyArray<string>, file = "src/api.ts"): ReadonlyArray<string> {
+  const parsed = parseSync(file, source.join("\n"), { preserveParens: false });
+  expect(parsed.errors).toEqual([]);
+  return runRule(
+    "http-api-error-reporter-ignore",
+    at("packages/wire", file),
+    [],
+    astStatements(parsed.program).map((node): Visit => [node.type, node]),
+  ).map((message) => /`(\w+)` declares/.exec(message)?.[1] ?? message);
+}
+
 describe("@stacbuild/starship/effect", () => {
   test("EFFECT_RULES and EFFECT_RULE_META cover exactly the rules the plugin defines", () => {
     const pluginRules = Object.keys(effectPlugin.rules)
@@ -178,6 +214,7 @@ describe("@stacbuild/starship/effect", () => {
     expect(EFFECT_RULES["starship-effect/no-vendor-transport"]).toBe("off");
     expect(EFFECT_RULES["starship-effect/prefer-inferred-service"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/one-http-api-group"]).toBe("error");
+    expect(EFFECT_RULES["starship-effect/http-api-error-reporter-ignore"]).toBe("error");
   });
 
   test("no-effect-run refuses runtimes and web handler builders outside apps, tooling, hosts, and tests", () => {
@@ -755,5 +792,79 @@ describe("@stacbuild/starship/effect", () => {
         [...visits.slice(2, 4), program],
       ),
     ).toEqual([]);
+  });
+
+  test("http-api-error-reporter-ignore flags tagged errors with an httpApiStatus below 500 that do not set [ErrorReporter.ignore] = true on their instances", () => {
+    expect(
+      unignored([
+        IGNORE_IMPORT,
+        httpError("Absent", ""),
+        httpError("Reported", "readonly [ErrorReporter.ignore] = false;"),
+        httpError("Static", "static readonly [ErrorReporter.ignore] = true;"),
+        httpError("Named", "readonly ignore = true;"),
+        httpError("Wrong", "readonly [ErrorReporter.other] = true;"),
+        httpError("Computed", "readonly [ErrorReporter.ignore] = Boolean(1);"),
+        httpError("Quoted", "", '{ "httpApiStatus": 409 }'),
+        "const NOT_FOUND = 404;",
+        "const GATEWAY_ERROR = 502;",
+        httpError("ConstClient", "", "{ httpApiStatus: NOT_FOUND }"),
+        httpError("ConstServer", "", "{ httpApiStatus: GATEWAY_ERROR }"),
+        httpError("Dynamic", "", "{ httpApiStatus: Status.NotFound }"),
+        httpError("ServerFault", "", "{ httpApiStatus: 500 }"),
+        httpError(
+          "Unavailable",
+          "readonly [ErrorReporter.ignore] = false;",
+          "{ httpApiStatus: 503 }",
+        ),
+      ]),
+    ).toEqual([
+      "Absent",
+      "Reported",
+      "Static",
+      "Named",
+      "Wrong",
+      "Computed",
+      "Quoted",
+      "ConstClient",
+      "Dynamic",
+    ]);
+  });
+
+  test("http-api-error-reporter-ignore accepts unwrapped true values, 5xx faults, errors without a status, tests, and testkits", () => {
+    expect(
+      unignored([
+        IGNORE_IMPORT,
+        httpError("Plain", "readonly [ErrorReporter.ignore] = true;"),
+        httpError("Override", "override readonly [ErrorReporter.ignore] = true;"),
+        httpError("AsConst", "override readonly [ErrorReporter.ignore] = true as const;"),
+        httpError(
+          "ServerIgnored",
+          "override readonly [ErrorReporter.ignore] = true;",
+          "{ httpApiStatus: 503 }",
+        ),
+        httpError("Fault", "", "{ description: 'x' }"),
+        'export class Bare extends Schema.TaggedError<Bare>()("Bare", {}) {}',
+      ]),
+    ).toEqual([]);
+    expect(
+      unignored([
+        'import * as Schema from "effect/Schema";',
+        'import * as Reporter from "effect/ErrorReporter";',
+        httpError("Subpath", "override readonly [Reporter.ignore] = true;"),
+        httpError("Missing", ""),
+      ]),
+    ).toEqual(["Missing"]);
+    expect(
+      unignored([
+        'import { Schema } from "effect";',
+        'import { ErrorReporter } from "./reporter.ts";',
+        httpError("Foreign", "override readonly [ErrorReporter.ignore] = true;"),
+      ]),
+    ).toEqual(["Foreign"]);
+    expect(
+      unignored(['import { Schema } from "./schema.ts";', httpError("NotEffect", "")]),
+    ).toEqual([]);
+    expect(unignored([IGNORE_IMPORT, httpError("Absent", "")], "src/api.test.ts")).toEqual([]);
+    expect(unignored([IGNORE_IMPORT, httpError("Absent", "")], "src/api.testkit.ts")).toEqual([]);
   });
 });

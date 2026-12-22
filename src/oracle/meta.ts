@@ -124,8 +124,7 @@ export const ORACLE_RULE_META = {
     ],
     example: {
       finding: "This law.statement has 1240 characters, over the 750-character limit.",
-      fixed:
-        "statement: For every order, a refund returns the paid amount once and never more than was paid.",
+      fixed: "statement: A refund returns the paid amount once. It never exceeds that amount.",
     },
   },
   "oracle/no-fake-attribution": {
@@ -147,17 +146,44 @@ export const ORACLE_RULE_META = {
       fixed: 'authority: "packages/orders/CONTEXT.md, Refunds"',
     },
   },
+  "oracle/law-readability": {
+    id: "oracle/law-readability",
+    why: "A person approves every law in oracles.lock, often without the code open. Short active sentences and bullets in domain terms let them check each promise at a glance; formulas, proof preambles, passive verbs, and internal names make them read the implementation first.",
+    ways: [
+      {
+        safety: "care",
+        text: "Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`",
+      },
+      {
+        safety: "care",
+        text: "Say formulas in words and replace internal names with the GLOSSARY.md term.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to add a public protocol or product name to the rule's allowTerms option.",
+      },
+    ],
+    example: {
+      finding:
+        "For every order, refundMinor <= paidMinor; repeated requests are ignored by the ledger.",
+      fixed: "A refund never exceeds the paid amount. The ledger ignores a repeated request.",
+    },
+  },
   "oracle/no-redundant-callee-law": {
     id: "oracle/no-redundant-callee-law",
-    why: "@tanstack/oracles mutates the whole static call tree of every function a law owns, so a law that owns only helpers another law's function already calls in the same file repeats that law: it splits one module's promise into micro-laws a person must approve one by one.",
+    why: "A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.",
     ways: [
       {
         safety: "safe",
         text: "Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.",
       },
       {
+        safety: "safe",
+        text: "When the caller law owns a whole file and the helper lives in another one, add the helper to the caller law's owns list before you delete the callee law.",
+      },
+      {
         safety: "care",
-        text: "When the helper is a rule of its own that other modules call, move it to its own module, such as <name>-rules.ts; a law that owns a function in another file than its caller is never flagged because a separate module states a separate promise.",
+        text: "When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.",
       },
       {
         safety: "person",
@@ -166,9 +192,32 @@ export const ORACLE_RULE_META = {
     ],
     example: {
       finding:
-        'law "retry-delay" owns src/jobs-policy.ts#retryDelaySeconds, which settle calls, and law "settle" owns src/jobs-policy.ts#settle',
+        'law "partner-check" owns src/admin-rules.ts#approvalPartner, and law "admin" owns src/admin.ts, which imports and calls it',
       fixed:
-        'law "settle" owns src/jobs-policy.ts#settle and states the retry delay; "retry-delay" is gone',
+        'law "admin" owns src/admin.ts and src/admin-rules.ts#approvalPartner and states the partner check; "partner-check" is gone',
+    },
+  },
+  "oracle/no-sibling-law-sprawl": {
+    id: "oracle/no-sibling-law-sprawl",
+    why: "Several short laws over one harness or one tiny module split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. One law with a bullet per promise reads better and runs once.",
+    ways: [
+      {
+        safety: "care",
+        text: "Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.",
+      },
+      {
+        safety: "care",
+        text: "When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.",
+      },
+      {
+        safety: "person",
+        text: "Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines',
+      fixed: 'law "tokens" owns src/tokens.ts and states the three promises as bullets',
     },
   },
 } satisfies { readonly [id: string]: OracleRuleMeta };

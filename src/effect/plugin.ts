@@ -1,3 +1,4 @@
+import { httpApiErrorReporterIgnore } from "./http-api-errors.ts";
 import { oneHttpApiGroup } from "./http-api.ts";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
@@ -901,6 +902,7 @@ export const effectPlugin: EffectLintPlugin = {
     "no-ambient-time-or-random": noAmbientTimeOrRandom,
     "prefer-inferred-service": preferInferredService,
     "one-http-api-group": oneHttpApiGroup,
+    "http-api-error-reporter-ignore": httpApiErrorReporterIgnore,
   },
 };
 

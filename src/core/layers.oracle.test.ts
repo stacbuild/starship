@@ -7,8 +7,15 @@ import type { Pack } from "./packs.ts";
 import { Starship, StarshipConfig } from "./starship.ts";
 
 const LAW = {
-  statement:
-    "packLayers(config) returns, for each pyramid tag (boundaries, tsconfig, lintBugs, lintStyle, testing, prose, deadCode), the pack the config declares under that tag; when it declares none there and declares Starship.core(), that tag's builder default; otherwise nothing. Packs outside the pyramid never change the result, and JSON-round-tripped configs resolve identically.",
+  statement: [
+    "Each pyramid layer resolves to one pack or to nothing.",
+    "- A pack the config declares for the layer wins.",
+    "- Without one, the core pack supplies the layer's default.",
+    "- Without either, the layer has no pack.",
+    "The layers are boundaries, tsconfig, lint bugs, lint style, testing, prose, and dead code.",
+    "Packs outside the pyramid never change the result.",
+    "A config resolves the same way after a JSON round trip.",
+  ].join("\n"),
   authority:
     "Starship M2 blueprint, sections 0 (D2: Starship.core() is every pyramid pack at its defaults, and an explicit pack replaces that one default) and 1.1 (pack table and packLayers).",
   limits:

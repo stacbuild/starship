@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ADULT,
@@ -10,6 +10,7 @@ import {
   lines,
   run,
   scratchDirs,
+  writeFiles,
 } from "./runner.testkit.ts";
 import { declarativeBindings, SETUP_ERROR_HINT, unownedMutants } from "./runner.ts";
 
@@ -294,6 +295,152 @@ describe("declarativeBindings", () => {
       ),
     );
     expect(sorted(mixed)).toEqual(["Group"]);
+  });
+});
+
+describe("declarativeBindings on schema helpers", () => {
+  test("counts RegExp patterns, Effect.succeed defaults, and Object.keys inside Schema calls as declarative", () => {
+    const bindings = declarativeBindings(
+      "src/fields.ts",
+      lines(
+        'import { Effect, Schema } from "effect";',
+        'import * as Defaults from "effect/Effect";',
+        'import { CODE_LENGTH, compute } from "@acme/model";',
+        "export const Code = Schema.String.check(Schema.isPattern(new RegExp(`^\\\\d{${CODE_LENGTH}}$`)));",
+        "export const Row = Schema.Struct({",
+        "  hidden: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),",
+        "  note: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Defaults.succeed(null))),",
+        "  tags: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),",
+        "});",
+        "export const Keys = Schema.Literals(Object.keys(Row.fields));",
+        "export const Computed = Schema.String.check(Schema.isPattern(new RegExp(compute())));",
+        "export const Dated = Schema.Struct({ at: Schema.Literal(new Date()) });",
+        "export const Ran = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => true)));",
+        "export const Mapped = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(compute())));",
+        "export const Values = Schema.Literals(Object.values(Row.fields));",
+        "export const Bare = Effect.succeed(1);",
+        "export const Names = Object.keys({ a: 1 });",
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["Code", "Keys", "Row"]);
+
+    const shadowed = declarativeBindings(
+      "src/shadowed.ts",
+      lines(
+        'import { Schema } from "effect";',
+        "export const Code = Schema.String.check(Schema.isPattern(new RegExp('^a$')));",
+        "function RegExp(pattern: string) { return new globalThis.RegExp(pattern); }",
+      ),
+    );
+    expect(sorted(shadowed)).toEqual([]);
+
+    const destructured = declarativeBindings(
+      "src/destructured.ts",
+      lines(
+        'import { Schema } from "effect";',
+        "const { RegExp } = globalThis;",
+        "export const Code = Schema.String.check(Schema.isPattern(new RegExp('^a$')));",
+      ),
+    );
+    expect(sorted(destructured)).toEqual([]);
+  });
+
+  test("counts an expression-bodied schema combinator and its calls as declarative, never one with logic, a callback, or a decoder", () => {
+    const bindings = declarativeBindings(
+      "src/combinators.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { HttpApiEndpoint } from "effect/http-api";',
+        'import { isOpen, applyDiscount, charge, SECRET } from "@acme/model";',
+        'import { Effect } from "effect";',
+        "const between = (minimum: number, maximum: number) =>",
+        "  Schema.Int.check(Schema.isBetween({ minimum, maximum }));",
+        "export const strictFields = <F extends Schema.Struct.Fields>(schema: Schema.Struct<F>) =>",
+        "  Schema.StructWithRest(schema, [Schema.Record(Schema.String, Schema.Unknown)]).check(",
+        "    Schema.isPropertyNames(Schema.Literals(Object.keys(schema.fields))),",
+        "  );",
+        "export const Item = Schema.Struct({ price: between(100, 10_000) });",
+        "export const Strict = Schema.Union([strictFields(Item)]);",
+        "export const Block = (n: number) => { return Schema.Int.check(Schema.isBetween({ minimum: n, maximum: 9 })); };",
+        "export const Branch = (open: boolean) => (open ? Schema.String : Schema.Int);",
+        "export const InnerBranch = (n: number) => Schema.Literals([n > 1 ? 1 : 2]);",
+        "export const Filtered = (n: number) => Schema.Int.check(Schema.makeFilter((x) => x > n));",
+        "export const Predicate = Schema.String.check(Schema.makeFilter(isOpen));",
+        "export const Callback = (f: () => number) => Schema.Literal(f());",
+        "export const isItem = (value: unknown) => Schema.is(Item)(value);",
+        "export const decodes = (schema: Schema.Top) => Schema.decodeUnknownSync(schema);",
+        "export const mk = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).make(x);",
+        "export const mkOpt = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).makeOption(x);",
+        "export const mkEff = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).makeEffect(x);",
+        "export const mkRow = (x: { readonly price: number }) => Item.make(x);",
+        "export const settle = (order: Schema.Top) => order.pipe(applyDiscount);",
+        "export const safe = (self: Effect.Effect<number>) => self.pipe(Effect.orDie, Effect.scoped, charge);",
+        "export const guard = (user: Schema.Top, req: unknown) => user.check(req, SECRET);",
+        "export const nested = (order: Schema.Top) => Schema.Struct({ a: order.pipe(applyDiscount) });",
+        "export const shadowed = (Item: Schema.Top) => Item.pipe(applyDiscount);",
+        "const optional = (s: Schema.Top) => Schema.NullOr(s);",
+        "export const shadowedComb = (optional: (s: Schema.Top) => Schema.Top) => optional(Schema.String);",
+        "export const shadowedNested = (optional: (s: Schema.Top) => Schema.Top) => Schema.NullOr(optional(Schema.String));",
+        "export const Defaulted = (n = 1) => Schema.Literal(n);",
+        "export const later = async (n: number) => Schema.Literal(n);",
+        "export const endpoint = (path: string) => HttpApiEndpoint.get(path, '/x', {});",
+        "export const compute = (n: number) => n + 1;",
+        "export const UsesLogic = Schema.Struct({ n: Branch(true), m: Filtered(1) });",
+        "export function declared(n: number) { return Schema.Literal(n); }",
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["between", "Item", "optional", "Strict", "strictFields"]);
+  });
+
+  test("follows combinators across relative imports, re-exports, and import cycles, and stops at the package boundary", () => {
+    const root = scratch.make();
+    const combinator = "(max: number) => Schema.String.check(Schema.isMaxLength(max));";
+    writeFiles(root, {
+      "package.json": JSON.stringify({ name: "@acme/wire" }),
+      "src/text.ts": lines(
+        'import { Schema } from "effect";',
+        'import { wrap } from "./api.ts";',
+        `export const short = ${combinator}`,
+        "export const checked = (max: number) => Schema.String.check(Schema.makeFilter((s) => s.length < max));",
+        "export const Wrapped = Schema.Array(wrap(Schema.String));",
+      ),
+      "src/index.ts": lines(
+        'export * from "./text.ts";',
+        'export { short as brief } from "./text.js";',
+      ),
+      "src/reexport.ts": lines(
+        'import { Schema } from "effect";',
+        'export * from "./text.ts";',
+        "export const short = (max: number) => Schema.String.check(Schema.makeFilter((s) => s.length < max));",
+      ),
+      "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
+      "nested/text.ts": lines(
+        'import { Schema } from "effect";',
+        `export const outside = ${combinator}`,
+      ),
+    });
+    const path = join(root, "src/api.ts");
+    const code = lines(
+      'import { Schema } from "effect";',
+      'import { brief, checked, missing } from "./index.ts";',
+      'import { short as overridden } from "./reexport.ts";',
+      'import { short as shortText } from "./text";',
+      'import { outside } from "../nested/text.ts";',
+      "export const wrap = (schema: Schema.Top) => Schema.NullOr(schema);",
+      "export const Direct = Schema.Struct({ name: shortText(5) });",
+      "export const Renamed = Schema.Struct({ name: brief(5) });",
+      "export const Overridden = Schema.Struct({ name: overridden(5) });",
+      "export const Checked = Schema.Struct({ name: checked(5) });",
+      "export const Missing = Schema.Struct({ name: missing(5) });",
+      "export const Outside = Schema.Struct({ name: outside(5) });",
+    );
+    writeFiles(root, { "src/api.ts": code });
+    expect(sorted(declarativeBindings(path, code))).toEqual(["Direct", "Renamed", "wrap"]);
+    const text = join(root, "src/text.ts");
+    expect(sorted(declarativeBindings(text, readFileSync(text, "utf8")))).toEqual([
+      "short",
+      "Wrapped",
+    ]);
   });
 });
 

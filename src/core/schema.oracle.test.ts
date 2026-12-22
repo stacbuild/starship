@@ -34,8 +34,21 @@ import { Starship } from "./starship.ts";
 import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
-  statement:
-    "Starship.define accepts valid configs as plain data, round-tripping every builder, kind, zone, and allowedPaths. It throws SchemaError without Starship.core() or Starship.boundaries(), or when a pack or custom rule id repeats, db is off domain/vendor or lacks Starship.database(), ui is off app, a zone repeats or names an undeclared zone, allowedPaths or lock.exclude is empty, a strict rule selects nothing or a shared/domain/vendor kind or declared package, a statement limit, budget, or adapter cap is below 1, a budget has no paths, a custom rule uses starship/ or denies nothing, an externalImports ban lists no package, Starship.e2e names no workspace, an undeclared or non-tooling one, or an undeclared coverage package, or a key is unknown.",
+  statement: [
+    "A valid config becomes plain data with every builder, kind, zone, and allowed path.",
+    "Any of these throws a schema error:",
+    "- Neither the core pack nor boundaries.",
+    "- A pack, custom rule id, or zone repeats. A key is unknown.",
+    "- A database slice sits outside domain and vendor, or lacks the database pack.",
+    "- A ui sits outside an app.",
+    "- A zone names an undeclared zone.",
+    "- Allowed paths, lock exclusions, or budget paths are empty.",
+    "- A strict rule selects nothing or a shared, domain, or vendor kind or package.",
+    "- A statement limit, budget, or adapter cap is below 1.",
+    "- A custom rule takes a starship id or denies nothing.",
+    "- An external import ban lists no package.",
+    "- The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries).",
   limits:

@@ -1,25 +1,10 @@
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
-import { isAstNodeArray, memberAccess, propertyName } from "./rule.ts";
-
-const TYPE_WRAPPERS: ReadonlySet<string> = new Set([
-  "TSAsExpression",
-  "TSSatisfiesExpression",
-  "TSNonNullExpression",
-  "ParenthesizedExpression",
-]);
-
-function unwrap(node: AstNode | null | undefined): AstNode | undefined {
-  let current = node ?? undefined;
-  while (current !== undefined && TYPE_WRAPPERS.has(current.type)) {
-    current = current.expression ?? undefined;
-  }
-  return current;
-}
+import { classMembers, memberAccess, propertyName, unwrapTypes } from "./rule.ts";
 
 function serviceFactory(superClass: AstNode | null | undefined): AstNode | undefined {
-  const outer = unwrap(superClass);
-  const inner = outer?.type === "CallExpression" ? unwrap(outer.callee) : undefined;
+  const outer = unwrapTypes(superClass);
+  const inner = outer?.type === "CallExpression" ? unwrapTypes(outer.callee) : undefined;
   const member = inner?.type === "CallExpression" ? memberAccess(inner.callee) : undefined;
   return member?.obj === "Context" && member.prop === "Service" ? inner : undefined;
 }
@@ -29,28 +14,21 @@ function declaresShape(factory: AstNode): boolean {
 }
 
 function isLayerCall(node: AstNode | null | undefined): boolean {
-  let current = unwrap(node);
+  let current = unwrapTypes(node);
   while (current?.type === "CallExpression") {
-    const callee = unwrap(current.callee);
+    const callee = unwrapTypes(current.callee);
     if (memberAccess(callee)?.obj === "Layer") {
       return true;
     }
     if (callee?.type === "CallExpression") {
       current = callee;
     } else if (callee?.type === "MemberExpression" && propertyName(callee.property) === "pipe") {
-      current = unwrap(callee.object);
+      current = unwrapTypes(callee.object);
     } else {
       return false;
     }
   }
   return false;
-}
-
-function classMembers(node: AstNode): ReadonlyArray<AstNode> {
-  const body = node.body;
-  return body !== undefined && body !== null && !isAstNodeArray(body) && isAstNodeArray(body.body)
-    ? body.body
-    : [];
 }
 
 function staticLayer(node: AstNode): AstNode | undefined {

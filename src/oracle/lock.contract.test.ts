@@ -110,13 +110,13 @@ describe("extractOracleLaws", () => {
       {
         id: "invoice-total",
         package: "@acme/billing",
-        statement: "For every invoice, the total is the sum.",
+        statement: "For every invoice,\nthe total is the sum.",
       },
       {
         id: "refund-cap",
         package: "@acme/orders",
         statement:
-          "For every order, Refund brief says a refund returns the paid amount at most 3 times.",
+          "For every order, Refund brief says a refund\nreturns the paid amount at most 3 times.",
         limits: "Partial refunds are outside the law.",
       },
       {
@@ -271,6 +271,45 @@ describe("formatOracleLock and parseOracleLock", () => {
     expect(parseOracleLock(formatOracleLock([]))).toEqual(Result.succeed([]));
   });
 
+  test("keep paragraphs and bullets in a literal block, fold single lines, and read both back unchanged", () => {
+    const bulleted: LockedLaw = {
+      id: "refund-rules",
+      package: "@acme/orders",
+      statement: `\r\n  A refund   returns:\r\n  - the paid\t amount, once.\n\t- ${LONG}\n\n\n\n  # The ledger: balances.  `,
+      limits: "Cards only.\nNo cash.",
+    };
+    const text = formatOracleLock([bulleted, ...LOCKED]);
+    expect(text).toContain(
+      lines(
+        "refund-rules:",
+        '  package: "@acme/orders"',
+        "  statement: |-",
+        "    A refund returns:",
+        "    - the paid amount, once.",
+        `    - ${LONG}`,
+        "",
+        "    # The ledger: balances.",
+        "  limits: |-",
+        "    Cards only.",
+        "    No cash.",
+      ),
+    );
+    expect(text).toContain("  statement: >-\n    For every invoice, the total is the sum.\n");
+    expect(text).not.toMatch(/[ \t]\n/);
+
+    const parsed = parseOracleLock(text);
+    const read = Result.isSuccess(parsed) ? parsed.success : [];
+    expect(read.find((law) => law.id === "refund-rules")?.statement).toBe(
+      `A refund returns:\n- the paid amount, once.\n- ${LONG}\n\n# The ledger: balances.`,
+    );
+    expect(diffOracleLock(read, [bulleted, ...LOCKED])).toEqual({
+      added: [],
+      removed: [],
+      changed: [],
+    });
+    expect(formatOracleLock(read)).toBe(text);
+  });
+
   test("refuse YAML that is not an oracle lock", () => {
     expect(Result.isFailure(parseOracleLock("refund: [unclosed"))).toBe(true);
     expect(Result.isFailure(parseOracleLock('refund:\n  package: "@a/b"\n'))).toBe(true);
@@ -283,12 +322,12 @@ describe("formatOracleLock and parseOracleLock", () => {
 });
 
 describe("diffOracleLock", () => {
-  test("names added, removed, and changed laws by package, statement, and limits, ignoring whitespace", () => {
+  test("names added, removed, and changed laws by package, statement, and limits, ignoring spaces but not line breaks", () => {
     const actual: ReadonlyArray<LockedLaw> = [
       {
         id: "refund-once",
         package: "@acme/orders",
-        statement: `  ${LONG.replace(" once,", " once,\n")}`,
+        statement: `  ${LONG.replace(" once,", "  once,\t")}\n`,
         limits: "Partial refunds are outside the law.",
       },
       {
@@ -333,6 +372,7 @@ describe("diffOracleLock", () => {
     );
     expect(wordDiff("", "new words")).toBe("{+new words+}");
     expect(wordDiff("old", "")).toBe("[-old-]");
+    expect(wordDiff("one two", "one\n\n- two")).toBe("one {+⏎ ⏎ -+} two");
   });
 
   test("keeps only the changed words and a few words of context around each change", () => {
