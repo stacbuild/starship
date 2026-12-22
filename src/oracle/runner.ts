@@ -17,6 +17,7 @@ import { isProductionFile } from "./files.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
+import type { BundleOrigins } from "./vitest.ts";
 import { createOracleVitestConfig, exactIncludes, renderOracleVitestConfig } from "./vitest.ts";
 
 export { declarativeBindings } from "./declarative.ts";
@@ -267,8 +268,13 @@ const GapResults = Schema.Struct({
 
 export type GapResults = typeof GapResults.Type;
 
+const DependencyMap = Schema.Record(Schema.String, Schema.String);
+
 const PackageManifest = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
+  dependencies: Schema.optionalKey(DependencyMap),
+  peerDependencies: Schema.optionalKey(DependencyMap),
+  devDependencies: Schema.optionalKey(DependencyMap),
   workspaces: Schema.optionalKey(
     Schema.Union([
       Schema.Array(Schema.String),
@@ -513,12 +519,18 @@ function joinedList(first: ReadonlyArray<string>, rest: string | undefined): str
 export function oracleGapsEnv(
   base: Readonly<Record<string, string | undefined>>,
   toolchain?: string,
+  bundleOrigins?: BundleOrigins,
 ): OracleGapsEnv {
   const modules = oracleNodeModules();
   const hook = `--import=${pathToFileURL(HOOK).href}`;
   const nodeOptions = base.NODE_OPTIONS ?? "";
+  const origins =
+    bundleOrigins !== undefined && Object.keys(bundleOrigins).length > 0
+      ? { STARSHIP_ORACLE_BUNDLE_ORIGINS: JSON.stringify(bundleOrigins) }
+      : {};
   const env = {
     ...base,
+    ...origins,
     STARSHIP_ORACLE_NODE_MODULES: modules.join(delimiter),
     NODE_OPTIONS: nodeOptions.includes(hook) ? nodeOptions : `${nodeOptions} ${hook}`.trim(),
   } satisfies OracleGapsEnv;
@@ -1051,13 +1063,58 @@ function prepareOut(out: string): string | undefined {
   }
 }
 
+function linkedWorkspaceOrigins(packageDir: string): BundleOrigins {
+  const origins: Record<string, string> = {};
+  const rootReal = canonicalPath(packageDir) ?? packageDir;
+  const seen = new Set<string>([rootReal]);
+  const queue = [packageDir];
+  for (let dir = queue.shift(); dir !== undefined; dir = queue.shift()) {
+    const manifest = readManifest(dir);
+    if (manifest === undefined) {
+      continue;
+    }
+    const names = [
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+      ...(dir === packageDir ? Object.keys(manifest.devDependencies ?? {}) : []),
+    ];
+    for (const name of names) {
+      const key = name.replace("/", "+");
+      if (key in origins) {
+        continue;
+      }
+      const link = join(dir, "node_modules", name);
+      if (!existsSync(link)) {
+        continue;
+      }
+      const real = canonicalPath(link);
+      if (
+        real === undefined ||
+        real.includes("/node_modules/") ||
+        real.includes("\\node_modules\\") ||
+        real === rootReal
+      ) {
+        continue;
+      }
+      origins[key] = join(real, "package.json");
+      if (!seen.has(real)) {
+        seen.add(real);
+        queue.push(real);
+      }
+    }
+  }
+  return origins;
+}
+
 function writeGeneratedConfig(
   target: PackageTarget,
   oracleFiles: ReadonlyArray<string>,
+  bundleOrigins: BundleOrigins,
 ): string | undefined {
   const generated = join(target.dir, GENERATED_CONFIG);
   const content = renderOracleVitestConfig(
     createOracleVitestConfig({ include: exactIncludes(oracleFiles) }),
+    { fallback: join(target.dir, "package.json"), origins: bundleOrigins },
   );
   try {
     if (existsSync(generated) && readFileSync(generated, "utf8") === content) {
@@ -1173,9 +1230,10 @@ async function checkPackage(
       ],
     });
   }
+  const bundleOrigins = linkedWorkspaceOrigins(target.dir);
   let config = options.config;
   if (config === undefined) {
-    const problem = writeGeneratedConfig(target, oracleFiles);
+    const problem = writeGeneratedConfig(target, oracleFiles, bundleOrigins);
     if (problem !== undefined) {
       return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [problem] });
     }
@@ -1189,7 +1247,7 @@ async function checkPackage(
   if (Result.isFailure(toolchain)) {
     return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [toolchain.failure] });
   }
-  const env = oracleGapsEnv({ ...process.env, ...options.env }, toolchain.success);
+  const env = oracleGapsEnv({ ...process.env, ...options.env }, toolchain.success, bundleOrigins);
   const problems: Array<string> = [];
   const replays: Array<string> = [];
   const echo = options.json !== true;

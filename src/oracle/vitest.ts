@@ -43,6 +43,52 @@ export function createOracleVitestConfig(options: OracleVitestOptions = {}): Ora
   };
 }
 
-export function renderOracleVitestConfig(config: OracleVitestConfig): string {
-  return `export default ${JSON.stringify(config, null, 2)};\n`;
+export type BundleOrigins = {
+  readonly [bundleKey: string]: string;
+};
+
+export type OracleVitestBundleResolve = {
+  readonly fallback: string;
+  readonly origins: BundleOrigins;
+};
+
+export function renderOracleVitestConfig(
+  config: OracleVitestConfig,
+  bundleResolve?: OracleVitestBundleResolve,
+): string {
+  if (bundleResolve === undefined || Object.keys(bundleResolve.origins).length === 0) {
+    return `export default ${JSON.stringify(config, null, 2)};\n`;
+  }
+  const origins = JSON.stringify(bundleResolve.origins, null, 2);
+  const fallback = JSON.stringify(bundleResolve.fallback);
+  const testConfig = JSON.stringify(config.test, null, 2)
+    .split("\n")
+    .map((line, index) => (index === 0 ? line : `  ${line}`))
+    .join("\n");
+  return [
+    String.raw`const BUNDLE = /[\\/]oracle-gaps-[^\\/]+[\\/]bundles[\\/](.+)-[0-9a-f]{16}\.mjs$/;`,
+    String.raw`const NON_BARE = /^(?:\.{0,2}\/|#|[A-Za-z][A-Za-z0-9+.-]*:)/;`,
+    `const ORIGINS = ${origins};`,
+    `const FALLBACK = ${fallback};`,
+    "export default {",
+    "  plugins: [",
+    "    {",
+    '      name: "starship-oracle-bundle-resolve",',
+    "      resolveId(source, importer) {",
+    '        if (typeof importer !== "string" || NON_BARE.test(source)) {',
+    "          return undefined;",
+    "        }",
+    "        const match = BUNDLE.exec(importer);",
+    "        if (match === null) {",
+    "          return undefined;",
+    "        }",
+    "        const origin = ORIGINS[match[1]] ?? FALLBACK;",
+    "        return this.resolve(source, origin, { skipSelf: true });",
+    "      },",
+    "    },",
+    "  ],",
+    `  "test": ${testConfig},`,
+    "};",
+    "",
+  ].join("\n");
 }

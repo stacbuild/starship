@@ -151,4 +151,67 @@ describe("starship oracle across packages", () => {
     const alone = await run(root, { cwd: unnamed, io: capture().io, node: fakeNode(root), env });
     expect(alone.packages[0]?.out).toBe(join(root, "out", "package"));
   });
+
+  test(
+    "resolves multi-entry workspace dependencies imported by single-entry workspace bundles",
+    async () => {
+      const root = scratch.make();
+      const modelDir = join(root, "packages", "model");
+      const wireDir = join(root, "packages", "wire");
+      const appDir = join(root, "apps", "app");
+      writeFiles(root, {
+        "package.json": JSON.stringify({
+          name: "repo",
+          private: true,
+          workspaces: ["packages/*", "apps/*"],
+        }),
+        "packages/model/package.json": JSON.stringify({
+          name: "@fixture/model",
+          type: "module",
+          exports: {
+            ".": "./src/index.ts",
+            "./split": "./src/split.ts",
+          },
+        }),
+        "packages/model/src/index.ts": "export const MIN_AGE = 18;\n",
+        "packages/model/src/split.ts": "export const bonus = (n: number): number => n + 0;\n",
+        "packages/wire/package.json": JSON.stringify({
+          name: "@fixture/wire",
+          type: "module",
+          exports: { ".": "./src/index.ts" },
+          dependencies: { "@fixture/model": "workspace:*" },
+        }),
+        "packages/wire/src/index.ts": [
+          'import { MIN_AGE } from "@fixture/model";',
+          'import { bonus } from "@fixture/model/split";',
+          "export const threshold = (): number => bonus(MIN_AGE);",
+          "",
+        ].join("\n"),
+      });
+      fixturePackage(appDir, "@fixture/app", {
+        "package.json": JSON.stringify({
+          name: "@fixture/app",
+          private: true,
+          type: "module",
+          dependencies: { "@fixture/wire": "workspace:*" },
+        }),
+        "src/adult.ts": [
+          'import { threshold } from "@fixture/wire";',
+          "export const isAdult = (age: number): boolean => age >= threshold();",
+          "",
+        ].join("\n"),
+        "src/adult.oracle.test.ts": adultOracle(),
+      });
+      mkdirSync(join(wireDir, "node_modules", "@fixture"), { recursive: true });
+      symlinkSync(modelDir, join(wireDir, "node_modules", "@fixture", "model"), "dir");
+      mkdirSync(join(appDir, "node_modules", "@fixture"), { recursive: true });
+      symlinkSync(wireDir, join(appDir, "node_modules", "@fixture", "wire"), "dir");
+
+      const output = capture();
+      const result = await run(root, { cwd: appDir, io: output.io });
+      expect(result.exitCode, output.stdout()).toBe(0);
+      expect(result.packages[0]?.gaps).toEqual([]);
+    },
+    E2E_TIMEOUT_MS,
+  );
 });
