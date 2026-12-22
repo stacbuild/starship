@@ -93,3 +93,25 @@ export function isAstNodeArray(
 ): value is ReadonlyArray<AstNode> {
   return Array.isArray(value);
 }
+
+const TYPE_WRAPPERS: ReadonlySet<string> = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "ParenthesizedExpression",
+]);
+
+export function unwrapTypes(node: AstNode | null | undefined): AstNode | undefined {
+  let current = node ?? undefined;
+  while (current !== undefined && TYPE_WRAPPERS.has(current.type)) {
+    current = current.expression ?? undefined;
+  }
+  return current;
+}
+
+export function classMembers(node: AstNode): ReadonlyArray<AstNode> {
+  const body = node.body;
+  return body !== undefined && body !== null && !isAstNodeArray(body) && isAstNodeArray(body.body)
+    ? body.body
+    : [];
+}

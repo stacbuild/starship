@@ -1,0 +1,149 @@
+import { basename } from "node:path";
+import { Option, Schema } from "effect";
+import { isOracleFile } from "./files.ts";
+import { constLookupOf, lawStatementOf, oraclePropertyCalls } from "./law-calls.ts";
+import { oracleMessage } from "./meta.ts";
+import type { RuleDefinition } from "./rule.ts";
+import { normalizeLawText } from "./static-text.ts";
+
+const DEFAULT_MAX_SENTENCE_WORDS = 20;
+
+const DEFAULT_ALLOWED_TERMS: ReadonlyArray<string> = [
+  "base64url",
+  "rUSD",
+  "ed25519",
+  "camelCase",
+  "iOS",
+  "macOS",
+  "e2e",
+  "httpOnly",
+  "sameSite",
+  "oAuth",
+  "typeAware",
+  "devDependencies",
+  "packageJson",
+];
+
+const PARTICIPLES =
+  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|left|set|put|cut|hit";
+
+const PASSIVE = new RegExp(`\\b(?:is|are|was|were|be|been)\\s+(?:${PARTICIPLES})\\b`, "gi");
+
+const PREAMBLE = /^for (?:every|each|all|any) /i;
+
+const FORMULA = /\s=\s|&&|\|\||<=|>=|===|!==/g;
+
+const IDENTIFIER = /\b[a-z]+[A-Z][A-Za-z0-9]*\b/g;
+
+const SENTENCE_END = /(?<=[.!?])\s+/;
+
+const BULLET = /^- /;
+
+const EXCERPT_WORDS = 8;
+
+type ReadabilityLimits = {
+  readonly maxWords: number;
+  readonly allowTerms: ReadonlySet<string>;
+};
+
+const ReadabilityOptions = Schema.Struct({
+  maxWords: Schema.optionalKey(Schema.Int),
+  allowTerms: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+const decodeOptions = Schema.decodeUnknownOption(ReadabilityOptions);
+
+function sentencesOf(statement: string): ReadonlyArray<string> {
+  return normalizeLawText(statement)
+    .split("\n")
+    .flatMap((line) => line.replace(BULLET, "").split(SENTENCE_END))
+    .filter((sentence) => sentence.length > 0);
+}
+
+function quotedMatches(sentence: string, pattern: RegExp): ReadonlyArray<string> {
+  return [...new Set([...sentence.matchAll(pattern)].map(([match]) => `\`${match.trim()}\``))];
+}
+
+function excerpt(sentence: string): string {
+  const words = sentence.split(" ");
+  return words.length <= EXCERPT_WORDS
+    ? sentence
+    : `${words.slice(0, EXCERPT_WORDS).join(" ")} ...`;
+}
+
+function sentenceProblems(sentence: string, limits: ReadabilityLimits): ReadonlyArray<string> {
+  const words = sentence.split(" ").length;
+  const passive = quotedMatches(sentence, PASSIVE);
+  const formulas = quotedMatches(sentence, FORMULA);
+  const identifiers = quotedMatches(sentence, IDENTIFIER).filter(
+    (quoted) => !limits.allowTerms.has(quoted.slice(1, -1)),
+  );
+  return [
+    ...(words > limits.maxWords
+      ? [`has ${words} words, over the ${limits.maxWords}-word limit; split it`]
+      : []),
+    ...(sentence.includes(";") ? ["joins clauses with a semicolon; write two sentences"] : []),
+    ...(PREAMBLE.test(sentence) ? ["opens like a formal proof; start with who or what acts"] : []),
+    ...(passive.length > 0
+      ? [`uses the passive voice (${passive.join(", ")}); name who acts`]
+      : []),
+    ...(formulas.length > 0
+      ? [`holds a code formula (${formulas.join(", ")}); say it in words`]
+      : []),
+    ...(identifiers.length > 0
+      ? [`names internal identifiers (${identifiers.join(", ")}); use the domain term`]
+      : []),
+  ];
+}
+
+export const lawReadability: RuleDefinition = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Keep each oracleProperty law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice, and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
+    },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          maxWords: { type: "integer", minimum: 1 },
+          allowTerms: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    if (!isOracleFile(basename(context.filename))) {
+      return {};
+    }
+    const option = Option.getOrUndefined(decodeOptions(context.options?.[0]));
+    const limits: ReadabilityLimits = {
+      maxWords: option?.maxWords ?? DEFAULT_MAX_SENTENCE_WORDS,
+      allowTerms: new Set([...DEFAULT_ALLOWED_TERMS, ...(option?.allowTerms ?? [])]),
+    };
+    return {
+      Program(program) {
+        const lookup = constLookupOf(program);
+        for (const call of oraclePropertyCalls(program)) {
+          const statement = lawStatementOf(call, lookup);
+          if (statement === undefined) {
+            continue;
+          }
+          for (const sentence of sentencesOf(statement.text)) {
+            for (const problem of sentenceProblems(sentence, limits)) {
+              context.report({
+                node: statement.node,
+                message: oracleMessage(
+                  `The law sentence "${excerpt(sentence)}" ${problem}.`,
+                  "oracle/law-readability",
+                ),
+              });
+            }
+          }
+        }
+      },
+    };
+  },
+};

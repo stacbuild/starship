@@ -25,9 +25,12 @@ import {
 } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import { clearPackageCache, nearestPackage } from "./package-files.ts";
-import { clearRedundantLawCaches, noRedundantCalleeLaw } from "./redundant-laws.ts";
+import { clearPackageLawCaches } from "./package-laws.ts";
+import { lawReadability } from "./readability.ts";
+import { noRedundantCalleeLaw } from "./redundant-laws.ts";
 import type { OracleLintPlugin, RuleContext, RuleDefinition } from "./rule.ts";
 import type { SymbolicValue } from "./scope.ts";
+import { noSiblingLawSprawl } from "./sprawl.ts";
 import type { StaticLookup } from "./static-text.ts";
 import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
 import {
@@ -228,7 +231,7 @@ function insideFacade(filename: string): boolean {
 
 export function clearOraclePluginCaches(): void {
   clearPackageCache();
-  clearRedundantLawCaches();
+  clearPackageLawCaches();
 }
 
 function findRepoRoot(filename: string): string {
@@ -1524,7 +1527,9 @@ export const oraclePlugin: OracleLintPlugin = {
     "require-oracle-tests": requireOracleTests,
     "law-concise": lawConcise,
     "no-fake-attribution": noFakeAttribution,
+    "law-readability": lawReadability,
     "no-redundant-callee-law": noRedundantCalleeLaw,
+    "no-sibling-law-sprawl": noSiblingLawSprawl,
   },
 };
 

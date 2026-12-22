@@ -28,6 +28,8 @@ export type LawFields = {
 type LawOwns = {
   readonly id: string;
   readonly owns: ReadonlyArray<string>;
+  readonly statement: string | undefined;
+  readonly driver: AstNode | undefined;
   readonly node: AstNode;
 };
 
@@ -142,6 +144,17 @@ export function lawOwnsOf(call: AstNode, lookup: StaticLookup): ReadonlyArray<st
   return owns.kind === "found" ? (staticStrings(owns.value, lookup) ?? []) : [];
 }
 
+export function lawStatementOf(
+  call: AstNode,
+  lookup: StaticLookup,
+): { readonly node: AstNode; readonly text: string } | undefined {
+  const law = findStaticProperty(call.arguments?.[0], "law", lookup);
+  const found =
+    law.kind === "found" ? findStaticProperty(law.value, "statement", lookup) : undefined;
+  const text = found?.kind === "found" ? staticText(found.value, lookup) : undefined;
+  return found?.kind === "found" && text !== undefined ? { node: found.value, text } : undefined;
+}
+
 export function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> {
   const options = call.arguments?.[0];
   const id = lawIdOf(options, lookup);
@@ -173,7 +186,18 @@ export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
   const lookup = constLookupOf(program);
   return oraclePropertyCalls(program).flatMap((node) => {
     const id = lawIdOf(node.arguments?.[0], lookup);
-    return id === undefined ? [] : [{ id, owns: lawOwnsOf(node, lookup), node }];
+    const driver = findStaticProperty(node.arguments?.[0], "driver", lookup);
+    return id === undefined
+      ? []
+      : [
+          {
+            id,
+            owns: lawOwnsOf(node, lookup),
+            statement: lawStatementOf(node, lookup)?.text,
+            driver: driver.kind === "found" ? driver.value : undefined,
+            node,
+          },
+        ];
   });
 }
 

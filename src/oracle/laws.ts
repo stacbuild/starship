@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { StarshipKind } from "../core/index.ts";
 import type { LockedLaw, OracleLawRecord, OracleLockDiff } from "./lock.ts";
-import { diffOracleLock, oracleLockDirective, wordHunks, wrapWords } from "./lock.ts";
+import { diffOracleLock, oracleLockDirective, wordHunks, wrapLawText, wrapWords } from "./lock.ts";
 
 type LawStatus = "locked" | "added" | "changed" | "removed" | "unlocked";
 
@@ -188,13 +188,17 @@ function bulletLine(view: LawView): string {
   return `      • ${displayId(view)}${owns}${badge.length === 0 ? "" : `  ${badge}`}`;
 }
 
+function indented(prefix: string, line: string): string {
+  return line.length === 0 ? prefix.trimEnd() : `${prefix}${line}`;
+}
+
 function wrapped(text: string, indent: string, width = WIDTH): ReadonlyArray<string> {
-  return wrapWords(text, width - indent.length).map((line) => `${indent}${line}`);
+  return wrapLawText(text, width - indent.length).map((line) => indented(indent, line));
 }
 
 function signed(sign: "-" | "+", text: string): ReadonlyArray<string> {
-  return wrapWords(text.length === 0 ? "(none)" : text, WIDTH - INDENT.length - 2).map(
-    (line, index) => `${INDENT}${index === 0 ? sign : " "} ${line}`,
+  return wrapLawText(text.length === 0 ? "(none)" : text, WIDTH - INDENT.length - 2).map(
+    (line, index) => indented(`${INDENT}${index === 0 ? sign : " "} `, line),
   );
 }
 
@@ -202,13 +206,11 @@ function labeled(label: string, items: ReadonlyArray<string>): ReadonlyArray<str
   const prefix = `${label}:`;
   const first = prefix.length >= LABEL_WIDTH ? `${prefix} ` : prefix.padEnd(LABEL_WIDTH);
   const pad = " ".repeat(first.length);
-  return items.map((item, index) =>
-    index === 0 ? `${INDENT}${first}${item}` : `${INDENT}${pad}${item}`,
-  );
+  return items.map((item, index) => indented(`${INDENT}${index === 0 ? first : pad}`, item));
 }
 
 function labeledText(label: string, text: string): ReadonlyArray<string> {
-  return labeled(label, wrapWords(text, WIDTH - INDENT.length - LABEL_WIDTH));
+  return labeled(label, wrapLawText(text, WIDTH - INDENT.length - LABEL_WIDTH));
 }
 
 function textChange(before: string, after: string): ReadonlyArray<string> {

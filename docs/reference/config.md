@@ -355,9 +355,18 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
 | `banFakeAttribution` | `false` | Turns on `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. |
 
-`oracle/no-redundant-callee-law` is an error whenever `Starship.oracle()` is in `packs`: a law
-fails when every function its `owns` names is reached, in the same source file, from a function
-another law of the package owns, since the gap check already mutates that caller's call tree.
+Three rules on laws are errors whenever `Starship.oracle()` is in `packs`:
+
+- `oracle/law-readability`: each sentence or bullet of a `law.statement` has at most 20 words,
+  uses the active voice, and holds no semicolon, "For every" preamble, code formula, or internal
+  camelCase name. Its `maxWords` and `allowTerms` options tune the limits.
+- `oracle/no-redundant-callee-law`: a law fails when the code another law of the package owns
+  already reaches every function its `owns` names, across relative imports. A law that owns a
+  whole file is exempt, so a module several workflows share can keep one law.
+- `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail. These are laws of one
+  file with the same `owns` list and driver, when there are more than 3 or the two shortest
+  statements total at most 700 characters, and laws of one package that own only the same source
+  file of at most 120 non-blank lines, under the same 700-character limit.
 
 #### Test kinds
 

@@ -107,7 +107,7 @@ extends, and with `Starship.effect()` it also requires the Effect plugin.
 | `@stacbuild/starship/oracle/runner` | `runOracle` and `parseOracleArgs`: the gap check behind `starship oracle`. |
 | `@stacbuild/starship/oracle/lock` | `checkOracleLock`, `writeOracleLock`, and `extractOracleLaws`: the law lock behind `starship check`, `starship oracle lock`, and `starship laws`. Each record `extractOracleLaws` returns carries the law's `file`, `line`, and static `owns` list. `wordDiff` and `wordHunks` mark changed words, and `ORACLE_LAWS_DIFF_COMMAND` names the review command a lock diff points at. |
 | `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. `starship lint` loads the plugin automatically when `Starship.oracle()` is in `packs`. |
-| `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at, including `oracle/no-redundant-callee-law`. |
+| `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at, including `oracle/law-readability`, `oracle/no-redundant-callee-law`, and `oracle/no-sibling-law-sprawl`. |
 | `@stacbuild/starship/oracle/files` | The test-file grammar from `core` that the runner and the oracle lint rules share: the globs, `TEST_KINDS`, `testKindOf`, the classifiers, `isSourceFile`, `isDeclarationFile`, and `SOURCE_EXTENSIONS`. |
 | `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither. It needs Node 22.15.0 or later. |
 

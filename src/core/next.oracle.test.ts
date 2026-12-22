@@ -23,8 +23,21 @@ import { Starship } from "./starship.ts";
 import type { StarshipConfig } from "./starship.ts";
 
 const ORDER_LAW = {
-  statement:
-    "chooseObjective returns the first of: a Setup for the setup finding that blocks most (all, lint, oracle, none; ties keep input order); the oracle-lock HumanGate when the lock differs; the top cluster, ranked by layer (inputs, architecture, static, specs, context), fix class (blocking, structural, local, cosmetic), workspace kind (shared, platform, domain or vendor, app, tooling, none), more findings, rule id, then key, or a person-only HumanGate when no way of its rule is safe or care; the next rung; else Done. classifyRule gives each rule a layer and fix class. A cluster groups findings by rule and group, keeps 5 files (most findings, then path) and 10 samples, and counts the rest as omitted. NextOutput survives a JSON round trip.",
+  statement: [
+    "The next command picks the first objective that applies:",
+    "- The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.",
+    "- A person's approval, when the oracle lock differs.",
+    "- The top cluster, or a person's decision without a safe or care fix.",
+    "- The next rung, else done.",
+    "Clusters rank by layer, fix class, kind, most findings, rule id, then key.",
+    "- Layers: inputs, architecture, static, specs, context.",
+    "- Fix classes: blocking, structural, local, cosmetic.",
+    "- Kinds: shared, platform, domain or vendor, app, tooling, none.",
+    "Every rule has a layer and a fix class.",
+    "A cluster groups findings by rule and group.",
+    "It keeps 10 samples and 5 files, most findings then path, and counts the rest.",
+    "The output survives a JSON round trip.",
+  ].join("\n"),
   authority:
     "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules.",
   limits:
@@ -988,8 +1001,19 @@ oracleProperty({
 });
 
 const LADDER_LAW = {
-  statement:
-    "rungStates puts each rung of the ladder (sunsets, papercuts, kinds, ui, database, ambientEnv, tsconfig, lintBugs, lintStyle, deadCode, testing, effect, effect-transport, fileSize, thinShell, oracle, oracle-first-law, oracle-strict, oracle-lock, oracle-law-hygiene, e2e, prose, context) in on when its guard is configured, else in missing when its repository signal applies, else in skipped with a reason, each list in ladder order. nextRung returns the first missing rung with its layer, skill, verify command, the peer install when oracle peers are missing, and a comment-free starship.config.ts snippet sized from the signals, or nothing when no rung is missing.",
+  statement: [
+    "The ladder sorts every rung into one list, in ladder order:",
+    "- On, when the config sets its guard.",
+    "- Missing, when the guard is absent and the repository needs it.",
+    "- Skipped, with a reason, otherwise.",
+    "The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
+    "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
+    "Oracle lock, law hygiene, e2e, prose, and context come last.",
+    "The next rung is the first missing one, or nothing.",
+    "- It carries a layer, a skill, and a verify command.",
+    "- It adds the peer install when oracle peers are missing.",
+    "- Its config snippet has no comments and takes its sizes from the repository.",
+  ].join("\n"),
   authority:
     "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages.",
   limits:

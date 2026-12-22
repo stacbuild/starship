@@ -243,7 +243,9 @@ opt-in:
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
 | `oracle/law-concise` | oracle files, opt-in through `maxStatementChars` | a `law.statement` longer than that many characters |
 | `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
-| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through a function it owns in the same source file, since the gap check mutates that caller's whole call tree |
+| `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb, a code formula, or an internal camelCase name outside `allowTerms` |
+| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports |
+| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same file of at most 120 non-blank lines, under the same 700-character limit |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
@@ -395,8 +397,10 @@ then one `gap` line per mutant no law noticed, and one `done` line. Then it
 prints its own verdict per package, with each failure classed as `law`,
 `calibration`, `reach`, or `load`, and each gap. A mutant of a declarative
 Effect binding (a module-level `Schema.*` or `effect/http-api` contract
-definition with no function in it, or a tagged error carrying only
-`[ErrorReporter.ignore]`) only fails the module's load, so oracle-gaps lists it
+definition with no function in it, a tagged error carrying only
+`[ErrorReporter.ignore]`, or an arrow function whose whole body is one such
+`Schema.*` expression over its parameters, called from the same file or
+through a relative import) only fails the module's load, so oracle-gaps lists it
 as a `setup-error` gap and Starship does not count it. The verdict prints how
 many it set aside beside the gap count, such as `0 gap(s) (15 schema setup
 error(s) filtered)`, and `--json` reports it as `schemaSetupErrors`.

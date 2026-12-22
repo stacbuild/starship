@@ -63,6 +63,10 @@ the API where it is assembled, with `HttpApi.make(...).add(...)`
 - Declare each failure as a branded `Schema.TaggedError`:
   `class InvoiceMissing extends Schema.TaggedError<InvoiceMissing, { readonly
   brand: unique symbol }>()("InvoiceMissing", { id: Schema.String }) {}`.
+- Give every tagged error with an `httpApiStatus` the class property
+  `override readonly [ErrorReporter.ignore] = true`, so an expected response
+  never reaches the error reporter as a crash
+  (`starship-effect/http-api-error-reporter-ignore`).
 - Handle failures with `Effect.catchTag`, `Effect.catchTags`, or
   `Match.valueTags`. Never write `_tag` by hand, compare `_tag` strings, or
   switch on `_tag`.
@@ -87,6 +91,7 @@ exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example:
 
 - `starship-effect/prefer-inferred-service`
 - `starship-effect/one-http-api-group`
+- `starship-effect/http-api-error-reporter-ignore`
 - `starship-effect/no-schema-class`
 - `starship-effect/no-effect-run`
 - `starship-effect/no-ambient-time-or-random`

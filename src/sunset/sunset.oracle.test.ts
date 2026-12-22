@@ -782,8 +782,18 @@ const withOutcome =
     });
 
 const VERDICTS_LAW = {
-  statement:
-    "evaluateSunsets(entries, facts) checks today as a real YYYY-MM-DD date first, then evaluates each entry in order, reporting duplicate ids, invalid expires, uncovered or repo-escaping waivers, orphaned paths (never matching empty, relative-escape, or absolute paths), semver trigger syntax/versions/satisfaction, command triggers (run once per id: 0 due, 1 pending, else command-error with code/signal and stderr), and passed expires. Findings include owner and handoff (plus reason and remove when due). Under warnDue, due findings downgrade to warnings; all other failures stay fail.",
+  statement: [
+    "The check first confirms that today is a real date.",
+    "It then judges each entry in order and reports:",
+    "- Duplicate ids, invalid expiry dates, and passed ones.",
+    "- Waivers outside the entry's paths or outside the repository.",
+    "- Orphaned paths. An empty, escaping, or absolute path never matches.",
+    "- Version triggers with bad syntax, a bad version, or a satisfied range.",
+    "- Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.",
+    "- Any other exit, with its code or signal and its error output.",
+    "A finding names the owner and handoff. A due finding adds the reason and what to remove.",
+    "When due entries only warn, due findings become warnings. All other failures still fail.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests, lint paths, and ownership paths must be covered by paths).",
   limits:
@@ -791,8 +801,17 @@ const VERDICTS_LAW = {
 } satisfies OracleLaw;
 
 const REVOCATION_LAW = {
-  statement:
-    "An entry stays active exactly when no fail finding carries its id, so any schema error, orphan, broken command, or (without warnDue) due trigger or expiry revokes every waiver for that id; under warnDue, due entries stay active. Active waivers preserve entry order with normalized manifests, sorted lint rules per in-repo path ([path, path/**]), and each normalized in-repo ownership path once. sunsetWaivers applies the same rules across all entries without widening any waiver beyond clean entries.",
+  statement: [
+    "An entry stays active exactly when no failing finding carries its id.",
+    "- A schema error, an orphan, or a broken command revokes every waiver of that id.",
+    "- A due trigger or expiry revokes them too, unless due entries only warn.",
+    "Active waivers keep entry order:",
+    "- Manifests come in normal form.",
+    "- Each path inside the repository gets sorted lint rules, for itself and everything below it.",
+    "- Each owned path inside the repository appears once, in normal form.",
+    "The waiver list applies these rules across all entries.",
+    "It never widens a waiver beyond the clean entries.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active).",
   limits:

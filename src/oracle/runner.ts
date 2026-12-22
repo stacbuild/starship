@@ -820,7 +820,7 @@ function declarativeSetFor(
     if (!existsSync(full)) {
       continue;
     }
-    for (const name of declarativeBindings(source, readFileSync(full, "utf8"))) {
+    for (const name of declarativeBindings(full, readFileSync(full, "utf8"))) {
       keys.add(`${source}#${name}`);
     }
   }

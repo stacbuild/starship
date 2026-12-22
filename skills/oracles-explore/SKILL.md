@@ -294,8 +294,9 @@ of bugs: .... Its potential laws: ...."
   slugify(slugify(title)) // → slugify(title)
   ```
 
-- Each potential law, as one "For every ..." sentence, with its authority
-  quoted, and what the probes showed about it.
+- Each potential law, as the plain rules its statement will hold
+  (`oracles-design`, "Write plain rules"), with its authority quoted, and what
+  the probes showed about it.
 - These two laws, when they apply, listed with the others; for each that does
   not apply, one line on why: **no throw on valid input**, and **the laws of
   the kind of function** (an equality check is reflexive and symmetric, a

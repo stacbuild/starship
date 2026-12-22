@@ -22,8 +22,16 @@ const observed = (
 const byName = (a: string, b: string): number => a.localeCompare(b);
 
 const CYCLES_LAW = {
-  statement:
-    "findCycles(graph, limit) lists elementary cycles across all keys and edge targets (deduplicating repeated edges): each cycle starts at its least localeCompare vertex with no repeated interior vertices and no duplicate rotations, ordered by ascending localeCompare DFS up to limit (default MAX_REPORTED_CYCLES, 100). truncated holds exactly when more than limit cycles exist, so acyclic graphs yield no cycles and truncated false. Johnson's blocking, single-vertex skip, and stop-on-truncation never exceed the baseline work bound.",
+  statement: [
+    "The search lists the elementary cycles over all keys and edge targets of a graph.",
+    "- Repeated edges count once.",
+    "- Each cycle starts at its alphabetically first vertex and repeats no vertex inside.",
+    "- No two cycles are rotations of each other.",
+    "- Cycles come in alphabetical depth-first order, up to the limit, which defaults to 100.",
+    "- The result reports truncation exactly when more cycles exist than the limit.",
+    "- An acyclic graph gives no cycles and no truncation.",
+    "- Blocking, single-vertex skips, and early stops never cost more work than the baseline search.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): @stacbuild/starship/dag's findCycles is Johnson's elementary-cycle search, sound, complete up to the limit, and acyclic graphs yield no cycles; `starship dag` prints its order, so the order is part of the contract.",
   limits:
@@ -441,8 +449,16 @@ oracleProperty({
 });
 
 const RESOLVE_LAW = {
-  statement:
-    "resolveDependency({ name, spec }, lookup) classifies a dependency spec: a valid `workspace:<alias>@<range>` resolves by alias (workspace if in lookup.names, else missing); `file:`, `link:`, `./`, `../`, or `/` paths call lookup.canonicalize once with the protocol stripped and resolve via lookup.byCanonicalDir (else external); `npm:` is external; any other spec resolves by name (workspace if in lookup.names, missing for `workspace:`, else external). canonicalize runs only for path specs.",
+  statement: [
+    "A dependency resolves by the form of its spec:",
+    "- A valid workspace alias resolves by the alias, and is missing when no workspace has that name.",
+    "- A file, link, relative, or absolute path resolves by its canonical directory, without its protocol.",
+    "- A path outside every workspace is external.",
+    "- An npm spec is external.",
+    "- Any other spec resolves by the dependency name.",
+    "- An unknown name is missing under the workspace protocol and external otherwise.",
+    "The resolver canonicalizes each path once, and never canonicalizes another spec.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): @stacbuild/starship/dag's workspace spec resolution for workspace:, file:, link:, npm:, relative paths, and bare names, which Bun's workspace protocol and package aliases define.",
   limits:

@@ -11,8 +11,16 @@ import {
 import type { CustomRule, FixWay, RuleExample, RuleMeta } from "./schema.ts";
 
 const LAW = {
-  statement:
-    "Every built-in rule id resolves via lookupRuleMeta to metadata with its id, a one-line why, one-line fix ways ordered safe, care, then person, and a one-line example finding and fix; a custom rule id resolves to its own metadata, and unknown ids resolve to nothing. formatOxlintMessage formats `<detail> [<first safety>] <first way> (run `starship explain <id>`)`. formatRuleExplanation renders the id, `  why:`, `  fix:` lines in order, and any `  example:` finding and fixed lines. formatCliFinding prints `<rule>: <detail>`, optional `  file:`, the explanation body, and `  explain: starship explain <id>`.",
+  statement: [
+    "Every built-in rule id returns metadata with that id.",
+    "- The reason, each fix, and both sides of the example take one line.",
+    "- Fixes run safe, care, then person.",
+    "A custom rule id returns its own metadata, and an unknown id returns nothing.",
+    "Each message prints its parts in a fixed order:",
+    "- A lint message prints the detail, the first fix with its safety, and the explain command.",
+    "- An explanation prints the id, the reason, the fixes in order, and any example.",
+    "- A command-line finding prints the rule with its detail, any file, the explanation, and the explain command.",
+  ].join("\n"),
   authority:
     "Starship v2 blueprint, section 1.3 (structured agent-steering diagnostics), approved for SV1.",
   limits:

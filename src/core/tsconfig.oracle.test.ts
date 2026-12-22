@@ -8,8 +8,17 @@ import { evaluateTsconfigs } from "./tsconfig.ts";
 import type { ResolvedTsconfig, TsconfigValue, TsconfigWorkspace } from "./tsconfig.ts";
 
 const LAW = {
-  statement:
-    "evaluateTsconfigs reports tsconfig-missing for each workspace with a TypeScript file and no tsconfig.json, tsconfig-unresolved for each checked tsconfig whose extends chain cannot be read, and for every other one a tsconfig-floor finding per floor flag (strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes, verbatimModuleSyntax, isolatedModules, noImplicitOverride, noFallthroughCasesInSwitch) not resolved to true unless relax lists it, and per strict sub-flag resolved to false; with the Effect pack, tsconfig-effect-plugin when no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false. Each finding names the file and the chain file that set the value.",
+  statement: [
+    "A workspace with a TypeScript file and no tsconfig gets a missing finding.",
+    "A tsconfig with an unreadable extends chain gets an unresolved finding.",
+    "Every other tsconfig gets one floor finding for each of these:",
+    "- A floor flag that does not resolve to true, unless the config relaxes it.",
+    "- A strict sub-flag that resolves to false.",
+    "The floor covers strict mode, unchecked indexed access, exact optional properties, and verbatim module syntax.",
+    "It also covers isolated modules, implicit overrides, and switch fallthrough.",
+    "With the Effect pack, a tsconfig needs the Effect plugin with suggestions that fail the build.",
+    "Each finding names the file and the chain file that set the value.",
+  ].join("\n"),
   authority:
     "Starship M2 blueprint, section 1.5 (tsconfig presets and floor: floor flags, strict sub-flags, relax, and the Effect plugin check), rule table for starship/tsconfig-missing, tsconfig-unresolved, tsconfig-floor, and tsconfig-effect-plugin.",
   limits:

@@ -3,8 +3,19 @@ import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
 import { exportTargets, matchModulePattern, matchPackagePattern } from "./patterns.ts";
 
 const LAW = {
-  statement:
-    "matchPackagePattern(pattern, specifier) holds exactly when the pattern matches packageNameOf(specifier), where * matches any run of characters other than / and every other character matches itself, so @scope/* matches every package of the scope and node:fs matches node:fs/promises; matchModulePattern holds when the pattern matches the specifier or a prefix of it ending before a /, so @a/b/* matches @a/b/c/d but not @a/b. Relative and absolute specifiers match no pattern. exportTargets(exports, main, subpath) returns the exact key's targets, else the targets of every single-* key whose prefix and suffix bracket the subpath, with * replaced by the middle; without exports it returns main (else index) for the root and the subpath otherwise.",
+  statement: [
+    "A package pattern matches a specifier exactly when it matches the specifier's package name.",
+    "- A star matches any run of characters except a slash.",
+    "- Every other character matches itself.",
+    "A module pattern matches a specifier, or a prefix of it that ends before a slash.",
+    "- So @a/b/* matches @a/b/c/d but not @a/b.",
+    "Relative and absolute specifiers match no pattern.",
+    "An export lookup returns the targets of the exact key.",
+    "- Without that key, it returns the targets of every single-star key that brackets the subpath.",
+    "- The bracketed middle replaces the star in those targets.",
+    "- Without an exports map, the root returns the main file, else index.",
+    "- Any other subpath then returns itself.",
+  ].join("\n"),
   authority:
     "Starship M2 blueprint, section 1.3 (package patterns for custom rule deny lists and externalImports bans, and exportTargets shared by lint resolution and dead-code entries); Starship M3 blueprint, sections 4 and 6 (module patterns with subpaths, such as @umpulse/db/schema/* and @umpulse/testing/postgres, for Starship.e2e allowImports and Starship.oracle contractBoundaries).",
   limits:
