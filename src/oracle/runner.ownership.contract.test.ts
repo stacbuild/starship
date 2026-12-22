@@ -337,6 +337,60 @@ describe("strict ownership of a package with no oracle files", () => {
     expect(lenient.exitCode).toBe(0);
     expect(lenient.packages[0]).toMatchObject({ status: "skipped", strictOwnership: false });
   });
+
+  test("skips a strict package with no oracle files when every production file is purely declarative, and flags any file that adds runtime logic", async () => {
+    const root = scratch.make();
+    const wire = fixturePackage(join(root, "wire"), "@fixture/wire", {
+      "src/helpers.ts": lines(
+        'import { Schema } from "effect";',
+        "export const between = (minimum: number, maximum: number) =>",
+        "  Schema.Int.check(Schema.isBetween({ minimum, maximum }));",
+      ),
+      "src/api.ts": lines(
+        'import { ErrorReporter, Schema } from "effect";',
+        'import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+        'import { between } from "./helpers.ts";',
+        'export class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {',
+        "  override readonly [ErrorReporter.ignore] = true;",
+        "}",
+        "export const Price = between(1, 100);",
+        'export class Group extends HttpApiGroup.make("items").add(HttpApiEndpoint.get("get", "/items", { success: Price, error: [Missing] })) {}',
+        'export class Api extends HttpApi.make("app").add(Group) {}',
+      ),
+      "src/index.ts":
+        'export * from "./api.ts";\nexport type { Price as PriceType } from "./api.ts";\n',
+    });
+    const strict = new Map([["@fixture/wire", { exclude: [] }]]);
+    const clean = await run(root, { cwd: wire, io: capture().io, strictPackages: strict });
+    expect(clean.exitCode).toBe(0);
+    expect(clean.packages[0]).toMatchObject({
+      status: "skipped",
+      strictOwnership: true,
+      problems: [],
+    });
+
+    const mixed = fixturePackage(join(root, "mixed"), "@fixture/mixed", {
+      "src/schema.ts": lines(
+        'import { Schema } from "effect";',
+        "export const Id = Schema.String;",
+      ),
+      "src/logic.ts": lines(
+        'import { Schema } from "effect";',
+        "export const Id = Schema.String;",
+        "export const parse = (text: string) => text.trim();",
+      ),
+    });
+    const flagged = await run(root, {
+      cwd: mixed,
+      io: capture().io,
+      strictPackages: new Map([["@fixture/mixed", { exclude: [] }]]),
+    });
+    expect(flagged.exitCode).toBe(1);
+    expect(flagged.packages[0]).toMatchObject({
+      status: "failed",
+      sources: ["src/logic.ts"],
+    });
+  });
 });
 
 describe("starship oracle mutates production files only", () => {
