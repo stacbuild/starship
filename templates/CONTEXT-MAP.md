@@ -17,10 +17,11 @@ finding:
 
 | Kind | May depend on | Must never import |
 | :--- | :--- | :--- |
-| `app` | `domain`, `vendor`, `platform`, `shared` | Other `app`s, ORM queries outside tests; UI browser files import only `shared` |
-| `domain` | `platform` (its own `db` slice only), `shared` | Other `domain`s, `vendor`s, `app`, `Effect.run*`, HTTP/worker/UI, raw `fetch` |
-| `vendor` | `platform`, `shared` | `domain`, other `vendor`s, `app`, the database package without a `db` slice |
-| `platform` | `platform`, `shared` | `domain`, `vendor`, `app` |
+| `service` | `domain`, `vendor`, `platform`, `shared` | Any `service` or `ui`, ORM queries outside tests |
+| `ui` | `shared`; under `ui.serverPaths`, also the `ui.allowServer` packages | Any `service` or `ui`, ORM queries outside tests |
+| `domain` | `platform` (its own `db` slice only), `shared` | Other `domain`s, `vendor`s, `service`, `ui`, `Effect.run*`, HTTP/worker/UI, raw `fetch` |
+| `vendor` | `platform`, `shared` | `domain`, other `vendor`s, `service`, `ui`, the database package without a `db` slice |
+| `platform` | `platform`, `shared` | `domain`, `vendor`, `service`, `ui` |
 | `shared` | `shared` | `node:*` and `bun:*` outside tests, every other kind |
 | `tooling` | Anything needed for build, test, and ops | Never imported by production packages outside `devDependencies` and tests |
 

@@ -8,6 +8,7 @@ import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
 import { adapterBranches, adapterIo, ioImports } from "./rules/io-walls.ts";
 import { noProseComments } from "./rules/prose.ts";
+import { noPureModulesInShell } from "./rules/pure-modules.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
 import { contractBoundary, noTestImports } from "./rules/test-imports.ts";
 import {
@@ -63,6 +64,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-junk-drawer-files": noJunkDrawerFiles,
     "file-size": fileSize,
     "thin-shell": thinShell,
+    "no-pure-modules-in-shell": noPureModulesInShell,
     "io-imports": ioImports,
     "adapter-io": adapterIo,
     "adapter-branches": adapterBranches,

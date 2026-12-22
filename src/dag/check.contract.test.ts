@@ -69,7 +69,7 @@ const serverPathsConfig = (serverPaths: readonly [string, ...Array<string>]): St
   Starship.define({
     workspaces: {
       packages: {
-        "@x/web": { kind: "app", ui: { serverPaths, allowServer: ["@x/obs"] } },
+        "@x/web": { kind: "ui", ui: { serverPaths, allowServer: ["@x/obs"] } },
         "@x/obs": { kind: "platform" },
       },
     },
@@ -80,7 +80,7 @@ const zoned = (
   zones: ReadonlyArray<{ readonly name: string; readonly paths: readonly [string] }>,
 ): StarshipConfig =>
   Starship.define({
-    workspaces: { packages: { "@x/web": { kind: "app", zones } } },
+    workspaces: { packages: { "@x/web": { kind: "service", zones } } },
     packs: [Starship.core()],
   });
 
@@ -327,7 +327,7 @@ describe("checkDag over starship.config.ts", () => {
           "@x/stripe": { kind: "vendor" },
           "@x/model": { kind: "shared" },
           "@x/testing": { kind: "tooling" },
-          "@x/api": { kind: "app" },
+          "@x/api": { kind: "service" },
         },
       },
       packs: [
@@ -338,7 +338,7 @@ describe("checkDag over starship.config.ts", () => {
             from: { kind: ["domain"] },
             deny: "react",
             why: "Domains stay transport-neutral.",
-            ways: [{ safety: "care", text: "Move the UI into an app." }],
+            ways: [{ safety: "care", text: "Move the UI into a ui package." }],
           },
         ]),
       ],
@@ -357,7 +357,7 @@ describe("checkDag over starship.config.ts", () => {
       rule: "starship/domain-vendor-isolation",
       file: "packages/orders/package.json",
       detail:
-        "@x/orders (domain) must not use @x/stripe (vendor); only an app composes domain and vendor packages",
+        "@x/orders (domain) must not use @x/stripe (vendor); only a service composes domain and vendor packages",
       meta: CORE_RULE_META["starship/domain-vendor-isolation"],
       edge: { from: "@x/orders", to: "@x/stripe", field: "dependencies" },
     });
@@ -390,9 +390,9 @@ describe("checkDag over starship.config.ts", () => {
     const config = Starship.define({
       workspaces: {
         packages: {
-          "@x/api": { kind: "app" },
-          "@x/web": { kind: "app" },
-          "@x/worker": { kind: "app" },
+          "@x/api": { kind: "service" },
+          "@x/web": { kind: "service" },
+          "@x/worker": { kind: "service" },
           "@x/model": { kind: "shared" },
           "@x/billing": { kind: "domain" },
         },
@@ -523,7 +523,7 @@ describe("checkDag cycles, ui.serverPaths, and db slices", () => {
     ]);
   });
 
-  test("fails each ui.serverPaths entry that matches no file in the app", () => {
+  test("fails each ui.serverPaths entry that matches no file in the ui package", () => {
     const repo = makeRepo({
       "package.json": ROOT,
       "apps/web/package.json": pkg("@x/web", { dependencies: ws("@x/obs") }),

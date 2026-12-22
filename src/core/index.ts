@@ -120,6 +120,7 @@ export {
   RelativePath,
   RuleExample,
   RuleSelector,
+  SHELL_KINDS,
   StarshipKind,
   STRICT_KINDS,
   Subpath,

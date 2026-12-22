@@ -56,10 +56,10 @@ export const DAG_RULE_META = {
   },
   "starship/ui-server-paths": {
     id: "starship/ui-server-paths",
-    why: "Each ui.serverPaths entry matches a server-only file in the app, so the browser boundary never exempts a path that does not exist.",
+    why: "Each ui.serverPaths entry matches a server-only file in the ui package, so the browser boundary never exempts a path that does not exist.",
     ways: [
-      { safety: "safe", text: "Point the entry at the app's server files, or remove it." },
-      { safety: "care", text: "Move the app's server modules under one declared path." },
+      { safety: "safe", text: "Point the entry at the package's server files, or remove it." },
+      { safety: "care", text: "Move the package's server modules under one declared path." },
     ],
     example: {
       finding: 'ui.serverPaths entry "src/server" matches no file in apps/web',

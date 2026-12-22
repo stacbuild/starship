@@ -55,14 +55,17 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-service-constructor-imports": {
     id: "starship-effect/no-service-constructor-imports",
-    why: "Services arrive through Layers, so deterministic packages name only the service tag and the app chooses the live implementation.",
+    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.",
     ways: [
       { safety: "safe", text: "Access the service with `yield* Service` instead of `new`." },
-      { safety: "care", text: "Import the service tag, and provide the live Layer in the app." },
+      {
+        safety: "care",
+        text: "Import the service tag, and provide the live Layer in the service package.",
+      },
     ],
     example: {
       finding: 'import { MailerLive } from "./mailer.live.ts"',
-      fixed: "yield* Mailer, with Mailer.layer provided by the app",
+      fixed: "yield* Mailer, with Mailer.layer provided by the service package",
     },
   },
   "starship-effect/prefer-effect-match": {
@@ -96,7 +99,7 @@ export const EFFECT_RULE_META = {
     id: "starship-effect/no-effect-run",
     why: "Only composition roots, Effect hosts, tooling, and tests run Effects, so every other package returns a value the caller can compose, retry, and test.",
     ways: [
-      { safety: "safe", text: "Return the Effect and let the app run it." },
+      { safety: "safe", text: "Return the Effect and let the service or ui package run it." },
       {
         safety: "person",
         text: "Ask the owner to list the package under the effect pack's hosts.",
@@ -109,16 +112,17 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-vendor-transport": {
     id: "starship-effect/no-vendor-transport",
-    why: "Vendor clients depend on HttpClient.HttpClient, so the app picks the transport and tests swap it for a fake.",
+    why: "Vendor clients depend on HttpClient.HttpClient, so the service package picks the transport and tests swap it for a fake.",
     ways: [
       {
         safety: "safe",
-        text: "Depend on HttpClient.HttpClient and let the app provide the transport Layer.",
+        text: "Depend on HttpClient.HttpClient and let the service package provide the transport Layer.",
       },
     ],
     example: {
       finding: 'import { FetchHttpClient } from "effect/http"',
-      fixed: "yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by the app",
+      fixed:
+        "yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by the service package",
     },
   },
   "starship-effect/no-ambient-time-or-random": {
@@ -135,7 +139,7 @@ export const EFFECT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Take secret bytes, IVs, and UUIDs from an Effect service the app provides as a Layer, so tests swap in a seeded fake.",
+        text: "Take secret bytes, IVs, and UUIDs from an Effect service the composition root provides as a Layer, so tests swap in a seeded fake.",
       },
       {
         safety: "person",
@@ -149,7 +153,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/prefer-inferred-service": {
     id: "starship-effect/prefer-inferred-service",
-    why: "A concrete service that writes its shape as a type argument and builds it in `static layer` states every method signature twice; Effect 4's `Context.Service<Self>()(id, { make })` infers the shape from `make`, so the signatures live once, beside their code. An abstract port, `Context.Service<Port, Shape>()(id)` with no layer in its class, keeps the written shape because the app provides its implementation.",
+    why: "A concrete service that writes its shape as a type argument and builds it in `static layer` states every method signature twice; Effect 4's `Context.Service<Self>()(id, { make })` infers the shape from `make`, so the signatures live once, beside their code. An abstract port, `Context.Service<Port, Shape>()(id)` with no layer in its class, keeps the written shape because a composition root provides its implementation.",
     ways: [
       {
         safety: "safe",
@@ -157,7 +161,7 @@ export const EFFECT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Keep the written shape and move the layer to the app or a vendor package when the class is a port that other packages implement.",
+        text: "Keep the written shape and move the layer to the service or a vendor package when the class is a port that other packages implement.",
       },
     ],
     example: {
@@ -177,7 +181,7 @@ export const EFFECT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Move each extra HttpApiBuilder.group into a handler file named after its group, and merge the group layers where the app builds the API.",
+        text: "Move each extra HttpApiBuilder.group into a handler file named after its group, and merge the group layers where the service package builds the API.",
       },
     ],
     example: {

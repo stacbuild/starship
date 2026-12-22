@@ -12,7 +12,7 @@ commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBug
 | 1 | `sunsets` | `Starship.sunsets()` is in `packs` | never |
 | 2 | `papercuts` | `Starship.papercuts()` is in `packs` | never |
 | 3 | `kinds` | some workspace has a kind other than `tooling` | the repository has one workspace |
-| 4 | `ui` | every `app` that depends on a UI framework declares `ui` | no app depends on a UI framework |
+| 4 | `ui` | every `ui` workspace with server files and a UI framework declares `ui` | no `ui` workspace has both |
 | 5 | `database` | `Starship.database()` is in `packs` | no workspace depends on a database client |
 | 6 | `ambientEnv` | `Starship.ambientEnv()` is in `packs` | every workspace is `tooling` |
 | 7 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | never |
@@ -23,9 +23,9 @@ commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBug
 | 12 | `effect` | `Starship.effect()` is in `packs` | no `package.json` lists `effect` |
 | 13 | `effect-transport` | `Starship.effect({ banVendorTransport: true })` | no `vendor` workspace, or no Effect |
 | 14 | `fileSize` | `Starship.fileSize()` is in `packs` | never |
-| 15 | `thinShell` | `Starship.thinShell()` is in `packs` | no workspace has a `src/shell` directory |
+| 15 | `thinShell` | `Starship.thinShell()` is in `packs` | no workspace is kind `service` or `ui` |
 | 16 | `oracle` | `Starship.oracle()` is in `packs` | never |
-| 17 | `oracle-first-law` | some workspace holds a `*.oracle.test.*` file | never |
+| 17 | `oracle-first-law` | a workspace other than a `service` or `ui` holds a `*.oracle.test.*` file | never |
 | 18 | `oracle-strict` | `strict` is non-empty, or a `shared`, `domain`, or `vendor` workspace exists | never |
 | 19 | `oracle-lock` | `Starship.oracle({ lock })` is set | never |
 | 20 | `oracle-law-hygiene` | `maxStatementChars` is set and `banFakeAttribution` is `true` | never |
@@ -42,8 +42,9 @@ Run `bunx starship next` and do what it prints, then run it again. It fixes setu
 a human gate, and ranks the failing findings into clusters, so each run names one cluster to fix.
 Once every enabled step passes, it names the first missing rung in the table above, with the
 comment-free snippet to add to `starship.config.ts`, the skill to read, and the command that
-verifies it. The `fileSize` and `thinShell` snippets size their budgets from today's largest file
-and most-branched shell function, so the new rung passes the moment it lands.
+verifies it. The `fileSize` snippet sizes its budget from today's largest file, so that rung
+passes the moment it lands. The `thinShell` snippet takes the default caps, so its findings are the
+decisions that still have to leave the shells.
 
 An agent loops `bunx starship next` until it exits 0 and stops at every `HumanGate`. The
 `oracle-lock` rung adds `lock: {}`, and the next run stops at the lock gate until a human reviews
@@ -81,10 +82,10 @@ from here on goes into `sunsets.yaml` with a retirement trigger, instead of a di
 `Starship.papercuts()` adds a ledger for friction your agents hit; it never blocks a PR. Use the
 `sunsets` and `log-papercut` skills to write entries. Move either ledger with `{ file }`.
 
-## 3. Declare real kinds, UI apps, and zones
+## 3. Declare real kinds, ui boundaries, and zones
 
 Assign kinds from the bottom of the graph up: `shared`, then `platform`, then `vendor` and
-`domain`, then `app`. Each change can surface `starship/kind-matrix`,
+`domain`, then `service` and `ui`. Each change can surface `starship/kind-matrix`,
 `starship/domain-vendor-isolation`, or `starship/shared-browser-safe` findings. Fix each with the
 first fix `starship explain` ranks, or record a sunset with `waiveDagEdges` and an `expires` date
 when the fix needs its own PR. `starship dag` prints the graph as you go.
@@ -100,17 +101,18 @@ Then add `zones` and `allowedPaths` to the workspaces whose internal layers you 
 apart. A file belongs to the first zone that holds it, so declare the specific zone before the
 broad one; `starship check` reports a zone path an earlier zone hides (`starship/shadowed-zone`).
 
-An `app` that depends on a UI framework (`react`, `react-dom`, `preact`, `solid-js`, `vue`,
-`svelte`, `next`, `astro`, `@tanstack/react-start`, or `react-router`) declares
-`ui: { serverPaths, allowServer }`. Its browser files then import only `shared` packages, and only
-files under `serverPaths`, such as `src/server`, may import the packages `allowServer` lists.
+A backend that deploys on its own, such as an API or a worker, is a `service`. A browser frontend
+is a `ui`, and imports only `shared` packages. When it also ships a thin server, declare
+`ui: { serverPaths, allowServer }`: only files under `serverPaths`, such as `src/server`, may import
+the packages `allowServer` lists. Only `tooling`, such as a deploy script, may
+depend on a `service` or a `ui`.
 
 ## 4. Database and ambient configuration
 
 `Starship.database({ package })` is the next rung once any workspace depends on a database
 client: one `platform` package owns the database and each `domain` or stateful `vendor` owns a
 `db` slice. `Starship.ambientEnv()` keeps `process.env` reads in the workspaces `allow` selects,
-such as `allow: [{ kind: ["app", "tooling"] }]`.
+such as `allow: [{ kind: ["service", "ui", "tooling"] }]`.
 
 ## 5. The tsconfig floor
 
@@ -179,13 +181,16 @@ and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effe
 Once a `vendor` workspace exists, set `Starship.effect({ banVendorTransport: true })`, so vendor
 clients depend on `HttpClient.HttpClient` instead of a transport package.
 
-## 10. Budgets: fileSize and thinShell
+## 10. fileSize and thinShell
 
-`Starship.fileSize({ budgets })` caps lines of code per file and `Starship.thinShell({ budgets })`
-caps branch points per function in I/O shells outside the `src/repo/` and `src/http/` adapters,
-which `starship/adapter-branches` already caps. Start each budget just above today's largest file
-or function, then lower it as you split. The last budget whose paths match a file wins, so list
+`Starship.fileSize({ budgets })` caps lines of code per file. Start its budget just above today's
+largest file, then lower it as you split. The last budget whose paths match a file wins, so list
 the general budget first and the exceptions after it.
+
+`Starship.thinShell()` needs no option. In every `service` and `ui` workspace it caps each
+function's cognitive complexity, nesting depth, and length, and rejects pure modules, which belong
+in a package an oracle can own. Record a sunset with `waiveLint` for the files that need their own
+PR, or raise a cap for a path with `budgets` while you extract its decisions.
 
 ## 11. Oracles and E2E
 
@@ -197,7 +202,8 @@ The pack also turns on two rules that reach past oracle files:
 
 - `oracle/require-oracle-tests`: every test file names its kind (`*.oracle.test.*`,
   `*.contract.test.*`, or `*.e2e.test.*`), contract tests sit at the boundary (under `src/repo/`
-  and `src/http/` in `domain` and `vendor` packages), and shared fixtures move into
+  and `src/http/` in `domain` and `vendor` packages), `service` and `ui` workspaces hold no oracle
+  test, and shared fixtures move into
   `*.testkit.*` files. Rename what you can in the same PR, and record a sunset whose `waiveLint`
   lists `oracle/require-oracle-tests` for the files still waiting.
 - Kind-derived strict ownership: every `shared`, `domain`, and `vendor` package fails
@@ -207,8 +213,7 @@ The pack also turns on two rules that reach past oracle files:
 
 Then tighten in this order:
 
-1. `strict` rules for the `platform`, `app`, and `tooling` packages whose code every oracle must
-   own.
+1. `strict` rules for the `platform` and `tooling` packages whose code every oracle must own.
 2. `lock: {}` and a first `starship oracle lock`, with the laws approved by a human.
 3. `maxStatementChars` and `banFakeAttribution`, which keep new laws short and honest.
 4. `Starship.e2e({ workspaces })` once an E2E workspace exists, first with `coverage: false`, then

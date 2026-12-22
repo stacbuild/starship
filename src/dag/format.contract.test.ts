@@ -29,7 +29,7 @@ const SAMPLE = Starship.define({
   workspaces: {
     packages: {
       "@x/web": {
-        kind: "app",
+        kind: "ui",
         ui: { serverPaths: ["src/server.ts", "src/api"], allowServer: ["@x/obs"] },
       },
       "@x/model": { kind: "shared" },
@@ -71,8 +71,8 @@ describe("formatDag", () => {
       [
         "Workspace DAG: 6 workspace(s), 3 production edge(s), acyclic",
         "",
-        "app",
-        '  @x/web (apps/web; app, ui.serverPaths ["src/server.ts","src/api"])',
+        "ui",
+        '  @x/web (apps/web; ui, ui.serverPaths ["src/server.ts","src/api"])',
         "    -> @x/model [shared]",
         "    -> @x/obs [platform]",
         "",
@@ -157,7 +157,7 @@ describe("formatDag", () => {
       "@x/model": "shared",
       "@x/obs": "platform",
       "@x/ledger": "vendor",
-      "@x/web": "app",
+      "@x/web": "ui",
       "@x/testing": "tooling",
       "@x/loose": "undeclared",
     });

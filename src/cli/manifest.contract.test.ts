@@ -50,7 +50,7 @@ const CONFIG = Starship.define({
       "@x/stripe": { kind: "vendor" },
       "@x/db": { kind: "platform" },
       "@x/http": { kind: "platform" },
-      "@x/api": { kind: "app" },
+      "@x/api": { kind: "service" },
     },
   },
   packs: [
@@ -150,17 +150,27 @@ describe("starship.config.ts to Oxlint option parity", () => {
     );
     expect(rules["oracle/no-unit-test"]).toEqual(["error", { harnesses: ["@x/testing"] }]);
     expect(rules["oracle/law-concise"]).toBe("off");
+    expect(rules["oracle/law-readability"]).toBe("error");
     expect(rules["oracle/no-fake-attribution"]).toBe("off");
 
     const strict = Starship.define({
       workspaces: { packages: {} },
       packs: [
         Starship.core(),
-        Starship.oracle({ maxStatementChars: 600, banFakeAttribution: true }),
+        Starship.oracle({
+          maxStatementChars: 600,
+          banFakeAttribution: true,
+          maxWords: 24,
+          allowTerms: ["rEUR"],
+        }),
       ],
     });
     const laws = toOxlintConfig(strict, { root, jsPlugins: [createOracleJsPlugin()] }).rules ?? {};
     expect(laws["oracle/law-concise"]).toEqual(["error", { maxChars: 600 }]);
+    expect(laws["oracle/law-readability"]).toEqual([
+      "error",
+      { maxWords: 24, allowTerms: ["rEUR"] },
+    ]);
     expect(laws["oracle/no-fake-attribution"]).toBe("error");
   });
 
@@ -202,7 +212,7 @@ describe("starship.config.ts to Oxlint option parity", () => {
     expect(hits("packages/orders/src/repo/a.contract.test.ts")).toBe(0);
     expect(hits("packages/orders/src/a.oracle.test.ts")).toBe(0);
     expect(hits("apps/api/src/a.contract.test.ts")).toBe(0);
-    expect(hits("apps/api/src/a.oracle.test.ts")).toBe(0);
+    expect(hits("apps/api/src/a.oracle.test.ts")).toBe(1);
     expect(hits("apps/api/src/a.test.ts")).toBe(1);
   });
 

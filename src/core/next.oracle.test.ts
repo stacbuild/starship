@@ -24,7 +24,7 @@ import type { StarshipConfig } from "./starship.ts";
 
 const ORDER_LAW = {
   statement: [
-    "The next command picks the first objective that applies:",
+    "The next command picks the first that applies:",
     "- The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.",
     "- A person's approval, when the oracle lock differs.",
     "- The top cluster, or a person's decision without a safe or care fix.",
@@ -32,14 +32,14 @@ const ORDER_LAW = {
     "Clusters rank by layer, fix class, kind, most findings, rule id, then key.",
     "- Layers: inputs, architecture, static, specs, context.",
     "- Fix classes: blocking, structural, local, cosmetic.",
-    "- Kinds: shared, platform, domain or vendor, app, tooling, none.",
+    "- Kinds: shared, platform, domain or vendor, service or ui, tooling, none.",
     "Every rule has a layer and a fix class.",
     "A cluster groups findings by rule and group.",
     "It keeps 10 samples and 5 files, most findings then path, and counts the rest.",
     "The output survives a JSON round trip.",
   ].join("\n"),
   authority:
-    "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules.",
+    "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules; starship#48, items 3 to 5 (service and ui kinds and the thin-shell rules).",
   limits:
     "Findings come from a fourteen-rule pool that spans every layer and fix class, five groups, three workspaces, and eight files; classifyRule is judged on every listed id plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from small fixed shapes.",
 } satisfies OracleLaw;
@@ -98,7 +98,7 @@ const KIND_TIERS: ReadonlyArray<ReadonlyArray<StarshipKind | undefined>> = [
   ["shared"],
   ["platform"],
   ["domain", "vendor"],
-  ["app"],
+  ["service", "ui"],
   ["tooling"],
   [undefined],
 ];
@@ -130,7 +130,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/db-unique-owner",
       "starship/db-missing-export",
       "starship/db-runtime-subpath",
-      "starship/db-no-orm-in-apps",
+      "starship/db-no-orm-in-shells",
       "starship/import-zone",
       "starship/allowed-paths",
       "starship/boundary-imports",
@@ -156,6 +156,9 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
     [
       "starship/file-size",
       "starship/thin-shell",
+      "starship/no-pure-modules-in-shell",
+      "max-depth",
+      "max-lines-per-function",
       "starship/adapter-branches",
       "starship/no-junk-drawer-files",
       "starship/tsconfig-missing",
@@ -257,7 +260,8 @@ const KINDS: ReadonlyArray<StarshipKind> = [
   "platform",
   "domain",
   "vendor",
-  "app",
+  "service",
+  "ui",
   "tooling",
 ];
 
@@ -568,7 +572,7 @@ const reportOf = (objective: Objective): NextReport => ({
   rungs: {
     on: ["sunsets"],
     missing: ["kinds"],
-    skipped: [{ rung: "ui", reason: "no app depends on a UI framework" }],
+    skipped: [{ rung: "ui", reason: "no ui workspace depends on a UI framework" }],
   },
   evaluated: ["setup", "dag", "lint"],
   skippedSteps: [{ step: "oracle", reason: "a lint cluster remains" }],
@@ -1002,20 +1006,21 @@ oracleProperty({
 
 const LADDER_LAW = {
   statement: [
-    "The ladder sorts every rung into one list, in ladder order:",
+    "The ladder puts every rung in one list, in order:",
     "- On, when the config sets its guard.",
-    "- Missing, when the guard is absent and the repository needs it.",
+    "- Missing, when the repository needs an absent guard.",
     "- Skipped, with a reason, otherwise.",
     "The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
     "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
     "Oracle lock, law hygiene, e2e, prose, and context come last.",
+    "The ladder ignores oracle files in a service or ui.",
     "The next rung is the first missing one, or nothing.",
     "- It carries a layer, a skill, and a verify command.",
     "- It adds the peer install when oracle peers are missing.",
-    "- Its config snippet has no comments and takes its sizes from the repository.",
+    "- Its snippet has no comments and takes sizes from the repository.",
   ].join("\n"),
   authority:
-    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages.",
+    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option).",
   limits:
     "One to 24 repositories per history, each with one to four workspaces over a seven-entry dependency pool; why texts and skip reasons are judged as present, not by wording; every config declares one fixed tooling workspace that the e2e pack and strict rules name.",
 } satisfies OracleLaw;
@@ -1028,7 +1033,6 @@ type WorkspacePlan = {
   readonly deps: ReadonlyArray<number>;
   readonly uses: ReadonlyArray<number>;
   readonly servers: number;
-  readonly shell: boolean;
   readonly e2e: boolean;
   readonly oracleFiles: number;
 };
@@ -1063,7 +1067,6 @@ type Scenario = {
   readonly workspaces: ReadonlyArray<WorkspacePlan>;
   readonly rootEffect: boolean;
   readonly maxCodeLines: number;
-  readonly maxShellBranches: number;
   readonly install: boolean;
 };
 
@@ -1141,13 +1144,11 @@ const signalsOf = (scenario: Scenario): RepoSignals => ({
         : workspace.servers === 1
           ? ["src/server"]
           : ["src/server", "src/server.ts"],
-    shellDir: workspace.shell,
     e2e: workspace.e2e,
     oracleFiles: workspace.oracleFiles,
   })),
   rootDependencies: scenario.rootEffect ? ["effect"] : ["lodash"],
   maxCodeLines: scenario.maxCodeLines,
-  maxShellBranches: scenario.maxShellBranches,
   oracleInstall: scenario.install ? INSTALL : undefined,
 });
 
@@ -1188,10 +1189,7 @@ const configOf = (scenario: Scenario): StarshipConfig => {
       ...when(packs.ambientEnv, Starship.ambientEnv()),
       ...when(packs.effect, Starship.effect(ban === 0 ? {} : { banVendorTransport: ban === 2 })),
       ...when(packs.fileSize, Starship.fileSize({ budgets: [{ max: 500, paths: ["src/**"] }] })),
-      ...when(
-        packs.thinShell,
-        Starship.thinShell({ budgets: [{ maxBranches: 6, paths: ["src/shell/**"] }] }),
-      ),
+      ...when(packs.thinShell, Starship.thinShell()),
       ...when(packs.oracle, Starship.oracle(oracleOptions(scenario))),
       ...when(packs.e2e, Starship.e2e({ workspaces: [E2E_WORKSPACE] })),
       ...when(packs.context, Starship.context()),
@@ -1258,9 +1256,9 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
   const workspaces = signals.workspaces;
   const names = new Set(workspaces.map(({ name }) => name));
   const product = workspaces.some(({ kind }) => kind !== undefined && kind !== "tooling");
-  const apps = workspaces.filter(
+  const uis = workspaces.filter(
     ({ kind, serverPaths, dependencies }) =>
-      kind === "app" && serverPaths.length > 0 && dependencies.some((dep) => UI_DEPS.has(dep)),
+      kind === "ui" && serverPaths.length > 0 && dependencies.some((dep) => UI_DEPS.has(dep)),
   );
   const dbUsers = workspaces.filter(({ dependencies }) =>
     dependencies.some((dep) => DB_DEPS.has(dep)),
@@ -1273,6 +1271,9 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
     signals.rootDependencies.includes("effect") ||
     workspaces.some(({ dependencies }) => dependencies.includes("effect"));
   const { packs, core } = scenario;
+  const oracleOwners = workspaces.filter(
+    ({ kind, oracleFiles }) => oracleFiles !== 0 && kind !== "service" && kind !== "ui",
+  );
   const strictKind = workspaces.some(
     ({ kind }) => kind === "shared" || kind === "domain" || kind === "vendor",
   );
@@ -1311,13 +1312,13 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "architecture",
       "starship-architecture",
       DAG,
-      { on: apps.length > 0 && apps.every(({ ui }) => ui), applies: apps.length > 0 },
+      { on: uis.length > 0 && uis.every(({ ui }) => ui), applies: uis.length > 0 },
       inWorkspaces(
-        apps
+        uis
           .filter(({ ui }) => !ui)
           .map(
             ({ name, serverPaths }) =>
-              `"${name}": { kind: "app", ui: { serverPaths: [${strings(serverPaths)}], allowServer: [] } },`,
+              `"${name}": { kind: "ui", ui: { serverPaths: [${strings(serverPaths)}], allowServer: [] } },`,
           )
           .join("\n"),
       ),
@@ -1336,7 +1337,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "starship-effect",
       LINT,
       { on: packs.ambientEnv, applies: product },
-      inPacks('Starship.ambientEnv({ allow: [{ kind: ["app", "tooling"] }] }),'),
+      inPacks('Starship.ambientEnv({ allow: [{ kind: ["service", "ui", "tooling"] }] }),'),
     ),
     rung(
       "tsconfig",
@@ -1412,10 +1413,11 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "static",
       "starship-architecture",
       LINT,
-      { on: packs.thinShell, applies: workspaces.some(({ shellDir }) => shellDir) },
-      inPacks(
-        `Starship.thinShell({ budgets: [{ maxBranches: ${signals.maxShellBranches < 6 ? 6 : signals.maxShellBranches}, paths: ["**/src/shell/**"] }] }),`,
-      ),
+      {
+        on: packs.thinShell,
+        applies: workspaces.some(({ kind }) => kind === "service" || kind === "ui"),
+      },
+      inPacks("Starship.thinShell(),"),
     ),
     rung(
       "oracle",
@@ -1427,7 +1429,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       signals.oracleInstall,
     ),
     rung("oracle-first-law", "specs", "oracles-explore", ORACLE, {
-      on: workspaces.some(({ oracleFiles }) => oracleFiles !== 0),
+      on: oracleOwners.length > 0,
     }),
     rung(
       "oracle-strict",
@@ -1437,9 +1439,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       { on: packs.oracle && (scenario.strict === 2 || strictKind) },
       inOptions(
         "oracle",
-        `strict: [{ packages: [${strings(
-          workspaces.filter(({ oracleFiles }) => oracleFiles !== 0).map(({ name }) => name),
-        )}] }],`,
+        `strict: [{ packages: [${strings(oracleOwners.map(({ name }) => name))}] }],`,
       ),
     ),
     rung(
@@ -1588,14 +1588,14 @@ const workspaceArbitrary: fc.Arbitrary<WorkspacePlan> = fc.record({
     "platform",
     "domain",
     "vendor",
-    "app",
+    "service",
+    "ui",
     "tooling",
   ),
   ui: fc.boolean(),
   deps: fc.uniqueArray(fc.nat({ max: DEPS.length - 1 }), { maxLength: 3 }),
   uses: fc.uniqueArray(fc.nat({ max: WORKSPACE_NAMES.length - 1 }), { maxLength: 2 }),
   servers: fc.integer({ min: 0, max: 2 }),
-  shell: fc.boolean(),
   e2e: fc.boolean(),
   oracleFiles: fc.nat({ max: 2 }),
 });
@@ -1628,7 +1628,6 @@ const scenarioArbitrary: fc.Arbitrary<Scenario> = fc.record({
   workspaces: fc.array(workspaceArbitrary, { minLength: 1, maxLength: WORKSPACE_NAMES.length }),
   rootEffect: fc.boolean(),
   maxCodeLines: fc.nat({ max: 600 }),
-  maxShellBranches: fc.nat({ max: 12 }),
   install: fc.boolean(),
 });
 
@@ -1657,7 +1656,6 @@ const space = (kind: WorkspaceKind, overrides: Partial<WorkspacePlan> = {}): Wor
   deps: [],
   uses: [],
   servers: 1,
-  shell: false,
   e2e: false,
   oracleFiles: 0,
   ...overrides,
@@ -1672,13 +1670,12 @@ const FULL: Scenario = {
   maxChars: true,
   banFake: true,
   workspaces: [
-    space("app", { ui: true, deps: [DEP.react, DEP.effect, DEP.drizzle], uses: [1] }),
-    space("vendor", { deps: [DEP.pg], shell: true, oracleFiles: 1 }),
+    space("ui", { ui: true, deps: [DEP.react, DEP.effect, DEP.drizzle], uses: [1] }),
+    space("vendor", { deps: [DEP.pg], oracleFiles: 1 }),
     space("tooling", { e2e: true, uses: [0] }),
   ],
   rootEffect: true,
   maxCodeLines: 420,
-  maxShellBranches: 9,
   install: true,
 };
 
@@ -1699,7 +1696,7 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
       workspaces: [
         space("tooling", { uses: [1], deps: [DEP.effect] }),
         space("tooling", { deps: [DEP.lodash] }),
-        space("none", { e2e: true, shell: true, oracleFiles: 2 }),
+        space("none", { e2e: true, oracleFiles: 2 }),
       ],
     },
   ),
@@ -1707,9 +1704,9 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
     {},
     {
       workspaces: [
-        space("app", { ui: true, deps: [DEP.react] }),
-        space("app", { deps: [DEP.vue, DEP.effect], servers: 2, oracleFiles: 1 }),
-        space("app", { deps: [DEP.lodash] }),
+        space("ui", { ui: true, deps: [DEP.react] }),
+        space("ui", { deps: [DEP.vue, DEP.effect], servers: 2, oracleFiles: 1 }),
+        space("service", { deps: [DEP.lodash] }),
         space("shared", { deps: [DEP.react] }),
       ],
     },
@@ -1718,7 +1715,7 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
     { database: false },
     {
       workspaces: [
-        space("app", { ui: true, deps: [DEP.react, DEP.drizzle], uses: [1] }),
+        space("ui", { ui: true, deps: [DEP.react, DEP.drizzle], uses: [1] }),
         space("platform", { deps: [DEP.pg] }),
         space("vendor", { deps: [DEP.drizzle], uses: [1], oracleFiles: 1 }),
       ],
@@ -1733,13 +1730,17 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
   effect: without({ effect: false }),
   "effect-transport": without({}, { ban: 1 }),
   fileSize: without({ fileSize: false }),
-  thinShell: without({ thinShell: false }, { maxShellBranches: 3 }),
+  thinShell: without(
+    { thinShell: false },
+    { workspaces: [space("service", { deps: [DEP.effect] })] },
+  ),
   oracle: without({ oracle: false }),
   "oracle-first-law": without(
     {},
     {
       workspaces: [
-        space("app", { ui: true, deps: [DEP.react] }),
+        space("ui", { ui: true, deps: [DEP.react], oracleFiles: 1 }),
+        space("service", { oracleFiles: 2 }),
         space("vendor", { deps: [DEP.effect] }),
       ],
     },
@@ -1749,7 +1750,7 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
     {
       strict: 0,
       workspaces: [
-        space("app", { ui: true, deps: [DEP.react] }),
+        space("ui", { ui: true, deps: [DEP.react], oracleFiles: 1 }),
         space("platform", { oracleFiles: 1 }),
         space("tooling", { oracleFiles: 2, e2e: true }),
       ],

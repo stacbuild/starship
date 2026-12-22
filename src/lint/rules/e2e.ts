@@ -48,7 +48,7 @@ const SLEEP_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 
 const TIMER_HOLDERS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
-const INTERNAL_KINDS: ReadonlySet<string> = new Set(["domain", "vendor", "app"]);
+const INTERNAL_KINDS: ReadonlySet<string> = new Set(["domain", "vendor", "service", "ui"]);
 
 const E2eImportOptions = Schema.Struct({
   ...ScopeFields,
@@ -219,7 +219,7 @@ export const e2eNoInternalImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep E2E workspaces black-box: no imports of domain, vendor, or app workspaces, no database package import outside the e2e pack's allowImports, and no relative import that leaves the E2E workspace.",
+        "Keep E2E workspaces black-box: no imports of domain, vendor, service, or ui workspaces, no database package import outside the e2e pack's allowImports, and no relative import that leaves the E2E workspace.",
     },
     schema: [
       {

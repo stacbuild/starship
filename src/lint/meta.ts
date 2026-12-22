@@ -114,10 +114,13 @@ export const LINT_RULE_META = {
   },
   "starship/external-imports": {
     id: "starship/external-imports",
-    why: "Some external packages belong to one layer, such as HTTP frameworks in apps; the host bans them where they would couple a package to a transport.",
+    why: "Some external packages belong to one layer, such as HTTP frameworks in services; the host bans them where they would couple a package to a transport.",
     ways: [
-      { safety: "care", text: "Move the code that needs the package into an app." },
-      { safety: "care", text: "Declare a port in this package and let the app implement it." },
+      {
+        safety: "care",
+        text: "Move the code that needs the package into a service or ui package.",
+      },
+      { safety: "care", text: "Declare a port in this package and let the service implement it." },
     ],
     example: {
       finding: '@acme/orders (domain) must not import "hono"',
@@ -136,7 +139,7 @@ export const LINT_RULE_META = {
     ],
     example: {
       finding: "process.env.API_KEY in @acme/orders",
-      fixed: 'yield* Config.redacted("API_KEY") in the app that provides the layer',
+      fixed: 'yield* Config.redacted("API_KEY") in the service that provides the layer',
     },
   },
   "starship/no-junk-drawer-files": {
@@ -183,22 +186,50 @@ export const LINT_RULE_META = {
   },
   "starship/thin-shell": {
     id: "starship/thin-shell",
-    why: "A shell file orchestrates I/O: it calls ports, decodes results, and hands values to pure core functions. Strict oracle ownership excludes shell paths, so a branch in a shell is a decision no oracle checks; the thinShell pack in starship.config.ts caps the branch points in each function there.",
+    why: "Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.",
     ways: [
       {
         safety: "care",
-        text: "Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns.",
+        text: "Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.",
+      },
+      {
+        safety: "care",
+        text: "Flatten the nesting that is left: return early, and map over data instead of branching inside loops.",
       },
       {
         safety: "person",
-        text: "Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the extraction lands.",
+        text: "Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.",
       },
     ],
     example: {
       finding:
-        "`syncPlacement` in packages/market/src/shell/placement.ts has 9 branch points, over its 4-branch thin-shell budget.",
+        "`syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).",
       fixed:
-        "src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.",
+        "packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.",
+    },
+  },
+  "starship/no-pure-modules-in-shell": {
+    id: "starship/no-pure-modules-in-shell",
+    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there.",
+      },
+      {
+        safety: "care",
+        text: "Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunset waiveLint entry while the move lands.",
+      },
+    ],
+    example: {
+      finding:
+        "apps/worker/src/jobs-policy.ts is a pure module in @acme/worker (service): it exports `retryDelay` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.",
+      fixed:
+        "packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it, and apps/worker imports it from @acme/jobs",
     },
   },
   "starship/io-imports": {
@@ -325,11 +356,15 @@ export const LINT_RULE_META = {
   },
   "starship/contract-boundary": {
     id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, or app workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
+    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
     ways: [
       {
         safety: "safe",
-        text: "Rename the file to <name>.oracle.test.<ext> and state its rules as oracle laws.",
+        text: "In a domain, vendor, or shared workspace, rename the file to <name>.oracle.test.<ext> and state its rules as oracle laws.",
+      },
+      {
+        safety: "care",
+        text: "In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.",
       },
       {
         safety: "care",
@@ -398,7 +433,7 @@ export const LINT_RULE_META = {
   },
   "starship/e2e-no-internal-imports": {
     id: "starship/e2e-no-internal-imports",
-    why: "E2E tests drive the deployed system from outside; importing domain, vendor, or app code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.",
+    why: "E2E tests drive the deployed system from outside; importing domain, vendor, service, or ui code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.",
     ways: [
       {
         safety: "care",

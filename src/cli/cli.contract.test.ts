@@ -105,9 +105,9 @@ function oracleFile(id: string, statement: string): string {
 const APPS: StarshipConfigInput = {
   workspaces: {
     packages: {
-      "@x/api": { kind: "app" },
-      "@x/web": { kind: "app" },
-      "@x/worker": { kind: "app" },
+      "@x/api": { kind: "service" },
+      "@x/web": { kind: "service" },
+      "@x/worker": { kind: "service" },
     },
   },
   packs: [{ pack: "core" }, { pack: "sunsets" }],
@@ -309,11 +309,11 @@ describe("@stacbuild/starship/cli", () => {
     const failing = runCheck(dir, { today: "2026-06-01" });
     expect(failing.exitCode).toBe(1);
     expect(failing.stdout).toContain(
-      "✗ dag starship/kind-matrix: @x/worker (app) must not use @x/api (app)",
+      "✗ dag starship/kind-matrix: @x/worker (service) must not use @x/api (service)",
     );
     expect(failing.stdout).toContain("    file: apps/worker/package.json");
     expect(failing.stdout).toContain(
-      "    fix:\n      [care] Move the code both apps need into a domain package (rules) or a shared package (values), and have both apps depend on it.\n      [care] Move the code both packages need into a package of a lower kind.",
+      "    fix:\n      [care] Move the code both services need into a domain package (rules) or a shared package (values), and have both services depend on it.\n      [care] Move the code both packages need into a package of a lower kind.",
     );
     expect(failing.stdout).toContain("    explain: starship explain starship/kind-matrix");
     expect(failing.stdout).toContain("✗ dag starship/undeclared-workspace: @x/loose");
@@ -322,7 +322,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(dag.stdout).toContain("Workspace DAG: 4 workspace(s)");
     expect(dag.stderr).toContain("✗ dag starship/kind-matrix: @x/worker");
     expect(dag.stderr).toContain(
-      "      [care] Move the code both apps need into a domain package (rules) or a shared package (values), and have both apps depend on it.",
+      "      [care] Move the code both services need into a domain package (rules) or a shared package (values), and have both services depend on it.",
     );
 
     rmSync(join(dir, "packages"), { recursive: true, force: true });
@@ -376,10 +376,10 @@ describe("@stacbuild/starship/cli", () => {
     const second = runCheck(dir, { today: "2026-06-01" });
     expect(second.exitCode).toBe(1);
     expect(second.stdout).toContain(
-      "! dag [apps/worker/package.json] (starship/kind-matrix): @x/worker (app) must not use @x/api",
+      "! dag [apps/worker/package.json] (starship/kind-matrix): @x/worker (service) must not use @x/api",
     );
     expect(second.stdout).toContain(
-      "✗ dag starship/kind-matrix: @x/worker (app) must not use @x/web",
+      "✗ dag starship/kind-matrix: @x/worker (service) must not use @x/web",
     );
     const secondDag = runDag(dir, "json", { today: "2026-06-01" });
     expect(secondDag.exitCode).toBe(1);
@@ -717,7 +717,7 @@ describe("@stacbuild/starship/cli", () => {
     const invalid = lintBinary(dir);
     expect(invalid.exitCode).toBe(2);
     expect(invalid.stderr).toStartWith(
-      '✗ starship/config: starship.config.ts cannot be loaded: Expected "app" | "domain"',
+      '✗ starship/config: starship.config.ts cannot be loaded: Expected "service" | "ui" | "domain"',
     );
     expect(invalid.stderr).toContain("  explain: starship explain starship/config\n");
     expect(runCheck(dir, { today: "2026-06-01" }).stdout).toContain(

@@ -208,7 +208,7 @@ const workspaceOf = (plan: WorkspacePlan, index: number): CompiledWorkspace => {
   const base: CompiledWorkspace = {
     name: workspaceName(index),
     dir: `pkgs/w${index}`,
-    kind: "app",
+    kind: "service",
   };
   return plan.zones === null ? base : { ...base, zones: zonesOf(zonePlans(plan.zones)) };
 };

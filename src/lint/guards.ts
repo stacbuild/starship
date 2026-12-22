@@ -34,6 +34,7 @@ export const GUARDS_SCHEMA_PROPERTY = {
 type GuardedRule =
   | "starship/file-size"
   | "starship/thin-shell"
+  | "starship/no-pure-modules-in-shell"
   | "starship/adapter-branches"
   | "starship/no-junk-drawer-files"
   | "starship/boundary-imports";
@@ -54,6 +55,11 @@ const GUARD_NOTES: Readonly<
 > = {
   "starship/file-size": { scope: "module", warning: NO_GOLFING, act: "split or extract cleanly" },
   "starship/thin-shell": { scope: "package", warning: NO_GOLFING, act: "extract cleanly" },
+  "starship/no-pure-modules-in-shell": {
+    scope: "package",
+    warning: "Do not add an unused import or global to make the module look like a shell.",
+    act: "move the module cleanly",
+  },
   "starship/adapter-branches": { scope: "package", warning: NO_GOLFING, act: "extract cleanly" },
   "starship/no-junk-drawer-files": {
     scope: "module",

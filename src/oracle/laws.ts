@@ -47,7 +47,8 @@ const LAYERS: ReadonlyArray<StarshipKind> = [
   "vendor",
   "shared",
   "platform",
-  "app",
+  "service",
+  "ui",
   "tooling",
 ];
 

@@ -44,8 +44,8 @@ dependency-edges:
     A dependency of a declared workspace gets the first violation in this order:
     - tooling-no-prod-import: non-tooling needs tooling in production.
     - domain-vendor-isolation: a domain or vendor needs another domain or vendor.
-    - kind-matrix: the target is not lower in app, domain or vendor, platform, shared.
-    - ui-browser-boundary: a UI app needs another kind than shared or tooling, off its server allowlist.
+    - kind-matrix: the target is not lower in service or ui, domain or vendor, platform, shared.
+    - ui-browser-boundary: a ui needs another kind than shared or tooling, off its server allowlist.
     - db-owner-required: a domain or vendor without a slice needs the database package.
     - A custom rule denies it, except a dev dependency when the rule allows tests.
     Platform and shared may use their own kind. Tooling and undeclared sources pass.
@@ -112,9 +112,9 @@ import-boundaries:
   statement: |-
     An import between two declared packages gets the first violation in this order:
     - shared-browser-safe: shared production code imports a Node or Bun module.
-    - db-no-orm-in-apps: app production code imports a banned ORM.
+    - db-no-orm-in-shells: service or ui production code imports a banned ORM.
     - A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.
-    - db-runtime-subpath: production code outside apps, hosts, and tooling imports the runtime subpath.
+    - db-runtime-subpath: production code outside service, ui, hosts, and tooling imports the runtime subpath.
     - db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.
     - A custom rule denies it, unless the rule allows tests and a test imports it.
     Same-package and undeclared imports pass.
@@ -150,7 +150,7 @@ module-specifiers:
 next-objective-order:
   package: "@stacbuild/starship"
   statement: |-
-    The next command picks the first objective that applies:
+    The next command picks the first that applies:
     - The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.
     - A person's approval, when the oracle lock differs.
     - The top cluster, or a person's decision without a safe or care fix.
@@ -158,7 +158,7 @@ next-objective-order:
     Clusters rank by layer, fix class, kind, most findings, rule id, then key.
     - Layers: inputs, architecture, static, specs, context.
     - Fix classes: blocking, structural, local, cosmetic.
-    - Kinds: shared, platform, domain or vendor, app, tooling, none.
+    - Kinds: shared, platform, domain or vendor, service or ui, tooling, none.
     Every rule has a layer and a fix class.
     A cluster groups findings by rule and group.
     It keeps 10 samples and 5 files, most findings then path, and counts the rest.
@@ -172,17 +172,18 @@ next-objective-order:
 next-rung-ladder:
   package: "@stacbuild/starship"
   statement: |-
-    The ladder sorts every rung into one list, in ladder order:
+    The ladder puts every rung in one list, in order:
     - On, when the config sets its guard.
-    - Missing, when the guard is absent and the repository needs it.
+    - Missing, when the repository needs an absent guard.
     - Skipped, with a reason, otherwise.
     The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
     Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.
     Oracle lock, law hygiene, e2e, prose, and context come last.
+    The ladder ignores oracle files in a service or ui.
     The next rung is the first missing one, or nothing.
     - It carries a layer, a skill, and a verify command.
     - It adds the peer install when oracle peers are missing.
-    - Its config snippet has no comments and takes its sizes from the repository.
+    - Its snippet has no comments and takes sizes from the repository.
   limits: >-
     One to 24 repositories per history, each with one to four workspaces over a
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
@@ -221,16 +222,16 @@ rule-diagnostics:
 starship-config-decode:
   package: "@stacbuild/starship"
   statement: |-
-    A valid config becomes plain data with every builder, kind, zone, and allowed path.
+    A valid config becomes plain data that keeps every option.
     Any of these throws a schema error:
     - Neither the core pack nor boundaries.
     - A pack, custom rule id, or zone repeats. A key is unknown.
-    - A database slice sits outside domain and vendor, or lacks the database pack.
-    - A ui sits outside an app.
+    - A database slice sits outside domain and vendor, or lacks its pack.
+    - A ui boundary sits on another kind than ui.
     - A zone names an undeclared zone.
-    - Allowed paths, lock exclusions, or budget paths are empty.
-    - A strict rule selects nothing or a shared, domain, or vendor kind or package.
-    - A statement limit, budget, or adapter cap is below 1.
+    - Allowed paths, an allowed term, lock exclusions, or budget paths are empty.
+    - A strict rule selects nothing, or anything but platform and tooling.
+    - A statement limit, word limit, budget, or cap is below 1.
     - A custom rule takes a starship id or denies nothing.
     - An external import ban lists no package.
     - The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.
@@ -246,7 +247,7 @@ strict-ownership:
     Without the oracle pack, no workspace has strict ownership.
     With the oracle pack:
     - Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.
-    - A platform, app, or tooling workspace is strict only when a strict rule selects it.
+    - Any other workspace is strict only when a strict rule selects it.
     - A rule selects a workspace by its name or by its kind.
     - A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.
     - It excludes nothing when no selecting rule declares a glob.
@@ -299,16 +300,16 @@ test-kind-placement:
     A test file's name gives its kind, in any letter case.
     - An oracle, contract, or e2e part before the test suffix sets it.
     - Any other test or spec file is generic.
-    - Testkits and other files have no kind.
+    - Other files have no kind and go anywhere.
     Each file glob matches exactly what its predicate accepts.
     Production files are source files but not declarations, tests, or testkits.
-    Files without a kind go anywhere. E2E workspaces take only e2e tests.
-    Other workspaces refuse generic and e2e tests, allow oracle tests, and limit contract tests:
-    - Platform, tooling, and apps without a ui allow them.
-    - UI apps allow them under server paths.
-    - Domain and vendor allow them under src/repo and src/http.
-    - Shared never allows them.
-    A refusal gives a reason, the file, and allowed contract paths.
+    E2E workspaces take only e2e tests. Others refuse those and generic tests:
+    - Platform and tooling allow the rest.
+    - Domain and vendor limit contract tests to src/repo and src/http.
+    - Shared allows only oracle tests, and service only contract tests.
+    - Ui allows only contract tests under its server paths.
+    A refusal gives a reason, the file, and allowed paths.
+    A generic refusal suggests only allowed kinds.
   limits: >-
     Paths use forward slashes and come from fixed pools of thirteen directories,
     thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title

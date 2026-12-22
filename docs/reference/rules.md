@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 97 rules, grouped below by the export that reports them.
+Starship ships 98 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 24 |
+| `@stacbuild/starship/lint` | 25 |
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 12 |
 | `@stacbuild/starship/oracle` | 12 |
@@ -22,12 +22,12 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 ### `starship/kind-matrix`
 
-Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
+Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
 
 Fixes:
 
 - `[care]` Move the code both packages need into a package of a lower kind.
-- `[care]` Invert the dependency: the lower package declares a port and the app wires it.
+- `[care]` Invert the dependency: the lower package declares a port and the service wires it.
 - `[person]` Ask the owner whether the package has the right kind.
 
 Example:
@@ -39,11 +39,11 @@ fixed:   @acme/db depends on @acme/model, and @acme/model keeps only pure values
 
 ### `starship/domain-vendor-isolation`
 
-Domain and vendor packages are independent units: only an app composes them, so each can change, test, and deploy without its siblings.
+Domain and vendor packages are independent units: only a service composes them, so each can change, test, and deploy without its siblings.
 
 Fixes:
 
-- `[care]` Declare a port in the calling package and let the app wire the sibling into it.
+- `[care]` Declare a port in the calling package and let the service wire the sibling into it.
 - `[care]` Move the shared values into a shared package both siblings may use.
 - `[person]` Ask the owner to record a sunset waiver while the edge is retired.
 
@@ -51,7 +51,7 @@ Example:
 
 ```text
 finding: @acme/orders (domain) imports @acme/payments-api (vendor)
-fixed:   @acme/orders declares a PaymentsPort, and the app provides a layer built on @acme/payments-api.
+fixed:   @acme/orders declares a PaymentsPort, and the service provides a layer built on @acme/payments-api.
 ```
 
 ### `starship/db-owner-required`
@@ -83,7 +83,7 @@ Example:
 
 ```text
 finding: @acme/orders (db "orders") imports @acme/db/schema/catalog
-fixed:   @acme/orders calls @acme/catalog through a port the app wires.
+fixed:   @acme/orders calls @acme/catalog through a port the service wires.
 ```
 
 ### `starship/db-unique-owner`
@@ -124,19 +124,19 @@ Only composition roots, Effect hosts, tooling, and tests open database connectio
 
 Fixes:
 
-- `[safe]` Depend on the database service and let the app provide its layer.
-- `[care]` Move the connection wiring into the app or an Effect host package.
+- `[safe]` Depend on the database service and let the service provide its layer.
+- `[care]` Move the connection wiring into the service or an Effect host package.
 
 Example:
 
 ```text
 finding: @acme/orders imports @acme/db/runtime
-fixed:   @acme/orders requires the Database service, and the app provides the runtime layer.
+fixed:   @acme/orders requires the Database service, and the service provides the runtime layer.
 ```
 
-### `starship/db-no-orm-in-apps`
+### `starship/db-no-orm-in-shells`
 
-Apps compose domains; queries live in the domain that owns the data, so the app never bypasses domain rules.
+Services and ui packages are shells; queries live in the domain that owns the data, so a shell never bypasses domain rules.
 
 Fixes:
 
@@ -152,12 +152,12 @@ fixed:   @acme/api calls @acme/orders, which runs the query.
 
 ### `starship/ui-browser-boundary`
 
-Browser modules ship to users, so a UI app's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.
+Browser modules ship to users, so a ui package's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.
 
 Fixes:
 
 - `[safe]` Import the browser-safe values from a shared package.
-- `[care]` Move the import into a file under the app's ui.serverPaths.
+- `[care]` Move the import into a file under the package's ui.serverPaths.
 - `[person]` Ask the owner to add the package to ui.allowServer.
 
 Example:
@@ -196,7 +196,7 @@ Example:
 
 ```text
 finding: @acme/orders calls fetch("https://payments.example")
-fixed:   @acme/orders requires PaymentsPort, and the app provides it from a vendor package.
+fixed:   @acme/orders requires PaymentsPort, and the service provides it from a vendor package.
 ```
 
 ### `starship/tooling-no-prod-import`
@@ -474,12 +474,12 @@ fixed:   "@acme/orders": "workspace:*"
 
 ### `starship/ui-server-paths`
 
-Each ui.serverPaths entry matches a server-only file in the app, so the browser boundary never exempts a path that does not exist.
+Each ui.serverPaths entry matches a server-only file in the ui package, so the browser boundary never exempts a path that does not exist.
 
 Fixes:
 
-- `[safe]` Point the entry at the app's server files, or remove it.
-- `[care]` Move the app's server modules under one declared path.
+- `[safe]` Point the entry at the package's server files, or remove it.
+- `[care]` Move the package's server modules under one declared path.
 
 Example:
 
@@ -784,12 +784,12 @@ fixed:   createServerFn().inputValidator(Schema.toStandardSchemaV1(Schema.String
 
 ### `starship/external-imports`
 
-Some external packages belong to one layer, such as HTTP frameworks in apps; the host bans them where they would couple a package to a transport.
+Some external packages belong to one layer, such as HTTP frameworks in services; the host bans them where they would couple a package to a transport.
 
 Fixes:
 
-- `[care]` Move the code that needs the package into an app.
-- `[care]` Declare a port in this package and let the app implement it.
+- `[care]` Move the code that needs the package into a service or ui package.
+- `[care]` Declare a port in this package and let the service implement it.
 
 Example:
 
@@ -811,7 +811,7 @@ Example:
 
 ```text
 finding: process.env.API_KEY in @acme/orders
-fixed:   yield* Config.redacted("API_KEY") in the app that provides the layer
+fixed:   yield* Config.redacted("API_KEY") in the service that provides the layer
 ```
 
 ### `starship/no-junk-drawer-files`
@@ -849,18 +849,36 @@ fixed:   src/orders/pricing.ts holds the pure rules, src/orders/repo.ts the quer
 
 ### `starship/thin-shell`
 
-A shell file orchestrates I/O: it calls ports, decodes results, and hands values to pure core functions. Strict oracle ownership excludes shell paths, so a branch in a shell is a decision no oracle checks; the thinShell pack in starship.config.ts caps the branch points in each function there.
+Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
 
 Fixes:
 
-- `[care]` Extract the decision into a pure function outside the shell paths, own it with an oracle, and have the shell call it and run the I/O it returns.
-- `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the extraction lands.
+- `[care]` Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.
+- `[care]` Flatten the nesting that is left: return early, and map over data instead of branching inside loops.
+- `[person]` Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.
 
 Example:
 
 ```text
-finding: `syncPlacement` in packages/market/src/shell/placement.ts has 9 branch points, over its 4-branch thin-shell budget.
-fixed:   src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
+finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
+fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
+```
+
+### `starship/no-pure-modules-in-shell`
+
+Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
+
+Fixes:
+
+- `[care]` Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there.
+- `[care]` Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.
+- `[person]` Ask the owner for a sunset waiveLint entry while the move lands.
+
+Example:
+
+```text
+finding: apps/worker/src/jobs-policy.ts is a pure module in @acme/worker (service): it exports `retryDelay` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.
+fixed:   packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it, and apps/worker imports it from @acme/jobs
 ```
 
 ### `starship/io-imports`
@@ -964,11 +982,12 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; in a domain, vendor, shared, or app workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
-- `[safe]` Rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
+- `[safe]` In a domain, vendor, or shared workspace, rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
+- `[care]` In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.
 - `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it.
 - `[person]` Ask the owner to list the harness module in Starship.oracle contractBoundaries.
 
@@ -1029,7 +1048,7 @@ fixed:   await expect(page.getByText("Paid")).toBeVisible()
 
 ### `starship/e2e-no-internal-imports`
 
-E2E tests drive the deployed system from outside; importing domain, vendor, or app code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.
+E2E tests drive the deployed system from outside; importing domain, vendor, service, or ui code, or the database outside its seeding exceptions, couples them to internals and lets them skip the path a user takes.
 
 Fixes:
 
@@ -1113,18 +1132,18 @@ fixed:   Effect.fail(new Missing())
 
 ### `starship-effect/no-service-constructor-imports`
 
-Services arrive through Layers, so deterministic packages name only the service tag and the app chooses the live implementation.
+Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.
 
 Fixes:
 
 - `[safe]` Access the service with `yield* Service` instead of `new`.
-- `[care]` Import the service tag, and provide the live Layer in the app.
+- `[care]` Import the service tag, and provide the live Layer in the service package.
 
 Example:
 
 ```text
 finding: import { MailerLive } from "./mailer.live.ts"
-fixed:   yield* Mailer, with Mailer.layer provided by the app
+fixed:   yield* Mailer, with Mailer.layer provided by the service package
 ```
 
 ### `starship-effect/prefer-effect-match`
@@ -1164,7 +1183,7 @@ Only composition roots, Effect hosts, tooling, and tests run Effects, so every o
 
 Fixes:
 
-- `[safe]` Return the Effect and let the app run it.
+- `[safe]` Return the Effect and let the service or ui package run it.
 - `[person]` Ask the owner to list the package under the effect pack's hosts.
 
 Example:
@@ -1176,17 +1195,17 @@ fixed:   @acme/orders returns program, and @acme/api runs it
 
 ### `starship-effect/no-vendor-transport`
 
-Vendor clients depend on HttpClient.HttpClient, so the app picks the transport and tests swap it for a fake.
+Vendor clients depend on HttpClient.HttpClient, so the service package picks the transport and tests swap it for a fake.
 
 Fixes:
 
-- `[safe]` Depend on HttpClient.HttpClient and let the app provide the transport Layer.
+- `[safe]` Depend on HttpClient.HttpClient and let the service package provide the transport Layer.
 
 Example:
 
 ```text
 finding: import { FetchHttpClient } from "effect/http"
-fixed:   yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by the app
+fixed:   yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by the service package
 ```
 
 ### `starship-effect/no-ambient-time-or-random`
@@ -1197,7 +1216,7 @@ Fixes:
 
 - `[safe]` Read time from Clock or DateTime.now, parse dates with DateTime.make, and draw randomness from Random.
 - `[safe]` Decode date strings at the boundary with Schema.DateTimeUtcFromString, and build fixed dates from epoch milliseconds with new Date(ms).
-- `[care]` Take secret bytes, IVs, and UUIDs from an Effect service the app provides as a Layer, so tests swap in a seeded fake.
+- `[care]` Take secret bytes, IVs, and UUIDs from an Effect service the composition root provides as a Layer, so tests swap in a seeded fake.
 - `[person]` Ask the owner to list a runtime platform package under the effect pack's hosts.
 
 Example:
@@ -1209,12 +1228,12 @@ fixed:   const now = yield* Clock.currentTimeMillis
 
 ### `starship-effect/prefer-inferred-service`
 
-A concrete service that writes its shape as a type argument and builds it in `static layer` states every method signature twice; Effect 4's `Context.Service<Self>()(id, { make })` infers the shape from `make`, so the signatures live once, beside their code. An abstract port, `Context.Service<Port, Shape>()(id)` with no layer in its class, keeps the written shape because the app provides its implementation.
+A concrete service that writes its shape as a type argument and builds it in `static layer` states every method signature twice; Effect 4's `Context.Service<Self>()(id, { make })` infers the shape from `make`, so the signatures live once, beside their code. An abstract port, `Context.Service<Port, Shape>()(id)` with no layer in its class, keeps the written shape because a composition root provides its implementation.
 
 Fixes:
 
 - `[safe]` Declare `class X extends Context.Service<X>()(id, { make })` with the Effect that builds the service as `make`, and write `static readonly layer = Layer.effect(this, this.make)`.
-- `[care]` Keep the written shape and move the layer to the app or a vendor package when the class is a port that other packages implement.
+- `[care]` Keep the written shape and move the layer to the service or a vendor package when the class is a port that other packages implement.
 
 Example:
 
@@ -1230,7 +1249,7 @@ One HttpApiGroup per file keeps each group's endpoints, schemas, and handlers to
 Fixes:
 
 - `[care]` Move each extra HttpApiGroup.make into its own file named after the group, and add the groups to the API with HttpApi.make(...).add(...).
-- `[care]` Move each extra HttpApiBuilder.group into a handler file named after its group, and merge the group layers where the app builds the API.
+- `[care]` Move each extra HttpApiBuilder.group into a handler file named after its group, and merge the group layers where the service package builds the API.
 
 Example:
 
@@ -1351,12 +1370,12 @@ fixed:   globalThis.__oracleProbe?.(id, true)
 
 ### `oracle/require-oracle-tests`
 
-A test file's name says what it proves: \*.oracle.test.\* states laws over pure behavior, \*.contract.test.\* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and \*.e2e.test.\* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in app workspaces with a ui, and nowhere in shared workspaces. Shared test support lives in \*.testkit.\* files, which register no tests, so production files hold no test code.
+A test file's name says what it proves: \*.oracle.test.\* states laws over pure behavior, \*.contract.test.\* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and \*.e2e.test.\* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: anywhere in service, platform, and tooling workspaces, under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in ui workspaces, and nowhere in shared workspaces. Service and ui workspaces hold no oracle test, because pure logic belongs in a package an oracle can own. Shared test support lives in \*.testkit.\* files, which register no tests, so production files hold no test code.
 
 Fixes:
 
 - `[safe]` Rename a support module that registers no test to \<name>.testkit.\<ext>, and move a test registration out of a testkit into a test file that imports it.
-- `[care]` Rename a test that checks a real boundary to \<name>.contract.test.\<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a \<name>.oracle.test.\<ext> file with oracleProperty.
+- `[care]` Rename a test that checks a real boundary to \<name>.contract.test.\<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a \<name>.oracle.test.\<ext> file with oracleProperty. In a service or ui workspace, move the pure logic and its oracle into a domain, vendor, platform, or shared package first.
 - `[care]` Move test code out of a production file into a test file, and its shared fixtures into a \*.testkit.\* file.
 - `[person]` Ask the owner for a sunsets.yaml entry whose waiveLint lists oracle/require-oracle-tests and the paths of a suite still being migrated.
 
@@ -1408,7 +1427,7 @@ Fixes:
 
 - `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`
 - `[care]` Say formulas in words and replace internal names with the GLOSSARY.md term.
-- `[person]` Ask the owner to add a public protocol or product name to the rule's allowTerms option.
+- `[person]` Ask the owner to add a public protocol or product name to Starship.oracle({ allowTerms }).
 
 Example:
 

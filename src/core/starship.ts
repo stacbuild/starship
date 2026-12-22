@@ -25,8 +25,8 @@ import type {
   ThinShellPack,
   TsconfigPack,
 } from "./packs.ts";
-import { ISOLATED_KINDS, STRICT_KINDS, WorkspacesConfig } from "./schema.ts";
-import type { WorkspaceDecl, ZoneRule } from "./schema.ts";
+import { ISOLATED_KINDS, SHELL_KINDS, STRICT_KINDS, WorkspacesConfig } from "./schema.ts";
+import type { StarshipKind, WorkspaceDecl, ZoneRule } from "./schema.ts";
 
 const StarshipConfigShape = Schema.Struct({
   workspaces: WorkspacesConfig,
@@ -50,15 +50,28 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
     ...(decl.db === undefined || ISOLATED_KINDS.includes(decl.kind)
       ? []
       : [`"${key}": "db" is allowed only on kind "domain" or "vendor", not "${decl.kind}"`]),
-    ...(decl.ui === undefined || decl.kind === "app"
+    ...(decl.ui === undefined || decl.kind === "ui"
       ? []
-      : [`"${key}": "ui" is allowed only on kind "app", not "${decl.kind}"`]),
+      : [`"${key}": "ui" is allowed only on kind "ui", not "${decl.kind}"`]),
     ...zoneProblems(key, decl.zones ?? []),
   ];
 }
 
 const STRICT_KIND_HINT =
   "shared, domain, and vendor packages are always strict-owned; stage a temporary exclusion with a sunsets.yaml waiveOwnership entry";
+
+const SHELL_KIND_HINT =
+  "service and ui packages hold no oracle tests; move pure logic into a domain, vendor, platform, or shared package";
+
+function strictKindHint(kind: StarshipKind | undefined): string | undefined {
+  return kind === undefined
+    ? undefined
+    : STRICT_KINDS.includes(kind)
+      ? STRICT_KIND_HINT
+      : SHELL_KINDS.includes(kind)
+        ? SHELL_KIND_HINT
+        : undefined;
+}
 
 type Declared = ReadonlyMap<string, WorkspaceDecl>;
 
@@ -72,14 +85,14 @@ function strictRuleProblems(
     ...(rule.kind === undefined && rule.packages === undefined
       ? [`${label} selects no package: give it "kind" or "packages"`]
       : []),
-    ...(rule.kind ?? []).flatMap((kind) =>
-      STRICT_KINDS.includes(kind) ? [`${label} selects kind "${kind}": ${STRICT_KIND_HINT}`] : [],
-    ),
+    ...(rule.kind ?? []).flatMap((kind) => {
+      const hint = strictKindHint(kind);
+      return hint === undefined ? [] : [`${label} selects kind "${kind}": ${hint}`];
+    }),
     ...(rule.packages ?? []).flatMap((name) => {
       const kind = declared.get(name)?.kind;
-      return kind !== undefined && STRICT_KINDS.includes(kind)
-        ? [`${label} names ${name}, a ${kind} package: ${STRICT_KIND_HINT}`]
-        : [];
+      const hint = strictKindHint(kind);
+      return hint === undefined ? [] : [`${label} names ${name}, a ${kind} package: ${hint}`];
     }),
   ];
 }
@@ -201,7 +214,7 @@ export const Starship = {
     pack: "fileSize",
     ...options,
   }),
-  thinShell: (options: Omit<ThinShellPack, "pack">): ThinShellPack => ({
+  thinShell: (options: Omit<ThinShellPack, "pack"> = {}): ThinShellPack => ({
     pack: "thinShell",
     ...options,
   }),

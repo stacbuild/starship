@@ -118,7 +118,7 @@ function oxlintConfig(root: string): string {
             {
               name: "@example/web",
               dir: "packages/web",
-              kind: "app",
+              kind: "ui",
               uiServerPaths: ["src/server"],
             },
             { name: "@example/db", dir: "packages/db", kind: "platform" },
@@ -485,7 +485,7 @@ const STRICT_CONFIG: StarshipConfigInput = {
       "@example/model": { kind: "shared" },
       "@example/http": { kind: "platform" },
       "@example/db": { kind: "platform" },
-      "@example/web": { kind: "app" },
+      "@example/web": { kind: "service" },
       "@example/tools": { kind: "tooling" },
     },
   },

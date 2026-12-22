@@ -38,7 +38,7 @@ export class Invoices extends Context.Service<Invoices>()("acme/Invoices", {
   signature lives once, beside its code. Read it back as `Invoices["Service"]`.
 - Reach the service with `yield* Invoices`, never `new Invoices(...)`.
 
-An **abstract port** declares a shape that the app or another package
+An **abstract port** declares a shape that a service or another package
 implements. Write the shape, and put no layer in its class:
 
 ```ts
@@ -77,7 +77,7 @@ the API where it is assembled, with `HttpApi.make(...).add(...)`
 
 ## Running and determinism
 
-- `starship-effect/no-effect-run`: only apps, tooling, the effect pack's
+- `starship-effect/no-effect-run`: only `service`, `ui`, and `tooling` packages, the effect pack's
   hosts, and tests call `Effect.run*`, `ManagedRuntime.make`, or web handler
   builders. Every other package returns the Effect.
 - `starship-effect/no-ambient-time-or-random`: read time from `Clock` or

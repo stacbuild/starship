@@ -1,5 +1,6 @@
 import { basename, dirname, extname, resolve } from "node:path";
-import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
+import type { StarshipKind } from "../../core/index.ts";
+import { formatOxlintMessage, matchGlob, matchGlobWithin, SHELL_KINDS } from "../../core/index.ts";
 import { Schema } from "effect";
 import {
   GUARDS_SCHEMA_PROPERTY,
@@ -7,35 +8,74 @@ import {
   isAllowedWorkspacePath,
   withGuardNote,
 } from "../guards.ts";
-import type { WorkspaceGuard } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestSupportFile } from "../test-files.ts";
+import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
-import { branchSites, formatBranchSites, functionName } from "./branches.ts";
-import { cachedOptions, isLintedFile, owningWorkspace, repoRelative } from "./scope.ts";
+import { functionName } from "./branches.ts";
+import { complexityOf, complexitySites, formatComplexitySites } from "./cognitive.ts";
+import {
+  cachedOptions,
+  isLintedFile,
+  owningWorkspace,
+  repoRelative,
+  SCOPE_SCHEMA_PROPERTIES,
+  ScopeFields,
+} from "./scope.ts";
+
+export const DEFAULT_SERVICE_MAX_COMPLEXITY = 6;
+
+export const DEFAULT_UI_MAX_COMPLEXITY = 8;
 
 const ThinShellBudgetOption = Schema.Struct({
-  maxBranches: Schema.Int,
+  maxComplexity: Schema.Int,
   paths: Schema.Array(Schema.String),
 });
 
 const ThinShellOptions = Schema.Struct({
-  root: Schema.String,
-  budgets: Schema.Array(ThinShellBudgetOption),
+  ...ScopeFields,
+  serviceMaxComplexity: Schema.optionalKey(Schema.Int),
+  uiMaxComplexity: Schema.optionalKey(Schema.Int),
+  budgets: Schema.optionalKey(Schema.Array(ThinShellBudgetOption)),
   ...GuardsField,
 });
 
-type ThinShellBudgetOption = typeof ThinShellBudgetOption.Type;
+type ThinShellOptions = typeof ThinShellOptions.Type;
+
+type ShellCap = {
+  readonly max: number;
+  readonly label: string;
+};
+
+type Problem = {
+  readonly line: number;
+  readonly detail: string;
+};
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ThinShellOptions));
 
-const budgetOf = (
-  budgets: ReadonlyArray<ThinShellBudgetOption>,
-  rel: string,
-): ThinShellBudgetOption | undefined =>
-  budgets.findLast((budget) =>
-    budget.paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
+function kindOf(options: ThinShellOptions, rel: string): StarshipKind | undefined {
+  return owningWorkspace(options.workspaces, rel)?.kind;
+}
+
+function capOf(options: ThinShellOptions, rel: string): ShellCap | undefined {
+  const budget = options.budgets?.findLast(({ paths }) =>
+    paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
   );
+  if (budget !== undefined) {
+    return { max: budget.maxComplexity, label: "budget" };
+  }
+  switch (kindOf(options, rel)) {
+    case "service":
+      return {
+        max: options.serviceMaxComplexity ?? DEFAULT_SERVICE_MAX_COMPLEXITY,
+        label: "service cap",
+      };
+    case "ui":
+      return { max: options.uiMaxComplexity ?? DEFAULT_UI_MAX_COMPLEXITY, label: "ui cap" };
+    default:
+      return undefined;
+  }
+}
 
 const FALLBACK_NAMES: ReadonlySet<string> = new Set(["function", "callback", "method"]);
 
@@ -59,22 +99,27 @@ function rulesModule(rel: string): string {
   return parent === "." ? name : `${parent}/${name}`;
 }
 
+function decisionHome(options: ThinShellOptions, rel: string): string {
+  const kind = kindOf(options, rel);
+  if (kind !== undefined && SHELL_KINDS.includes(kind)) {
+    return "in a domain, vendor, platform, or shared package";
+  }
+  const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
+  const target = rulesModule(rel);
+  return capOf(options, target) === undefined && isAllowedWorkspacePath(guard, target)
+    ? `in ${target}`
+    : "outside the thin-shell paths";
+}
+
 function decisionSentence(
   name: string,
   rel: string,
-  budgets: ReadonlyArray<ThinShellBudgetOption>,
-  guard: WorkspaceGuard | undefined,
+  options: ThinShellOptions,
 ): ReadonlyArray<string> {
   const base = decisionBaseName(name);
-  if (base === undefined) {
-    return [];
-  }
-  const target = rulesModule(rel);
-  const where =
-    budgetOf(budgets, target) === undefined && isAllowedWorkspacePath(guard, target)
-      ? `in ${target}`
-      : "outside the thin-shell paths";
-  return [`Move them into a pure \`${base}Decision\` ${where}.`];
+  return base === undefined
+    ? []
+    : [`Move the decisions into a pure \`${base}Decision\` ${decisionHome(options, rel)}.`];
 }
 
 export const thinShell: RuleDefinition = {
@@ -82,13 +127,15 @@ export const thinShell: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Keep each function in a production file (not a test or testkit) under a thinShell budget path within its branch-point budget: if, ?:, a switch case with a test, loops, && and || each count, and nested functions count on their own.",
+        "Cap the cognitive complexity of each function in the production files (not tests or testkits) of service and ui workspaces, and of any path a thinShell budget names. if, switch, loops, catch, and ?: add 1 plus their nesting depth; else, else if, each change of && or || operator, and labeled jumps add 1; nested functions score on their own, and a file's code outside functions scores as one unit.",
     },
     schema: [
       {
         type: "object",
         properties: {
-          root: { type: "string" },
+          ...SCOPE_SCHEMA_PROPERTIES,
+          serviceMaxComplexity: { type: "integer" },
+          uiMaxComplexity: { type: "integer" },
           budgets: { type: "array", items: { type: "object" } },
           ...GUARDS_SCHEMA_PROPERTY,
         },
@@ -100,37 +147,47 @@ export const thinShell: RuleDefinition = {
     const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
     const file = resolve(context.filename);
     const rel =
-      options === undefined || isTestSupportFile(file)
+      options === undefined || !isProductionFile(file)
         ? undefined
         : repoRelative(options.root, file);
-    const budget =
-      options === undefined || rel === undefined ? undefined : budgetOf(options.budgets, rel);
-    if (options === undefined || rel === undefined || budget === undefined) {
+    const cap = options === undefined || rel === undefined ? undefined : capOf(options, rel);
+    if (options === undefined || rel === undefined || cap === undefined) {
       return {};
     }
-    const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
+    const problemOf = (scope: AstNode, subject: string): Problem | undefined => {
+      const sites = complexitySites(scope);
+      const complexity = complexityOf(sites);
+      const line = sites[0]?.line ?? 1;
+      return complexity <= cap.max
+        ? undefined
+        : {
+            line,
+            detail: `${subject} in ${rel} has cognitive complexity ${complexity}, over its thin-shell ${cap.label} of ${cap.max}. ${formatComplexitySites(sites)}`,
+          };
+    };
+    const messageOf = (detail: string): string =>
+      withGuardNote(
+        formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
+        "starship/thin-shell",
+        options.guards,
+        rel,
+      );
     const check = (fn: AstNode): void => {
-      const sites = branchSites(fn);
-      if (sites.length <= budget.maxBranches) {
-        return;
-      }
       const name = functionName(fn);
-      const detail = [
-        `\`${name}\` in ${rel} has ${sites.length} branch points, over its ${budget.maxBranches}-branch thin-shell budget.`,
-        formatBranchSites(sites),
-        ...decisionSentence(name, rel, options.budgets, guard),
-      ].join(" ");
-      context.report({
-        node: fn,
-        message: withGuardNote(
-          formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
-          "starship/thin-shell",
-          options.guards,
-          rel,
-        ),
-      });
+      const problem = problemOf(fn, `\`${name}\``);
+      if (problem !== undefined) {
+        const detail = [problem.detail, ...decisionSentence(name, rel, options)].join(" ");
+        context.report({ node: fn, message: messageOf(detail) });
+      }
     };
     return {
+      Program(program) {
+        const problem = problemOf(program, "Top-level code");
+        if (problem !== undefined) {
+          const at = { line: problem.line, column: 0 };
+          context.report({ loc: { start: at, end: at }, message: messageOf(problem.detail) });
+        }
+      },
       FunctionDeclaration: check,
       FunctionExpression: check,
       ArrowFunctionExpression: check,

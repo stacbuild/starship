@@ -9,6 +9,7 @@ export type LintWorkspace = {
   readonly dir: string;
   readonly exports: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly main?: string;
+  readonly imports?: Readonly<Record<string, ReadonlyArray<string>>>;
 };
 
 const PackageJson = Schema.Struct({
@@ -20,6 +21,7 @@ const PackageJson = Schema.Struct({
     ]),
   ),
   exports: Schema.optionalKey(Schema.Unknown),
+  imports: Schema.optionalKey(Schema.Unknown),
   main: Schema.optionalKey(Schema.String),
   module: Schema.optionalKey(Schema.String),
 });
@@ -58,6 +60,20 @@ function exportsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>
     ? Object.fromEntries(subpaths.map(([key, value]) => [key, targetsOf(value)]))
     : { ".": targetsOf(raw) };
 }
+
+function importsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>> | undefined {
+  const entries = Predicate.isObject(raw)
+    ? Object.entries(raw).filter(([key]) => key.startsWith("#"))
+    : [];
+  return entries.length === 0
+    ? undefined
+    : Object.fromEntries(entries.map(([key, value]) => [key, targetsOf(value)]));
+}
+
+const targetTable = (
+  table: Readonly<Record<string, ReadonlyArray<string>>>,
+): Record<string, Array<string>> =>
+  Object.fromEntries(Object.entries(table).map(([key, targets]) => [key, [...targets]]));
 
 function normalizePattern(pattern: string): string {
   return pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
@@ -147,7 +163,9 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
     }
     seen.add(name);
     const main = manifest.module ?? manifest.main;
-    const workspace = { name, dir, exports: exportsOf(manifest.exports) };
+    const imports = importsOf(manifest.imports);
+    const base = { name, dir, exports: exportsOf(manifest.exports) };
+    const workspace = imports === undefined ? base : { ...base, imports };
     return [main === undefined ? workspace : { ...workspace, main }];
   });
 }
@@ -155,14 +173,13 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
 export function resolvablePackageOptions(
   discovered: ReadonlyArray<LintWorkspace>,
 ): Array<RuleOptionValue> {
-  return discovered.map(({ name, dir, exports, main }) =>
+  return discovered.map(({ name, dir, exports, main, imports }) =>
     definedFields({
       name,
       dir,
-      exports: Object.fromEntries(
-        Object.entries(exports).map(([key, targets]) => [key, [...targets]]),
-      ),
+      exports: targetTable(exports),
       main,
+      imports: imports === undefined ? undefined : targetTable(imports),
     }),
   );
 }

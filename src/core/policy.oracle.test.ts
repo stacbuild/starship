@@ -774,14 +774,23 @@ const EXTERNALS = ["left-pad", "@ext/kit", "orm-kit", "@orm/core"];
 
 const TARGET_NAMES = [...MEMBER_NAMES, DB_PACKAGE, GHOST, ...EXTERNALS];
 
-const KINDS: ReadonlyArray<Kind> = ["app", "domain", "vendor", "platform", "shared", "tooling"];
+const KINDS: ReadonlyArray<Kind> = [
+  "service",
+  "ui",
+  "domain",
+  "vendor",
+  "platform",
+  "shared",
+  "tooling",
+];
 
 const LAYER: Readonly<Record<Exclude<Kind, "tooling">, number>> = {
   shared: 0,
   platform: 1,
   domain: 2,
   vendor: 2,
-  app: 3,
+  service: 3,
+  ui: 3,
 };
 
 const isolated = (kind: Kind): boolean => kind === "domain" || kind === "vendor";
@@ -826,7 +835,7 @@ type ModelWorkspace = {
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
   fc.record({
-    kind: fc.constant("app"),
+    kind: fc.constant("ui"),
     db: fc.constant(false),
     allowServer: fc.option(
       fc.uniqueArray(fc.constantFrom(...MEMBER_NAMES, DB_PACKAGE), { maxLength: 3 }),
@@ -839,7 +848,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     allowServer: fc.constant(null),
   }),
   fc.record({
-    kind: fc.constantFrom("platform", "shared", "tooling"),
+    kind: fc.constantFrom("service", "platform", "shared", "tooling"),
     db: fc.constant(false),
     allowServer: fc.constant(null),
   }),
@@ -895,7 +904,7 @@ const waiverArbitrary: fc.Arbitrary<WaiverPlan> = fc.record({
   variant: fc.constantFrom("exact", "other-from", "other-target"),
 });
 
-const RULE_WAYS: CustomRule["ways"] = [{ safety: "care", text: "Route it through an app." }];
+const RULE_WAYS: CustomRule["ways"] = [{ safety: "care", text: "Route it through a service." }];
 
 const ruleId = (index: number): string => `acme/rule-${index}`;
 
@@ -990,9 +999,9 @@ const modelEdge = (
     }
   }
   if (
-    from.allowServer !== null &&
+    from.kind === "ui" &&
     to.kind !== "shared" &&
-    !(server && from.allowServer.includes(to.name))
+    !(server && (from.allowServer ?? []).includes(to.name))
   ) {
     return "starship/ui-browser-boundary";
   }
@@ -1026,7 +1035,7 @@ const BARE_DATABASE: DatabasePlan = { prefix: false, runtime: false, allowed: fa
 
 const databasePack = (plan: DatabasePlan): Pack => {
   const base = plan.orm
-    ? { package: DB_PACKAGE, banOrmInApps: ["orm-kit", "@orm/core"] }
+    ? { package: DB_PACKAGE, banOrmInShells: ["orm-kit", "@orm/core"] }
     : { package: DB_PACKAGE };
   const prefixed = plan.prefix ? { ...base, schemaPrefix: "tables/" } : base;
   const runtime = plan.runtime ? { ...prefixed, runtimeSubpath: "connect" } : prefixed;
@@ -1114,8 +1123,8 @@ const DEPENDENCY_LAW = {
     "A dependency of a declared workspace gets the first violation in this order:",
     "- tooling-no-prod-import: non-tooling needs tooling in production.",
     "- domain-vendor-isolation: a domain or vendor needs another domain or vendor.",
-    "- kind-matrix: the target is not lower in app, domain or vendor, platform, shared.",
-    "- ui-browser-boundary: a UI app needs another kind than shared or tooling, off its server allowlist.",
+    "- kind-matrix: the target is not lower in service or ui, domain or vendor, platform, shared.",
+    "- ui-browser-boundary: a ui needs another kind than shared or tooling, off its server allowlist.",
     "- db-owner-required: a domain or vendor without a slice needs the database package.",
     "- A custom rule denies it, except a dev dependency when the rule allows tests.",
     "Platform and shared may use their own kind. Tooling and undeclared sources pass.",
@@ -1123,7 +1132,7 @@ const DEPENDENCY_LAW = {
     "JSON round trips change no answer.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (six kinds, downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1.",
+    "Starship v2 blueprint, sections 1.1 (downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds that only tooling depends on).",
   limits:
     "Up to six declared packages, one database package, two custom rules whose deny is one selector or a list of exact names, scope globs, node:/bun: modules, and kinds, and four waivers; dependency specs are names, not resolved paths.",
 } satisfies OracleLaw;
@@ -1190,8 +1199,11 @@ const STATE_DEP_TOOLING_DEV = "dev-edge-to-tooling-accepted";
 const STATE_DEP_ISOLATION = "domain-vendor-edge-rejected";
 const STATE_DEP_UPWARD = "upward-edge-rejected";
 const STATE_DEP_DOWNWARD = "downward-edge-accepted";
-const STATE_DEP_UI_GATED = "ui-app-edge-outside-allow-server-rejected";
-const STATE_DEP_UI_ALLOWED = "ui-app-edge-in-allow-server-accepted";
+const STATE_DEP_UI_GATED = "ui-edge-outside-allow-server-rejected";
+const STATE_DEP_UI_ALLOWED = "ui-edge-in-allow-server-accepted";
+const STATE_DEP_UI_PURE = "ui-without-server-config-reaches-below-shared-rejected";
+const STATE_DEP_SHELL_TARGET = "edge-into-service-or-ui-rejected";
+const STATE_DEP_TOOLING_SHELL = "tooling-edge-into-service-or-ui-accepted";
 const STATE_DEP_DB_OWNER = "database-edge-without-db-rejected";
 const STATE_DEP_CUSTOM_KIND = "custom-kind-selector-hit";
 const STATE_DEP_CUSTOM_NAME = "custom-name-selector-hit";
@@ -1222,6 +1234,15 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
       ...(rule === "starship/domain-vendor-isolation" ? [STATE_DEP_ISOLATION] : []),
       ...(rule === "starship/kind-matrix" ? [STATE_DEP_UPWARD] : []),
       ...(rule === "starship/ui-browser-boundary" ? [STATE_DEP_UI_GATED] : []),
+      ...(rule === "starship/ui-browser-boundary" && from.allowServer === null
+        ? [STATE_DEP_UI_PURE]
+        : []),
+      ...((to?.kind === "service" || to?.kind === "ui") && from.kind !== "tooling"
+        ? [STATE_DEP_SHELL_TARGET]
+        : []),
+      ...((to?.kind === "service" || to?.kind === "ui") && from.kind === "tooling"
+        ? [STATE_DEP_TOOLING_SHELL]
+        : []),
       ...(rule === "starship/db-owner-required" ? [STATE_DEP_DB_OWNER] : []),
     );
     if (
@@ -1327,12 +1348,21 @@ const dependencyQueryArbitrary: fc.Arbitrary<DependencyQuery> = fc.record({
 const p = (index: number): string => MEMBER_NAMES[index] ?? GHOST;
 
 const SHOWCASE_MEMBERS: ReadonlyArray<MemberPlan> = [
-  { kind: "app", db: false, allowServer: [p(1), DB_PACKAGE] },
+  { kind: "ui", db: false, allowServer: [p(1), DB_PACKAGE] },
   { kind: "domain", db: true, allowServer: null },
   { kind: "vendor", db: false, allowServer: null },
   { kind: "platform", db: false, allowServer: null },
   { kind: "shared", db: false, allowServer: null },
   { kind: "tooling", db: false, allowServer: null },
+];
+
+const SHELL_MEMBERS: ReadonlyArray<MemberPlan> = [
+  { kind: "service", db: false, allowServer: null },
+  { kind: "service", db: false, allowServer: null },
+  { kind: "ui", db: false, allowServer: null },
+  { kind: "tooling", db: false, allowServer: null },
+  { kind: "domain", db: true, allowServer: null },
+  { kind: "shared", db: false, allowServer: null },
 ];
 
 oracleProperty({
@@ -1361,6 +1391,9 @@ oracleProperty({
       STATE_DEP_DOWNWARD,
       STATE_DEP_UI_GATED,
       STATE_DEP_UI_ALLOWED,
+      STATE_DEP_UI_PURE,
+      STATE_DEP_SHELL_TARGET,
+      STATE_DEP_TOOLING_SHELL,
       STATE_DEP_DB_OWNER,
       STATE_DEP_CUSTOM_KIND,
       STATE_DEP_CUSTOM_NAME,
@@ -1398,6 +1431,32 @@ oracleProperty({
             { from: p(0), to: p(3), field: "dependencies" },
             { from: p(0), to: p(1), field: "optionalDependencies" },
             { from: p(2), to: DB_PACKAGE, field: "dependencies" },
+          ],
+          waivers: [],
+        }),
+      },
+      {
+        name: "services and ui packages use lower kinds and only tooling uses them",
+        enters: [
+          STATE_DEP_DOWNWARD,
+          STATE_DEP_UPWARD,
+          STATE_DEP_UI_PURE,
+          STATE_DEP_SHELL_TARGET,
+          STATE_DEP_TOOLING_SHELL,
+        ],
+        build: () => ({
+          members: SHELL_MEMBERS,
+          database: true,
+          rules: [],
+          queries: [
+            { from: p(0), to: p(4), field: "dependencies" },
+            { from: p(0), to: p(1), field: "dependencies" },
+            { from: p(0), to: p(2), field: "devDependencies" },
+            { from: p(2), to: p(0), field: "dependencies" },
+            { from: p(2), to: p(4), field: "dependencies" },
+            { from: p(2), to: p(5), field: "dependencies" },
+            { from: p(3), to: p(0), field: "dependencies" },
+            { from: p(3), to: p(2), field: "devDependencies" },
           ],
           waivers: [],
         }),
@@ -1578,9 +1637,9 @@ const IMPORT_LAW = {
   statement: [
     "An import between two declared packages gets the first violation in this order:",
     "- shared-browser-safe: shared production code imports a Node or Bun module.",
-    "- db-no-orm-in-apps: app production code imports a banned ORM.",
+    "- db-no-orm-in-shells: service or ui production code imports a banned ORM.",
     "- A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.",
-    "- db-runtime-subpath: production code outside apps, hosts, and tooling imports the runtime subpath.",
+    "- db-runtime-subpath: production code outside service, ui, hosts, and tooling imports the runtime subpath.",
     "- db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.",
     "- A custom rule denies it, unless the rule allows tests and a test imports it.",
     "Same-package and undeclared imports pass.",
@@ -1588,7 +1647,7 @@ const IMPORT_LAW = {
     "JSON round trips change no answer.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (UI apps, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInApps; effect hosts; rules; active sunset waivers only), approved for SV1.",
+    "Starship v2 blueprint, sections 1.1 (browser boundary, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInShells; effect hosts; rules; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds).",
   limits:
     "Up to six declared packages, one database package with default or custom prefix and runtime subpath, two custom rules whose deny is one selector or a list of exact names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files, subpaths, and external specifiers; relative specifiers stand for cross-package paths.",
 } satisfies OracleLaw;
@@ -1687,7 +1746,8 @@ const modelDatabaseImport = (
         : specifier;
   if (within(runtime, sub)) {
     return dev ||
-      from.kind === "app" ||
+      from.kind === "service" ||
+      from.kind === "ui" ||
       from.kind === "tooling" ||
       history.hosts.includes(from.name)
       ? undefined
@@ -1725,10 +1785,10 @@ const expectedImport = (history: ImportHistory, query: ImportQuery): DependencyO
     !dev && from.kind === "shared" && /^(?:node|bun):/.test(specifier)
       ? "starship/shared-browser-safe"
       : !dev &&
-          from.kind === "app" &&
+          (from.kind === "service" || from.kind === "ui") &&
           database?.orm === true &&
           ORM_PACKAGES.has(modelPackageName(specifier))
-        ? "starship/db-no-orm-in-apps"
+        ? "starship/db-no-orm-in-shells"
         : undefined;
   const edgeRule =
     to === undefined ? undefined : modelEdge(from, to, dev, server, database !== null);
@@ -1781,7 +1841,10 @@ const databasePlanArbitrary: fc.Arbitrary<DatabasePlan> = fc.record({
 
 const STATE_IMPORT_SHARED_RUNTIME = "shared-runtime-module-rejected";
 const STATE_IMPORT_SHARED_TEST = "shared-runtime-module-in-test-accepted";
-const STATE_IMPORT_ORM = "app-orm-import-rejected";
+const STATE_IMPORT_ORM = "ui-orm-import-rejected";
+const STATE_IMPORT_SERVICE_ORM = "service-orm-import-rejected";
+const STATE_IMPORT_SERVICE_RUNTIME = "service-runtime-import-accepted";
+const STATE_IMPORT_UI_RUNTIME = "ui-server-runtime-import-accepted";
 const STATE_IMPORT_BROWSER = "browser-file-import-rejected";
 const STATE_IMPORT_SERVER = "server-file-import-accepted";
 const STATE_IMPORT_OWN_SLICE = "owner-imports-own-slice";
@@ -1810,7 +1873,17 @@ const importStates = (history: ImportHistory): ReadonlyArray<string> => {
     const states = [
       rule === "starship/shared-browser-safe" ? STATE_IMPORT_SHARED_RUNTIME : "",
       from?.kind === "shared" && runtimeModule && query.isTest ? STATE_IMPORT_SHARED_TEST : "",
-      rule === "starship/db-no-orm-in-apps" ? STATE_IMPORT_ORM : "",
+      rule === "starship/db-no-orm-in-shells" && from?.kind === "ui" ? STATE_IMPORT_ORM : "",
+      rule === "starship/db-no-orm-in-shells" && from?.kind === "service"
+        ? STATE_IMPORT_SERVICE_ORM
+        : "",
+      toDatabase && within(runtime, sub) && rule === undefined && !query.isTest
+        ? from.kind === "service"
+          ? STATE_IMPORT_SERVICE_RUNTIME
+          : from.kind === "ui"
+            ? STATE_IMPORT_UI_RUNTIME
+            : ""
+        : "",
       rule === "starship/ui-browser-boundary" ? STATE_IMPORT_BROWSER : "",
       from?.allowServer !== null &&
       from?.allowServer !== undefined &&
@@ -1880,6 +1953,9 @@ oracleProperty({
       STATE_IMPORT_SHARED_RUNTIME,
       STATE_IMPORT_SHARED_TEST,
       STATE_IMPORT_ORM,
+      STATE_IMPORT_SERVICE_ORM,
+      STATE_IMPORT_SERVICE_RUNTIME,
+      STATE_IMPORT_UI_RUNTIME,
       STATE_IMPORT_BROWSER,
       STATE_IMPORT_SERVER,
       STATE_IMPORT_OWN_SLICE,
@@ -1949,6 +2025,32 @@ oracleProperty({
             importQuery(p(1), { external: "@ext/kit/x" }, "src/index.ts", true),
           ],
           waivers: [{ query: 0, active: true, kind: "import", variant: "exact" }],
+        }),
+      },
+      {
+        name: "service and ui packages open the runtime but never the banned ORM",
+        enters: [
+          STATE_IMPORT_SERVICE_ORM,
+          STATE_IMPORT_SERVICE_RUNTIME,
+          STATE_IMPORT_UI_RUNTIME,
+          STATE_IMPORT_ORM,
+        ],
+        build: () => ({
+          members: [
+            { kind: "service", db: false, allowServer: null },
+            { kind: "ui", db: false, allowServer: [DB_PACKAGE] },
+          ],
+          database: { prefix: false, runtime: false, allowed: false, orm: true },
+          hosts: [],
+          rules: [],
+          queries: [
+            importQuery(p(0), { external: "orm-kit" }),
+            importQuery(p(0), workspaceTarget(DB_PACKAGE, "/runtime")),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/runtime"), "src/server/api.ts"),
+            importQuery(p(1), workspaceTarget(DB_PACKAGE, "/runtime")),
+            importQuery(p(1), { external: "orm-kit/sub" }, "src/server/api.ts"),
+          ],
+          waivers: [],
         }),
       },
     ],
@@ -2064,7 +2166,7 @@ const COVERAGE_DIRS = [
 const COVERAGE_GLOBS = ["apps/*", "packages/**", "packages/core", "tools/*", "libs/*", "misc/**"];
 
 const GLOB_DECLS: ReadonlyMap<string, WorkspaceDecl> = new Map([
-  ["apps/*", { kind: "app" }],
+  ["apps/*", { kind: "service" }],
   ["packages/**", { kind: "shared" }],
   ["packages/core", { kind: "platform" }],
   ["tools/*", { kind: "tooling" }],
@@ -2450,7 +2552,7 @@ oracleProperty({
           members: [
             coverageMember("packages/core", false, "shared", null),
             coverageMember("packages/util", true, "domain", "orders"),
-            coverageMember("apps/web", false, "app", null),
+            coverageMember("apps/web", false, "service", null),
             coverageMember("misc/x", false, "shared", null),
             coverageMember("tools/ci", true, "vendor", "billing", true),
             coverageMember("apps/api", true, "domain", "orders"),
@@ -2565,13 +2667,13 @@ const STRICT_LAW = {
     "Without the oracle pack, no workspace has strict ownership.",
     "With the oracle pack:",
     "- Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.",
-    "- A platform, app, or tooling workspace is strict only when a strict rule selects it.",
+    "- Any other workspace is strict only when a strict rule selects it.",
     "- A rule selects a workspace by its name or by its kind.",
     "- A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.",
     "- It excludes nothing when no selecting rule declares a glob.",
   ].join("\n"),
   authority:
-    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and platform, app, and tooling opt in through strict rules).",
+    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules).",
   limits:
     "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names.",
 } satisfies OracleLaw;
@@ -2755,9 +2857,9 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
   queries: [
     { name: "@acme/p2", kind: "platform" },
     { name: "@acme/p0", kind: "platform" },
-    { name: "@acme/p0", kind: "app" },
+    { name: "@acme/p0", kind: "tooling" },
     { name: "@acme/p1", kind: "tooling" },
-    { name: STRICT_UNNAMED, kind: "app" },
+    { name: STRICT_UNNAMED, kind: "service" },
     { name: "@acme/p0", kind: "domain" },
     { name: "@acme/p2", kind: "shared" },
     { name: STRICT_UNNAMED, kind: "vendor" },

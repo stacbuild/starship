@@ -20,7 +20,7 @@ export const DatabasePack = Schema.Struct({
   schemaPrefix: Schema.optionalKey(SubpathPrefix),
   runtimeSubpath: Schema.optionalKey(Subpath),
   allowedSubpaths: Schema.optionalKey(Schema.Array(Subpath)),
-  banOrmInApps: Schema.optionalKey(Schema.Array(PackageName)),
+  banOrmInShells: Schema.optionalKey(Schema.Array(PackageName)),
 });
 
 export type DatabasePack = typeof DatabasePack.Type;
@@ -72,6 +72,8 @@ export const OraclePack = Schema.Struct({
   lock: Schema.optionalKey(OracleLock),
   maxStatementChars: Schema.optionalKey(LineLimit),
   banFakeAttribution: Schema.optionalKey(Schema.Boolean),
+  maxWords: Schema.optionalKey(LineLimit),
+  allowTerms: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 
 export type OraclePack = typeof OraclePack.Type;
@@ -158,7 +160,7 @@ export const FileSizePack = Schema.Struct({
 export type FileSizePack = typeof FileSizePack.Type;
 
 export const ThinShellBudget = Schema.Struct({
-  maxBranches: LineLimit,
+  maxComplexity: LineLimit,
   paths: Schema.NonEmptyArray(RelativePath),
 });
 
@@ -166,7 +168,12 @@ export type ThinShellBudget = typeof ThinShellBudget.Type;
 
 export const ThinShellPack = Schema.Struct({
   pack: Schema.Literal("thinShell"),
-  budgets: Schema.NonEmptyArray(ThinShellBudget),
+  serviceMaxComplexity: Schema.optionalKey(LineLimit),
+  uiMaxComplexity: Schema.optionalKey(LineLimit),
+  maxDepth: Schema.optionalKey(LineLimit),
+  maxLinesPerFunction: Schema.optionalKey(LineLimit),
+  budgets: Schema.optionalKey(Schema.NonEmptyArray(ThinShellBudget)),
+  checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ThinShellPack = typeof ThinShellPack.Type;

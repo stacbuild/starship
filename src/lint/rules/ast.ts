@@ -20,6 +20,12 @@ export type AstNode = {
   readonly name?: string;
   readonly operator?: string;
   readonly test?: AstNode | null;
+  readonly alternate?: AstNode | null;
+  readonly discriminant?: AstNode | null;
+  readonly label?: AstNode | null;
+  readonly delegate?: boolean;
+  readonly async?: boolean;
+  readonly await?: boolean;
   readonly left?: AstNode | null;
   readonly value?: AstNode | string | number | boolean | null;
   readonly computed?: boolean;
@@ -38,6 +44,7 @@ export type AstNode = {
   readonly specifiers?: ReadonlyArray<AstNode | null>;
   readonly imported?: AstNode | null;
   readonly local?: AstNode | null;
+  readonly exported?: AstNode | null;
   readonly meta?: AstNode | null;
   readonly importKind?: string;
   readonly exportKind?: string;
@@ -134,6 +141,15 @@ export function memberName(node: AstNode): string | undefined {
     : node.property?.type === "Identifier"
       ? node.property.name
       : undefined;
+}
+
+export function isImportMeta(node: AstNode | null | undefined): boolean {
+  return (
+    node?.type === "MetaProperty" &&
+    node.meta?.name === "import" &&
+    node.property?.type === "Identifier" &&
+    node.property.name === "meta"
+  );
 }
 
 export function memberAccess(

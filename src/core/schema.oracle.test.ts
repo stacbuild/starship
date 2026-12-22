@@ -35,22 +35,22 @@ import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
   statement: [
-    "A valid config becomes plain data with every builder, kind, zone, and allowed path.",
+    "A valid config becomes plain data that keeps every option.",
     "Any of these throws a schema error:",
     "- Neither the core pack nor boundaries.",
     "- A pack, custom rule id, or zone repeats. A key is unknown.",
-    "- A database slice sits outside domain and vendor, or lacks the database pack.",
-    "- A ui sits outside an app.",
+    "- A database slice sits outside domain and vendor, or lacks its pack.",
+    "- A ui boundary sits on another kind than ui.",
     "- A zone names an undeclared zone.",
-    "- Allowed paths, lock exclusions, or budget paths are empty.",
-    "- A strict rule selects nothing or a shared, domain, or vendor kind or package.",
-    "- A statement limit, budget, or adapter cap is below 1.",
+    "- Allowed paths, an allowed term, lock exclusions, or budget paths are empty.",
+    "- A strict rule selects nothing, or anything but platform and tooling.",
+    "- A statement limit, word limit, budget, or cap is below 1.",
     "- A custom rule takes a starship id or denies nothing.",
     "- An external import ban lists no package.",
     "- The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, six kinds, db on domain or vendor, ui on app) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell branch budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
 } satisfies OracleLaw;
@@ -100,6 +100,7 @@ const CORRUPTIONS = [
   "duplicate-pack",
   "db-on-shared",
   "ui-on-domain",
+  "ui-on-service",
   "db-without-database",
   "duplicate-zone",
   "dangling-allow-zone",
@@ -108,12 +109,22 @@ const CORRUPTIONS = [
   "strict-without-selector",
   "strict-selects-always-strict-kind",
   "strict-names-always-strict-package",
+  "strict-selects-service-kind",
+  "strict-selects-ui-kind",
+  "strict-names-service-package",
+  "strict-names-ui-package",
   "statement-limit-below-one",
+  "word-limit-below-one",
+  "allowed-term-empty",
   "lock-exclude-empty",
   "file-budget-below-one",
   "file-budget-without-paths",
-  "branch-budget-below-one",
-  "branch-budget-without-paths",
+  "complexity-budget-below-one",
+  "complexity-budget-without-paths",
+  "service-complexity-below-one",
+  "ui-complexity-below-one",
+  "max-depth-below-one",
+  "max-lines-below-one",
   "adapter-cap-below-one",
   "e2e-without-workspaces",
   "e2e-workspace-undeclared",
@@ -149,7 +160,7 @@ const layoutFields = { zones: fc.boolean(), allowedPaths: fc.boolean() };
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
   fc.record({
-    kind: fc.constant("app"),
+    kind: fc.constant("ui"),
     db: fc.constant(false),
     ui: fc.option(fc.record({ allowServer: fc.boolean() }), { nil: null }),
     ...layoutFields,
@@ -161,7 +172,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     ...layoutFields,
   }),
   fc.record({
-    kind: fc.constantFrom("platform", "shared", "tooling"),
+    kind: fc.constantFrom("service", "platform", "shared", "tooling"),
     db: fc.constant(false),
     ui: fc.constant(null),
     ...layoutFields,
@@ -171,7 +182,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
 const modeArbitrary: fc.Arbitrary<PackMode> = fc.constantFrom("absent", "bare", "full");
 
 const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
-  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 6 }),
+  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 8 }),
   globs: fc.boolean(),
   core: fc.boolean(),
   packs: fc.record({
@@ -190,7 +201,7 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
     papercuts: modeArbitrary,
     context: modeArbitrary,
     fileSize: fc.constantFrom("absent", "full"),
-    thinShell: fc.constantFrom("absent", "full"),
+    thinShell: modeArbitrary,
     rules: fc.constantFrom("absent", "full"),
     oxlint: modeArbitrary,
     externalImports: fc.constantFrom("absent", "full"),
@@ -228,8 +239,8 @@ const FULL_RULES: CustomRulesPack["rules"] = [
   {
     id: "acme/no-wire",
     from: { kind: ["platform", "vendor"] },
-    deny: ["@acme/m0", "@vitest/*", "node:*", { kind: ["app", "tooling"] }],
-    why: "Wire types belong to apps.",
+    deny: ["@acme/m0", "@vitest/*", "node:*", { kind: ["service", "ui", "tooling"] }],
+    why: "Wire types belong to services.",
     ways: WAYS,
     example: { finding: "a imports wire", fixed: "a imports model" },
     allowTests: true,
@@ -264,7 +275,7 @@ const DATABASE_FULL = {
   schemaPrefix: "tables/",
   runtimeSubpath: "connect",
   allowedSubpaths: ["migrate", "tables/platform"],
-  banOrmInApps: ["orm-kit", "@orm/core"],
+  banOrmInShells: ["orm-kit", "@orm/core"],
 } satisfies Omit<DatabasePack, "pack">;
 
 const EFFECT_FULL = {
@@ -284,11 +295,13 @@ const ORACLE_FULL = {
   strict: [
     { kind: ["platform", "tooling"], exclude: ["src/repo/**", "./src/http/"] },
     { packages: [VAULT] },
-    { kind: ["app"], packages: [VAULT, "@acme/undeclared"], exclude: ["src/legacy.ts"] },
+    { kind: ["tooling"], packages: [VAULT, "@acme/undeclared"], exclude: ["src/legacy.ts"] },
   ],
   lock: { file: "ops/oracles.lock", exclude: ["@acme/*", "tools-kit"] },
   maxStatementChars: 750,
   banFakeAttribution: true,
+  maxWords: 24,
+  allowTerms: ["rUSD", "gRPC"],
 } satisfies Omit<OraclePack, "pack">;
 
 const SUNSETS_FULL = { file: "ops/sunsets.yaml" } satisfies Omit<SunsetsPack, "pack">;
@@ -309,10 +322,15 @@ const FILE_SIZE_FULL = {
 } satisfies Omit<FileSizePack, "pack">;
 
 const THIN_SHELL_FULL = {
+  serviceMaxComplexity: 5,
+  uiMaxComplexity: 7,
+  maxDepth: 3,
+  maxLinesPerFunction: 80,
   budgets: [
-    { maxBranches: 4, paths: ["packages/*/src/shell"] },
-    { maxBranches: 1, paths: ["packages/*/src/shell/http.ts", "./apps/"] },
+    { maxComplexity: 4, paths: ["packages/*/src/shell"] },
+    { maxComplexity: 1, paths: ["packages/*/src/shell/http.ts", "./apps/"] },
   ],
+  checkUiBrowserPureModules: true,
 } satisfies Omit<ThinShellPack, "pack">;
 
 const OXLINT_FULL = {
@@ -463,7 +481,11 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
         ? { pack: "context" }
         : { pack: "context", ...CONTEXT_FULL },
     packs.fileSize === "absent" ? null : { pack: "fileSize", ...FILE_SIZE_FULL },
-    packs.thinShell === "absent" ? null : { pack: "thinShell", ...THIN_SHELL_FULL },
+    packs.thinShell === "absent"
+      ? null
+      : packs.thinShell === "bare"
+        ? { pack: "thinShell" }
+        : { pack: "thinShell", ...THIN_SHELL_FULL },
     packs.rules === "absent" ? null : { pack: "rules", rules: FULL_RULES },
     packs.oxlint === "absent"
       ? null
@@ -548,7 +570,11 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
         ? Starship.context()
         : Starship.context(CONTEXT_FULL),
     packs.fileSize === "absent" ? null : Starship.fileSize(FILE_SIZE_FULL),
-    packs.thinShell === "absent" ? null : Starship.thinShell(THIN_SHELL_FULL),
+    packs.thinShell === "absent"
+      ? null
+      : packs.thinShell === "bare"
+        ? Starship.thinShell()
+        : Starship.thinShell(THIN_SHELL_FULL),
     packs.rules === "absent" ? null : Starship.rules(FULL_RULES),
     packs.oxlint === "absent"
       ? null
@@ -616,12 +642,9 @@ const corruptedInput = (
       Starship.fileSize({ budgets: [budget] }),
     ],
   });
-  const withBranchBudget = (budget: ThinShellPack["budgets"][number]): StarshipConfigInput => ({
+  const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput => ({
     ...input,
-    packs: [
-      ...packs.filter((pack) => pack.pack !== "thinShell"),
-      Starship.thinShell({ budgets: [budget] }),
-    ],
+    packs: [...packs.filter((pack) => pack.pack !== "thinShell"), Starship.thinShell(options)],
   });
   const withOracle = (
     options: Omit<OraclePack, "pack">,
@@ -655,6 +678,11 @@ const corruptedInput = (
         kind: "domain",
         ui: { serverPaths: ["src/server"], allowServer: [] },
       });
+    case "ui-on-service":
+      return withPackage({
+        kind: "service",
+        ui: { serverPaths: ["src/server"], allowServer: [] },
+      });
     case "db-without-database":
       return {
         ...withPackage({ kind: "vendor", db: "bad" }),
@@ -686,6 +714,21 @@ const corruptedInput = (
         { strict: [{ packages: [VAULT, "@acme/bad"] }] },
         withPackage({ kind: "vendor" }),
       );
+    case "strict-selects-service-kind":
+      return withOracle({ strict: [{ kind: ["service"], exclude: ["src/repo"] }] });
+    case "strict-selects-ui-kind":
+      return withOracle({ strict: [{ kind: ["tooling", "ui"] }] });
+    case "strict-names-service-package":
+      return withOracle(
+        { strict: [{ packages: [VAULT, "@acme/bad"] }] },
+        withPackage({ kind: "service" }),
+      );
+    case "strict-names-ui-package":
+      return withOracle({ strict: [{ packages: ["@acme/bad"] }] }, withPackage({ kind: "ui" }));
+    case "word-limit-below-one":
+      return withOracle({ maxWords: 0 });
+    case "allowed-term-empty":
+      return withOracle({ allowTerms: ["rUSD", ""] });
     case "statement-limit-below-one":
       return withOracle({ maxStatementChars: 0 });
     case "lock-exclude-empty":
@@ -694,10 +737,20 @@ const corruptedInput = (
       return withBudget({ max: 0, paths: ["src"] });
     case "file-budget-without-paths":
       return withBudget(withEmptyPaths({ max: 10, paths: ["src"] }));
-    case "branch-budget-below-one":
-      return withBranchBudget({ maxBranches: 0, paths: ["src/shell"] });
-    case "branch-budget-without-paths":
-      return withBranchBudget(withEmptyPaths({ maxBranches: 3, paths: ["src/shell"] }));
+    case "complexity-budget-below-one":
+      return withThinShell({ budgets: [{ maxComplexity: 0, paths: ["src/shell"] }] });
+    case "complexity-budget-without-paths":
+      return withThinShell({
+        budgets: [withEmptyPaths({ maxComplexity: 3, paths: ["src/shell"] })],
+      });
+    case "service-complexity-below-one":
+      return withThinShell({ serviceMaxComplexity: 0 });
+    case "ui-complexity-below-one":
+      return withThinShell({ uiMaxComplexity: 0 });
+    case "max-depth-below-one":
+      return withThinShell({ maxDepth: 0 });
+    case "max-lines-below-one":
+      return withThinShell({ maxLinesPerFunction: 0 });
     case "adapter-cap-below-one":
       return {
         ...input,
@@ -711,7 +764,7 @@ const corruptedInput = (
     case "e2e-workspace-undeclared":
       return withE2e({ workspaces: [E2E_WORKSPACE, GHOST] });
     case "e2e-workspace-not-tooling":
-      return withE2e({ workspaces: ["@acme/bad"] }, withPackage({ kind: "app" }));
+      return withE2e({ workspaces: ["@acme/bad"] }, withPackage({ kind: "service" }));
     case "e2e-api-undeclared":
       return withE2e({ workspaces: [E2E_WORKSPACE], coverage: { api: { package: GHOST } } });
     case "e2e-routes-undeclared":
@@ -831,6 +884,7 @@ const decide = (history: ConfigHistory): Decision => {
 const STATE_FULL = "accepted-every-pack-with-every-option";
 const STATE_MINIMAL = "accepted-core-only";
 const STATE_BOUNDARIES = "accepted-boundaries-only";
+const STATE_THIN_SHELL_BARE = "accepted-thin-shell-without-options";
 const STATE_E2E_BARE = "accepted-e2e-without-coverage";
 const STATE_E2E_UNCOVERED = "accepted-e2e-with-coverage-off";
 const corruptionState = (corruption: Corruption): string => `rejected-${corruption}`;
@@ -884,7 +938,9 @@ const NO_PACKS: PackPlan = {
 };
 
 const EVERY_KIND: ReadonlyArray<MemberPlan> = [
-  { kind: "app", db: false, ui: { allowServer: true }, zones: true, allowedPaths: true },
+  { kind: "ui", db: false, ui: { allowServer: true }, zones: true, allowedPaths: true },
+  { kind: "ui", db: false, ui: null, zones: false, allowedPaths: false },
+  { kind: "service", db: false, ui: null, zones: false, allowedPaths: true },
   { kind: "domain", db: true, ui: null, zones: true, allowedPaths: false },
   { kind: "vendor", db: true, ui: null, zones: false, allowedPaths: true },
   { kind: "platform", db: false, ui: null, zones: false, allowedPaths: false },
@@ -910,6 +966,7 @@ oracleProperty({
       STATE_FULL,
       STATE_MINIMAL,
       STATE_BOUNDARIES,
+      STATE_THIN_SHELL_BARE,
       STATE_E2E_BARE,
       STATE_E2E_UNCOVERED,
       ...CORRUPTIONS.map(corruptionState),
@@ -945,6 +1002,17 @@ oracleProperty({
           globs: false,
           core: false,
           packs: NO_PACKS,
+          corruption: null,
+        }),
+      },
+      {
+        name: "a thin-shell pack without options decodes unchanged",
+        enters: [STATE_THIN_SHELL_BARE],
+        build: () => ({
+          members: EVERY_KIND,
+          globs: false,
+          core: true,
+          packs: { ...NO_PACKS, database: "bare", thinShell: "bare" },
           corruption: null,
         }),
       },
@@ -990,13 +1058,16 @@ oracleProperty({
         : history.corruption === null && history.packs.e2e === "uncovered"
           ? [STATE_E2E_UNCOVERED]
           : [];
+    if (history.corruption === null && history.packs.thinShell === "bare") {
+      hit.push(STATE_THIN_SHELL_BARE);
+    }
     if (history.corruption !== null) {
       hit.push(corruptionState(history.corruption));
     } else if (
       Object.values(history.packs).every((mode) => mode === "full") &&
       history.core &&
       history.globs &&
-      history.members.some((member) => member.zones && member.kind !== "app") &&
+      history.members.some((member) => member.zones && member.kind !== "ui") &&
       history.members.some((member) => member.allowedPaths)
     ) {
       hit.push(STATE_FULL);
