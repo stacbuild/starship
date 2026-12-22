@@ -7,7 +7,10 @@ const NOT_FOUND = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"]);
 
 const TOOLCHAIN = /^(?:vitest|vite|esbuild|fast-check|@tanstack\/oracles)(?:\/.*)?$/;
 
-const HARNESS = /[\\/](?:\.oracle-gaps-[^\\/]+|node_modules[\\/]\.starship-oracle)[\\/]/;
+const HARNESS =
+  /[\\/](?:\.oracle-gaps-[^\\/]+|oracle-gaps-[^\\/]+[\\/]bundles|node_modules[\\/]\.starship-oracle)[\\/]/;
+
+const BUNDLE = /[\\/]oracle-gaps-[^\\/]+[\\/]bundles[\\/](.+)-[0-9a-f]{16}\.mjs$/;
 
 function canonical(path) {
   try {
@@ -23,6 +26,21 @@ const parents = (process.env.STARSHIP_ORACLE_NODE_MODULES ?? "")
   .split(delimiter)
   .filter((dir) => dir.length > 0 && basename(dir) === "node_modules")
   .map((dir) => pathToFileURL(join(dirname(dir), "starship-oracle-resolve.mjs")).href);
+
+function parseBundleOrigins() {
+  const raw = process.env.STARSHIP_ORACLE_BUNDLE_ORIGINS;
+  if (typeof raw !== "string" || raw.length === 0) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const bundleOrigins = parseBundleOrigins();
 
 function isBare(specifier) {
   return !/^(?:\.{0,2}\/|#|[A-Za-z][A-Za-z0-9+.-]*:)/.test(specifier);
@@ -53,8 +71,15 @@ function missing(error) {
   );
 }
 
+function candidatesFor(parentURL) {
+  const parent = pathOf(parentURL);
+  const match = parent === undefined ? null : BUNDLE.exec(parent);
+  const origin = match === null ? undefined : bundleOrigins[match[1]];
+  return typeof origin === "string" ? [pathToFileURL(origin).href, ...parents] : parents;
+}
+
 function resolveFromParents(specifier, context, nextResolve, original) {
-  for (const parentURL of parents) {
+  for (const parentURL of candidatesFor(context.parentURL)) {
     try {
       return nextResolve(specifier, { ...context, parentURL });
     } catch (error) {
@@ -66,7 +91,10 @@ function resolveFromParents(specifier, context, nextResolve, original) {
   throw original;
 }
 
-if (typeof nodeModule.registerHooks === "function" && parents.length > 0) {
+if (
+  typeof nodeModule.registerHooks === "function" &&
+  (parents.length > 0 || Object.keys(bundleOrigins).length > 0)
+) {
   nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
       try {
