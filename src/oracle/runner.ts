@@ -198,10 +198,47 @@ const SOURCE_ROOT = "src";
 
 const NON_GAP_OUTCOMES = new Set(["killed", "unowned"]);
 
-const VOLATILE_ENV =
-  /^(?:_|PWD|OLDPWD|SHLVL|TERM_SESSION_ID|ITERM_SESSION_ID|INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|ImageVersion|(?:MEMORY_PRESSURE|GITHUB|RUNNER|ACTIONS|npm_package|npm_lifecycle|CLAUDE|CODEX|T3CODE)_.*)$/;
+const DEFAULT_ENV_PREFIX = "ORACLE";
 
-const STABLE_ENV = new Set(["GITHUB_ACTIONS"]);
+const PASSED_ENV = new Set([
+  "APPDATA",
+  "CI",
+  "COLORTERM",
+  "COMSPEC",
+  "DEBUG",
+  "FORCE_COLOR",
+  "GITHUB_ACTIONS",
+  "HOME",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LANG",
+  "LANGUAGE",
+  "LD_LIBRARY_PATH",
+  "LOCALAPPDATA",
+  "LOGNAME",
+  "NODE_ENV",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_PRESERVE_SYMLINKS",
+  "NO_COLOR",
+  "NPM_CONFIG_USER_AGENT",
+  "PATH",
+  "PATHEXT",
+  "PROGRAMDATA",
+  "SHELL",
+  "SYSTEMDRIVE",
+  "SYSTEMROOT",
+  "TEMP",
+  "TERM",
+  "TMP",
+  "TMPDIR",
+  "TZ",
+  "USER",
+  "USERPROFILE",
+  "WINDIR",
+]);
+
+const PASSED_ENV_PREFIXES = ["ASDF", "LC", "MISE", "NVM", "PROTO", "VITE", "VITEST", "VOLTA"];
 
 export const SETUP_ERROR_HINT =
   "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module-level Schema at its top crashes on load when the mutant changes that Schema: load the module at the top with a caught `await import(...)` and observe a failed load in the driver instead.";
@@ -524,11 +561,18 @@ function joinedList(first: ReadonlyArray<string>, rest: string | undefined): str
     .join(delimiter);
 }
 
-function stableEnv(
+function passedEnv(
   base: Readonly<Record<string, string | undefined>>,
+  envPrefix: string,
 ): Readonly<Record<string, string | undefined>> {
+  const prefixes = [...PASSED_ENV_PREFIXES, DEFAULT_ENV_PREFIX, envPrefix].map(
+    (prefix) => `${prefix}_`,
+  );
   return Object.fromEntries(
-    Object.entries(base).filter(([name]) => STABLE_ENV.has(name) || !VOLATILE_ENV.test(name)),
+    Object.entries(base).filter(
+      ([name]) =>
+        PASSED_ENV.has(name.toUpperCase()) || prefixes.some((prefix) => name.startsWith(prefix)),
+    ),
   );
 }
 
@@ -536,6 +580,7 @@ export function oracleGapsEnv(
   base: Readonly<Record<string, string | undefined>>,
   toolchain?: string,
   bundleOrigins?: BundleOrigins,
+  envPrefix: string = DEFAULT_ENV_PREFIX,
 ): OracleGapsEnv {
   const modules = oracleNodeModules();
   const hook = `--import=${pathToFileURL(HOOK).href}`;
@@ -545,7 +590,7 @@ export function oracleGapsEnv(
       ? { STARSHIP_ORACLE_BUNDLE_ORIGINS: JSON.stringify(bundleOrigins) }
       : {};
   const env = {
-    ...stableEnv(base),
+    ...passedEnv(base, envPrefix),
     ...origins,
     STARSHIP_ORACLE_NODE_MODULES: modules.join(delimiter),
     NODE_OPTIONS: nodeOptions.includes(hook) ? nodeOptions : `${nodeOptions} ${hook}`.trim(),
@@ -1292,7 +1337,12 @@ async function checkPackage(
   if (Result.isFailure(toolchain)) {
     return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [toolchain.failure] });
   }
-  const env = oracleGapsEnv({ ...process.env, ...options.env }, toolchain.success, bundleOrigins);
+  const env = oracleGapsEnv(
+    { ...process.env, ...options.env },
+    toolchain.success,
+    bundleOrigins,
+    options.envPrefix,
+  );
   const problems: Array<string> = [];
   const replays: Array<string> = [];
   const echo = options.json !== true;

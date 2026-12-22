@@ -203,7 +203,7 @@ function strictRun(
     cwd: pkg,
     io: output.io,
     node: fakeNode(root),
-    env: { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: report },
+    env: { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report },
     strictPackages,
     strictOwnership,
   }).then((result) => ({

@@ -94,23 +94,23 @@ export function run(
 
 const FAKE_NODE = [
   "#!/bin/sh",
-  String.raw`printf "%s\n" "$@" > "$FAKE_ARGS"`,
+  String.raw`printf "%s\n" "$@" > "$ORACLE_FAKE_ARGS"`,
   'out=""',
   'previous=""',
   'for arg in "$@"; do',
   '  if [ "$previous" = "--out" ]; then out="$arg"; fi',
   '  previous="$arg"',
   "done",
-  'if [ -n "$FAKE_RESULTS" ] && [ -n "$out" ]; then cp "$FAKE_RESULTS" "$out/results.json"; fi',
-  String.raw`if [ -n "$FAKE_LINE" ]; then printf "%s\n" "$FAKE_LINE"; fi`,
-  'if [ -n "$FAKE_WAIT" ]; then',
+  'if [ -n "$ORACLE_FAKE_RESULTS" ] && [ -n "$out" ]; then cp "$ORACLE_FAKE_RESULTS" "$out/results.json"; fi',
+  String.raw`if [ -n "$ORACLE_FAKE_LINE" ]; then printf "%s\n" "$ORACLE_FAKE_LINE"; fi`,
+  'if [ -n "$ORACLE_FAKE_WAIT" ]; then',
   '  pid=""',
   "  trap 'kill $pid 2>/dev/null; exit 130' INT",
   "  trap 'kill $pid 2>/dev/null; exit 143' TERM",
   String.raw`  printf "ready\n"`,
   "  while :; do sleep 1 & pid=$!; wait $pid; done",
   "fi",
-  'exit "${FAKE_EXIT:-0}"',
+  'exit "${ORACLE_FAKE_EXIT:-0}"',
   "",
 ].join("\n");
 

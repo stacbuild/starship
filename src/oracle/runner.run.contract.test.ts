@@ -24,6 +24,7 @@ afterEach(() => {
 const ciRun = (id: string) => ({
   GITHUB_ENV: `/tmp/set_env_${id}`,
   GITHUB_RUN_ID: id,
+  HCA_CLOUD_PROVIDER: `cloud-${id}`,
   RUNNER_TRACKING_ID: id,
 });
 

@@ -99,10 +99,20 @@ oracles on pushes to `main` too, so a new pull request starts from a full cache.
 Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
 
 Every environment variable is a recorded input, because Vitest reads the whole environment when it
-starts. `starship oracle` therefore drops the variables that change on every run before it starts
-the gap check: `GITHUB_*` (except `GITHUB_ACTIONS`), `RUNNER_*`, `ACTIONS_*`, `npm_package_*`, and
-the ids of shell and agent sessions. On another CI provider, unset its per-run variables, such as a
-build number, for this step. An oracle cannot read a dropped variable.
+starts, and a CI provider sets different ones on each run and each machine. `starship oracle`
+therefore passes the gap check only these:
+
+- `CI`, `GITHUB_ACTIONS`, `DEBUG`, `TZ`, and the variables for the path, home, shell, locale,
+  terminal colors, and temporary directory;
+- `NODE_ENV`, `NODE_OPTIONS`, `NODE_PATH`, and `NODE_PRESERVE_SYMLINKS`;
+- names that start with `ORACLE_`, the `--env-prefix`, `VITE_`, or `VITEST_`;
+- the settings of the `asdf`, `mise`, `nvm`, `proto`, and `volta` version managers.
+
+An oracle or its Vitest config cannot read any other variable.
+
+Vite also reads the Linux kernel version when it starts. GitHub runs jobs on machines with
+different kernels, so the first run on each kernel is a full run. The cache holds the evidence of
+every kernel it has run on.
 
 The gap check numbers mutants across files in order, and a changed number is a changed input.
 `starship oracle` therefore passes the files that most oracle files load first and the files no

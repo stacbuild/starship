@@ -483,7 +483,7 @@ function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>, json
     JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
   );
   const output = capture();
-  const env = { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: report };
+  const env = { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report };
   return run(root, { cwd: pkg, io: output.io, node: fakeNode(root), env, json }).then((result) => ({
     result,
     stdout: output.stdout(),
