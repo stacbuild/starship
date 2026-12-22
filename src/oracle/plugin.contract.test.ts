@@ -164,7 +164,7 @@ describe("oracle Oxlint plugin", () => {
     expect(ORACLE_RULES["oracle/require-oracle-tests"]).toBe("error");
     expect(oracleRules()["oracle/require-oracle-tests"]).toBe("error");
     const workspaces: ReadonlyArray<OracleWorkspaceOption> = [
-      { name: "@a/web", dir: "apps/web", kind: "app", uiServerPaths: ["src/server"] },
+      { name: "@a/web", dir: "apps/web", kind: "ui", uiServerPaths: ["src/server"] },
       { name: "@a/orders", dir: "packages/orders", kind: "domain", db: "orders" },
       { name: "@a/e2e", dir: "tooling/e2e", kind: "tooling" },
     ];
@@ -173,6 +173,14 @@ describe("oracle Oxlint plugin", () => {
         "oracle/require-oracle-tests"
       ],
     ).toEqual(["error", { root: "/repo", workspaces, e2e: ["@a/e2e"] }]);
+    expect(oracleRules({ maxWords: 24 })["oracle/law-readability"]).toEqual([
+      "error",
+      { maxWords: 24 },
+    ]);
+    expect(oracleRules({ allowTerms: ["rEUR"] })["oracle/law-readability"]).toEqual([
+      "error",
+      { allowTerms: ["rEUR"] },
+    ]);
     expect(oracleRules({ envPrefix: "APP" })["oracle/replayable-seed"]).toEqual([
       "error",
       { envPrefix: "APP" },
@@ -763,8 +771,9 @@ describe("oracle Oxlint plugin", () => {
 
   describe("oracle/require-oracle-tests", () => {
     const WORKSPACES: ReadonlyArray<OracleWorkspaceOption> = [
-      { name: "@example/web", dir: "apps/web", kind: "app", uiServerPaths: ["src/server"] },
-      { name: "@example/api", dir: "apps/api", kind: "app" },
+      { name: "@example/web", dir: "apps/web", kind: "ui", uiServerPaths: ["src/server"] },
+      { name: "@example/spa", dir: "apps/spa", kind: "ui" },
+      { name: "@example/api", dir: "apps/api", kind: "service" },
       { name: "@example/orders", dir: "packages/orders", kind: "domain", db: "orders" },
       { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
       { name: "@example/db", dir: "packages/db", kind: "platform" },
@@ -837,22 +846,40 @@ describe("oracle Oxlint plugin", () => {
       }
     });
 
-    test("allows oracle tests anywhere and e2e tests nowhere outside a declared E2E workspace", () => {
+    test("allows oracle tests anywhere but in service and ui workspaces, and e2e tests nowhere outside a declared E2E workspace", () => {
       const check = repo();
       for (const workspace of NON_E2E) {
+        const shell = workspace.kind === "service" || workspace.kind === "ui";
         for (const name of [
           "src/a.oracle.test.ts",
           "src/deep/A.Oracle.Test.TSX",
           "a.oracle.test.mjs",
         ]) {
-          expect(check(`${workspace.dir}/${name}`), `${workspace.name} ${name}`).toEqual([]);
+          const messages = check(`${workspace.dir}/${name}`);
+          expect(messages, `${workspace.name} ${name}`).toHaveLength(shell ? 1 : 0);
         }
         const e2e = `${workspace.dir}/src/a.e2e.test.ts`;
         expect(check(e2e), e2e).toHaveLength(1);
       }
+      expect(check("apps/api/src/a.oracle.test.ts")[0]).toContain(
+        "src/a.oracle.test.ts is an oracle test, and a service workspace holds none: move the pure logic and its laws into a domain, vendor, platform, or shared package.",
+      );
     });
 
-    test("places contract tests by workspace kind: anywhere in platform, tooling, and apps without a ui, under ui.serverPaths in a ui app, under src/repo or src/http in domain and vendor, never in shared", () => {
+    test("a generic test name gets the rename its workspace kind allows", () => {
+      const check = repo();
+      const hint = (dir: string): string | undefined => check(`${dir}/src/a.test.ts`)[0];
+      for (const dir of ["apps/api", "apps/web"]) {
+        expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>");
+        expect(hint(dir), dir).not.toContain(".oracle.test.");
+      }
+      expect(hint("packages/model")).toContain("rename it to <name>.oracle.test.<ext>.");
+      expect(hint("packages/orders")).toContain(
+        "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
+      );
+    });
+
+    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, never in shared", () => {
       const check = repo();
       const allowed = [
         "apps/api/src/a.contract.test.ts",
@@ -869,6 +896,7 @@ describe("oracle Oxlint plugin", () => {
         "packages/rain/src/repo/a.contract.test.ts",
       ];
       const refused = [
+        "apps/spa/src/server/a.contract.test.ts",
         "apps/web/src/a.contract.test.ts",
         "apps/web/src/features/a.contract.test.ts",
         "apps/web/src/serverless/a.contract.test.ts",
@@ -982,8 +1010,9 @@ describe("oracle Oxlint plugin", () => {
         (workspace) => workspace.kind !== "tooling" && workspace.name !== "@acme/testing",
       );
       expect(checked.map((workspace) => workspace.kind)).toEqual([
-        "app",
-        "app",
+        "ui",
+        "ui",
+        "service",
         "domain",
         "vendor",
         "platform",

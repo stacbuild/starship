@@ -93,7 +93,7 @@ const text: fc.Arbitrary<string> = fc.constantFrom(
   "keep layers apart",
   "use the shared values",
   "ask the owner",
-  "wire types belong to apps",
+  "wire types belong to services",
   "a imports wire",
   "a imports model",
   "move it",
@@ -210,7 +210,7 @@ const PERSON: FixWay = { safety: "person", text: "ask the owner" };
 
 const declaredMeta: MetaPlan = {
   id: "acme/two",
-  why: "wire types belong to apps",
+  why: "wire types belong to services",
   first: SAFE,
   rest: [PERSON],
   example: { finding: "a imports wire", fixed: "a imports model" },

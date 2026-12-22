@@ -13,7 +13,6 @@ import {
 } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, listRepoFiles, ownerDir } from "../dag/index.ts";
-import { branchSites, FUNCTION_TYPES, isAstNode, walkAst } from "../lint/rules/branches.ts";
 import {
   missingOraclePeers,
   oraclePeerInstallCommand,
@@ -26,8 +25,6 @@ type RepoSignalOptions = {
 };
 
 const FILE_SIZE_PATHS = "**/src/**";
-
-const THIN_SHELL_PATHS = "**/src/shell/**";
 
 const SERVER_PATHS: ReadonlyArray<readonly [string, "directory" | "file"]> = [
   ["src/server", "directory"],
@@ -102,20 +99,6 @@ function codeLineCount(file: string, text: string): number {
     .filter((line) => line.trim() !== "").length;
 }
 
-function maxFunctionBranches(file: string, text: string): number {
-  const program: unknown = parseSync(file, text).program;
-  if (!isAstNode(program)) {
-    return 0;
-  }
-  let most = 0;
-  walkAst(program, (node) => {
-    if (FUNCTION_TYPES.has(node.type)) {
-      most = Math.max(most, branchSites(node).length);
-    }
-  });
-  return most;
-}
-
 function largest(
   root: string,
   files: ReadonlyArray<string>,
@@ -152,7 +135,6 @@ export function repoSignals(
       ui: declared?.ui !== undefined,
       dependencies,
       serverPaths: serverPathsOf(root, workspace.dir),
-      shellDir: pathKind(join(root, workspace.dir, "src/shell")) === "directory",
       e2e:
         dependencies.includes("@playwright/test") ||
         E2E_DIRS.some((glob) => matchGlob(glob, workspace.dir)),
@@ -163,9 +145,6 @@ export function repoSignals(
     workspaces,
     rootDependencies: rootDependencies(root),
     maxCodeLines: options.budgets ? largest(root, files, FILE_SIZE_PATHS, codeLineCount) : 0,
-    maxShellBranches: options.budgets
-      ? largest(root, files, THIN_SHELL_PATHS, maxFunctionBranches)
-      : 0,
     oracleInstall: oraclePeerInstallCommand(
       missingOraclePeers(options.peerInstalled ?? oraclePeerInstalled),
     ),

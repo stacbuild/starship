@@ -443,7 +443,7 @@ Techniques: `guide.md`, "Histories", in the reference docs.
   file under `src/` and every file the `owns` entries name, so the owned call
   tree is mutated across files, and code no oracle owns is reported as
   unowned (a warning, or a failure under `--strict-ownership`, in every
-  `shared`, `domain`, and `vendor` package, or in a `platform`, `app`, or
+  `shared`, `domain`, and `vendor` package, or in a `platform` or
   `tooling` package a `Starship.oracle({ strict })` rule selects).
   - In a strict package, every function outside excluded paths needs an owner.
     For `domain` and `vendor` packages, Starship automatically excludes only
@@ -453,7 +453,7 @@ Techniques: `guide.md`, "Histories", in the reference docs.
     never widen `exclude` or `waiveOwnership` to close an unowned finding.
   - Keep pure decision logic in a core module and thin I/O adapters within the
     adapter branch caps (`starship/adapter-branches`; `starship/thin-shell`
-    covers extra non-adapter paths). Own the core with laws about its decisions.
+    covers `service` and `ui` workspaces, which hold no oracle tests). Own the core with laws about its decisions.
     Never mint a plumbing law, such as one about an `Effect.all` concurrency
     option, to kill a shell mutant: move the decision into the core instead.
   - A method of an object that a function returns (`createEmitter().emit`) has

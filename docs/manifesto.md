@@ -78,7 +78,7 @@ harness, E2E browser/device runner, preview deploys, and CI platform).
   for each package's kind.
 - **Business logic trapped inside transport handlers.** When domain workflows
   live inside HTTP route closures with HTTP status mappings baked in,
-  background workers cannot reuse them and apps start exporting internal files
+  background workers cannot reuse them and services start exporting internal files
   sideways.
 - **Shared hotspots and cross-domain table snooping.** Putting every table in
   one monolithic schema file causes parallel merge collisions and lets any
@@ -107,7 +107,8 @@ one entry, every entry matches a workspace, and no `package.json` carries a
 `"starship"` block:
 
 ```text
-kind: "app"       Deployable composition roots and UI ONLY (ui: { serverPaths, allowServer } on browser apps)
+kind: "service"   Deployable backend composition roots ONLY (APIs, workers, jobs)
+kind: "ui"        Browser frontends ONLY (ui: { serverPaths, allowServer } adds a thin server)
 kind: "domain"    Transport-neutral server domains (Effect services + oracle files + CONTEXT.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
 kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)
@@ -119,16 +120,16 @@ Packs add policy as plain data: `Starship.core()` (the kind matrix,
 acyclicity, domain and vendor isolation, shared browser safety, the raw
 `fetch` ban in domains, zero prose comments, and test integrity),
 `Starship.database({ package, schemaPrefix, runtimeSubpath, allowedSubpaths,
-banOrmInApps })`, `Starship.effect({ hosts, banVendorTransport,
+banOrmInShells })`, `Starship.effect({ hosts, banVendorTransport,
 deterministicKinds })`, `Starship.ambientEnv({ envModules, allow })`,
 `Starship.oracle({ testHarnesses, contractBoundaries, strict, lock,
-maxStatementChars, banFakeAttribution })`, `Starship.ioWalls({ httpPackages,
+maxStatementChars, banFakeAttribution, maxWords, allowTerms })`, `Starship.ioWalls({ httpPackages,
 adapters })` to tune the I/O walls, `Starship.e2e({ workspaces, allowImports,
 coverage })` for a declared E2E workspace, `Starship.sunsets({ file })`,
 `Starship.papercuts({ file })`, `Starship.context()`,
 `Starship.fileSize({ budgets })` for per-path line budgets,
-`Starship.thinShell({ budgets: [{ maxBranches, paths }] })` for per-function
-branch budgets in I/O shells outside the adapter directories, and
+`Starship.thinShell()` for the complexity, depth, and length caps and the
+pure-module ban in `service` and `ui` workspaces, and
 `Starship.rules([...])` for the repository's own deny rules by package name or
 `{ kind: [...] }`. The [config reference](reference/config.md) gives every
 option.
@@ -140,28 +141,32 @@ option.
   its rule's metadata; `starship explain <rule-id>` prints why the rule
   exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example.
   `starship dag` prints the live graph:
-  - Dependencies point down: `app` -> `domain` | `vendor` -> `platform` ->
-    `shared`. `platform` and `shared` may use their own kind; `tooling` serves
-    every kind from `devDependencies` and tests and never ships.
+  - Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
+    `shared`, and `ui` -> `shared`. Only `tooling`
+    depends on a `service` or a `ui`.
+    `platform` and `shared` may use their own kind; `tooling` serves every kind
+    from `devDependencies` and tests and never ships.
   - `shared` stays browser-safe: no `node:*` or `bun:*` outside tests.
   - `platform` holds runtime server foundations only. The database pack names
     one platform package that owns one connection, one `migrations/` history,
     and one schema subpath per `db` slice, so foreign keys stay cycle-free
-    while each slice owner imports only its own slice. Only apps, Effect hosts,
-    tooling, and tests open connections. Test harnesses stay in `tooling`.
+    while each slice owner imports only its own slice. Only
+    `service` and `ui` packages, Effect hosts, tooling, and tests open
+    connections. Test harnesses stay in `tooling`.
   - `vendor` is the *only* kind allowed to call external HTTP APIs or
     third-party SDKs.
-  - `domain` and `vendor` packages never use each other: only an app composes
+  - `domain` and `vendor` packages never use each other: only a service composes
     them, through ports the calling package declares. A **stateful vendor**
     (a `vendor` with `db`) owns its slice like a domain: it gets a
     `CONTEXT.md` and the determinism rules, and passes the **Deletion Test**:
     deleting the package removes its tables and nothing else.
-  - `domain` holds transport-neutral services shared cleanly by every app.
+  - `domain` holds transport-neutral services shared cleanly by every service.
     Lint bans transport execution (`Effect.run*`), HTTP/worker/UI imports, raw
     `fetch`/vendor SDKs, and other slices' database schemas.
-  - `app` holds strictly thin composition roots and UI. Lint bans ORM imports
-    in apps outside tests so business logic cannot be smuggled out of `domain`
-    packages. A UI app's browser files import `shared` packages only; its
+  - `service` and `ui` hold strictly thin shells. Lint bans ORM imports there
+    outside tests, caps the complexity of every function, and rejects pure
+    modules, so business logic cannot be smuggled out of `domain` packages. A
+    `ui` package's browser files import `shared` packages only; its
     `ui.serverPaths` may also import what `ui.allowServer` lists.
   - Any workspace may declare `zones`, which keep its internal layers apart,
     and `allowedPaths`, the only paths its linted files outside tests may
@@ -178,7 +183,7 @@ option.
 printer), and
 [`@stacbuild/starship/lint`](reference/exports.md#lint) (per-kind import boundaries from the compiled policy,
 locking each slice owner to its own schema subpath and keeping ORM imports out
-of apps).
+of `service` and `ui` packages).
 
 ---
 
@@ -210,14 +215,14 @@ without bespoke scaffolding:
 - **Ports-only I/O via `Context.Service` and `Layer`:** Every database, external
   vendor, queue, secret, clock, and random source is an explicit Effect service
   tracked in the `R` type channel (`Effect<A, E, R>`). Composition happens once
-  at the edge (`kind: "app"`), so `domain` packages stay pure and
+  at the edge (`kind: "service"` and `kind: "ui"`), so `domain` packages stay pure and
   transport-neutral, `mock.module` is never needed, and swapping a live vendor
   adapter for a stateful vendor oracle is a single `Layer` replacement.
 - **Concrete services infer, ports declare:** A concrete service builds itself,
   so it lets Effect infer its shape from `make`
   (`class X extends Context.Service<X>()(id, { make })` with
   `static readonly layer = Layer.effect(this, this.make)`), and each method
-  signature lives once, beside its code. An abstract port that the app or
+  signature lives once, beside its code. An abstract port that a service or
   another package implements writes its shape
   (`Context.Service<Port, Shape>()(id)`) and holds no layer in its class. The
   `starship-effect` skill teaches both forms and overrides the service example
@@ -244,7 +249,7 @@ without bespoke scaffolding:
 **Modules that enforce Pillar 2:** [`@stacbuild/starship/effect`](reference/exports.md#effect) (`@effect/tsgo` base
 tsconfig, the `starship-effect` skill, and the `starship-effect/*` lint rules:
 `no-effect-run` for `Effect.run*`, `ManagedRuntime.make`, and web handler
-builders outside apps, tooling, the effect pack's `hosts`, and tests;
+builders outside services, ui packages, tooling, the effect pack's `hosts`, and tests;
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
 randomness; `no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
@@ -360,10 +365,13 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 
     Strict oracle ownership leaves out exactly the adapters that pass B1 and
     B2 (Pillar 4), so the walls decide what no oracle has to own.
-    `starship/thin-shell` stays for I/O shells outside the adapter
-    directories, such as `apps/*/src/handlers/**`, with the per-function
-    budgets a `Starship.thinShell({ budgets: [{ maxBranches, paths }] })`
-    pack names.
+  - **Thin shells:** no oracle owns a `service` or `ui` workspace, so
+    `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
+    caps each function's cognitive complexity (6 in `service`, 8 in `ui`),
+    Oxlint's `max-depth` and `max-lines-per-function` cap its nesting (2) and
+    length (60), and `starship/no-pure-modules-in-shell` sends a module that
+    exports functions but reaches no I/O, Effect service, `platform` package,
+    runtime global, or UI to a package where strict ownership covers it.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
     comments** enforced in the same fast pass; the `prose` check step bans
     em-dashes in every text file git lists, code included.
@@ -375,7 +383,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
 `no-junk-drawer-files`, `file-size`, the I/O walls (`io-imports`,
-`adapter-io`, `adapter-branches`), `thin-shell`, and sunset quarantine)
+`adapter-io`, `adapter-branches`), `thin-shell`,
+`no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
 (Effect lint rules and `@effect/tsgo`), [`@stacbuild/starship/tsconfig`](reference/exports.md#tsconfig)
@@ -436,8 +445,9 @@ places each kind by workspace kind:
 | :--- | :--- | :--- | :--- |
 | `shared` | anywhere | never | never |
 | `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
-| `app` with `ui` | anywhere | only under `ui.serverPaths` | never |
-| `app` without `ui`, `platform`, `tooling` | anywhere | anywhere | never |
+| `service` | never | anywhere | never |
+| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e()` lists | never | never | anywhere |
 
 The same rule rejects a testkit that registers a test, and a test runner
@@ -447,7 +457,7 @@ that cannot rename every file in one PR stages the rest with a sunset
 `waiveLint` entry for `oracle/require-oracle-tests`.
 
 1. **Oracles (`*.oracle.test.*` files beside the code they own, in any
-   workspace outside an E2E workspace), written with
+   workspace but a `service`, a `ui`, or an E2E workspace), written with
    `@stacbuild/starship/oracle`:**
    - **Laws:** each `oracleProperty` states one human-approved law (its `law`:
      a statement in plain rules, the authority behind it, and its limits) and
@@ -497,10 +507,10 @@ that cannot rename every file in one PR stages the rest with a sunset
      under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2
      (Pillar 3), computed on every run with the same predicate lint uses, so
      a stowaway or an over-cap adapter is owned even when lint is skipped.
-     `platform`, `app`, and `tooling` packages opt in through
+     `platform` and `tooling` packages opt in through
      `Starship.oracle({ strict })` rules or `--strict-ownership`, and a rule's
-     `exclude` paths hold only thin I/O adapters; a rule that selects a
-     `shared`, `domain`, or `vendor` package fails the config. Starship still
+     `exclude` paths hold only thin I/O adapters; a rule that selects any
+     other kind fails the config. Starship still
      judges every mutant an oracle reaches in an excluded file. A staged
      migration leaves paths out through a sunset's `waiveOwnership`, which
      retires with the entry, and `oracles-review` reports a widened `exclude`
@@ -515,8 +525,8 @@ that cannot rename every file in one PR stages the rest with a sunset
      queries against an isolated real Postgres, an HTTP adapter against a
      local server, a CLI against the file system and a child process. Every
      other boundary stays an Effect `Layer` fake.
-   - `starship/contract-boundary` requires each contract file in an `app`,
-     `domain`, `vendor`, or `shared` workspace to value-import a boundary
+   - `starship/contract-boundary` requires each contract file in a `service`,
+     `ui`, `domain`, `vendor`, or `shared` workspace to value-import a boundary
      module (the database or HTTP set, `node:fs`, `node:child_process`,
      `node:net`, Bun I/O, `cloudflare:test`, `miniflare`, `wrangler`, or a
      harness listed in `Starship.oracle({ contractBoundaries })`), directly
@@ -540,8 +550,8 @@ that cannot rename every file in one PR stages the rest with a sunset
      (every `retries`, `retry`, or `repeats` is `0`),
      `starship/e2e-no-blind-sleeps` (no `waitForTimeout`, `Bun.sleep`, or
      `setTimeout` promise; `expect.poll` and `locator.waitFor()` stay legal),
-     and `starship/e2e-no-internal-imports` (no `domain`, `vendor`, or `app`
-     import, and the database package only through `allowImports`, for
+     and `starship/e2e-no-internal-imports` (no `domain`, `vendor`, `service`,
+     or `ui` import, and the database package only through `allowImports`, for
      seeding). Real timers are allowed there, and the anti-tautology rules
      still apply.
    - With `coverage`, `starship check` lists every endpoint of the wire
@@ -550,7 +560,7 @@ that cannot rename every file in one PR stages the rest with a sunset
    - Because Oracles prove domain rules and pure UI state machines in seconds,
      E2E stays focused on real assembled user journeys and rendered DOM/device
      behavior (like dark-mode toggles, focus return, hydration, drag-and-drop,
-     and cross-app flows) without asserting brittle CSS tokens.
+     and flows across frontends) without asserting brittle CSS tokens.
 4. **Testkits (`*.testkit.*`):** fixtures, histories, models, drivers, and
    fakes that several test files share. `bun test` never discovers them and
    `starship oracle` never mutates them. They may import test runners and

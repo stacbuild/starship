@@ -114,7 +114,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   const typeAware = pyramid.lintBugs !== undefined && pyramid.lintBugs.typeAware !== false;
   const guards = workspaceGuards(root, config, policy);
   const reactHookFiles = policy.workspaces.flatMap((workspace) =>
-    workspace.ui === undefined ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
+    workspace.kind !== "ui" ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
   );
   const layers: ReadonlyArray<LintLayer | false> = [
     pyramid.boundaries !== undefined &&

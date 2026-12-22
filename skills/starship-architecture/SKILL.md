@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -12,16 +12,19 @@ by directory glob. No `package.json` carries it.
 
 | Kind | Holds |
 | :--- | :--- |
-| `app` | Composition roots and UI. Runs Effects and wires Layers. |
+| `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
+| `ui` | Browser frontends. `ui.serverPaths` adds a thin server. |
 | `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. |
 | `shared` | Browser-safe pure values, schemas, and wire contracts. |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
-Dependencies point down: `app` -> `domain` | `vendor` -> `platform` ->
-`shared`. A `domain` and a `vendor` never import each other: the calling
-package declares a port, and the app wires the other package into it. Run
+Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
+`shared`, and `ui` -> `shared`. Files under `ui.serverPaths` may also import
+the packages `ui.allowServer` lists. Only `tooling` depends on a `service` or
+`ui`. A `domain` and a `vendor` never import each other: the calling
+package declares a port, and the service wires the other package into it. Run
 `starship dag` to print the graph and `starship check` to verify it.
 `starship check` judges `package.json` edges; `starship lint` judges imports
 with `starship/boundary-imports`, which also requires every cross-workspace
@@ -139,7 +142,7 @@ The walls set strict oracle ownership. `shared`, `domain`, and `vendor`
 packages are always strict: `starship oracle` fails on code no oracle owns,
 and it leaves out exactly the adapter files that pass B1 and B2. A pure file
 parked in `src/http/` or an adapter that grew decisions becomes owned on the
-next run. `platform`, `app`, and `tooling` packages opt in through
+next run. `platform` and `tooling` packages opt in through
 `Starship.oracle({ strict })` rules, whose `exclude` paths hold only thin
 adapters:
 
@@ -149,25 +152,35 @@ Starship.oracle({
 }),
 ```
 
-Never point a `strict` rule at a `shared`, `domain`, or `vendor` package (the
+Never point a `strict` rule at a package of another kind (the
 config rejects it), and never widen `exclude` to make a run pass. Code that
 cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 (the `sunsets` skill).
 
-`Starship.thinShell({ budgets })` caps the branch points of each function
-under other I/O shell paths, such as an app's HTTP handlers
-(`starship/thin-shell`). It counts as B2 does: `if`, `?:`, a `case` with a
-test, loops, `&&`, and `||`. The finding lists each branch point and names a
-pure `<name>Decision` function outside the shell paths to move them into.
-Paths are repository-relative, and the last budget whose paths match a file
-wins:
+## Keep service and ui workspaces thin
+
+No oracle owns a `service` or `ui` file, so no decision may stay there.
+`Starship.thinShell()` checks every production file of those workspaces:
+
+- `starship/thin-shell` caps each function's cognitive complexity, 6 in
+  `service` and 8 in `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
+  plus their nesting depth; `else`, `else if`, each change of `&&` or `||`,
+  and labeled jumps cost 1. The finding lists each increment by line.
+- `max-depth` allows 2 nested blocks, and `max-lines-per-function` 60 lines.
+- `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`,
+  or under `ui.serverPaths`, that exports functions but reaches no I/O, Effect
+  service, `platform` package, runtime global, or UI.
+
+Fix all four the same way: move the decision into a pure function in a
+`domain`, `vendor`, or `shared` package, own it with an oracle, and have the
+shell call it. A `platform` package works when a `strict` rule selects it.
+Never add an unused import to make a pure module look like a shell. Ask the
+owner before raising a cap or adding a path budget, where the last budget that
+matches a file wins:
 
 ```ts
 Starship.thinShell({
-  budgets: [
-    { maxBranches: 6, paths: ["apps/*/src/handlers/**"] },
-    { maxBranches: 2, paths: ["apps/api/src/handlers/webhooks/**"] },
-  ],
+  budgets: [{ maxComplexity: 12, paths: ["apps/api/src/handlers/legacy/**"] }],
 }),
 ```
 
@@ -179,15 +192,16 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 
 | File | Holds | Allowed in |
 | :--- | :--- | :--- |
-| `<name>.oracle.test.ts` | laws over pure behavior | every workspace except an E2E workspace |
-| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `ui.serverPaths` of a UI `app`; anywhere in another `app`, `platform`, or `tooling`; never in `shared` |
+| `<name>.oracle.test.ts` | laws over pure behavior | every workspace except a `service`, a `ui`, or an E2E workspace |
+| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; never in `shared` |
 | `<name>.e2e.test.ts` | a running stack, driven from outside | only an E2E workspace `Starship.e2e` lists |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
 A generic name such as `orders.test.ts` fails. In `domain`, `vendor`,
-`shared`, and `app` workspaces, a contract test reaches a real boundary itself
+`shared`, `service`, and `ui` workspaces, a contract test reaches a real boundary itself
 or through one testkit it imports (`starship/contract-boundary`); one that
-reaches none states laws in an oracle file instead. `platform` and `tooling`
+reaches none states laws in an oracle file instead, in a package that may hold
+one. `platform` and `tooling`
 contract tests are exempt, since their boundary is an SDK, a host runtime, or
 the toolchain; the test-kind bans (`starship/no-module-mock`,
 `starship/no-dom-render-tests`, `starship/no-real-timers-in-tests`) and
@@ -208,7 +222,8 @@ id lists every rule.
 - `starship/import-zone`, `starship/shadowed-zone`, `starship/allowed-paths`
 - `starship/tsconfig-missing`, `starship/tsconfig-floor`
 - `starship/dead-file`, `starship/unused-export`
-- `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`
+- `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`,
+  `starship/no-pure-modules-in-shell`
 - `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`
 - `oracle/require-oracle-tests`, `starship/no-test-imports`,
   `starship/contract-boundary`

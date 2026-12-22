@@ -1,4 +1,5 @@
 import { matchGlobWithin } from "./glob.ts";
+import { SHELL_KINDS } from "./schema.ts";
 import type { StarshipKind } from "./schema.ts";
 
 export const TEST_KINDS = ["oracle", "contract", "e2e"] as const;
@@ -105,7 +106,11 @@ export type TestPlacementInput = {
 };
 
 export type TestPlacementReason =
-  "generic-name" | "contract-disallowed" | "e2e-disallowed" | "non-e2e-in-e2e-workspace";
+  | "generic-name"
+  | "oracle-disallowed"
+  | "contract-disallowed"
+  | "e2e-disallowed"
+  | "non-e2e-in-e2e-workspace";
 
 export type TestPlacement =
   | { readonly allowed: true }
@@ -121,18 +126,29 @@ const ADAPTER_PATHS: ReadonlyArray<string> = ["src/repo", "src/http"];
 
 function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undefined {
   switch (input.kind) {
-    case "app":
-      return input.uiServerPaths;
+    case "service":
+    case "platform":
+    case "tooling":
+      return undefined;
+    case "ui":
+      return input.uiServerPaths ?? [];
     case "domain":
     case "vendor":
       return ADAPTER_PATHS;
     case "shared":
       return [];
-    case "platform":
-    case "tooling":
-      return undefined;
   }
 }
+
+const KIND_TEST_NAMES: Readonly<Record<StarshipKind, string>> = {
+  service: "<name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
+  ui: "<name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+  shared: "<name>.oracle.test.<ext>",
+  domain: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  vendor: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  platform: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  tooling: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+};
 
 function contractPlacement(input: TestPlacementInput): TestPlacement {
   const paths = contractPaths(input);
@@ -145,7 +161,7 @@ function contractPlacement(input: TestPlacementInput): TestPlacement {
     reason: "contract-disallowed",
     detail:
       paths.length === 0
-        ? `${file} is a contract test, and a ${input.kind} workspace holds oracle tests only`
+        ? `${file} is a contract test, and this ${input.kind} workspace allows none`
         : `${file} is a contract test outside ${paths.join(", ")}, where a ${input.kind} workspace keeps its contract tests`,
   };
 }
@@ -168,7 +184,7 @@ export function evaluateTestPlacement(input: TestPlacementInput): TestPlacement 
       return {
         allowed: false,
         reason: "generic-name",
-        detail: `${file} names no test kind: rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>`,
+        detail: `${file} names no test kind: rename it to ${KIND_TEST_NAMES[input.kind]}`,
       };
     case "e2e":
       return {
@@ -177,7 +193,13 @@ export function evaluateTestPlacement(input: TestPlacementInput): TestPlacement 
         detail: `${file} is an e2e test in a ${input.kind} workspace that Starship.e2e() does not list`,
       };
     case "oracle":
-      return ALLOWED;
+      return SHELL_KINDS.includes(input.kind)
+        ? {
+            allowed: false,
+            reason: "oracle-disallowed",
+            detail: `${file} is an oracle test, and a ${input.kind} workspace holds none: move the pure logic and its laws into a domain, vendor, platform, or shared package`,
+          }
+        : ALLOWED;
     case "contract":
       return contractPlacement(input);
   }

@@ -20,6 +20,10 @@ export type AstNode = {
   readonly name?: string;
   readonly operator?: string;
   readonly test?: AstNode | null;
+  readonly alternate?: AstNode | null;
+  readonly discriminant?: AstNode | null;
+  readonly label?: AstNode | null;
+  readonly delegate?: boolean;
   readonly left?: AstNode | null;
   readonly value?: AstNode | string | number | boolean | null;
   readonly computed?: boolean;
@@ -38,6 +42,7 @@ export type AstNode = {
   readonly specifiers?: ReadonlyArray<AstNode | null>;
   readonly imported?: AstNode | null;
   readonly local?: AstNode | null;
+  readonly exported?: AstNode | null;
   readonly meta?: AstNode | null;
   readonly importKind?: string;
   readonly exportKind?: string;

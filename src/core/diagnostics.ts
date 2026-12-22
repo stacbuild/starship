@@ -9,7 +9,7 @@ export const CoreRuleId = Schema.Literals([
   "starship/db-unique-owner",
   "starship/db-missing-export",
   "starship/db-runtime-subpath",
-  "starship/db-no-orm-in-apps",
+  "starship/db-no-orm-in-shells",
   "starship/ui-browser-boundary",
   "starship/shared-browser-safe",
   "starship/domain-no-fetch",
@@ -52,12 +52,12 @@ export type PolicyFinding = {
 export const CORE_RULE_META = {
   "starship/kind-matrix": {
     id: "starship/kind-matrix",
-    why: "Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.",
+    why: "Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.",
     ways: [
       { safety: "care", text: "Move the code both packages need into a package of a lower kind." },
       {
         safety: "care",
-        text: "Invert the dependency: the lower package declares a port and the app wires it.",
+        text: "Invert the dependency: the lower package declares a port and the service wires it.",
       },
       { safety: "person", text: "Ask the owner whether the package has the right kind." },
     ],
@@ -68,11 +68,11 @@ export const CORE_RULE_META = {
   },
   "starship/domain-vendor-isolation": {
     id: "starship/domain-vendor-isolation",
-    why: "Domain and vendor packages are independent units: only an app composes them, so each can change, test, and deploy without its siblings.",
+    why: "Domain and vendor packages are independent units: only a service composes them, so each can change, test, and deploy without its siblings.",
     ways: [
       {
         safety: "care",
-        text: "Declare a port in the calling package and let the app wire the sibling into it.",
+        text: "Declare a port in the calling package and let the service wire the sibling into it.",
       },
       {
         safety: "care",
@@ -86,7 +86,7 @@ export const CORE_RULE_META = {
     example: {
       finding: "@acme/orders (domain) imports @acme/payments-api (vendor)",
       fixed:
-        "@acme/orders declares a PaymentsPort, and the app provides a layer built on @acme/payments-api.",
+        "@acme/orders declares a PaymentsPort, and the service provides a layer built on @acme/payments-api.",
     },
   },
   "starship/db-owner-required": {
@@ -113,7 +113,7 @@ export const CORE_RULE_META = {
     ],
     example: {
       finding: '@acme/orders (db "orders") imports @acme/db/schema/catalog',
-      fixed: "@acme/orders calls @acme/catalog through a port the app wires.",
+      fixed: "@acme/orders calls @acme/catalog through a port the service wires.",
     },
   },
   "starship/db-unique-owner": {
@@ -147,20 +147,24 @@ export const CORE_RULE_META = {
     id: "starship/db-runtime-subpath",
     why: "Only composition roots, Effect hosts, tooling, and tests open database connections, so domain code stays transport-neutral and testable.",
     ways: [
-      { safety: "safe", text: "Depend on the database service and let the app provide its layer." },
+      {
+        safety: "safe",
+        text: "Depend on the database service and let the service provide its layer.",
+      },
       {
         safety: "care",
-        text: "Move the connection wiring into the app or an Effect host package.",
+        text: "Move the connection wiring into the service or an Effect host package.",
       },
     ],
     example: {
       finding: "@acme/orders imports @acme/db/runtime",
-      fixed: "@acme/orders requires the Database service, and the app provides the runtime layer.",
+      fixed:
+        "@acme/orders requires the Database service, and the service provides the runtime layer.",
     },
   },
-  "starship/db-no-orm-in-apps": {
-    id: "starship/db-no-orm-in-apps",
-    why: "Apps compose domains; queries live in the domain that owns the data, so the app never bypasses domain rules.",
+  "starship/db-no-orm-in-shells": {
+    id: "starship/db-no-orm-in-shells",
+    why: "Services and ui packages are shells; queries live in the domain that owns the data, so a shell never bypasses domain rules.",
     ways: [
       { safety: "safe", text: "Keep ORM imports in test files only." },
       { safety: "care", text: "Move the query into the domain package that owns the table." },
@@ -172,10 +176,10 @@ export const CORE_RULE_META = {
   },
   "starship/ui-browser-boundary": {
     id: "starship/ui-browser-boundary",
-    why: "Browser modules ship to users, so a UI app's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.",
+    why: "Browser modules ship to users, so a ui package's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.",
     ways: [
       { safety: "safe", text: "Import the browser-safe values from a shared package." },
-      { safety: "care", text: "Move the import into a file under the app's ui.serverPaths." },
+      { safety: "care", text: "Move the import into a file under the package's ui.serverPaths." },
       { safety: "person", text: "Ask the owner to add the package to ui.allowServer." },
     ],
     example: {
@@ -205,7 +209,8 @@ export const CORE_RULE_META = {
     ],
     example: {
       finding: '@acme/orders calls fetch("https://payments.example")',
-      fixed: "@acme/orders requires PaymentsPort, and the app provides it from a vendor package.",
+      fixed:
+        "@acme/orders requires PaymentsPort, and the service provides it from a vendor package.",
     },
   },
   "starship/tooling-no-prod-import": {

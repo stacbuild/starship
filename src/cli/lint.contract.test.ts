@@ -83,7 +83,7 @@ function oxlintConfig(
 
 const HOSTED_PACKAGES = {
   "@example/stripe": { kind: "vendor" },
-  "@example/api": { kind: "app" },
+  "@example/api": { kind: "service" },
   "@example/host": { kind: "platform" },
 } as const;
 

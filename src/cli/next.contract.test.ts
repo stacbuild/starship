@@ -194,9 +194,6 @@ const LADDER_PACKS: ReadonlyArray<string> = [
 
 const FILE_SIZE_SNIPPET = 'Starship.fileSize({ budgets: [{ max: 100, paths: ["**/src/**"] }] }),';
 
-const THIN_SHELL_SNIPPET =
-  'Starship.thinShell({ budgets: [{ maxBranches: 8, paths: ["**/src/shell/**"] }] }),';
-
 const BIG_ELEMENTS = Array.from({ length: 98 }, (_, index) =>
   index === 3 ? `  ${index}, // trailing` : `  ${index},`,
 );
@@ -395,7 +392,7 @@ describe("starship next", () => {
     rmSync(join(dir, "src"), { recursive: true });
     const config: StarshipConfigInput = {
       workspaces: {
-        packages: { "@acme/model": { kind: "shared" }, "@acme/web": { kind: "app" } },
+        packages: { "@acme/model": { kind: "shared" }, "@acme/web": { kind: "service" } },
       },
       packs: BASE_PACKS,
     };
@@ -464,7 +461,7 @@ describe("starship next", () => {
           {
             id: "acme/no-legacy",
             from: { kind: ["tooling"] },
-            deny: { kind: ["app"] },
+            deny: { kind: ["service"] },
             why: "Legacy imports need the platform owner's approval.",
             ways: [{ safety: "person", text: "Ask the platform owner to approve the import." }],
           },
@@ -505,6 +502,7 @@ describe("starship next", () => {
       "ambientEnv",
       "effect",
       "effect-transport",
+      "thinShell",
       "e2e",
     ]);
     expect(fileSize.objective).toMatchObject({
@@ -514,21 +512,11 @@ describe("starship next", () => {
       config: { file: "starship.config.ts", at: "packs", snippet: FILE_SIZE_SNIPPET },
     });
 
-    const thinShell = reportOf(
-      (await runNext(ladderRepo([...LADDER_PACKS, FILE_SIZE_SNIPPET]))).stdout,
-    );
-    expect(thinShell.rungs.on).toContain("fileSize");
-    expect(thinShell.objective).toMatchObject({
-      _tag: "Rung",
-      rung: "thinShell",
-      config: { at: "packs", snippet: THIN_SHELL_SNIPPET },
-    });
-
-    const dir = ladderRepo([...LADDER_PACKS, FILE_SIZE_SNIPPET, THIN_SHELL_SNIPPET]);
+    const dir = ladderRepo([...LADDER_PACKS, FILE_SIZE_SNIPPET]);
     const oracle = reportOf(
       (await runNext(dir, ["--json"], { peerInstalled: withoutEsbuild })).stdout,
     );
-    expect(oracle.rungs.on).toContain("thinShell");
+    expect(oracle.rungs.on).toContain("fileSize");
     expect(oracle.objective).toMatchObject({
       _tag: "Rung",
       rung: "oracle",
@@ -722,19 +710,13 @@ describe("starship next", () => {
     expect(out).toContain("starship/oracle-peers");
   });
 
-  test("a client-only UI app without server paths skips the ui rung cleanly", async () => {
-    const dir = makeRepo([
+  test("a client-only ui workspace without server paths skips the ui rung and gets a zero-option thinShell rung", async () => {
+    const dir = makeRepo();
+    const packs = [
       ...BASE_PACKS,
-      { pack: "ambientEnv", allow: [{ kind: ["app", "tooling"] }] },
+      { pack: "ambientEnv", allow: [{ kind: ["service", "ui", "tooling"] }] },
       { pack: "fileSize", budgets: [{ max: 500, paths: ["**/src/**"] }] },
-      {
-        pack: "oracle",
-        lock: { file: "oracles.lock" },
-        maxStatementChars: 750,
-        banFakeAttribution: true,
-        strict: [{ packages: [APP] }],
-      },
-    ]);
+    ];
     write(dir, {
       "package.json": JSON.stringify({
         name: APP,
@@ -743,32 +725,18 @@ describe("starship next", () => {
         dependencies: { react: "19.0.0" },
       }),
       "starship.config.ts": `export default ${JSON.stringify(
-        {
-          workspaces: { packages: { [APP]: { kind: "app" } } },
-          packs: [
-            ...BASE_PACKS,
-            { pack: "ambientEnv", allow: [{ kind: ["app", "tooling"] }] },
-            { pack: "fileSize", budgets: [{ max: 500, paths: ["**/src/**"] }] },
-            {
-              pack: "oracle",
-              lock: { file: "oracles.lock" },
-              maxStatementChars: 750,
-              banFakeAttribution: true,
-              strict: [{ packages: [APP] }],
-            },
-          ],
-        },
+        { workspaces: { packages: { [APP]: { kind: "ui" } } }, packs },
         null,
         2,
       )};\n`,
-      "src/answer.oracle.test.ts": oracleFile("answer-stays"),
     });
-    writeOracleLock(dir, lockWorkspaces(dir), {});
-    const result = await runNext(dir);
-    expect(result.exitCode).toBe(0);
-    const report = reportOf(result.stdout);
-    expect(report.status).toBe("done");
+    const report = reportOf((await runNext(dir)).stdout);
     expect(report.rungs.skipped.some(({ rung }) => rung === "ui")).toBe(true);
+    expect(report.objective).toMatchObject({
+      _tag: "Rung",
+      rung: "thinShell",
+      config: { at: "packs", snippet: "Starship.thinShell()," },
+    });
   });
 
   test("a specs/local lint diagnostic does not prevent oracle from running and surfacing a blocking oracle/failure", async () => {

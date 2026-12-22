@@ -121,8 +121,8 @@ steps run only once the earlier layers are clean:
    yields `oracle/failure`, `oracle/problem`, `oracle/gap`, and `oracle/unowned` clusters.
 6. **Rung:** with every step clean, the first missing rung of the
    [adoption ladder](../guides/adopt-incrementally.md), with a comment-free `starship.config.ts`
-   snippet. The `fileSize` and `thinShell` snippets size their budgets from today's largest file
-   and most-branched shell function, so the new rung passes the moment it lands.
+   snippet. The `fileSize` snippet sizes its budget from today's largest file, so that rung passes
+   the moment it lands.
 
 Findings group into clusters by rule and scope: a DAG edge (`from->to`) or file for `dag`, the
 owning workspace for lint and dead code, the package for oracle findings, the file for
@@ -130,7 +130,7 @@ owning workspace for lint and dead code, the package for oracle findings, the fi
 files (most findings first) and 10 samples, and counts the rest as omitted. Clusters rank by
 pyramid layer (`inputs`, `architecture`, `static`, `specs`, `context`), then fix class
 (`blocking`, `structural`, `local`, `cosmetic`), then workspace kind from the bottom up (`shared`,
-`platform`, `domain` and `vendor`, `app`, `tooling`), then more findings, rule id, and key.
+`platform`, `domain` and `vendor`, `service` and `ui`, `tooling`), then more findings, rule id, and key.
 
 The top cluster's objective names its first `[safe]` or `[care]` fix from `starship explain`, the
 refactoring guard note the lint message carries, and a verify command:
@@ -186,10 +186,10 @@ rules `Starship.rules([...])` declares. The [rules reference](rules.md) holds th
 ```text
 $ starship explain starship/kind-matrix
 starship/kind-matrix
-  why: Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
+  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
   fix:
     [care] Move the code both packages need into a package of a lower kind.
-    [care] Invert the dependency: the lower package declares a port and the app wires it.
+    [care] Invert the dependency: the lower package declares a port and the service wires it.
     [person] Ask the owner whether the package has the right kind.
   example:
     finding: @acme/model (shared) depends on @acme/db (platform)
@@ -261,7 +261,7 @@ four.
 | `-h`, `--help` | Print the oracle usage. |
 
 With `Starship.oracle()` in `packs`, every `shared`, `domain`, and `vendor` package is strict, and
-so is each `platform`, `app`, or `tooling` package a `Starship.oracle({ strict })` rule selects: a
+so is each `platform` or `tooling` package a `Starship.oracle({ strict })` rule selects: a
 mutant in code no oracle owns fails the run. Each run leaves out of ownership the selecting rules'
 `exclude` paths, every production file under `src/repo/**` or `src/http/**` of a `domain` or
 `vendor` package that passes Lock B1 and Lock B2 (`evaluateAdapterLocks`, the predicate behind

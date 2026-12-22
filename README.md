@@ -24,7 +24,7 @@ the Starship skills into `.agents/skills/` and `.claude/skills/`.
 
 ## Quick start
 
-`init` declares every workspace as `tooling`. Give each its kind: `app`, `domain`, `vendor`, `platform`, `shared`, or `tooling`.
+`init` declares every workspace as `tooling`. Give each its kind: `service`, `ui`, `domain`, `vendor`, `platform`, `shared`, or `tooling`.
 `Starship.core()` turns on all seven pyramid packs (`boundaries`, `tsconfig`, `lintBugs`, `lintStyle`, `deadCode`,
 `testing`, `prose`); start from `Starship.boundaries()` to [adopt them one rung at a time](docs/guides/adopt-incrementally.md).
 
@@ -33,7 +33,7 @@ the Starship skills into `.agents/skills/` and `.claude/skills/`.
 import { Starship } from "@stacbuild/starship";
 
 export default Starship.define({
-  workspaces: { packages: { "@acme/api": { kind: "app" }, "@acme/model": { kind: "shared" } } },
+  workspaces: { packages: { "@acme/api": { kind: "service" }, "@acme/model": { kind: "shared" } } },
   packs: [Starship.core(), Starship.sunsets(), Starship.papercuts(), Starship.context()],
 });
 ```

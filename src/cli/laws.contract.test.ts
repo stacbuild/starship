@@ -24,7 +24,7 @@ const CONFIG: StarshipConfigInput = {
     packages: {
       "@acme/orders": { kind: "domain" },
       "@acme/stripe": { kind: "vendor" },
-      "@acme/api": { kind: "app" },
+      "@acme/api": { kind: "service" },
       "@acme/kit": { kind: "tooling" },
     },
   },
@@ -122,9 +122,14 @@ describe("starship laws", () => {
     expect(lines[0]).toBe(
       "STARSHIP LAWS  acme  (2 locked, 4 pending: 1 new, 2 changed, 1 removed)",
     );
-    const order = ["DOMAIN", "  @acme/orders", "VENDOR", "  @acme/stripe", "APP", "TOOLING"].map(
-      (heading) => lines.indexOf(heading),
-    );
+    const order = [
+      "DOMAIN",
+      "  @acme/orders",
+      "VENDOR",
+      "  @acme/stripe",
+      "SERVICE",
+      "TOOLING",
+    ].map((heading) => lines.indexOf(heading));
     expect(
       order.every((at, index) => at > 0 && (index === 0 || at > (order[index - 1] ?? 0))),
     ).toBe(true);

@@ -50,7 +50,8 @@ check enforces only coverage and acyclicity. Give each workspace its real kind:
 
 | Kind | Holds |
 | :--- | :--- |
-| `app` | Deployable composition roots and UI |
+| `service` | Deployable backend composition roots: APIs, workers, jobs |
+| `ui` | Browser frontends, with an optional thin server under `ui.serverPaths` |
 | `domain` | Transport-neutral business services, with an optional `db` slice |
 | `vendor` | External API clients and live adapters; with a `db` slice, a stateful vendor |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability |
@@ -68,7 +69,7 @@ import { Starship } from "@stacbuild/starship";
 export default Starship.define({
   workspaces: {
     packages: {
-      "@acme/api": { kind: "app" },
+      "@acme/api": { kind: "service" },
       "@acme/orders": { kind: "domain" },
       "@acme/model": { kind: "shared" },
     },
@@ -98,7 +99,7 @@ export default Starship.define({
   workspaces: {
     packages: {
       "acme-api": {
-        kind: "app",
+        kind: "service",
         allowedPaths: ["src", "*.config.ts"],
         zones: [
           { name: "http", paths: ["src/http"], allowZones: ["orders"] },
@@ -131,7 +132,7 @@ import { Starship } from "@stacbuild/starship";
 export default Starship.define({
   workspaces: {
     packages: {
-      "@acme/api": { kind: "app" },
+      "@acme/api": { kind: "service" },
       "@acme/orders": { kind: "domain" },
       "@acme/model": { kind: "shared" },
     },
@@ -151,7 +152,7 @@ export default Starship.define({
       ],
     }),
     Starship.externalImports([
-      { packages: ["hono"], from: { kind: ["domain", "shared"] }, why: "HTTP routing belongs in apps." },
+      { packages: ["hono"], from: { kind: ["domain", "shared"] }, why: "HTTP routing belongs in services." },
     ]),
   ],
 });
@@ -189,13 +190,13 @@ Declaring real kinds usually surfaces the first finding. Here `@acme/model` (`sh
 `@acme/db` (`platform`):
 
 ```text
-✗ dag starship/kind-matrix: @acme/model (shared) must not use @acme/db (platform); dependencies point down app -> domain | vendor -> platform -> shared
+✗ dag starship/kind-matrix: @acme/model (shared) must not use @acme/db (platform); dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package
     file: packages/model/package.json
-    why: Dependencies point down app -> domain | vendor -> platform -> shared, so a change to a lower layer never has to know about the layers above it.
+    why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
     fix:
       [care] Keep @acme/model (shared) pure: move the values it needs from @acme/db (platform) into @acme/model (shared), and make @acme/db (platform) depend on @acme/model (shared) instead.
       [care] Move the code both packages need into a package of a lower kind.
-      [care] Invert the dependency: the lower package declares a port and the app wires it.
+      [care] Invert the dependency: the lower package declares a port and the service wires it.
       [person] Ask the owner whether the package has the right kind.
     example:
       finding: @acme/model (shared) depends on @acme/db (platform)

@@ -2,7 +2,8 @@ import { Schema } from "effect";
 import { PackagePattern } from "./patterns.ts";
 
 export const StarshipKind = Schema.Literals([
-  "app",
+  "service",
+  "ui",
   "domain",
   "vendor",
   "platform",
@@ -13,6 +14,8 @@ export const StarshipKind = Schema.Literals([
 export type StarshipKind = typeof StarshipKind.Type;
 
 export const ISOLATED_KINDS: ReadonlyArray<StarshipKind> = ["domain", "vendor"];
+
+export const SHELL_KINDS: ReadonlyArray<StarshipKind> = ["service", "ui"];
 
 export const STRICT_KINDS: ReadonlyArray<StarshipKind> = ["shared", "domain", "vendor"];
 

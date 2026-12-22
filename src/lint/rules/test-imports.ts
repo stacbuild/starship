@@ -49,7 +49,13 @@ const testImportOptionsOf = cachedOptions(Schema.decodeUnknownOption(TestImportO
 
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
 
-const CONTRACT_KINDS: ReadonlySet<StarshipKind> = new Set(["app", "domain", "vendor", "shared"]);
+const CONTRACT_KINDS: ReadonlySet<StarshipKind> = new Set([
+  "service",
+  "ui",
+  "domain",
+  "vendor",
+  "shared",
+]);
 
 const BOUNDARY_MODULES: ReadonlyArray<string> = [
   "node:child_process",
@@ -113,7 +119,7 @@ export const contractBoundary: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in an app, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one relative testkit import. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one relative testkit import. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -170,7 +176,7 @@ export const noTestImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow production files of app, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require, including through a workspace package's exports.",
+        "Disallow production files of service, ui, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require, including through a workspace package's exports.",
     },
     schema: [
       {

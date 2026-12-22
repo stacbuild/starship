@@ -9,6 +9,7 @@ const ScopedWorkspace = Schema.Struct({
   dir: Schema.String,
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
+  uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 type ScopedWorkspace = typeof ScopedWorkspace.Type;

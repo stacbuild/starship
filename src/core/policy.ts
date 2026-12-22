@@ -4,7 +4,7 @@ import type { CoreRuleId, DependencyField, PolicyFinding } from "./diagnostics.t
 import { matchGlob, matchGlobWithin } from "./glob.ts";
 import type { CustomRulesPack, DatabasePack, EffectPack, OraclePack, Pack } from "./packs.ts";
 import { matchPackagePattern, packageNameOf } from "./patterns.ts";
-import { ISOLATED_KINDS, STRICT_KINDS } from "./schema.ts";
+import { ISOLATED_KINDS, SHELL_KINDS, STRICT_KINDS } from "./schema.ts";
 import type {
   CompiledDatabase,
   CompiledPolicy,
@@ -59,12 +59,13 @@ export type ImportInput = {
 };
 
 const DOWNWARD = {
-  app: ["domain", "vendor", "platform", "shared"],
+  service: ["domain", "vendor", "platform", "shared"],
+  ui: ["domain", "vendor", "platform", "shared"],
   domain: ["platform", "shared"],
   vendor: ["platform", "shared"],
   platform: ["platform", "shared"],
   shared: ["shared"],
-  tooling: ["app", "domain", "vendor", "platform", "shared", "tooling"],
+  tooling: ["service", "ui", "domain", "vendor", "platform", "shared", "tooling"],
 } satisfies { readonly [Kind in StarshipKind]: ReadonlyArray<StarshipKind> };
 
 const RUNTIME_MODULE = /^(?:node|bun):/;
@@ -125,7 +126,7 @@ export function compilePolicy(
     unusedGlobs: globs.flatMap(([glob]) =>
       discovered.some((workspace) => matchGlob(glob, workspace.dir)) ? [] : [glob],
     ),
-    ormPackages: database?.banOrmInApps ?? [],
+    ormPackages: database?.banOrmInShells ?? [],
     hosts: config.packs.find(isEffectPack)?.hosts ?? [],
     rules: config.packs.find(isRulesPack)?.rules ?? [],
   };
@@ -280,21 +281,21 @@ function edgeFinding(
     return ISOLATED_KINDS.includes(from.kind) && ISOLATED_KINDS.includes(to.kind)
       ? finding(
           "starship/domain-vendor-isolation",
-          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); only an app composes domain and vendor packages`,
+          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); only a service composes domain and vendor packages`,
         )
       : finding(
           "starship/kind-matrix",
-          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down app -> domain | vendor -> platform -> shared`,
+          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package`,
         );
   }
   if (
-    from.ui !== undefined &&
+    from.kind === "ui" &&
     to.kind !== "shared" &&
-    !(server && from.ui.allowServer.includes(to.name))
+    !(server && from.ui?.allowServer.includes(to.name) === true)
   ) {
     return finding(
       "starship/ui-browser-boundary",
-      `UI app ${from.name} may use ${to.name} (${to.kind}) only from its ui.serverPaths, and only when ui.allowServer lists it`,
+      `${from.name} (ui) may use ${to.name} (${to.kind}) only from its ui.serverPaths, and only when ui.allowServer lists it`,
     );
   }
   return policy.database?.package === to.name &&
@@ -368,13 +369,13 @@ function databaseImportFinding(
   const subpath = subpathOf(input.specifier, to.name);
   if (matchGlobWithin(database.runtimeSubpath, subpath)) {
     return input.isTest ||
-      from.kind === "app" ||
+      SHELL_KINDS.includes(from.kind) ||
       from.kind === "tooling" ||
       policy.hosts.includes(from.name)
       ? undefined
       : finding(
           "starship/db-runtime-subpath",
-          `${from.name} (${from.kind}) must not import ${input.specifier}; only apps, Effect hosts, tooling, and tests open database connections`,
+          `${from.name} (${from.kind}) must not import ${input.specifier}; only services, ui packages, Effect hosts, tooling, and tests open database connections`,
         );
   }
   const db = from.db;
@@ -403,10 +404,11 @@ function runtimeImportFinding(
       `shared package ${from.name} must stay browser-safe, so it must not import ${input.specifier}`,
     );
   }
-  return from.kind === "app" && policy.ormPackages.includes(packageNameOf(input.specifier))
+  return SHELL_KINDS.includes(from.kind) &&
+    policy.ormPackages.includes(packageNameOf(input.specifier))
     ? finding(
-        "starship/db-no-orm-in-apps",
-        `app ${from.name} must not import ${input.specifier}; queries live in the domain that owns the data`,
+        "starship/db-no-orm-in-shells",
+        `${from.name} (${from.kind}) must not import ${input.specifier}; queries live in the domain that owns the data`,
       )
     : undefined;
 }

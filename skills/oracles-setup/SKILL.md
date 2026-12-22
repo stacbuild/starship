@@ -172,7 +172,7 @@ workspace kind decides which packages are strict:
 | :--- | :--- | :--- |
 | `shared` | always | nothing |
 | `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 |
-| `platform`, `app`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
+| `platform`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
 
 Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
 under `src/repo/**` imports the database set, and one under `src/http/**` the
@@ -183,11 +183,13 @@ that grew decisions, becomes owned and fails the run until an oracle owns it.
 Starship still mutates every excluded file and judges every mutant an oracle
 reaches there, so a gap in an excluded file still fails.
 
-A `strict` rule selects `platform`, `app`, or `tooling` packages by `kind`,
+A `strict` rule selects `platform` or `tooling` packages by `kind`,
 by `packages`, or by both, and names at least one. Its `exclude` lists
 package-relative paths, each a file, a directory, or a glob. A rule that
 selects a `shared`, `domain`, or `vendor` package fails `Starship.define`:
-those kinds are strict already and take no `exclude`.
+those kinds are strict already and take no `exclude`. So does a rule that
+selects a `service` or `ui` package: those hold no oracle tests, so move the
+pure logic into a package that does.
 
 ```ts
 Starship.oracle({
@@ -267,8 +269,9 @@ Each kind then has its places:
 | :--- | :--- | :--- | :--- |
 | `shared` | anywhere | never | never |
 | `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
-| `app` with `ui` | anywhere | only under `ui.serverPaths` | never |
-| `app` without `ui`, `platform`, `tooling` | anywhere | anywhere | never |
+| `service` | never | anywhere | never |
+| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e` lists | never | never | anywhere |
 
 The rule also reads every source file, not only test file names. A testkit
@@ -278,8 +281,8 @@ that registers a test fails. A production file outside `tooling` and the
 `test`, `it`, or `describe`; a helper that imports only types, or registers
 nothing, passes. Two lint rules run beside it: `starship/no-test-imports`
 fails a production file outside `tooling` that imports a test file or a
-testkit, and `starship/contract-boundary` fails a contract test in an `app`,
-`domain`, `vendor`, or `shared` workspace that reaches no real boundary,
+testkit, and `starship/contract-boundary` fails a contract test in a `service`,
+`ui`, `domain`, `vendor`, or `shared` workspace that reaches no real boundary,
 directly or through one testkit it imports; `platform` and `tooling` are
 exempt. Name a repository's own boundary
 harness, such as a Postgres test package, in
@@ -287,7 +290,8 @@ harness, such as a Postgres test package, in
 
 When you classify an existing test: a test that checks a real boundary is a
 contract test, and moves under the workspace's contract paths; a test of pure
-behavior becomes laws in an oracle file (`oracles-explore`); a fixture module
+behavior becomes laws in an oracle file (`oracles-explore`), after the logic
+leaves a `service` or `ui` workspace; a fixture module
 becomes a testkit. A suite that cannot move in one PR stays where it is under
 a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
 and the paths still waiting, with a trigger and an owner (the `sunsets`

@@ -80,7 +80,7 @@ export const ORACLE_RULE_META = {
   },
   "oracle/require-oracle-tests": {
     id: "oracle/require-oracle-tests",
-    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in app workspaces with a ui, and nowhere in shared workspaces. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
+    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: anywhere in service, platform, and tooling workspaces, under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in ui workspaces, and nowhere in shared workspaces. Service and ui workspaces hold no oracle test, because pure logic belongs in a package an oracle can own. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
     ways: [
       {
         safety: "safe",
@@ -88,7 +88,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty.",
+        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty. In a service or ui workspace, move the pure logic and its oracle into a domain, vendor, platform, or shared package first.",
       },
       {
         safety: "care",
@@ -160,7 +160,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "person",
-        text: "Ask the owner to add a public protocol or product name to the rule's allowTerms option.",
+        text: "Ask the owner to add a public protocol or product name to Starship.oracle({ allowTerms }).",
       },
     ],
     example: {

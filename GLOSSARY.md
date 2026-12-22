@@ -7,9 +7,13 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Workspace:** a package Starship checks. In a repository with
   `"workspaces"`, every matched package; in a single-package repository, the
   root package at directory `.`.
-- **Kind:** a workspace's role: `app`, `domain`, `vendor`, `platform`,
-  `shared`, or `tooling`. `starship.config.ts` declares it; the kind matrix
+- **Kind:** a workspace's role: `service`, `ui`, `domain`, `vendor`,
+  `platform`, `shared`, or `tooling`. `starship.config.ts` declares it; the kind matrix
   decides which kinds may depend on which.
+- **Shell:** a `service` or `ui` workspace: a composition root that wires I/O
+  and holds no oracle tests, so pure logic lives in the packages it calls.
+- **Cognitive complexity:** the SonarSource score of a function, where control
+  flow costs more the deeper it nests. `thinShell` caps it.
 - **Pack:** a plain-data block in `starship.config.ts` that switches on a
   group of checks (`core`, the pyramid packs, `database`, `effect`,
   `ambientEnv`, `oracle`, `ioWalls`, `e2e`, `sunsets`, `papercuts`, `context`,

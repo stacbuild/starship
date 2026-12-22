@@ -1,0 +1,134 @@
+import { resolve } from "node:path";
+import { formatOxlintMessage, matchGlobWithin } from "../../core/index.ts";
+import { Schema } from "effect";
+import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
+import { LINT_RULE_META } from "../meta.ts";
+import { isProductionFile } from "../test-files.ts";
+import type { RuleDefinition } from "./ast.ts";
+import {
+  cachedOptions,
+  describeWorkspace,
+  isLintedFile,
+  owningWorkspace,
+  packageRelative,
+  repoRelative,
+  SCOPE_SCHEMA_PROPERTIES,
+  ScopeFields,
+} from "./scope.ts";
+import { exportedFunctions, reachesShell } from "./shell-signals.ts";
+
+const PureModulesOptions = Schema.Struct({
+  ...ScopeFields,
+  databasePackage: Schema.optionalKey(Schema.String),
+  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
+  ...GuardsField,
+});
+
+type PureModulesOptions = typeof PureModulesOptions.Type;
+
+const optionsOf = cachedOptions(Schema.decodeUnknownOption(PureModulesOptions));
+
+const JSX_FILE = /\.[jt]sx$/i;
+
+const MAX_LISTED_NAMES = 8;
+
+type ShellFile = {
+  readonly options: PureModulesOptions;
+  readonly workspace: PureModulesOptions["workspaces"][number];
+  readonly rel: string;
+};
+
+function inScope(options: PureModulesOptions, { workspace, rel }: Omit<ShellFile, "options">) {
+  switch (workspace.kind) {
+    case "service":
+      return true;
+    case "ui":
+      return (
+        options.checkUiBrowserPureModules === true ||
+        (workspace.uiServerPaths ?? []).some((path) =>
+          matchGlobWithin(path, packageRelative(workspace, rel)),
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+function shellFile(filename: string, options: PureModulesOptions): ShellFile | undefined {
+  const rel =
+    isProductionFile(filename) && !JSX_FILE.test(filename)
+      ? repoRelative(options.root, filename)
+      : undefined;
+  const workspace = rel === undefined ? undefined : owningWorkspace(options.workspaces, rel);
+  return rel !== undefined && workspace !== undefined && inScope(options, { workspace, rel })
+    ? { options, workspace, rel }
+    : undefined;
+}
+
+function nameList(names: ReadonlyArray<string>): string {
+  const listed = names.slice(0, MAX_LISTED_NAMES).map((name) => `\`${name}\``);
+  const more = names.length - MAX_LISTED_NAMES;
+  return [...listed, ...(more > 0 ? [`and ${more} more`] : [])].join(", ");
+}
+
+export const noPureModulesInShell: RuleDefinition = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Reject a non-JSX production file of a service workspace, or under a ui workspace's ui.serverPaths, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace.",
+    },
+    schema: [
+      {
+        type: "object",
+        properties: {
+          ...SCOPE_SCHEMA_PROPERTIES,
+          databasePackage: { type: "string" },
+          ormPackages: { type: "array", items: { type: "string" } },
+          httpPackages: { type: "array", items: { type: "string" } },
+          checkUiBrowserPureModules: { type: "boolean" },
+          ...GUARDS_SCHEMA_PROPERTY,
+        },
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
+    const file = resolve(context.filename);
+    const shell = options === undefined ? undefined : shellFile(file, options);
+    if (shell === undefined) {
+      return {};
+    }
+    const { options: sets, workspace, rel } = shell;
+    const inWorkspace = (path: string): boolean => {
+      const target = repoRelative(sets.root, path);
+      return target !== undefined && owningWorkspace(sets.workspaces, target) === workspace;
+    };
+    const platforms = new Set(
+      sets.workspaces.flatMap(({ kind, name }) => (kind === "platform" ? [name] : [])),
+    );
+    return {
+      Program(program) {
+        const functions = exportedFunctions(program);
+        const [first] = functions;
+        if (first === undefined || reachesShell(program, { file, sets, platforms, inWorkspace })) {
+          return;
+        }
+        const names = nameList(functions.map(({ name }) => name));
+        const detail = `${rel} is a pure module in ${describeWorkspace(workspace)}: it exports ${names} and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.`;
+        context.report({
+          node: first.node,
+          message: withGuardNote(
+            formatOxlintMessage(detail, LINT_RULE_META["starship/no-pure-modules-in-shell"]),
+            "starship/no-pure-modules-in-shell",
+            sets.guards,
+            rel,
+          ),
+        });
+      },
+    };
+  },
+};

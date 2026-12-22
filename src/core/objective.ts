@@ -202,7 +202,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/db-unique-owner",
       "starship/db-missing-export",
       "starship/db-runtime-subpath",
-      "starship/db-no-orm-in-apps",
+      "starship/db-no-orm-in-shells",
       "starship/import-zone",
       "starship/allowed-paths",
       "starship/boundary-imports",
@@ -228,6 +228,9 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
     rules: [
       "starship/file-size",
       "starship/thin-shell",
+      "starship/no-pure-modules-in-shell",
+      "max-depth",
+      "max-lines-per-function",
       "starship/adapter-branches",
       "starship/no-junk-drawer-files",
       "starship/tsconfig-missing",
@@ -360,7 +363,8 @@ const KIND_RANK: Readonly<Record<StarshipKind | "none", number>> = {
   platform: 1,
   domain: 2,
   vendor: 2,
-  app: 3,
+  service: 3,
+  ui: 3,
   tooling: 4,
   none: 5,
 };

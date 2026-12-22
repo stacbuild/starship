@@ -7,7 +7,7 @@ export const FUNCTION_TYPES: ReadonlySet<string> = new Set([
   "ArrowFunctionExpression",
 ]);
 
-const LOOP_KINDS: ReadonlyMap<string, string> = new Map([
+export const LOOP_KINDS: ReadonlyMap<string, string> = new Map([
   ["ForStatement", "for"],
   ["ForInStatement", "for...in"],
   ["ForOfStatement", "for...of"],

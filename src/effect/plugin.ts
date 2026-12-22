@@ -47,7 +47,7 @@ const EFFECT_TAGGED_COMBINATORS = new Set([
 
 const BUILTIN_ADT_TAGS = new Set(["Some", "None", "Left", "Right", "Success", "Failure"]);
 
-const RUN_KINDS: ReadonlySet<string> = new Set(["app", "tooling"]);
+const RUN_KINDS: ReadonlySet<string> = new Set(["service", "ui", "tooling"]);
 
 const WEB_HANDLER_MODULES: ReadonlySet<string> = new Set([
   "HttpRouter",
@@ -526,7 +526,7 @@ const noEffectRun: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside apps, tooling, the effect pack's hosts, and tests.",
+        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside services, ui packages, tooling, the effect pack's hosts, and tests.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },

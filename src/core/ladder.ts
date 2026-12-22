@@ -3,7 +3,7 @@ import { packLayers } from "./layers.ts";
 import type { PackLayers } from "./layers.ts";
 import type { PyramidLayer, RungConfig } from "./objective.ts";
 import type { EffectPack, OraclePack } from "./packs.ts";
-import { STRICT_KINDS } from "./schema.ts";
+import { SHELL_KINDS, STRICT_KINDS } from "./schema.ts";
 import type { StarshipKind } from "./schema.ts";
 import type { StarshipConfig } from "./starship.ts";
 
@@ -41,7 +41,6 @@ export type SignalWorkspace = {
   readonly ui: boolean;
   readonly dependencies: ReadonlyArray<string>;
   readonly serverPaths: ReadonlyArray<string>;
-  readonly shellDir: boolean;
   readonly e2e: boolean;
   readonly oracleFiles: number;
 };
@@ -50,7 +49,6 @@ export type RepoSignals = {
   readonly workspaces: ReadonlyArray<SignalWorkspace>;
   readonly rootDependencies: ReadonlyArray<string>;
   readonly maxCodeLines: number;
-  readonly maxShellBranches: number;
   readonly oracleInstall: string | undefined;
 };
 
@@ -134,10 +132,16 @@ const quoted = (names: ReadonlyArray<string>): string =>
 const productKind = ({ kind }: SignalWorkspace): boolean =>
   kind !== undefined && kind !== "tooling";
 
-const uiApps = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
+const isShell = ({ kind }: SignalWorkspace): boolean =>
+  kind !== undefined && SHELL_KINDS.includes(kind);
+
+const oracleOwners = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
+  signals.workspaces.filter((workspace) => workspace.oracleFiles > 0 && !isShell(workspace));
+
+const uiWorkspaces = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
   signals.workspaces.filter(
     (workspace) =>
-      workspace.kind === "app" &&
+      workspace.kind === "ui" &&
       workspace.serverPaths.length > 0 &&
       usesAny(workspace, UI_FRAMEWORKS),
   );
@@ -179,11 +183,11 @@ const databaseSnippet = (facts: Facts): string =>
     .join("");
 
 const uiSnippet = (facts: Facts): string =>
-  uiApps(facts)
+  uiWorkspaces(facts)
     .filter(({ ui }) => !ui)
     .map(
       ({ name, serverPaths }) =>
-        `${JSON.stringify(name)}: { kind: "app", ui: { serverPaths: [${quoted(serverPaths)}], allowServer: [] } },`,
+        `${JSON.stringify(name)}: { kind: "ui", ui: { serverPaths: [${quoted(serverPaths)}], allowServer: [] } },`,
     )
     .join("\n");
 
@@ -229,13 +233,13 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "ui",
     layer: "architecture",
-    why: "A UI app without a ui declaration lets browser code import server-only packages.",
+    why: "A ui workspace with server files but no ui declaration has no server boundary, so none of those files may import a server package.",
     skill: "starship-architecture",
     verify: "starship check --only dag",
-    on: (facts) => uiApps(facts).length > 0 && uiApps(facts).every(({ ui }) => ui),
+    on: (facts) => uiWorkspaces(facts).length > 0 && uiWorkspaces(facts).every(({ ui }) => ui),
     applies: {
-      when: (facts) => uiApps(facts).length > 0,
-      reason: "no app workspace depends on a UI framework with server paths",
+      when: (facts) => uiWorkspaces(facts).length > 0,
+      reason: "no ui workspace depends on a UI framework with server paths",
     },
     edit: (facts) => ({ at: "workspaces", snippet: uiSnippet(facts) }),
   },
@@ -255,7 +259,7 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "ambientEnv",
     layer: "architecture",
-    why: "Product code can read process.env anywhere: keep ambient configuration in apps and tooling.",
+    why: "Product code can read process.env anywhere: keep ambient configuration in services, ui packages, and tooling.",
     skill: "starship-effect",
     verify: LINT,
     on: tagged("ambientEnv"),
@@ -263,7 +267,7 @@ const RUNGS: ReadonlyArray<Rung> = [
       when: ({ signals }) => signals.workspaces.some(productKind),
       reason: "every workspace is tooling",
     },
-    edit: inPacks('Starship.ambientEnv({ allow: [{ kind: ["app", "tooling"] }] }),'),
+    edit: inPacks('Starship.ambientEnv({ allow: [{ kind: ["service", "ui", "tooling"] }] }),'),
   },
   {
     id: "tsconfig",
@@ -349,18 +353,15 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "thinShell",
     layer: "static",
-    why: "Shell code outside the I/O adapters branches freely: cap branch points so decisions move into pure modules.",
+    why: "No oracle owns service or ui code: cap its complexity so decisions move into packages where one does.",
     skill: "starship-architecture",
     verify: LINT,
     on: tagged("thinShell"),
     applies: {
-      when: ({ signals }) => signals.workspaces.some(({ shellDir }) => shellDir),
-      reason: "no workspace has a src/shell directory",
+      when: ({ signals }) => signals.workspaces.some(isShell),
+      reason: "no workspace is kind service or ui",
     },
-    edit: ({ signals }) => ({
-      at: "packs",
-      snippet: `Starship.thinShell({ budgets: [{ maxBranches: ${Math.max(6, signals.maxShellBranches)}, paths: ["**/src/shell/**"] }] }),`,
-    }),
+    edit: inPacks("Starship.thinShell(),"),
   },
   {
     id: "oracle",
@@ -378,7 +379,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     why: "No oracle file exists yet: explore one pure domain or shared module and write its first law.",
     skill: "oracles-explore",
     verify: "starship oracle",
-    on: ({ signals }) => signals.workspaces.some(({ oracleFiles }) => oracleFiles > 0),
+    on: (facts) => oracleOwners(facts).length > 0,
   },
   {
     id: "oracle-strict",
@@ -390,12 +391,10 @@ const RUNGS: ReadonlyArray<Rung> = [
       oracle !== undefined &&
       ((oracle.strict ?? []).length > 0 ||
         signals.workspaces.some(({ kind }) => kind !== undefined && STRICT_KINDS.includes(kind))),
-    edit: ({ signals }) => ({
+    edit: (facts) => ({
       at: "pack-options",
       target: "oracle",
-      snippet: `strict: [{ packages: [${quoted(
-        signals.workspaces.filter(({ oracleFiles }) => oracleFiles > 0).map(({ name }) => name),
-      )}] }],`,
+      snippet: `strict: [{ packages: [${quoted(oracleOwners(facts).map(({ name }) => name))}] }],`,
     }),
   },
   {

@@ -134,7 +134,7 @@ const WORKSPACES = [
   { name: "@example/ledger", dir: "packages/ledger", kind: "vendor", db: "ledger" },
   { name: "@example/db", dir: "packages/db", kind: "platform" },
   { name: "@example/host", dir: "packages/host", kind: "platform" },
-  { name: "@example/api", dir: "apps/api", kind: "app" },
+  { name: "@example/api", dir: "apps/api", kind: "service" },
   { name: "@example/tools", dir: "tooling/tools", kind: "tooling" },
 ];
 
@@ -217,7 +217,7 @@ describe("@stacbuild/starship/effect", () => {
     expect(EFFECT_RULES["starship-effect/http-api-error-reporter-ignore"]).toBe("error");
   });
 
-  test("no-effect-run refuses runtimes and web handler builders outside apps, tooling, hosts, and tests", () => {
+  test("no-effect-run refuses runtimes and web handler builders outside services, ui packages, tooling, hosts, and tests", () => {
     for (const dir of ["packages/orders", "packages/model", "packages/stripe", "packages/db"]) {
       expect(
         runRule("no-effect-run", at(dir, "src/run.ts"), scoped(), RUNTIME_CALLS),
@@ -255,7 +255,7 @@ describe("@stacbuild/starship/effect", () => {
       RUNTIME_CALLS,
     );
     expect(message).toContain("@example/orders (domain) must not call `Effect.runPromise`.");
-    expect(message).toContain("[safe] Return the Effect and let the app run it.");
+    expect(message).toContain("[safe] Return the Effect and let the service or ui package run it.");
     expect(message).toContain("(run `starship explain starship-effect/no-effect-run`)");
   });
 

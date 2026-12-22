@@ -36,7 +36,7 @@ const WORKSPACES: StarshipConfigInput["workspaces"] = {
   packages: {
     "@x/e2e": { kind: "tooling" },
     "@x/wire": { kind: "shared" },
-    "@x/web": { kind: "app" },
+    "@x/web": { kind: "service" },
   },
 };
 

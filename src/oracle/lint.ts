@@ -31,6 +31,8 @@ export type OracleLintOptions = {
   readonly testHarnesses?: ReadonlyArray<string>;
   readonly maxStatementChars?: number;
   readonly banFakeAttribution?: boolean;
+  readonly maxWords?: number;
+  readonly allowTerms?: ReadonlyArray<string>;
 };
 
 export type OracleRuleOption = Readonly<
@@ -68,6 +70,25 @@ export function createOracleJsPlugin(): OracleJsPluginDescriptor {
   return { name: ORACLE_PLUGIN_NAME, specifier: ORACLE_PLUGIN_SPECIFIER };
 }
 
+type MutableReadabilityOption = {
+  maxWords?: number;
+  allowTerms?: ReadonlyArray<string>;
+};
+
+function readabilityEntry({ maxWords, allowTerms }: OracleLintOptions): OracleRuleEntry {
+  if (maxWords === undefined && allowTerms === undefined) {
+    return "error";
+  }
+  const option: MutableReadabilityOption = {};
+  if (maxWords !== undefined) {
+    option.maxWords = maxWords;
+  }
+  if (allowTerms !== undefined) {
+    option.allowTerms = [...allowTerms];
+  }
+  return ["error", option];
+}
+
 type MutableRequireOracleTestsOption = {
   root?: string;
   workspaces?: ReadonlyArray<OracleWorkspaceOption>;
@@ -99,7 +120,10 @@ function requireOracleTestsEntry(
 export type OracleRules = Record<keyof typeof ORACLE_RULES, OracleRuleEntry>;
 
 export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRules> {
-  const rules: OracleRules = { ...ORACLE_RULES };
+  const rules: OracleRules = {
+    ...ORACLE_RULES,
+    "oracle/law-readability": readabilityEntry(options),
+  };
   if (options.envPrefix !== undefined) {
     rules["oracle/replayable-seed"] = ["error", { envPrefix: options.envPrefix }];
   }

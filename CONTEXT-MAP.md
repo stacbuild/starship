@@ -14,7 +14,7 @@ into zones, one per module under `src/`.
 | :--- | :--- | :--- |
 | [`src/core`](src/core/) | nothing | `starship.config.ts` schema, packs, and builders, `packLayers`, `compilePolicy`, every policy evaluator (zones, package and module patterns, tsconfig floor, kind-derived strict ownership), the test-file grammar and placement matrix, rule metadata and formatters, and the `starship next` objective model and rung ladder (`objective.ts`, `ladder.ts`) |
 | [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, the shared tracked-file listing, manifest edge checks, cycle search, `starship dag` output |
-| [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules (I/O walls, test kinds, and E2E included), their refactoring steering (file anatomy, branch sites, kind-pair moves, guard notes), `evaluateAdapterLocks`, the `bun lint` runner and its JSON report decoder (`report.ts`) |
+| [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules (I/O walls, test kinds, and E2E included), their refactoring steering (file anatomy, branch sites, cognitive complexity, kind-pair moves, guard notes), `evaluateAdapterLocks`, the `bun lint` runner and its JSON report decoder (`report.ts`) |
 | [`src/context`](src/context/) | `core` | context-plane file checks and the prose check over every text file |
 | [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
 | [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |

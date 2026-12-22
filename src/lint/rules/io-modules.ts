@@ -408,32 +408,47 @@ type GlobalCandidate = {
   readonly chain: ReadonlyArray<AstNode>;
 };
 
+type ScopeNames = {
+  readonly declare: (node: AstNode, ancestors: ReadonlyArray<AstNode>) => void;
+  readonly shadows: (name: string, chain: ReadonlyArray<AstNode>) => boolean;
+};
+
+export function scopeNames(): ScopeNames {
+  const declared = new Map<AstNode, Set<string>>();
+  return {
+    declare: (node, ancestors) => {
+      const scope =
+        node.type === "Identifier" && node.name !== undefined && isBinding(node, ancestors)
+          ? declaringScope(node, ancestors)
+          : undefined;
+      if (scope !== undefined && node.name !== undefined) {
+        declared.set(scope, (declared.get(scope) ?? new Set()).add(node.name));
+      }
+    },
+    shadows: (name, chain) => chain.some((scope) => declared.get(scope)?.has(name) === true),
+  };
+}
+
 export function scanIo(program: AstNode): IoScan {
   const modules: Array<ModuleUse> = [];
   const candidates: Array<GlobalCandidate> = [];
-  const declared = new Map<AstNode, Set<string>>();
+  const names = scopeNames();
   walkAst(program, (node, ancestors) => {
     const module = moduleUseOf(node, ancestors.at(-1));
     if (module !== undefined) {
       modules.push(module);
     }
-    const scope =
-      node.type === "Identifier" && node.name !== undefined && isBinding(node, ancestors)
-        ? declaringScope(node, ancestors)
-        : undefined;
-    if (scope !== undefined && node.name !== undefined) {
-      declared.set(scope, (declared.get(scope) ?? new Set()).add(node.name));
-    }
+    names.declare(node, ancestors);
     if (!inTypeContext(ancestors)) {
       for (const use of globalUsesOf(node, ancestors)) {
         candidates.push({ use, chain: [...ancestors] });
       }
     }
   });
-  const shadowed = ({ use, chain }: GlobalCandidate): boolean =>
-    chain.some((scope) => declared.get(scope)?.has(rootName(use)) === true);
   return {
     modules,
-    globals: candidates.flatMap((candidate) => (shadowed(candidate) ? [] : [candidate.use])),
+    globals: candidates.flatMap(({ use, chain }) =>
+      names.shadows(rootName(use), chain) ? [] : [use],
+    ),
   };
 }
