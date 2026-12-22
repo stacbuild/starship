@@ -114,9 +114,10 @@ exactly the oracle files `starship oracle` found in the package, never those
 of a nested package. A run rewrites the file only when its content changes,
 so an unchanged set of oracle files keeps the same config, and the gap
 check's SQLite evidence cache (`evidence.sqlite` in its state directory under
-the OS temporary directory) stays valid between cold runs. The CI guide
-(`docs/guides/ci.md` in the installed `@stacbuild/starship` package) shows how
-to keep that cache between CI runs. When the package needs a setup file (for
+the OS temporary directory) stays valid between cold runs. In GitHub Actions,
+the `stacbuild/starship/actions/oracle-cache` action keeps that cache between
+runs; the CI guide (`docs/guides/ci.md` in the installed `@stacbuild/starship`
+package) shows the job. When the package needs a setup file (for
 `configureOracles`, below), write a config file that exports
 `createOracleVitestConfig({ setupFiles: [...] })` and pass it with
 `--config <file>` (relative to the package). Its include must cover every

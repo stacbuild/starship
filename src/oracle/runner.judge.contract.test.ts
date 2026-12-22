@@ -35,7 +35,9 @@ function fakeRun(root: string, pkg: string, report: string | undefined) {
     writeFileSync(results, report);
   }
   const env =
-    report === undefined ? { FAKE_ARGS: args } : { FAKE_ARGS: args, FAKE_RESULTS: results };
+    report === undefined
+      ? { ORACLE_FAKE_ARGS: args }
+      : { ORACLE_FAKE_ARGS: args, ORACLE_FAKE_RESULTS: results };
   return run(root, { cwd: pkg, io: capture().io, node: fakeNode(root), env });
 }
 

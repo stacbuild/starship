@@ -108,7 +108,10 @@ describe("starship oracle across packages", () => {
       targets: ["@x/solo"],
       io: capture().io,
       node: fakeNode(root),
-      env: { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: join(root, "results.json") },
+      env: {
+        ORACLE_FAKE_ARGS: join(root, "args.txt"),
+        ORACLE_FAKE_RESULTS: join(root, "results.json"),
+      },
     });
     expect(result.exitCode).toBe(0);
     expect(result.packages.map((report) => [report.name, report.package])).toEqual([
@@ -132,7 +135,10 @@ describe("starship oracle across packages", () => {
         results: [{ id: "adult.ts:M1", outcome: "killed" }],
       }),
     );
-    const env = { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: join(root, "results.json") };
+    const env = {
+      ORACLE_FAKE_ARGS: join(root, "args.txt"),
+      ORACLE_FAKE_RESULTS: join(root, "results.json"),
+    };
     const result = await run(root, {
       cwd: workspace,
       io: capture().io,

@@ -61,8 +61,6 @@ before the lint step.
 ```yaml
 oracle:
   runs-on: ubuntu-latest
-  env:
-    TMPDIR: /tmp/starship-oracle-cache
   steps:
     - uses: actions/checkout@v7
     - uses: oven-sh/setup-bun@v2
@@ -71,14 +69,9 @@ oracle:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-    - uses: actions/cache@v4
-      with:
-        path: /tmp/starship-oracle-cache
-        key: oracle-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'src/**') }}
-        restore-keys: oracle-v1-${{ runner.os }}-
-    - run: mkdir -p "$TMPDIR"
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.2
     - run: bun install --frozen-lockfile
-    - run: bunx starship oracle
+    - run: bunx starship oracle --contexts 4
 ```
 
 `starship oracle` runs the gap check on Node 22.15.0 or later. It runs cold by default; never pass
@@ -88,13 +81,49 @@ oracle:
 state directory under the OS temporary directory, keyed by the package's real path. A later cold
 run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never
 hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
-config stays one of the unchanged inputs. To carry the cache between CI runs:
+config stays one of the unchanged inputs.
 
-- point `TMPDIR` at a fixed directory and create it before the run;
-- restore and save that directory with `actions/cache`, keyed on the lockfile and the sources;
-- check out to the same path on every run, as GitHub-hosted runners do.
+A local machine keeps the cache between runs with no setup. A GitHub-hosted runner starts empty, so
+add the `oracle-cache` action before the oracle step. It restores the newest cache of the branch, or
+of the default branch when the branch has none, and saves the cache after the job passes. Run the
+oracles on pushes to `main` too, so a new pull request starts from a full cache.
+
+- **Version:** use the release tag of the `@stacbuild/starship` version you install.
+- **Several oracle jobs:** give each job or matrix leg its own `key`, such as
+  `with: { key: oracle-${{ matrix.package }} }`. Jobs with the same `key` save over one name, and
+  only the first save counts.
+- **`starship check`:** without `--fast` it also runs the oracles, so the action speeds it up too.
+- **Other CI providers:** restore and save the `oracle-gaps-*` directories in the OS temporary
+  directory, and check out to the same path on every run.
 
 Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
+
+Every environment variable is a recorded input, because Vitest reads the whole environment when it
+starts, and a CI provider sets different ones on each run and each machine. `starship oracle`
+therefore passes the gap check only these:
+
+- `CI`, `GITHUB_ACTIONS`, `DEBUG`, `TZ`, and the variables for the path, home, shell, locale,
+  terminal colors, and temporary directory;
+- `NODE_ENV`, `NODE_OPTIONS`, `NODE_PATH`, and `NODE_PRESERVE_SYMLINKS`;
+- names that start with `ORACLE_`, the `--env-prefix`, `VITE_`, or `VITEST_`;
+- the settings of the `asdf`, `mise`, `nvm`, `proto`, and `volta` version managers.
+
+An oracle or its Vitest config cannot read any other variable.
+
+Vite also reads the Linux kernel version when it starts. GitHub runs jobs on machines with
+different kernels, so the first run on each kernel is a full run. The cache holds the evidence of
+every kernel it has run on.
+
+The gap check numbers mutants across files in order, and a changed number is a changed input.
+`starship oracle` therefore passes the files that most oracle files load first and the files no
+oracle loads last. An edit to a file no oracle loads reuses everything. An edit to an owned file
+recomputes the oracles that load it, or that load a file after it.
+
+A change to `package.json` recomputes every unit, so the first run after a version bump is a full
+run.
+
+`--contexts` sets how many mutants run at once. The default is the number of cores minus 2, which
+is 2 on a 4-core GitHub-hosted runner.
 
 ## The oracle lock
 

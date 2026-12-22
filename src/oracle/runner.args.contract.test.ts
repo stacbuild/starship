@@ -198,6 +198,41 @@ describe("oracle file names", () => {
   });
 });
 
+describe("the oracle-gaps environment", () => {
+  test("passes the variables the gap check needs and drops every other one", () => {
+    const { NODE_OPTIONS, STARSHIP_ORACLE_NODE_MODULES, ...env } = oracleGapsEnv({
+      BUILD_NUMBER: "12",
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      GITHUB_RUN_ID: "1",
+      HCA_CLOUD_PROVIDER: "azure",
+      LC_ALL: "C",
+      ORACLE_SEED: "7",
+      PATH: "/bin",
+      SGX_AESM_ADDR: "1",
+      SystemRoot: "C:\\Windows",
+    });
+    expect(env).toEqual({
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      LC_ALL: "C",
+      ORACLE_SEED: "7",
+      PATH: "/bin",
+      SystemRoot: "C:\\Windows",
+    });
+    expect(NODE_OPTIONS).toContain("--import=");
+    expect(STARSHIP_ORACLE_NODE_MODULES.length).toBeGreaterThan(0);
+  });
+
+  test("passes the replay variables of a custom prefix", () => {
+    const base = { APP_RUNS_MULTIPLIER: "10", OTHER_RUNS_MULTIPLIER: "10" };
+    const env = oracleGapsEnv(base, undefined, undefined, "APP");
+    expect(env).toHaveProperty("APP_RUNS_MULTIPLIER", "10");
+    expect(env).not.toHaveProperty("OTHER_RUNS_MULTIPLIER");
+    expect(oracleGapsEnv(base)).not.toHaveProperty("APP_RUNS_MULTIPLIER");
+  });
+});
+
 describe("replay lines", () => {
   const env = oracleGapsEnv({}, "/pkg/node_modules/.starship-oracle/modules");
   const rewrite = createReplayRewriter("/pkg dir", GENERATED_CONFIG, "node", env);

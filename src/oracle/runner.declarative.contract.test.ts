@@ -483,7 +483,7 @@ function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>, json
     JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
   );
   const output = capture();
-  const env = { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: report };
+  const env = { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report };
   return run(root, { cwd: pkg, io: output.io, node: fakeNode(root), env, json }).then((result) => ({
     result,
     stdout: output.stdout(),
@@ -530,7 +530,7 @@ describe("schema setup errors starship oracle classifies", () => {
     expect(mixed.stdout).toContain(
       "hint: a setup-error gap means an oracle file failed to load with the mutant in place.",
     );
-    expect(mixed.stdout).toContain("`await import(...)` inside the driver");
+    expect(mixed.stdout).toContain("caught `await import(...)`");
     expect(mixed.result.packages[0]?.problems).toContain(SETUP_ERROR_HINT);
 
     const none = await fakeRun(root, pkg, [KILLED]);

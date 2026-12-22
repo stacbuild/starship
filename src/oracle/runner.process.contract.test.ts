@@ -33,7 +33,11 @@ function adultPackage(dir: string, name = "@fixture/adult"): string {
 
 function fakeEnv(root: string, extra: Readonly<Record<string, string>> = {}) {
   writeFileSync(join(root, "results.json"), PASSING);
-  return { FAKE_ARGS: join(root, "args.txt"), FAKE_RESULTS: join(root, "results.json"), ...extra };
+  return {
+    ORACLE_FAKE_ARGS: join(root, "args.txt"),
+    ORACLE_FAKE_RESULTS: join(root, "results.json"),
+    ...extra,
+  };
 }
 
 function recordedArgs(root: string): ReadonlyArray<string> {
@@ -123,7 +127,7 @@ describe("starship oracle and stop signals", () => {
       cwd: workspace,
       io: output.io,
       node: fakeNode(root),
-      env: fakeEnv(root, { FAKE_WAIT: "1" }),
+      env: fakeEnv(root, { ORACLE_FAKE_WAIT: "1" }),
       signals: relay.signals,
     });
     expect(result.exitCode).toBe(130);

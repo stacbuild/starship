@@ -1,0 +1,21 @@
+name: Starship oracle cache
+description: Restores the evidence cache of `starship oracle` and saves it after the job passes.
+
+inputs:
+  key:
+    description: Name of this cache. Set a different one in each job or matrix leg that runs oracles.
+    default: oracle
+
+runs:
+  using: composite
+  steps:
+    - id: temp
+      shell: bash
+      run: |
+        dir="${TMPDIR:-/tmp}"
+        echo "dir=${dir%/}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ steps.temp.outputs.dir }}/oracle-gaps-*
+        key: starship-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: starship-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-

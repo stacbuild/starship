@@ -74,6 +74,10 @@ const loaded = async <A>(load: () => Promise<A>): Promise<A | typeof THREW> => {
   }
 };
 
+const objectives = await loaded(importObjectives);
+
+const ladder = await loaded(() => import("./ladder.ts"));
+
 const pick = <A>(items: ReadonlyArray<A>, index: number): A => {
   const item = items[index];
   if (item === undefined) {
@@ -935,11 +939,10 @@ oracleProperty({
   },
   resolve: resolveOrder,
   model: (plan): OrderExpected => modelOrder(plan),
-  driver: async (plan, observe) => {
-    const next = await loaded(importObjectives);
-    observe("load", next === THREW ? THREW : "loaded");
-    if (next !== THREW) {
-      observeOrder(next, plan, observe);
+  driver: (plan, observe) => {
+    observe("load", objectives === THREW ? THREW : "loaded");
+    if (objectives !== THREW) {
+      observeOrder(objectives, plan, observe);
     }
   },
   check: (_plan, observations, expected) =>
@@ -1123,7 +1126,7 @@ const DB_DEPS: ReadonlySet<string> = new Set([
 
 const WORKSPACE_NAMES: ReadonlyArray<string> = ["@acme/w0", "@acme/w1", "@acme/w2", "@acme/w3"];
 
-const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.7 vitest@4.1.12";
+const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 vitest@4.1.12";
 
 const E2E_WORKSPACE = "@acme/e2e";
 
@@ -1837,8 +1840,7 @@ oracleProperty({
     })),
   }),
   model: (plan): LadderExpected => modelLadder(plan),
-  driver: async (plan, observe) => {
-    const ladder = await loaded(() => import("./ladder.ts"));
+  driver: (plan, observe) => {
     observe("load", ladder === THREW ? THREW : "loaded");
     const runs = plan.repositories.map(({ scenario, signals }) => {
       const config = attempt(() => configOf(scenario));
