@@ -140,15 +140,25 @@ function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undef
   }
 }
 
-const KIND_TEST_NAMES: Readonly<Record<StarshipKind, string>> = {
-  service: "<name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
-  ui: "<name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
-  shared: "<name>.oracle.test.<ext>",
-  domain: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  vendor: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  platform: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  tooling: "<name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+const KIND_TEST_ADVICE: Readonly<Record<StarshipKind, string>> = {
+  service:
+    "rename it to <name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
+  ui: "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+  shared: "rename it to <name>.oracle.test.<ext>",
+  domain: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  vendor: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  platform: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  tooling: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
 };
+
+const BROWSER_ONLY_ADVICE =
+  "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace";
+
+function renameAdvice(input: TestPlacementInput): string {
+  return input.kind === "ui" && (input.uiServerPaths ?? []).length === 0
+    ? BROWSER_ONLY_ADVICE
+    : KIND_TEST_ADVICE[input.kind];
+}
 
 function contractPlacement(input: TestPlacementInput): TestPlacement {
   const paths = contractPaths(input);
@@ -184,7 +194,7 @@ export function evaluateTestPlacement(input: TestPlacementInput): TestPlacement 
       return {
         allowed: false,
         reason: "generic-name",
-        detail: `${file} names no test kind: rename it to ${KIND_TEST_NAMES[input.kind]}`,
+        detail: `${file} names no test kind: ${renameAdvice(input)}`,
       };
     case "e2e":
       return {

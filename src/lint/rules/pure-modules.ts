@@ -5,6 +5,8 @@ import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts
 import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
+import { exportedFunctions } from "./exported-functions.ts";
+import { ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -15,13 +17,14 @@ import {
   SCOPE_SCHEMA_PROPERTIES,
   ScopeFields,
 } from "./scope.ts";
-import { exportedFunctions, reachesShell } from "./shell-signals.ts";
+import { reachesShell } from "./shell-signals.ts";
 
 const PureModulesOptions = Schema.Struct({
   ...ScopeFields,
   databasePackage: Schema.optionalKey(Schema.String),
   ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
   ...GuardsField,
 });
@@ -78,7 +81,7 @@ export const noPureModulesInShell: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Reject a non-JSX production file of a service workspace, or under a ui workspace's ui.serverPaths, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace.",
+        "Reject a non-JSX production file of a service workspace, or under a ui workspace's ui.serverPaths, that exports functions while neither it nor a relative module it imports reaches I/O, async code, an Effect service, a platform package, two domain or vendor packages, a runtime global, or UI. checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace.",
     },
     schema: [
       {
@@ -88,6 +91,7 @@ export const noPureModulesInShell: RuleDefinition = {
           databasePackage: { type: "string" },
           ormPackages: { type: "array", items: { type: "string" } },
           httpPackages: { type: "array", items: { type: "string" } },
+          packages: { type: "array", items: { type: "object" } },
           checkUiBrowserPureModules: { type: "boolean" },
           ...GUARDS_SCHEMA_PROPERTY,
         },
@@ -107,14 +111,20 @@ export const noPureModulesInShell: RuleDefinition = {
       const target = repoRelative(sets.root, path);
       return target !== undefined && owningWorkspace(sets.workspaces, target) === workspace;
     };
-    const platforms = new Set(
-      sets.workspaces.flatMap(({ kind, name }) => (kind === "platform" ? [name] : [])),
-    );
+    const search = {
+      file,
+      root: sets.root,
+      sets,
+      workspace,
+      kinds: new Map(sets.workspaces.map(({ name, kind }) => [name, kind])),
+      packages: sets.packages ?? [],
+      inWorkspace,
+    };
     return {
       Program(program) {
         const functions = exportedFunctions(program);
         const [first] = functions;
-        if (first === undefined || reachesShell(program, { file, sets, platforms, inWorkspace })) {
+        if (first === undefined || reachesShell(program, search)) {
           return;
         }
         const names = nameList(functions.map(({ name }) => name));

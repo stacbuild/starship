@@ -4,7 +4,13 @@ import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
-import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
+import {
+  isImportMeta,
+  memberName,
+  propertyName,
+  stringLiteralValue,
+  unwrapTypeWrappers,
+} from "./ast.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -58,15 +64,6 @@ function envModulesOf(
     modules.set(module.source, new Set([...(modules.get(module.source) ?? []), ...module.imports]));
   }
   return modules;
-}
-
-function isImportMeta(node: AstNode | null | undefined): boolean {
-  return (
-    node?.type === "MetaProperty" &&
-    node.meta?.name === "import" &&
-    node.property?.type === "Identifier" &&
-    node.property.name === "meta"
-  );
 }
 
 function ambientEnvHolder(node: AstNode | null | undefined): string | undefined {

@@ -17,6 +17,7 @@ export type JsPlugin = {
 
 export type OxlintOverride = {
   readonly files: ReadonlyArray<string>;
+  readonly excludeFiles?: ReadonlyArray<string>;
   readonly rules?: Readonly<Record<string, RuleEntry>>;
   readonly plugins?: ReadonlyArray<string>;
   readonly env?: Readonly<Record<string, boolean>>;

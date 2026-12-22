@@ -556,24 +556,36 @@ production files only (test files and testkits are exempt):
 
 **Cognitive complexity** follows SonarSource. `if`, `switch` (once, not per `case`), each loop,
 `catch`, and `?:` add 1 plus their nesting depth, and nest their body. `else if`, `else`, each run of
-one operator in an `&&` and `||` chain, and a labeled `break` or `continue` add 1. `??` adds nothing,
-and a nested function scores on its own.
+one operator in an `&&` and `||` chain, and a labeled `break` or `continue` add 1. `??` adds nothing.
+Two points differ from SonarSource: a nested function scores on its own, with its nesting reset to 0
+and nothing added to the function around it, and recursion adds no increment. The code of a file
+outside every function, class field initializers included, scores as one unit against the same cap.
+
+**Host limits.** `max-depth` and `max-lines-per-function` apply to the production files of `service`
+and `ui` workspaces only. Their tests, testkits, and nested workspaces of another kind keep the
+values `Starship.oxlint({ rules })` sets.
 
 **Pure modules.** The rule checks every `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, and `.cjs` file of a
-`service`, and those under `ui.serverPaths` of a `ui`. A file passes when it exports no function (only
-types, constants, schemas, classes, or re-exports), or when it or a relative module it value-imports
-in the same workspace has a shell signal:
+`service`, and those under `ui.serverPaths` of a `ui`. A function counts as exported directly, inside
+an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
+(`export const f = memo((x) => ...)`). A file passes when it exports only types, constants, schemas,
+classes, or re-exports. It also passes when it, or a module of the same workspace it value-imports by
+relative path, by its own package name, or by a `#` subpath import, has a shell signal:
 
-- a value import of `node:*`, `bun:*`, `cloudflare:*`, `react`, `react-dom`, `@tanstack/*`, an
-  `effect/http*` module, or a module of the database or HTTP set of [ioWalls](#iowalls);
+- a value import of `node:*` or a bare Node builtin such as `crypto`, `bun:*`, `cloudflare:*`,
+  `react`, `react-dom`, `@tanstack/*`, an `effect/http*` module, or a module of the database or HTTP
+  set of [ioWalls](#iowalls);
 - a value import of `Effect`, `Layer`, `Context`, `ManagedRuntime`, `Config`, `Logger`, `Metric`,
-  `Tracer`, `Clock`, `Random`, `HttpApiBuilder`, `HttpRouter`, `HttpClient`, or `HttpServer*` from
+  `Tracer`, `Clock`, `Random`, `Stream`, `Queue`, `PubSub`, `Deferred`, `Fiber`, `Ref`,
+  `SynchronizedRef`, `Scope`, `HttpApiBuilder`, `HttpRouter`, `HttpClient`, or `HttpServer*` from
   `effect` or as an `effect/<Name>` module. `Option`, `Result`, `Schema`, `DateTime`, `Match`, and the
   other data modules stay pure;
 - a value import of a workspace declared `platform`, such as the package that wraps the Worker runtime;
-- a runtime global, such as `fetch`, `process`, `crypto`, `document`, `setTimeout`, or `Response`;
-- JSX, a `yield*`, a class that extends `DurableObject` or `WorkerEntrypoint`, or a default-exported
-  Worker handler (`fetch`, `queue`, `scheduled`, or `alarm`).
+- value imports of two or more `domain` or `vendor` workspaces, since only a `service` may compose them;
+- a runtime global, such as `fetch`, `process`, `crypto`, `document`, `setTimeout`, or `Response`, or
+  `import.meta.env`;
+- JSX, a `yield*`, an `async` function, an `await`, a class that extends `DurableObject` or
+  `WorkerEntrypoint`, or a default-exported Worker handler (`fetch`, `queue`, `scheduled`, or `alarm`).
 
 ```ts
 Starship.thinShell({

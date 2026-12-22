@@ -164,7 +164,10 @@ describe("oxlint relocation and runner hardening", () => {
     const relocated = relocateOxlintConfig(
       {
         ignorePatterns: ["**/routeTree.gen.ts", "apps/*/gen/**", "*.gen.ts", "dist/"],
-        overrides: [{ files: ["apps/web/src/index.ts"], rules: { "no-console": "off" } }],
+        overrides: [
+          { files: ["apps/web/src/index.ts"], rules: { "no-console": "off" } },
+          { files: ["apps/api/**"], excludeFiles: ["apps/api/**/*.test.ts"] },
+        ],
       },
       dir,
     );
@@ -178,6 +181,10 @@ describe("oxlint relocation and runner hardening", () => {
       "--ignore-pattern=dist/**",
     ]);
     expect(relocated.config.overrides?.[0]?.files[0]).toEndWith("/apps/web/src/index.ts");
+    expect(relocated.config.overrides?.[0]).not.toHaveProperty("excludeFiles");
+    expect(relocated.config.overrides?.[1]?.excludeFiles).toEqual([
+      relocateOverrideGlob("apps/api/**/*.test.ts", dir),
+    ]);
   });
 
   test("decodeOxlintRules and decodeOxlintOverrides validate severities", () => {

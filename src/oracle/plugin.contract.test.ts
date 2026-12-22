@@ -873,6 +873,8 @@ describe("oracle Oxlint plugin", () => {
         expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>");
         expect(hint(dir), dir).not.toContain(".oracle.test.");
       }
+      expect(hint("apps/spa")).toContain("move pure logic into a shared package");
+      expect(hint("apps/spa")).not.toContain(".contract.test.<ext>");
       expect(hint("packages/model")).toContain("rename it to <name>.oracle.test.<ext>.");
       expect(hint("packages/orders")).toContain(
         "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",

@@ -291,13 +291,19 @@ const mentionsOf = (query: Query): Mentions => {
       bans: [],
     };
   }
+  const allows = (name: Kind): boolean =>
+    PLACEMENT_TABLE[column][name] === "server-paths"
+      ? (query.ui ?? []).length > 0
+      : PLACEMENT_TABLE[column][name] !== "nowhere";
   const suggested = (allowed: boolean): ReadonlyArray<string> =>
     SUGGESTED_KINDS.flatMap((name) =>
-      (PLACEMENT_TABLE[column][name] === "nowhere") === allowed
-        ? []
-        : [`<name>.${name}.test.<ext>`],
+      allows(name) === allowed ? [`<name>.${name}.test.<ext>`] : [],
     );
-  return { needs: [path, ...suggested(true)], bans: suggested(false) };
+  const names = suggested(true);
+  return {
+    needs: [path, ...(names.length === 0 ? ["shared", "E2E workspace"] : names)],
+    bans: suggested(false),
+  };
 };
 
 const placementOf = (query: Query): PlacementVerdict => {
@@ -456,6 +462,7 @@ const P_UNKINDED = "file-without-kind-allowed";
 const P_E2E_HOME = "e2e-file-in-e2e-workspace-allowed";
 const P_E2E_FOREIGN = "other-test-in-e2e-workspace-refused";
 const P_GENERIC = "generic-name-refused";
+const P_GENERIC_NO_KIND = "generic-name-in-ui-without-server-paths-refused";
 const P_E2E_OUTSIDE = "e2e-file-outside-e2e-workspace-refused";
 const P_ORACLE = "oracle-file-allowed";
 const P_ORACLE_SHELL = "oracle-in-service-or-ui-refused";
@@ -501,6 +508,12 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
     query.e2e === true && grammar.kind === "e2e" ? P_E2E_HOME : "",
     query.e2e === true && grammar.kind !== null && grammar.kind !== "e2e" ? P_E2E_FOREIGN : "",
     query.e2e !== true && grammar.kind === "generic" ? P_GENERIC : "",
+    query.e2e !== true &&
+    grammar.kind === "generic" &&
+    query.kind === "ui" &&
+    (query.ui ?? []).length === 0
+      ? P_GENERIC_NO_KIND
+      : "",
     query.e2e !== true && grammar.kind === "e2e" ? P_E2E_OUTSIDE : "",
     query.e2e !== true && grammar.kind === "oracle"
       ? place === "nowhere"
@@ -593,6 +606,17 @@ const HOOK: History = {
   ],
 };
 
+const UI_CHOICES: ReadonlyArray<ReadonlyArray<string> | null> = [null, ...UI_PATHS];
+
+const BROWSER_ONLY: History = {
+  queries: UI_CHOICES.map((ui): Query => ({
+    file: file("src", "a", ".test"),
+    kind: "ui",
+    ui,
+    e2e: null,
+  })),
+};
+
 const EVERY_NAME: History = {
   queries: STEMS.flatMap((stem) =>
     SUFFIXES.flatMap((suffix) =>
@@ -613,8 +637,6 @@ const PLACEMENT_FILES: ReadonlyArray<readonly [string, string]> = [
   ["a", ".test"],
   ["a", ".testkit"],
 ];
-
-const UI_CHOICES: ReadonlyArray<ReadonlyArray<string> | null> = [null, ...UI_PATHS];
 
 const E2E_CHOICES: ReadonlyArray<boolean | null> = [null, false, true];
 
@@ -678,6 +700,7 @@ oracleProperty({
       P_E2E_HOME,
       P_E2E_FOREIGN,
       P_GENERIC,
+      P_GENERIC_NO_KIND,
       P_E2E_OUTSIDE,
       P_ORACLE,
       P_ORACLE_SHELL,
@@ -696,6 +719,11 @@ oracleProperty({
         name: "an oracle-x test is generic beside a real oracle and an adapter contract",
         enters: [G_OTHER_WORD, G_ORACLE, G_CONTRACT, G_TESTKIT, P_GENERIC, P_ORACLE],
         build: (): History => HOOK,
+      },
+      {
+        name: "a generic test in a ui workspace without server paths",
+        enters: [P_GENERIC, P_GENERIC_NO_KIND],
+        build: (): History => BROWSER_ONLY,
       },
       {
         name: "every stem, suffix, extension, and casing",
@@ -722,6 +750,7 @@ oracleProperty({
           P_E2E_HOME,
           P_E2E_FOREIGN,
           P_GENERIC,
+          P_GENERIC_NO_KIND,
           P_E2E_OUTSIDE,
           P_ORACLE,
           P_ORACLE_SHELL,
@@ -836,6 +865,18 @@ oracleProperty({
             ? { allowed: false, reason: "generic-name", detail: mentionsOf(query).needs.join(" ") }
             : { allowed: true, reason: null, detail: null };
         }),
+      ),
+    },
+    {
+      name: "suggesting a contract test in a ui workspace without server paths fails",
+      law: "placement",
+      history: { constructed: "a generic test in a ui workspace without server paths" },
+      corrupt: replaced("placements", (plan) =>
+        plan.queries.map((query) => ({
+          allowed: false,
+          reason: "generic-name",
+          detail: `${mentionsOf(query).needs.join(" ")} <name>.contract.test.<ext>`,
+        })),
       ),
     },
     {

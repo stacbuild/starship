@@ -167,6 +167,7 @@ function thinShellRules(
   pack: ThinShellPack | undefined,
   scope: RuleScope,
   io: IoSetOptions,
+  discovered: ReadonlyArray<LintWorkspace>,
   guards: ReadonlyArray<WorkspaceGuard>,
 ): RuleTable {
   return pack === undefined
@@ -190,6 +191,7 @@ function thinShellRules(
           definedFields({
             ...scope,
             ...io,
+            packages: resolvablePackageOptions(discovered),
             checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? false,
             guards: [...guards],
           }),
@@ -214,6 +216,10 @@ function thinShellOverrides(
     : [
         {
           files: prefixes.map((prefix) => `${prefix}**`),
+          excludeFiles: [
+            ...nested,
+            ...prefixes.flatMap((prefix) => TEST_SUPPORT_FILES.map((glob) => `${prefix}${glob}`)),
+          ],
           rules: {
             "max-depth": ["error", pack.maxDepth ?? DEFAULT_SHELL_MAX_DEPTH],
             "max-lines-per-function": [
@@ -225,13 +231,6 @@ function thinShellOverrides(
               },
             ],
           },
-        },
-        {
-          files: [
-            ...nested,
-            ...prefixes.flatMap((prefix) => TEST_SUPPORT_FILES.map((glob) => `${prefix}${glob}`)),
-          ],
-          rules: { "max-depth": "off", "max-lines-per-function": "off" },
         },
       ];
 }
@@ -398,7 +397,13 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
           ? "off"
           : fileSizeRule(fileSize, root, ioPackagesOf(config, policy), options.guards),
     },
-    thinShellRules(thinShell, scope, ioSetOptions(config, policy), options.guards),
+    thinShellRules(
+      thinShell,
+      scope,
+      ioSetOptions(config, policy),
+      options.discovered,
+      options.guards,
+    ),
     ioWallsRules(config, policy, scope, options.guards),
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),

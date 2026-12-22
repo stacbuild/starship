@@ -46,6 +46,11 @@ type ShellCap = {
   readonly label: string;
 };
 
+type Problem = {
+  readonly line: number;
+  readonly detail: string;
+};
+
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ThinShellOptions));
 
 function kindOf(options: ThinShellOptions, rel: string): StarshipKind | undefined {
@@ -122,7 +127,7 @@ export const thinShell: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Cap the cognitive complexity of each function in the production files (not tests or testkits) of service and ui workspaces, and of any path a thinShell budget names. if, switch, loops, catch, and ?: add 1 plus their nesting depth; else, else if, each change of && or || operator, and labeled jumps add 1; nested functions score on their own.",
+        "Cap the cognitive complexity of each function in the production files (not tests or testkits) of service and ui workspaces, and of any path a thinShell budget names. if, switch, loops, catch, and ?: add 1 plus their nesting depth; else, else if, each change of && or || operator, and labeled jumps add 1; nested functions score on their own, and a file's code outside functions scores as one unit.",
     },
     schema: [
       {
@@ -149,29 +154,40 @@ export const thinShell: RuleDefinition = {
     if (options === undefined || rel === undefined || cap === undefined) {
       return {};
     }
-    const check = (fn: AstNode): void => {
-      const sites = complexitySites(fn);
+    const problemOf = (scope: AstNode, subject: string): Problem | undefined => {
+      const sites = complexitySites(scope);
       const complexity = complexityOf(sites);
-      if (complexity <= cap.max) {
-        return;
-      }
+      const line = sites[0]?.line ?? 1;
+      return complexity <= cap.max
+        ? undefined
+        : {
+            line,
+            detail: `${subject} in ${rel} has cognitive complexity ${complexity}, over its thin-shell ${cap.label} of ${cap.max}. ${formatComplexitySites(sites)}`,
+          };
+    };
+    const messageOf = (detail: string): string =>
+      withGuardNote(
+        formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
+        "starship/thin-shell",
+        options.guards,
+        rel,
+      );
+    const check = (fn: AstNode): void => {
       const name = functionName(fn);
-      const detail = [
-        `\`${name}\` in ${rel} has cognitive complexity ${complexity}, over its thin-shell ${cap.label} of ${cap.max}.`,
-        formatComplexitySites(sites),
-        ...decisionSentence(name, rel, options),
-      ].join(" ");
-      context.report({
-        node: fn,
-        message: withGuardNote(
-          formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
-          "starship/thin-shell",
-          options.guards,
-          rel,
-        ),
-      });
+      const problem = problemOf(fn, `\`${name}\``);
+      if (problem !== undefined) {
+        const detail = [problem.detail, ...decisionSentence(name, rel, options)].join(" ");
+        context.report({ node: fn, message: messageOf(detail) });
+      }
     };
     return {
+      Program(program) {
+        const problem = problemOf(program, "Top-level code");
+        if (problem !== undefined) {
+          const at = { line: problem.line, column: 0 };
+          context.report({ loc: { start: at, end: at }, message: messageOf(problem.detail) });
+        }
+      },
       FunctionDeclaration: check,
       FunctionExpression: check,
       ArrowFunctionExpression: check,

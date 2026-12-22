@@ -45,7 +45,7 @@ dependency-edges:
     - tooling-no-prod-import: non-tooling needs tooling in production.
     - domain-vendor-isolation: a domain or vendor needs another domain or vendor.
     - kind-matrix: the target is not lower in service or ui, domain or vendor, platform, shared.
-    - ui-browser-boundary: a ui needs more than shared off its server allowlist.
+    - ui-browser-boundary: a ui needs another kind than shared or tooling, off its server allowlist.
     - db-owner-required: a domain or vendor without a slice needs the database package.
     - A custom rule denies it, except a dev dependency when the rule allows tests.
     Platform and shared may use their own kind. Tooling and undeclared sources pass.

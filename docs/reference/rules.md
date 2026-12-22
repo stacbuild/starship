@@ -849,7 +849,7 @@ fixed:   src/orders/pricing.ts holds the pure rules, src/orders/repo.ts the quer
 
 ### `starship/thin-shell`
 
-Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own.
+Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
 
 Fixes:
 
@@ -866,7 +866,7 @@ fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an or
 
 ### `starship/no-pure-modules-in-shell`
 
-Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI.
+Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
 
 Fixes:
 

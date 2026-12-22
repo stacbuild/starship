@@ -169,7 +169,8 @@ No oracle owns a `service` or `ui` file, so no decision may stay there.
 - `max-depth` allows 2 nested blocks, and `max-lines-per-function` 60 lines.
 - `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`,
   or under `ui.serverPaths`, that exports functions but reaches no I/O, Effect
-  service, `platform` package, runtime global, or UI.
+  service, `platform` package, runtime global, or UI. Async code and a module
+  that composes two or more `domain` or `vendor` packages belong in the shell.
 
 Fix all four the same way: move the decision into a pure function in a
 `domain`, `vendor`, or `shared` package, own it with an oracle, and have the

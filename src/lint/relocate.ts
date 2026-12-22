@@ -322,10 +322,14 @@ export function relocateOxlintConfig(config: OxlintConfig, root: string): Reloca
   const ignoreFlags = [
     ...new Set((config.ignorePatterns ?? []).flatMap((pattern) => expandIgnorePattern(pattern))),
   ];
-  const overrides = config.overrides?.map((override): OxlintOverride => ({
-    ...override,
-    files: override.files.map((file) => relocateOverrideGlob(file, root)),
-  }));
+  const relocate = (globs: ReadonlyArray<string>): ReadonlyArray<string> =>
+    globs.map((glob) => relocateOverrideGlob(glob, root));
+  const overrides = config.overrides?.map((override): OxlintOverride => {
+    const moved = { ...override, files: relocate(override.files) };
+    return override.excludeFiles === undefined
+      ? moved
+      : { ...moved, excludeFiles: relocate(override.excludeFiles) };
+  });
   const relocated: MutableOxlintConfig = {
     ...config,
     ignorePatterns: [],
