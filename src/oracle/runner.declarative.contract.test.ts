@@ -197,7 +197,18 @@ describe("declarativeBindings", () => {
         "export const isPaid = (cents: number): boolean => cents > LIMIT;",
       ),
     );
-    expect(sorted(computed)).toEqual(["Unpaid"]);
+    expect(sorted(computed)).toEqual(["<module>", "Unpaid"]);
+
+    const sideEffect = declarativeBindings(
+      "src/side-effect.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'export class Unpaid extends Schema.TaggedError<Unpaid>()("Unpaid", {}) {}',
+        "const { a } = Math;",
+        "console.log(a);",
+      ),
+    );
+    expect(sorted(sideEffect)).toEqual(["Unpaid"]);
   });
 
   test("never counts a type-only import as a value", () => {

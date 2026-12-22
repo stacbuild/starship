@@ -337,6 +337,7 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
     localValues,
   };
   let allTopLevelDeclarative = true;
+  let hasDeclarativeClass = false;
   for (const raw of programStatements(program)) {
     const statement =
       raw.type === "ExportNamedDeclaration" &&
@@ -364,7 +365,11 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
         }
         if (name !== undefined && isDeclarativeNode(declarator.init, scope, false)) {
           declared.add(name);
-        } else if (name === undefined || !isFunctionValue(declarator.init)) {
+        } else if (
+          name === undefined ||
+          declarator.init === null ||
+          declarator.init === undefined
+        ) {
           allTopLevelDeclarative = false;
         }
       }
@@ -377,6 +382,7 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
       }
       if (name !== undefined && isDeclarativeClass(statement, scope)) {
         declared.add(name);
+        hasDeclarativeClass = true;
       } else {
         allTopLevelDeclarative = false;
       }
@@ -384,7 +390,7 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
     }
     allTopLevelDeclarative = false;
   }
-  if (allTopLevelDeclarative) {
+  if (allTopLevelDeclarative && hasDeclarativeClass) {
     declared.add("<module>");
   }
   return declared;
