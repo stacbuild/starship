@@ -188,7 +188,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/http-api-error-reporter-ignore": {
     id: "starship-effect/http-api-error-reporter-ignore",
-    why: "A Schema.TaggedError with an httpApiStatus is an answer the API gives on purpose, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true` Effect hands it to the error reporter, so expected responses page people and bury real faults.",
+    why: "A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.",
     ways: [
       {
         safety: "safe",

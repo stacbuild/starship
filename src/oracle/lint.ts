@@ -114,6 +114,10 @@ export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRul
   }
   if (options.maxStatementChars !== undefined) {
     rules["oracle/law-concise"] = ["error", { maxChars: options.maxStatementChars }];
+    rules["oracle/no-sibling-law-sprawl"] = [
+      "error",
+      { maxCombinedChars: Math.max(0, options.maxStatementChars - 50) },
+    ];
   }
   if (options.banFakeAttribution === true) {
     rules["oracle/no-fake-attribution"] = "error";

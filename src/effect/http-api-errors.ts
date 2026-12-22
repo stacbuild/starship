@@ -10,6 +10,10 @@ import {
 
 const STATUS_KEY = "httpApiStatus";
 
+const SERVER_FAULT_STATUS = 500;
+
+const TESTKIT_FILE_PATTERN = /\.testkit\.(?:[cm]?[jt]s|[jt]sx)$/i;
+
 type EffectNames = {
   readonly namespaces: Set<string>;
   readonly members: Set<string>;
@@ -47,40 +51,55 @@ function namesMember(node: AstNode | undefined, member: string, names: EffectNam
   return access !== undefined && access.prop === member && names.namespaces.has(access.obj);
 }
 
-function declaresStatus(options: AstNode | null | undefined): boolean {
-  const object = unwrapTypes(options);
-  return (
-    object?.type === "ObjectExpression" &&
-    (object.properties ?? []).some(
-      (property) =>
-        property?.type === "Property" &&
-        property.computed !== true &&
-        propertyName(property.key) === STATUS_KEY,
-    )
-  );
+function numericLiteral(node: AstNode | null | undefined): number | undefined {
+  const inner = unwrapTypes(node);
+  return inner?.type === "Literal" && typeof inner.value === "number" ? inner.value : undefined;
 }
 
-function isHttpTaggedError(superClass: AstNode | null | undefined, schema: EffectNames): boolean {
+function httpApiStatusOf(options: AstNode | null | undefined): number | undefined {
+  const object = unwrapTypes(options);
+  if (object?.type !== "ObjectExpression") {
+    return undefined;
+  }
+  const property = (object.properties ?? []).find(
+    (entry) =>
+      entry?.type === "Property" &&
+      entry.computed !== true &&
+      propertyName(entry.key) === STATUS_KEY,
+  );
+  return property !== undefined && property !== null && typeof property.value === "object"
+    ? numericLiteral(property.value)
+    : undefined;
+}
+
+function clientErrorStatus(
+  superClass: AstNode | null | undefined,
+  schema: EffectNames,
+): number | undefined {
   const declared = unwrapTypes(superClass);
   const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
-  return (
-    factory?.type === "CallExpression" &&
-    namesMember(unwrapTypes(factory.callee), "TaggedError", schema) &&
-    declaresStatus(declared?.arguments?.[2])
-  );
+  if (
+    factory?.type !== "CallExpression" ||
+    !namesMember(unwrapTypes(factory.callee), "TaggedError", schema)
+  ) {
+    return undefined;
+  }
+  const status = httpApiStatusOf(declared?.arguments?.[2]);
+  return status !== undefined && status < SERVER_FAULT_STATUS ? status : undefined;
 }
 
 function ignoresReporter(node: AstNode, reporter: EffectNames): boolean {
-  return classMembers(node).some(
-    (member) =>
+  return classMembers(node).some((member) => {
+    const value = typeof member.value === "object" ? unwrapTypes(member.value) : undefined;
+    return (
       member.type === "PropertyDefinition" &&
       member.static !== true &&
       member.computed === true &&
       namesMember(unwrapTypes(member.key), "ignore", reporter) &&
-      typeof member.value === "object" &&
-      member.value?.type === "Literal" &&
-      member.value.value === true,
-  );
+      value?.type === "Literal" &&
+      value.value === true
+    );
+  });
 }
 
 export const httpApiErrorReporterIgnore: RuleDefinition = {
@@ -88,24 +107,25 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError that declares an httpApiStatus, so an error the API answers as a response never reaches the error reporter as a crash.",
+        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError that declares an httpApiStatus below 500, so expected client responses never reach the error reporter as crashes while 5xx faults stay reported.",
     },
     schema: [],
   },
   create(context) {
-    if (TEST_FILE_PATTERN.test(context.filename)) {
+    if (TEST_FILE_PATTERN.test(context.filename) || TESTKIT_FILE_PATTERN.test(context.filename)) {
       return {};
     }
     const schema: EffectNames = { namespaces: new Set(), members: new Set() };
     const reporter: EffectNames = { namespaces: new Set(), members: new Set() };
     const check = (node: AstNode): void => {
-      if (!isHttpTaggedError(node.superClass, schema) || ignoresReporter(node, reporter)) {
+      const status = clientErrorStatus(node.superClass, schema);
+      if (status === undefined || ignoresReporter(node, reporter)) {
         return;
       }
       context.report({
         node,
         message: effectMessage(
-          `\`${propertyName(node.id) ?? "This error"}\` declares \`${STATUS_KEY}\` without \`[ErrorReporter.ignore] = true\`, so the reporter records an expected response as a crash.`,
+          `\`${propertyName(node.id) ?? "This error"}\` declares \`${STATUS_KEY}: ${status}\` without \`[ErrorReporter.ignore] = true\`, so the reporter records an expected response as a crash.`,
           "starship-effect/http-api-error-reporter-ignore",
         ),
       });

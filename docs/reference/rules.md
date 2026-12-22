@@ -1241,7 +1241,7 @@ fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds,
 
 ### `starship-effect/http-api-error-reporter-ignore`
 
-A Schema.TaggedError with an httpApiStatus is an answer the API gives on purpose, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true` Effect hands it to the error reporter, so expected responses page people and bury real faults.
+A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.
 
 Fixes:
 
@@ -1442,7 +1442,7 @@ Several short laws over one harness or one tiny module split a single promise in
 Fixes:
 
 - `[care]` Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.
-- `[care]` Keep two laws only when they state different workflows, and give each its own driver or owns list.
+- `[care]` When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
 Example:

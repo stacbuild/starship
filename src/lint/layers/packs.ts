@@ -119,7 +119,10 @@ function oracleRules(
     "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
     "oracle/law-readability": "error",
     "oracle/no-redundant-callee-law": "error",
-    "oracle/no-sibling-law-sprawl": "error",
+    "oracle/no-sibling-law-sprawl":
+      maxChars === undefined
+        ? "error"
+        : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }

@@ -1,4 +1,5 @@
 import { basename, join, resolve } from "node:path";
+import { Option, Schema } from "effect";
 import type { AstNode } from "./ast.ts";
 import { codeKey } from "./callee-graph.ts";
 import { isOracleFile } from "./files.ts";
@@ -13,9 +14,15 @@ const MAX_HARNESS_LAWS = 3;
 
 const MAX_MODULE_LINES = 120;
 
-const MAX_PAIR_CHARS = 700;
+const DEFAULT_MAX_PAIR_CHARS = 700;
 
 const POSITION_KEYS: ReadonlySet<string> = new Set(["start", "end", "loc", "range", "parent"]);
+
+const SprawlOptions = Schema.Struct({
+  maxCombinedChars: Schema.optionalKey(Schema.Int),
+});
+
+const decodeOptions = Schema.decodeUnknownOption(SprawlOptions);
 
 function ownsKey(owns: ReadonlyArray<string>): string | undefined {
   const codes = owns.flatMap((entry) => ownedCode(entry) ?? []);
@@ -49,11 +56,27 @@ function groupsBy<A>(
   return [...groups].filter(([, group]) => group.length > 1);
 }
 
-function shortestPair(laws: ReadonlyArray<OwnedLaw>): number {
-  const [first, second] = laws
-    .flatMap((law) => law.statementLength ?? [])
-    .toSorted((a, b) => a - b);
-  return first === undefined || second === undefined ? Number.POSITIVE_INFINITY : first + second;
+function shortestTwo<A extends OwnedLaw>(
+  laws: ReadonlyArray<A>,
+): readonly [A, A, number] | undefined {
+  const sized = laws
+    .flatMap((law) =>
+      law.statementLength === undefined ? [] : [{ law, length: law.statementLength }],
+    )
+    .toSorted(
+      (a, b) =>
+        a.length - b.length ||
+        a.law.path.localeCompare(b.law.path) ||
+        a.law.id.localeCompare(b.law.id),
+    );
+  const [first, second] = sized;
+  if (first === undefined || second === undefined) {
+    return undefined;
+  }
+  const total = first.length + second.length;
+  return first.length < second.length
+    ? [first.law, second.law, total]
+    : [second.law, first.law, total];
 }
 
 function byPlace(a: OwnedLaw, b: OwnedLaw): number {
@@ -64,10 +87,17 @@ function lawList(laws: ReadonlyArray<OwnedLaw>): string {
   return laws.map((law) => `"${law.id}"`).join(", ");
 }
 
-const PAIR_REASON = (pair: number): string =>
-  `its two shortest statements take ${pair} characters together, within the ${MAX_PAIR_CHARS} one readable law holds`;
+function lawKey(law: Pick<OwnedLaw, "path" | "id">): string {
+  return `${law.path}#${law.id}`;
+}
 
-function harnessSprawl(laws: ReadonlyArray<LocalLaw>): ReadonlyMap<string, string> {
+const PAIR_REASON = (pair: number, maxPairChars: number): string =>
+  `its two shortest statements take ${pair} characters together, within the ${maxPairChars} one readable law holds`;
+
+function harnessSprawl(
+  laws: ReadonlyArray<LocalLaw>,
+  maxPairChars: number,
+): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
   const groups = groupsBy(laws, (law) => {
     const owns = ownsKey(law.owns);
@@ -77,20 +107,28 @@ function harnessSprawl(laws: ReadonlyArray<LocalLaw>): ReadonlyMap<string, strin
   });
   for (const [, group] of groups) {
     const [target] = group;
-    const pair = shortestPair(group);
-    if (target === undefined || (group.length <= MAX_HARNESS_LAWS && pair > MAX_PAIR_CHARS)) {
+    if (target === undefined) {
       continue;
     }
-    const reason =
-      group.length > MAX_HARNESS_LAWS
-        ? `more than ${MAX_HARNESS_LAWS} laws run one harness`
-        : PAIR_REASON(pair);
-    for (const law of group.slice(1)) {
-      found.set(
-        law.id,
-        `Laws ${lawList(group)} in this file share one owns list and one driver, and ${reason}. Fold "${law.id}" into "${target.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`,
-      );
+    if (group.length > MAX_HARNESS_LAWS) {
+      const reason = `more than ${MAX_HARNESS_LAWS} laws run one harness`;
+      for (const law of group.slice(1)) {
+        found.set(
+          lawKey(law),
+          `Laws ${lawList(group)} in this file share one owns list and one driver, and ${reason}. Fold "${law.id}" into "${target.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`,
+        );
+      }
+      continue;
     }
+    const pair = shortestTwo(group);
+    if (pair === undefined || pair[2] > maxPairChars) {
+      continue;
+    }
+    const [fold, keep, total] = pair;
+    found.set(
+      lawKey(fold),
+      `Laws ${lawList(group)} in this file share one owns list and one driver, and ${PAIR_REASON(total, maxPairChars)}. Fold "${fold.id}" into "${keep.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`,
+    );
   }
   return found;
 }
@@ -98,26 +136,25 @@ function harnessSprawl(laws: ReadonlyArray<LocalLaw>): ReadonlyMap<string, strin
 function moduleSprawl(
   laws: ReadonlyArray<OwnedLaw>,
   packageDir: string,
+  maxPairChars: number,
 ): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
   for (const [file, group] of groupsBy(laws.toSorted(byPlace), soleFile)) {
-    const [target] = group;
     const lines = nonBlankLines(join(packageDir, file));
-    const pair = shortestPair(group);
+    const pair = shortestTwo(group);
     if (
-      target === undefined ||
       lines === undefined ||
       lines > MAX_MODULE_LINES ||
-      pair > MAX_PAIR_CHARS
+      pair === undefined ||
+      pair[2] > maxPairChars
     ) {
       continue;
     }
-    for (const law of group.slice(1)) {
-      found.set(
-        law.id,
-        `Laws ${lawList(group)} each own only ${file}, a module of ${lines} non-blank lines, and ${PAIR_REASON(pair)}. Fold "${law.id}" into "${target.id}", so one law states what the module promises.`,
-      );
-    }
+    const [fold, keep, total] = pair;
+    found.set(
+      lawKey(fold),
+      `Laws ${lawList(group)} each own only ${file}, a module of ${lines} non-blank lines, and ${PAIR_REASON(total, maxPairChars)}. Fold "${fold.id}" into "${keep.id}", so one law states what the module promises.`,
+    );
   }
   return found;
 }
@@ -127,9 +164,17 @@ export const noSiblingLawSprawl: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same source file of at most 120 non-blank lines when the two shortest total at most 700 characters.",
+        "Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than 3 or the two shortest statements total at most maxCombinedChars (700 by default), and laws of one package that own only the same source file of at most 120 non-blank lines when the two shortest total at most maxCombinedChars.",
     },
-    schema: [],
+    schema: [
+      {
+        type: "object",
+        properties: {
+          maxCombinedChars: { type: "integer", minimum: 0 },
+        },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
     const filename = resolve(context.filename);
@@ -137,13 +182,20 @@ export const noSiblingLawSprawl: RuleDefinition = {
     if (owner === undefined) {
       return {};
     }
+    const option = Option.getOrUndefined(decodeOptions(context.options?.[0]));
+    const maxPairChars = Math.max(0, option?.maxCombinedChars ?? DEFAULT_MAX_PAIR_CHARS);
     return {
       Program(node) {
         const local = lawsInProgram(filename, node);
-        const harness = harnessSprawl(local);
-        const module = moduleSprawl([...local, ...siblingLaws(owner.dir, filename)], owner.dir);
+        const harness = harnessSprawl(local, maxPairChars);
+        const module = moduleSprawl(
+          [...local, ...siblingLaws(owner.dir, filename)],
+          owner.dir,
+          maxPairChars,
+        );
         for (const law of local) {
-          const detail = harness.get(law.id) ?? module.get(law.id);
+          const key = lawKey(law);
+          const detail = harness.get(key) ?? module.get(key);
           if (detail !== undefined) {
             context.report({
               node: law.node,

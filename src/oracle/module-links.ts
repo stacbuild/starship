@@ -174,7 +174,20 @@ function exportedSite(
     return undefined;
   }
   const visited = new Set([...seen, key]);
-  for (const statement of programStatements(program)) {
+  const statements = programStatements(program);
+  for (const statement of statements) {
+    if (statement.type === "ExportAllDeclaration") {
+      continue;
+    }
+    const found = statementSite(statement, { path, name }, load, visited);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  for (const statement of statements) {
+    if (statement.type !== "ExportAllDeclaration") {
+      continue;
+    }
     const found = statementSite(statement, { path, name }, load, visited);
     if (found !== undefined) {
       return found;

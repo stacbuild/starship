@@ -323,6 +323,16 @@ describe("declarativeBindings on schema helpers", () => {
       ),
     );
     expect(sorted(bindings)).toEqual(["Code", "Keys", "Row"]);
+
+    const shadowed = declarativeBindings(
+      "src/shadowed.ts",
+      lines(
+        'import { Schema } from "effect";',
+        "function RegExp(pattern: string) { return new globalThis.RegExp(pattern); }",
+        "export const Code = Schema.String.check(Schema.isPattern(new RegExp('^a$')));",
+      ),
+    );
+    expect(sorted(shadowed)).toEqual([]);
   });
 
   test("counts an expression-bodied schema combinator and its calls as declarative, never one with logic, a callback, or a decoder", () => {
@@ -331,7 +341,8 @@ describe("declarativeBindings on schema helpers", () => {
       lines(
         'import { Schema } from "effect";',
         'import { HttpApiEndpoint } from "effect/http-api";',
-        'import { isOpen } from "@acme/model";',
+        'import { isOpen, applyDiscount, charge, SECRET } from "@acme/model";',
+        'import { Effect } from "effect";',
         "const between = (minimum: number, maximum: number) =>",
         "  Schema.Int.check(Schema.isBetween({ minimum, maximum }));",
         "export const strictFields = <F extends Schema.Struct.Fields>(schema: Schema.Struct<F>) =>",
@@ -348,6 +359,15 @@ describe("declarativeBindings on schema helpers", () => {
         "export const Callback = (f: () => number) => Schema.Literal(f());",
         "export const isItem = (value: unknown) => Schema.is(Item)(value);",
         "export const decodes = (schema: Schema.Top) => Schema.decodeUnknownSync(schema);",
+        "export const mk = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).make(x);",
+        "export const mkOpt = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).makeOption(x);",
+        "export const mkEff = (x: { readonly a: string }) => Schema.Struct({ a: Schema.String }).makeEffect(x);",
+        "export const mkRow = (x: { readonly price: number }) => Item.make(x);",
+        "export const settle = (order: Schema.Top) => order.pipe(applyDiscount);",
+        "export const safe = (self: Effect.Effect<number>) => self.pipe(Effect.orDie, Effect.scoped, charge);",
+        "export const guard = (user: Schema.Top, req: unknown) => user.check(req, SECRET);",
+        "export const nested = (order: Schema.Top) => Schema.Struct({ a: order.pipe(applyDiscount) });",
+        "export const shadowed = (Item: Schema.Top) => Item.pipe(applyDiscount);",
         "export const Defaulted = (n = 1) => Schema.Literal(n);",
         "export const later = async (n: number) => Schema.Literal(n);",
         "export const endpoint = (path: string) => HttpApiEndpoint.get(path, '/x', {});",
@@ -375,6 +395,11 @@ describe("declarativeBindings on schema helpers", () => {
         'export * from "./text.ts";',
         'export { short as brief } from "./text.js";',
       ),
+      "src/reexport.ts": lines(
+        'import { Schema } from "effect";',
+        'export * from "./text.ts";',
+        "export const short = (max: number) => Schema.String.check(Schema.makeFilter((s) => s.length < max));",
+      ),
       "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
       "nested/text.ts": lines(
         'import { Schema } from "effect";',
@@ -385,11 +410,13 @@ describe("declarativeBindings on schema helpers", () => {
     const code = lines(
       'import { Schema } from "effect";',
       'import { brief, checked, missing } from "./index.ts";',
+      'import { short as overridden } from "./reexport.ts";',
       'import { short as shortText } from "./text";',
       'import { outside } from "../nested/text.ts";',
       "export const wrap = (schema: Schema.Top) => Schema.NullOr(schema);",
       "export const Direct = Schema.Struct({ name: shortText(5) });",
       "export const Renamed = Schema.Struct({ name: brief(5) });",
+      "export const Overridden = Schema.Struct({ name: overridden(5) });",
       "export const Checked = Schema.Struct({ name: checked(5) });",
       "export const Missing = Schema.Struct({ name: missing(5) });",
       "export const Outside = Schema.Struct({ name: outside(5) });",

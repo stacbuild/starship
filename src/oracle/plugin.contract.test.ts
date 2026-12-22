@@ -1056,12 +1056,14 @@ describe("oracle Oxlint plugin", () => {
   });
 
   describe("oracle/law-readability", () => {
-    test("is on by default and accepts short active sentences, bullets, templates, and protocol names", () => {
+    test("is on by default and accepts short active sentences, bullets, templates, URLs, and protocol names", () => {
       expect(ORACLE_RULES["oracle/law-readability"]).toBe("error");
       expect(
         readability(
           [
-            "A ticket link opens /event/<slug> on iOS and macOS.",
+            "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
+            "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
+            'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
             "",
             "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
             "- A buyer pays in rUSD. The seller signs with ed25519.",
@@ -1071,10 +1073,13 @@ describe("oracle Oxlint plugin", () => {
       ).toEqual([]);
     });
 
-    test("counts words per sentence and per line, without the bullet mark, against maxWords", () => {
+    test("counts words per sentence and per line, without the bullet mark, against maxWords, including wrapped lines", () => {
       const twentyOne = `${"word ".repeat(20)}end.`;
       expect(readability(`A refund pays once. ${twentyOne}\n- ${twentyOne}`)).toEqual([
         expect.stringContaining("has 21 words, over the 20-word limit"),
+        expect.stringContaining("has 21 words, over the 20-word limit"),
+      ]);
+      expect(readability(`${"word ".repeat(10).trim()}\n${"word ".repeat(10)}end.`)).toEqual([
         expect.stringContaining("has 21 words, over the 20-word limit"),
       ]);
       expect(readability("- One two three.\n- One two three four.", [{ maxWords: 3 }])).toEqual([
@@ -1092,9 +1097,14 @@ describe("oracle Oxlint plugin", () => {
         ]);
       }
       expect(readability("It ships for every order.")).toEqual([]);
-      expect(readability("A fee is deducted, and orders Were  Refused or are sent.")).toEqual([
+      expect(
+        readability(
+          "A fee is deducted and orders Were  Refused. Keys are never ignored, a row is not stored, items are fetched, and data gets stored.",
+        ),
+      ).toEqual([
+        expect.stringContaining("uses the passive voice (`is deducted`, `Were Refused`)"),
         expect.stringContaining(
-          "uses the passive voice (`is deducted`, `Were Refused`, `are sent`)",
+          "uses the passive voice (`are never ignored`, `is not stored`, `are fetched`, `gets stored`)",
         ),
       ]);
       expect(readability("The order is late and the seller was asleep.")).toEqual([]);
@@ -1106,14 +1116,21 @@ describe("oracle Oxlint plugin", () => {
         "a >= b",
         "a === b",
         "a !== b",
+        "a == b",
+        "a != b",
+        "a => b",
       ]) {
         expect(readability(`The total holds ${formula}.`), formula).toEqual([
           expect.stringContaining("holds a code formula"),
         ]);
       }
-      const named = readability("The offer copies priceMinor, sameSecret, and priceMinor.");
+      const named = readability(
+        "The offer copies priceMinor, sameSecret, settle(), and priceMinor.",
+      );
       expect(named).toEqual([
-        expect.stringContaining("names internal identifiers (`priceMinor`, `sameSecret`)"),
+        expect.stringContaining(
+          "names internal identifiers (`priceMinor`, `sameSecret`, `settle()`)",
+        ),
       ]);
       expect(named[0]).toEndWith("(run `starship explain oracle/law-readability`)");
     });

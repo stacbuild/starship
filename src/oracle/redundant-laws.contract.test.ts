@@ -39,6 +39,7 @@ function findings(
   dir: string,
   oracleFile: string,
   name = "no-redundant-callee-law",
+  options?: ReadonlyArray<unknown>,
 ): ReadonlyArray<string> {
   const rule = oraclePlugin.rules[name];
   const path = join(dir, oracleFile);
@@ -47,9 +48,18 @@ function findings(
     throw new Error(`cannot lint ${oracleFile}`);
   }
   const messages: Array<string> = [];
-  rule
-    .create({ filename: path, report: (report) => messages.push(report.message) })
-    .Program?.(program);
+  const context =
+    options === undefined
+      ? {
+          filename: path,
+          report: (report: { readonly message: string }) => messages.push(report.message),
+        }
+      : {
+          filename: path,
+          options,
+          report: (report: { readonly message: string }) => messages.push(report.message),
+        };
+  rule.create(context).Program?.(program);
   return messages;
 }
 
@@ -201,6 +211,25 @@ describe("oracle/no-redundant-callee-law", () => {
     );
     expect(messages[2]).toContain('Fold "rate" into "priced"');
     expect(flaggedLaws(dir, "src/admin.oracle.test.ts")).toEqual([]);
+  });
+
+  test("prefers a local export over an earlier export star when resolving callees", () => {
+    const dir = pkg({
+      "src/r.ts": "export const rule = (n: number) => n + 1;\n",
+      "src/index.ts": lines('export * from "./r.ts";', "export const rule = (n: number) => n * 2;"),
+      "src/caller.ts": lines(
+        'import { rule } from "./index.ts";',
+        "export const call = (n: number) => rule(n);",
+      ),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("caller", ["src/caller.ts#call"]),
+        law("remote", ["src/r.ts#rule"]),
+        law("local", ["src/index.ts#rule"]),
+      ),
+    });
+
+    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual(["local"]);
   });
 
   test("treats a whole-file owner as the owner of its functions and the caller of what they reach, and says which owns entries to add", () => {
@@ -367,11 +396,18 @@ const tokenLaws = (count: number, second: number): string =>
     ),
   });
 
-const sprawl = (dir: string, file: string): ReadonlyArray<string> =>
-  findings(dir, file, "no-sibling-law-sprawl");
+const sprawl = (
+  dir: string,
+  file: string,
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> => findings(dir, file, "no-sibling-law-sprawl", options);
 
-const folded = (dir: string, file: string): ReadonlyArray<string> =>
-  sprawl(dir, file)
+const folded = (
+  dir: string,
+  file: string,
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> =>
+  sprawl(dir, file, options)
     .map((message) => /Fold "([^"]+)" into "([^"]+)"/.exec(message))
     .map((match) => `${match?.[1] ?? ""} into ${match?.[2] ?? ""}`);
 
@@ -396,10 +432,18 @@ describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
     expect(folded(harness([350, 700, 350]), "src/laws.oracle.test.ts")).toEqual([
-      "law-1 into law-0",
       "law-2 into law-0",
     ]);
+    expect(folded(harness([700, 600, 100]), "src/laws.oracle.test.ts")).toEqual([
+      "law-2 into law-1",
+    ]);
     expect(folded(harness([351, 700, 350]), "src/laws.oracle.test.ts")).toEqual([]);
+    expect(
+      folded(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+    ).toEqual([]);
+    expect(
+      folded(harness([150, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+    ).toEqual(["law-0 into law-1"]);
     const four = harness([700, 700, 700, 700]);
     expect(folded(four, "src/laws.oracle.test.ts")).toEqual([
       "law-1 into law-0",
@@ -438,12 +482,13 @@ describe("oracle/no-sibling-law-sprawl", () => {
 
   test("flags laws in any oracle file of the package that own only one module of at most 120 non-blank lines", () => {
     const small = tokenLaws(120, 400);
-    expect(folded(small, "src/a.oracle.test.ts")).toEqual([]);
-    expect(folded(small, "src/b.oracle.test.ts")).toEqual(["code into hash"]);
-    expect(sprawl(small, "src/b.oracle.test.ts")[0]).toContain(
+    expect(folded(small, "src/a.oracle.test.ts")).toEqual(["hash into code"]);
+    expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
+    expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
       "each own only src/tokens.ts, a module of 120 non-blank lines",
     );
-    expect(folded(tokenLaws(121, 400), "src/b.oracle.test.ts")).toEqual([]);
-    expect(folded(tokenLaws(120, 401), "src/b.oracle.test.ts")).toEqual([]);
+    expect(folded(tokenLaws(121, 400), "src/a.oracle.test.ts")).toEqual([]);
+    expect(folded(tokenLaws(120, 401), "src/a.oracle.test.ts")).toEqual([]);
+    expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 650 }])).toEqual([]);
   });
 });

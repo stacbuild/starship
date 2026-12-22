@@ -794,7 +794,7 @@ describe("@stacbuild/starship/effect", () => {
     ).toEqual([]);
   });
 
-  test("http-api-error-reporter-ignore flags every tagged error with an httpApiStatus that does not set [ErrorReporter.ignore] = true on its instances", () => {
+  test("http-api-error-reporter-ignore flags tagged errors with an httpApiStatus below 500 that do not set [ErrorReporter.ignore] = true on their instances", () => {
     expect(
       unignored([
         IGNORE_IMPORT,
@@ -805,16 +805,28 @@ describe("@stacbuild/starship/effect", () => {
         httpError("Wrong", "readonly [ErrorReporter.other] = true;"),
         httpError("Computed", "readonly [ErrorReporter.ignore] = Boolean(1);"),
         httpError("Quoted", "", '{ "httpApiStatus": 409 }'),
+        httpError("ServerFault", "", "{ httpApiStatus: 500 }"),
+        httpError(
+          "Unavailable",
+          "readonly [ErrorReporter.ignore] = false;",
+          "{ httpApiStatus: 503 }",
+        ),
       ]),
     ).toEqual(["Absent", "Reported", "Static", "Named", "Wrong", "Computed", "Quoted"]);
   });
 
-  test("http-api-error-reporter-ignore accepts the property from either ErrorReporter import, errors without a status, and tests", () => {
+  test("http-api-error-reporter-ignore accepts unwrapped true values, 5xx faults, errors without a status, tests, and testkits", () => {
     expect(
       unignored([
         IGNORE_IMPORT,
         httpError("Plain", "readonly [ErrorReporter.ignore] = true;"),
         httpError("Override", "override readonly [ErrorReporter.ignore] = true;"),
+        httpError("AsConst", "override readonly [ErrorReporter.ignore] = true as const;"),
+        httpError(
+          "ServerIgnored",
+          "override readonly [ErrorReporter.ignore] = true;",
+          "{ httpApiStatus: 503 }",
+        ),
         httpError("Fault", "", "{ description: 'x' }"),
         'export class Bare extends Schema.TaggedError<Bare>()("Bare", {}) {}',
       ]),
@@ -838,5 +850,6 @@ describe("@stacbuild/starship/effect", () => {
       unignored(['import { Schema } from "./schema.ts";', httpError("NotEffect", "")]),
     ).toEqual([]);
     expect(unignored([IGNORE_IMPORT, httpError("Absent", "")], "src/api.test.ts")).toEqual([]);
+    expect(unignored([IGNORE_IMPORT, httpError("Absent", "")], "src/api.testkit.ts")).toEqual([]);
   });
 });

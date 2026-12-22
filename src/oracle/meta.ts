@@ -207,7 +207,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Keep two laws only when they state different workflows, and give each its own driver or owns list.",
+        text: "When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.",
       },
       {
         safety: "person",

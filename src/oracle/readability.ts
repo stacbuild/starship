@@ -12,6 +12,10 @@ const DEFAULT_ALLOWED_TERMS: ReadonlyArray<string> = [
   "base64url",
   "rUSD",
   "ed25519",
+  "gRPC",
+  "mTLS",
+  "iPhone",
+  "iCloud",
   "camelCase",
   "iOS",
   "macOS",
@@ -25,17 +29,24 @@ const DEFAULT_ALLOWED_TERMS: ReadonlyArray<string> = [
 ];
 
 const PARTICIPLES =
-  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|left|set|put|cut|hit";
+  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|set|put|cut|hit";
 
-const PASSIVE = new RegExp(`\\b(?:is|are|was|were|be|been)\\s+(?:${PARTICIPLES})\\b`, "gi");
+const PASSIVE = new RegExp(
+  `\\b(?:is|are|was|were|be|been|get|gets|got)(?:\\s+(?:not|never))?\\s+(?:${PARTICIPLES})\\b`,
+  "gi",
+);
 
 const PREAMBLE = /^for (?:every|each|all|any) /i;
 
-const FORMULA = /\s=\s|&&|\|\||<=|>=|===|!==/g;
+const URL = /\bhttps?:\/\/\S+/g;
 
-const IDENTIFIER = /\b[a-z]+[A-Z][A-Za-z0-9]*\b/g;
+const FORMULA = /\s=\s|&&|\|\||<=|>=|===|!==|==|!=|=>/g;
 
-const SENTENCE_END = /(?<=[.!?])\s+/;
+const IDENTIFIER = /\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-zA-Z_][A-Za-z0-9_]*\(\)/g;
+
+const SENTENCE_END = /(?<=[.!?]["')]*)\s+/;
+
+const LINE_END = /[.!?:]["')]*$/;
 
 const BULLET = /^- /;
 
@@ -53,10 +64,39 @@ const ReadabilityOptions = Schema.Struct({
 
 const decodeOptions = Schema.decodeUnknownOption(ReadabilityOptions);
 
+function unitsOf(text: string): ReadonlyArray<string> {
+  const units: Array<string> = [];
+  let current = "";
+  const flush = (): void => {
+    if (current.length > 0) {
+      units.push(current);
+      current = "";
+    }
+  };
+  for (const line of text.split("\n")) {
+    if (line.length === 0) {
+      flush();
+      continue;
+    }
+    if (BULLET.test(line)) {
+      flush();
+      current = line.replace(BULLET, "");
+      continue;
+    }
+    if (current.length === 0 || LINE_END.test(current)) {
+      flush();
+      current = line;
+    } else {
+      current = `${current} ${line}`;
+    }
+  }
+  flush();
+  return units;
+}
+
 function sentencesOf(statement: string): ReadonlyArray<string> {
-  return normalizeLawText(statement)
-    .split("\n")
-    .flatMap((line) => line.replace(BULLET, "").split(SENTENCE_END))
+  return unitsOf(normalizeLawText(statement))
+    .flatMap((unit) => unit.split(SENTENCE_END))
     .filter((sentence) => sentence.length > 0);
 }
 
@@ -73,9 +113,10 @@ function excerpt(sentence: string): string {
 
 function sentenceProblems(sentence: string, limits: ReadabilityLimits): ReadonlyArray<string> {
   const words = sentence.split(" ").length;
+  const withoutUrls = sentence.replace(URL, "");
   const passive = quotedMatches(sentence, PASSIVE);
-  const formulas = quotedMatches(sentence, FORMULA);
-  const identifiers = quotedMatches(sentence, IDENTIFIER).filter(
+  const formulas = quotedMatches(withoutUrls, FORMULA);
+  const identifiers = quotedMatches(withoutUrls, IDENTIFIER).filter(
     (quoted) => !limits.allowTerms.has(quoted.slice(1, -1)),
   );
   return [
