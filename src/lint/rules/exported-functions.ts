@@ -25,8 +25,6 @@ const FUNCTION_WRAPPERS: ReadonlySet<string> = new Set([
 
 const OBJECT_WRAPPERS: ReadonlySet<string> = new Set(["freeze", "seal"]);
 
-const VALUE_CALLS = /^(?:pipe|define[A-Z].*)$/;
-
 export function programBody(program: AstNode): ReadonlyArray<AstNode> {
   const items: unknown = program.body;
   if (!Array.isArray(items)) {
@@ -84,7 +82,7 @@ function calledFunctions(name: string, call: AstNode, search: Search): ReadonlyA
   const wraps =
     member !== undefined
       ? FUNCTION_WRAPPERS.has(member)
-      : callee?.type === "Identifier" && !VALUE_CALLS.test(callee.name ?? "");
+      : callee?.type === "Identifier" && FUNCTION_WRAPPERS.has(callee.name ?? "");
   return wraps &&
     (call.arguments ?? []).some((argument) => {
       const value = resolved(argument, search);

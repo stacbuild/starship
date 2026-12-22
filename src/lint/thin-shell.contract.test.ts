@@ -472,14 +472,21 @@ describe("no-pure-modules-in-shell", () => {
           "export const LIMITS = { retries: RETRIES, nested: { names: NAMES } };",
           "declare const pipe: <A, B>(a: A, f: (a: A) => B) => B;",
           "export const PIPED = pipe(1, (x) => x + 1);",
+          "declare const keyBy: <A>(rows: ReadonlyArray<A>, f: (row: A) => string) => Record<string, A>;",
+          'export const BY_ID = keyBy([{ id: "a" }], (row) => row.id);',
           "export const RUN = ((x: number) => x)(1);",
         ),
         "tool.config.ts": lines(
           'import { defineConfig } from "tool";',
           "export default defineConfig(() => ({ port: 1 }));",
         ),
-        "schema.ts":
-          'import { Schema } from "effect";\nexport const Id = Schema.String;\nexport type Id = typeof Id.Type;\n',
+        "schema.ts": lines(
+          'import { Schema } from "effect";',
+          'import { makeFilter } from "effect/Schema";',
+          "export const Id = Schema.String;",
+          "export const NonEmpty = makeFilter((s: string) => s.length > 0);",
+          "export type Id = typeof Id.Type;",
+        ),
         "class.ts": "export class Box {\n  open(): number {\n    return 1;\n  }\n}\n",
         "local.ts": "const add = (a: number): number => a;\nexport const two = add(2);\n",
         "reexport.ts": 'export { total } from "@acme/orders";\nexport * from "@acme/orders";\n',
