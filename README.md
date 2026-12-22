@@ -93,7 +93,7 @@ and ask me at every human gate. Never relax a rule or edit oracles.lock to make 
 
 ## Documentation
 
-- Guides: [getting started](docs/getting-started.md), [adopting incrementally](docs/guides/adopt-incrementally.md), and [CI setup](docs/guides/ci.md)
+- Guides: [getting started](docs/getting-started.md), [adopting incrementally](docs/guides/adopt-incrementally.md), [CI setup](docs/guides/ci.md), and [caching oracle runs in CI](docs/guides/cache-oracles.md)
 - Reference: [CLI](docs/reference/cli.md), [config](docs/reference/config.md), [exports](docs/reference/exports.md), and [rules](docs/reference/rules.md)
 - Background: the [manifesto](docs/manifesto.md) and its [influences](docs/influences.md)
 
