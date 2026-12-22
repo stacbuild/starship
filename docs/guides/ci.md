@@ -11,6 +11,7 @@ jobs using `--fast`:
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 
 The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5.0 or later.
+[Cache oracle runs in CI](cache-oracles.md) also has a complete TanStack Source workflow.
 
 ## starship check
 
@@ -83,18 +84,9 @@ run reuses every unit whose recorded inputs are unchanged and recomputes the res
 hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
 config stays one of the unchanged inputs.
 
-A local machine keeps the cache between runs with no setup. A GitHub-hosted runner starts empty, so
-add the `oracle-cache` action before the oracle step. It restores the newest cache of the branch, or
-of the default branch when the branch has none, and saves the cache after the job passes. Run the
-oracles on pushes to `main` too, so a new pull request starts from a full cache.
-
-- **Version:** use the release tag of the `@stacbuild/starship` version you install.
-- **Several oracle jobs:** give each job or matrix leg its own `key`, such as
-  `with: { key: oracle-${{ matrix.package }} }`. Jobs with the same `key` save over one name, and
-  only the first save counts.
-- **`starship check`:** without `--fast` it also runs the oracles, so the action speeds it up too.
-- **Other CI providers:** restore and save the `oracle-gaps-*` directories in the OS temporary
-  directory, and check out to the same path on every run.
+A CI machine starts empty, so the `oracle-cache` step restores the cache before the run and saves it
+after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, TanStack Source,
+and other providers.
 
 Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
 

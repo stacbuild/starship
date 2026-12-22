@@ -263,4 +263,5 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
 - **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
   to `Starship.deadCode({ entry })`.
 
-Next: [adopt modules one at a time](guides/adopt-incrementally.md) and [set up CI](guides/ci.md).
+Next: [adopt modules one at a time](guides/adopt-incrementally.md), [set up CI](guides/ci.md), and
+[cache oracle runs in CI](guides/cache-oracles.md).

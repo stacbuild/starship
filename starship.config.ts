@@ -19,7 +19,7 @@ export default Starship.define({
     packages: {
       "@stacbuild/starship": {
         kind: "tooling",
-        allowedPaths: ["src", "templates", "scripts", "*.config.ts"],
+        allowedPaths: ["src", "actions", "templates", "scripts", "*.config.ts"],
         zones: [
           { name: "core", paths: ["src/core"], allowZones: [], allowExternal: false },
           { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
@@ -53,7 +53,7 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
-    Starship.deadCode({ ignore: ["templates/**"] }),
+    Starship.deadCode({ entry: ["actions/oracle-cache/source.ts"], ignore: ["templates/**"] }),
     Starship.effect(),
     Starship.oracle({
       lock: { file: "oracles.lock" },
