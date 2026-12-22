@@ -31,6 +31,9 @@ export type AstNode = {
   readonly typeArguments?: AstNode | null;
   readonly params?: ReadonlyArray<AstNode | null>;
   readonly static?: boolean;
+  readonly kind?: string;
+  readonly declarations?: ReadonlyArray<AstNode>;
+  readonly init?: AstNode | null;
 };
 
 export type RuleReport = {

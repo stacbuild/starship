@@ -112,10 +112,16 @@ function harnessSprawl(
     }
     if (group.length > MAX_HARNESS_LAWS) {
       const reason = `more than ${MAX_HARNESS_LAWS} laws run one harness`;
+      const allSized = group.every((law) => law.statementLength !== undefined);
+      const totalChars = group.reduce((sum, law) => sum + (law.statementLength ?? 0), 0);
+      const fitsOne = allSized && totalChars <= maxPairChars;
       for (const law of group.slice(1)) {
+        const advice = fitsOne
+          ? `Fold "${law.id}" into "${target.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`
+          : `Give distinct workflows their own driver or owns list, or fold the shortest laws so each combined statement stays within ${maxPairChars} characters.`;
         found.set(
           lawKey(law),
-          `Laws ${lawList(group)} in this file share one owns list and one driver, and ${reason}. Fold "${law.id}" into "${target.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`,
+          `Laws ${lawList(group)} in this file share one owns list and one driver, and ${reason}. ${advice}`,
         );
       }
       continue;

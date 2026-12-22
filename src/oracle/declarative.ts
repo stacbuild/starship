@@ -1,6 +1,15 @@
 import { resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
-import { isAstNode, keyName, list, memberName, programStatements, unwrap, walk } from "./ast.ts";
+import {
+  isAstNode,
+  keyName,
+  list,
+  memberName,
+  programStatements,
+  single,
+  unwrap,
+  walk,
+} from "./ast.ts";
 import type { DeclarativeScope } from "./declarative-imports.ts";
 import {
   importedEffectHttpApi,
@@ -14,7 +23,7 @@ import {
 } from "./declarative-imports.ts";
 import { parseProgram } from "./law-calls.ts";
 import type { LoadProgram } from "./module-links.ts";
-import { importedSite, programLoader } from "./module-links.ts";
+import { importedSite, patternNames, programLoader } from "./module-links.ts";
 
 const SCHEMA_METHODS = new Set(["pipe", "check", "annotate"]);
 
@@ -236,6 +245,7 @@ function isSchemaCombinator(
     ...scope,
     declared: new Set([...scope.declared].filter((name) => !paramSet.has(name))),
     params: paramSet,
+    isCombinator: (name) => !paramSet.has(name) && scope.isCombinator(name),
   };
   return !appliesSchema(body, innerScope) && isDeclarativeNode(body, innerScope, false);
 }
@@ -284,11 +294,36 @@ function moduleBindings(path: string, program: AstNode, reader: ModuleReader): M
   return bindings;
 }
 
+function topLevelBindingNames(program: AstNode): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const raw of programStatements(program)) {
+    const statement =
+      (raw.type === "ExportNamedDeclaration" || raw.type === "ExportDefaultDeclaration") &&
+      raw.declaration !== null &&
+      raw.declaration !== undefined
+        ? raw.declaration
+        : raw;
+    if (statement.type === "VariableDeclaration") {
+      for (const declarator of statement.declarations ?? []) {
+        for (const name of patternNames(declarator.id)) {
+          names.add(name);
+        }
+      }
+    } else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") {
+      const id = single(statement.id);
+      if (id?.type === "Identifier" && id.name !== undefined) {
+        names.add(id.name);
+      }
+    }
+  }
+  return names;
+}
+
 function readBindings(path: string, program: AstNode, reader: ModuleReader): ModuleBindings {
   const declared = new Set<string>();
   const combinators = new Set<string>();
   const localValues = new Set<string>();
-  const localBindings = new Set<string>();
+  const localBindings = topLevelBindingNames(program);
   const httpApi = importedEffectHttpApi(program);
   const scope: DeclarativeScope = {
     schemaNames: importedEffectModule(program, "Schema"),
@@ -323,24 +358,14 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
     ) {
       continue;
     }
-    if (statement.type === "FunctionDeclaration") {
-      const name = statement.id?.type === "Identifier" ? statement.id.name : undefined;
-      if (name !== undefined) {
-        localBindings.add(name);
-      }
-      continue;
-    }
-    if (statement.type === "TSDeclareFunction") {
+    if (statement.type === "FunctionDeclaration" || statement.type === "TSDeclareFunction") {
       continue;
     }
     if (statement.type === "VariableDeclaration") {
       for (const declarator of statement.declarations ?? []) {
         const name = declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
-        if (name !== undefined) {
-          localBindings.add(name);
-          if (!isFunctionValue(declarator.init)) {
-            localValues.add(name);
-          }
+        if (name !== undefined && !isFunctionValue(declarator.init)) {
+          localValues.add(name);
         }
         if (name !== undefined && isDeclarativeNode(declarator.init, scope, false)) {
           declared.add(name);
@@ -365,7 +390,6 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
       const name = statement.id?.type === "Identifier" ? statement.id.name : undefined;
       if (name !== undefined) {
         localValues.add(name);
-        localBindings.add(name);
       }
       if (name !== undefined && isDeclarativeClass(statement, scope)) {
         declared.add(name);

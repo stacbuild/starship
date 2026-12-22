@@ -32,7 +32,7 @@ const PARTICIPLES =
   "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|set|put|cut|hit";
 
 const PASSIVE = new RegExp(
-  `\\b(?:is|are|was|were|be|been|get|gets|got)(?:\\s+(?:not|never))?\\s+(?:${PARTICIPLES})\\b`,
+  `\\b(?:(?:is|are|was|were)(?:n't|\\s+(?:not|never|no\\s+longer|being))?|(?:be|been)(?:\\s+(?:not|never))?)\\s+(?:${PARTICIPLES})\\b`,
   "gi",
 );
 
@@ -48,7 +48,7 @@ const SENTENCE_END = /(?<=[.!?]["')]*)\s+/;
 
 const LINE_END = /[.!?:]["')]*$/;
 
-const BULLET = /^- /;
+const BULLET = /^[-*] /;
 
 const EXCERPT_WORDS = 8;
 

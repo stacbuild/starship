@@ -1064,7 +1064,10 @@ describe("oracle Oxlint plugin", () => {
             "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
             "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
             'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
+            "Callers get read access. Buyers get released tickets. Sellers get named errors.",
             "",
+            "* A star bullet stands on its own line",
+            "* So two star bullets never merge into one long sentence",
             "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
             "- A buyer pays in rUSD. The seller signs with ed25519.",
             `- ${"word ".repeat(19)}end.`,
@@ -1099,12 +1102,12 @@ describe("oracle Oxlint plugin", () => {
       expect(readability("It ships for every order.")).toEqual([]);
       expect(
         readability(
-          "A fee is deducted and orders Were  Refused. Keys are never ignored, a row is not stored, items are fetched, and data gets stored.",
+          "A fee is deducted and orders Were  Refused. Keys are never ignored, a row isn't stored, items are being fetched, and data is no longer stored.",
         ),
       ).toEqual([
         expect.stringContaining("uses the passive voice (`is deducted`, `Were Refused`)"),
         expect.stringContaining(
-          "uses the passive voice (`are never ignored`, `is not stored`, `are fetched`, `gets stored`)",
+          "uses the passive voice (`are never ignored`, `isn't stored`, `are being fetched`, `is no longer stored`)",
         ),
       ]);
       expect(readability("The order is late and the seller was asleep.")).toEqual([]);

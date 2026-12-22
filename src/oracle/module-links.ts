@@ -86,12 +86,58 @@ export function importLinks(program: AstNode): ReadonlyMap<string, ImportLink> {
   return links;
 }
 
+export function patternNames(node: AstNode | null | undefined): ReadonlyArray<string> {
+  if (node === null || node === undefined) {
+    return [];
+  }
+  switch (node.type) {
+    case "Identifier":
+      return node.name === undefined ? [] : [node.name];
+    case "AssignmentPattern":
+      return patternNames(node.left);
+    case "RestElement":
+      return patternNames(node.argument);
+    case "ArrayPattern":
+      return (node.elements ?? []).flatMap(patternNames);
+    case "ObjectPattern":
+      return (node.properties ?? []).flatMap((prop) =>
+        prop?.type === "RestElement"
+          ? patternNames(prop.argument)
+          : patternNames(single(prop?.value)),
+      );
+    default:
+      return [];
+  }
+}
+
 function declaredNames(declaration: AstNode): ReadonlyArray<string> {
   const ids =
     declaration.type === "VariableDeclaration"
       ? (declaration.declarations ?? []).map((declarator) => declarator.id)
       : [declaration.id];
-  return ids.flatMap((id) => (id?.type === "Identifier" ? [id.name ?? ""] : []));
+  return ids.flatMap(patternNames);
+}
+
+function explicitlyExports(statement: AstNode, name: string): boolean {
+  if (statement.exportKind === "type") {
+    return false;
+  }
+  if (statement.type === "ExportDefaultDeclaration") {
+    return name === "default";
+  }
+  if (statement.type === "ExportAllDeclaration") {
+    return keyName(single(statement.exported)) === name;
+  }
+  if (statement.type !== "ExportNamedDeclaration") {
+    return false;
+  }
+  const declaration = single(statement.declaration);
+  if (declaration !== undefined) {
+    return declaredNames(declaration).includes(name);
+  }
+  return (statement.specifiers ?? []).some(
+    (entry) => entry?.exportKind !== "type" && keyName(entry?.exported) === name,
+  );
 }
 
 export function importedSite(
@@ -176,16 +222,12 @@ function exportedSite(
   const visited = new Set([...seen, key]);
   const statements = programStatements(program);
   for (const statement of statements) {
-    if (statement.type === "ExportAllDeclaration") {
-      continue;
-    }
-    const found = statementSite(statement, { path, name }, load, visited);
-    if (found !== undefined) {
-      return found;
+    if (explicitlyExports(statement, name)) {
+      return statementSite(statement, { path, name }, load, visited);
     }
   }
   for (const statement of statements) {
-    if (statement.type !== "ExportAllDeclaration") {
+    if (statement.type !== "ExportAllDeclaration" || single(statement.exported) !== undefined) {
       continue;
     }
     const found = statementSite(statement, { path, name }, load, visited);

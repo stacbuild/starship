@@ -51,13 +51,46 @@ function namesMember(node: AstNode | undefined, member: string, names: EffectNam
   return access !== undefined && access.prop === member && names.namespaces.has(access.obj);
 }
 
-function numericLiteral(node: AstNode | null | undefined): number | undefined {
+function numericValue(
+  node: AstNode | null | undefined,
+  constants: ReadonlyMap<string, number>,
+): number | undefined {
   const inner = unwrapTypes(node);
-  return inner?.type === "Literal" && typeof inner.value === "number" ? inner.value : undefined;
+  if (inner?.type === "Literal" && typeof inner.value === "number") {
+    return inner.value;
+  }
+  return inner?.type === "Identifier" && inner.name !== undefined
+    ? constants.get(inner.name)
+    : undefined;
 }
 
-function httpApiStatusOf(options: AstNode | null | undefined): number | undefined {
-  const object = unwrapTypes(options);
+function collectNumberConstants(node: AstNode, constants: Map<string, number>): void {
+  if (node.kind !== "const") {
+    return;
+  }
+  for (const declarator of node.declarations ?? []) {
+    const name = declarator.id?.type === "Identifier" ? declarator.id.name : undefined;
+    const value = numericValue(declarator.init, constants);
+    if (name !== undefined && value !== undefined) {
+      constants.set(name, value);
+    }
+  }
+}
+
+function statusRequirement(
+  superClass: AstNode | null | undefined,
+  schema: EffectNames,
+  constants: ReadonlyMap<string, number>,
+): string | undefined {
+  const declared = unwrapTypes(superClass);
+  const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
+  if (
+    factory?.type !== "CallExpression" ||
+    !namesMember(unwrapTypes(factory.callee), "TaggedError", schema)
+  ) {
+    return undefined;
+  }
+  const object = unwrapTypes(declared?.arguments?.[2]);
   if (object?.type !== "ObjectExpression") {
     return undefined;
   }
@@ -67,25 +100,15 @@ function httpApiStatusOf(options: AstNode | null | undefined): number | undefine
       entry.computed !== true &&
       propertyName(entry.key) === STATUS_KEY,
   );
-  return property !== undefined && property !== null && typeof property.value === "object"
-    ? numericLiteral(property.value)
-    : undefined;
-}
-
-function clientErrorStatus(
-  superClass: AstNode | null | undefined,
-  schema: EffectNames,
-): number | undefined {
-  const declared = unwrapTypes(superClass);
-  const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
-  if (
-    factory?.type !== "CallExpression" ||
-    !namesMember(unwrapTypes(factory.callee), "TaggedError", schema)
-  ) {
+  if (property === undefined || property === null) {
     return undefined;
   }
-  const status = httpApiStatusOf(declared?.arguments?.[2]);
-  return status !== undefined && status < SERVER_FAULT_STATUS ? status : undefined;
+  const status =
+    typeof property.value === "object" ? numericValue(property.value, constants) : undefined;
+  if (status !== undefined && status >= SERVER_FAULT_STATUS) {
+    return undefined;
+  }
+  return status === undefined ? STATUS_KEY : `${STATUS_KEY}: ${status}`;
 }
 
 function ignoresReporter(node: AstNode, reporter: EffectNames): boolean {
@@ -107,7 +130,7 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError that declares an httpApiStatus below 500, so expected client responses never reach the error reporter as crashes while 5xx faults stay reported.",
+        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError that declares an httpApiStatus below 500 (or an unreadable dynamic status), so expected client responses never reach the error reporter as crashes while 5xx faults stay reported.",
     },
     schema: [],
   },
@@ -117,15 +140,16 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
     }
     const schema: EffectNames = { namespaces: new Set(), members: new Set() };
     const reporter: EffectNames = { namespaces: new Set(), members: new Set() };
+    const constants = new Map<string, number>();
     const check = (node: AstNode): void => {
-      const status = clientErrorStatus(node.superClass, schema);
-      if (status === undefined || ignoresReporter(node, reporter)) {
+      const label = statusRequirement(node.superClass, schema, constants);
+      if (label === undefined || ignoresReporter(node, reporter)) {
         return;
       }
       context.report({
         node,
         message: effectMessage(
-          `\`${propertyName(node.id) ?? "This error"}\` declares \`${STATUS_KEY}: ${status}\` without \`[ErrorReporter.ignore] = true\`, so the reporter records an expected response as a crash.`,
+          `\`${propertyName(node.id) ?? "This error"}\` declares \`${label}\` without \`[ErrorReporter.ignore] = true\`, so the reporter records an expected response as a crash.`,
           "starship-effect/http-api-error-reporter-ignore",
         ),
       });
@@ -134,6 +158,9 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
       ImportDeclaration(node) {
         collectImports(node, "Schema", "TaggedError", schema);
         collectImports(node, "ErrorReporter", "ignore", reporter);
+      },
+      VariableDeclaration(node) {
+        collectNumberConstants(node, constants);
       },
       ClassDeclaration: check,
       ClassExpression: check,

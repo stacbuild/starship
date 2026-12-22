@@ -213,18 +213,33 @@ describe("oracle/no-redundant-callee-law", () => {
     expect(flaggedLaws(dir, "src/admin.oracle.test.ts")).toEqual([]);
   });
 
-  test("prefers a local export over an earlier export star when resolving callees", () => {
+  test("prefers an explicit export over an earlier export star even when the explicit export cannot resolve locally", () => {
     const dir = pkg({
-      "src/r.ts": "export const rule = (n: number) => n + 1;\n",
-      "src/index.ts": lines('export * from "./r.ts";', "export const rule = (n: number) => n * 2;"),
+      "src/r.ts": lines(
+        "export const rule = (n: number) => n + 1;",
+        "export const ext = (n: number) => n + 2;",
+        "export const destr = (n: number) => n + 3;",
+        "export const Ns = (n: number) => n + 4;",
+      ),
+      "src/b.ts": "export const x = 1;\n",
+      "src/index.ts": lines(
+        'export * from "./r.ts";',
+        "export const rule = (n: number) => n * 2;",
+        'export { ext } from "ext-pkg";',
+        "export const { destr } = { destr: (n: number) => n };",
+        'export * as Ns from "./b.ts";',
+      ),
       "src/caller.ts": lines(
-        'import { rule } from "./index.ts";',
-        "export const call = (n: number) => rule(n);",
+        'import { destr, ext, Ns, rule } from "./index.ts";',
+        "export const call = (n: number) => rule(n) + ext(n) + destr(n) + Number(Boolean(Ns));",
       ),
       "src/laws.oracle.test.ts": lines(
         IMPORT,
         law("caller", ["src/caller.ts#call"]),
-        law("remote", ["src/r.ts#rule"]),
+        law("remote-rule", ["src/r.ts#rule"]),
+        law("remote-ext", ["src/r.ts#ext"]),
+        law("remote-destr", ["src/r.ts#destr"]),
+        law("remote-ns", ["src/r.ts#Ns"]),
         law("local", ["src/index.ts#rule"]),
       ),
     });
@@ -444,18 +459,18 @@ describe("oracle/no-sibling-law-sprawl", () => {
     expect(
       folded(harness([150, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
     ).toEqual(["law-0 into law-1"]);
-    const four = harness([700, 700, 700, 700]);
-    expect(folded(four, "src/laws.oracle.test.ts")).toEqual([
+    const fourShort = harness([100, 100, 100, 100]);
+    expect(folded(fourShort, "src/laws.oracle.test.ts")).toEqual([
       "law-1 into law-0",
       "law-2 into law-0",
       "law-3 into law-0",
     ]);
-    expect(sprawl(four, "src/laws.oracle.test.ts")[0]).toContain(
-      "more than 3 laws run one harness",
-    );
-    expect(sprawl(four, "src/laws.oracle.test.ts")[0]).toEndWith(
-      "(run `starship explain oracle/no-sibling-law-sprawl`)",
-    );
+    const fourLong = harness([700, 700, 700, 700]);
+    const longMessages = sprawl(fourLong, "src/laws.oracle.test.ts");
+    expect(longMessages).toHaveLength(3);
+    expect(longMessages[0]).toContain("more than 3 laws run one harness");
+    expect(longMessages[0]).toContain("Give distinct workflows their own driver or owns list");
+    expect(longMessages[0]).toEndWith("(run `starship explain oracle/no-sibling-law-sprawl`)");
     expect(folded(harness([10, 10], "async (h) => h.run()"), "src/laws.oracle.test.ts")).toEqual([
       "law-1 into law-0",
     ]);

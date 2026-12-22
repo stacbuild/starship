@@ -805,6 +805,11 @@ describe("@stacbuild/starship/effect", () => {
         httpError("Wrong", "readonly [ErrorReporter.other] = true;"),
         httpError("Computed", "readonly [ErrorReporter.ignore] = Boolean(1);"),
         httpError("Quoted", "", '{ "httpApiStatus": 409 }'),
+        "const NOT_FOUND = 404;",
+        "const GATEWAY_ERROR = 502;",
+        httpError("ConstClient", "", "{ httpApiStatus: NOT_FOUND }"),
+        httpError("ConstServer", "", "{ httpApiStatus: GATEWAY_ERROR }"),
+        httpError("Dynamic", "", "{ httpApiStatus: Status.NotFound }"),
         httpError("ServerFault", "", "{ httpApiStatus: 500 }"),
         httpError(
           "Unavailable",
@@ -812,7 +817,17 @@ describe("@stacbuild/starship/effect", () => {
           "{ httpApiStatus: 503 }",
         ),
       ]),
-    ).toEqual(["Absent", "Reported", "Static", "Named", "Wrong", "Computed", "Quoted"]);
+    ).toEqual([
+      "Absent",
+      "Reported",
+      "Static",
+      "Named",
+      "Wrong",
+      "Computed",
+      "Quoted",
+      "ConstClient",
+      "Dynamic",
+    ]);
   });
 
   test("http-api-error-reporter-ignore accepts unwrapped true values, 5xx faults, errors without a status, tests, and testkits", () => {

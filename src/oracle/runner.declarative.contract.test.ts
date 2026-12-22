@@ -328,11 +328,21 @@ describe("declarativeBindings on schema helpers", () => {
       "src/shadowed.ts",
       lines(
         'import { Schema } from "effect";',
-        "function RegExp(pattern: string) { return new globalThis.RegExp(pattern); }",
         "export const Code = Schema.String.check(Schema.isPattern(new RegExp('^a$')));",
+        "function RegExp(pattern: string) { return new globalThis.RegExp(pattern); }",
       ),
     );
     expect(sorted(shadowed)).toEqual([]);
+
+    const destructured = declarativeBindings(
+      "src/destructured.ts",
+      lines(
+        'import { Schema } from "effect";',
+        "const { RegExp } = globalThis;",
+        "export const Code = Schema.String.check(Schema.isPattern(new RegExp('^a$')));",
+      ),
+    );
+    expect(sorted(destructured)).toEqual([]);
   });
 
   test("counts an expression-bodied schema combinator and its calls as declarative, never one with logic, a callback, or a decoder", () => {
@@ -368,6 +378,9 @@ describe("declarativeBindings on schema helpers", () => {
         "export const guard = (user: Schema.Top, req: unknown) => user.check(req, SECRET);",
         "export const nested = (order: Schema.Top) => Schema.Struct({ a: order.pipe(applyDiscount) });",
         "export const shadowed = (Item: Schema.Top) => Item.pipe(applyDiscount);",
+        "const optional = (s: Schema.Top) => Schema.NullOr(s);",
+        "export const shadowedComb = (optional: (s: Schema.Top) => Schema.Top) => optional(Schema.String);",
+        "export const shadowedNested = (optional: (s: Schema.Top) => Schema.Top) => Schema.NullOr(optional(Schema.String));",
         "export const Defaulted = (n = 1) => Schema.Literal(n);",
         "export const later = async (n: number) => Schema.Literal(n);",
         "export const endpoint = (path: string) => HttpApiEndpoint.get(path, '/x', {});",
@@ -376,7 +389,7 @@ describe("declarativeBindings on schema helpers", () => {
         "export function declared(n: number) { return Schema.Literal(n); }",
       ),
     );
-    expect(sorted(bindings)).toEqual(["between", "Item", "Strict", "strictFields"]);
+    expect(sorted(bindings)).toEqual(["between", "Item", "optional", "Strict", "strictFields"]);
   });
 
   test("follows combinators across relative imports, re-exports, and import cycles, and stops at the package boundary", () => {
