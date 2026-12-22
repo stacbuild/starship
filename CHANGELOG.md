@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/stacbuild/starship/compare/starship-v0.3.0...starship-v0.3.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **oracle:** allow strict packages with zero oracle files when all modules are declarative ([#54](https://github.com/stacbuild/starship/issues/54)) ([b926cab](https://github.com/stacbuild/starship/commit/b926cab8bb95cdc8fe95ad8deacb8f7bef19e7a8))
+
 ## [0.3.0](https://github.com/stacbuild/starship/compare/starship-v0.2.1...starship-v0.3.0) (2026-12-22)
 
 
