@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.1](https://github.com/stacbuild/starship/compare/starship-v0.2.0...starship-v0.2.1) (2026-12-22)
+
+
+### Features
+
+* starship laws CLI, platform/tooling contract boundaries, no-redundant-callee-law, and effect/http-api declarative support ([#45](https://github.com/stacbuild/starship/issues/45)) ([7373ae2](https://github.com/stacbuild/starship/commit/7373ae26a21da47c15e08310212065878397289c))
+
+
+### Bug Fixes
+
+* resolve multi-entry workspace dependencies from oracle-gaps bundles ([#47](https://github.com/stacbuild/starship/issues/47)) ([d357464](https://github.com/stacbuild/starship/commit/d357464419a520479245aca67e6acb6ef5c27ec5))
+
 ## [0.2.0](https://github.com/stacbuild/starship/compare/starship-v0.1.2...starship-v0.2.0) (2026-12-21)
 
 
