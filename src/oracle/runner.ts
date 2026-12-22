@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, Result, Schema } from "effect";
-import { declarativeBindings } from "./declarative.ts";
+import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import { isProductionFile } from "./files.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
@@ -1179,12 +1179,23 @@ async function stopPackageDaemon(
       });
 }
 
+function isDeclarativeSource(dir: string, source: string): boolean {
+  const filePath = join(dir, source);
+  try {
+    return isDeclarativeModule(filePath, readFileSync(filePath, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): OraclePackageReport {
   const { strict, exclude } = strictnessOf(options, target);
   const excluded = sourceExcluder(exclude);
   const unowned =
     strict && options.stopDaemon !== true
-      ? productionSources(target.dir).filter((source) => !excluded(source))
+      ? productionSources(target.dir).filter(
+          (source) => !excluded(source) && !isDeclarativeSource(target.dir, source),
+        )
       : [];
   if (unowned.length === 0) {
     return emptyReport(target, "skipped", 0, { strictOwnership: strict, strictExclude: exclude });

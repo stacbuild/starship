@@ -253,6 +253,7 @@ function isSchemaCombinator(
 type ModuleBindings = {
   readonly declared: ReadonlySet<string>;
   readonly combinators: ReadonlySet<string>;
+  readonly declarativeOnly: boolean;
 };
 
 type ModuleReader = {
@@ -260,7 +261,11 @@ type ModuleReader = {
   readonly modules: Map<string, ModuleBindings>;
 };
 
-const NO_BINDINGS: ModuleBindings = { declared: new Set(), combinators: new Set() };
+const NO_BINDINGS: ModuleBindings = {
+  declared: new Set(),
+  combinators: new Set(),
+  declarativeOnly: false,
+};
 
 export function declarativeBindings(filePath: string, code: string): ReadonlySet<string> {
   const program = parseProgram(filePath, code);
@@ -271,6 +276,17 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
   const read = programLoader();
   const load: LoadProgram = (file) => (file === path ? program : read(file));
   return moduleBindings(path, program, { load, modules: new Map() }).declared;
+}
+
+export function isDeclarativeModule(filePath: string, code: string): boolean {
+  const program = parseProgram(filePath, code);
+  if (program === undefined) {
+    return false;
+  }
+  const path = resolve(filePath);
+  const read = programLoader();
+  const load: LoadProgram = (file) => (file === path ? program : read(file));
+  return moduleBindings(path, program, { load, modules: new Map() }).declarativeOnly;
 }
 
 function importedCombinator(path: string, name: string, reader: ModuleReader): boolean {
@@ -341,6 +357,7 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
       combinators.has(name) || (scope.imported.has(name) && importedCombinator(path, name, reader)),
   };
   let allTopLevelDeclarative = true;
+  let declarativeOnly = true;
   let hasDeclarativeClass = false;
   for (const raw of programStatements(program)) {
     const statement =
@@ -358,7 +375,11 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
     ) {
       continue;
     }
-    if (statement.type === "FunctionDeclaration" || statement.type === "TSDeclareFunction") {
+    if (statement.type === "FunctionDeclaration") {
+      declarativeOnly = false;
+      continue;
+    }
+    if (statement.type === "TSDeclareFunction") {
       continue;
     }
     if (statement.type === "VariableDeclaration") {
@@ -376,12 +397,11 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
         ) {
           declared.add(name);
           combinators.add(name);
-        } else if (
-          name === undefined ||
-          declarator.init === null ||
-          declarator.init === undefined
-        ) {
-          allTopLevelDeclarative = false;
+        } else {
+          declarativeOnly = false;
+          if (name === undefined || declarator.init === null || declarator.init === undefined) {
+            allTopLevelDeclarative = false;
+          }
         }
       }
       continue;
@@ -396,13 +416,15 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
         hasDeclarativeClass = true;
       } else {
         allTopLevelDeclarative = false;
+        declarativeOnly = false;
       }
       continue;
     }
     allTopLevelDeclarative = false;
+    declarativeOnly = false;
   }
   if (allTopLevelDeclarative && hasDeclarativeClass) {
     declared.add("<module>");
   }
-  return { declared, combinators };
+  return { declared, combinators, declarativeOnly };
 }
