@@ -9,6 +9,7 @@ minimumReleaseAgeExcludes = ["@tanstack/oracles"]
 [fmt]
 printWidth = 100
 ignorePatterns = [
+  "actions/oracle-cache/bundle/**",
   "**/*.md",
   "**/*.mdx",
   "**/*.markdown",

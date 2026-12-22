@@ -38,7 +38,7 @@ runner share. `src/core` also has its own
 | [templates/](templates/) | starter files `starship init` copies |
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
 | [tsconfig/](tsconfig/) | the strict presets behind `@stacbuild/starship/tsconfig.json` and the `@effect/tsgo` presets behind `@stacbuild/starship/effect/tsconfig.json`, which extend them |
-| [actions/](actions/) | `oracle-cache`, the step that keeps the oracle evidence cache between CI runs: `action.yml` for GitHub Actions and `source.ts` for TanStack Source; repositories use it from a release tag, not from npm |
+| [actions/](actions/) | `oracle-cache`, the step that keeps the oracle evidence cache between CI runs: `action.yml` and `github.ts` for GitHub Actions and Depot CI, `source.ts` for TanStack Source; `bun run build:action` writes the committed `bundle/` from `github.ts`; repositories use it from a release tag, not from npm |
 | [docs/](docs/) | getting started, the adoption, CI, and oracle cache guides, the CLI, config, exports, and rules references (`bun run docs:rules` generates the rules page), the manifesto, and its influences |
 | `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts); gitignored |
 

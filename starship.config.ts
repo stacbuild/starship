@@ -53,7 +53,12 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
-    Starship.deadCode({ entry: ["actions/oracle-cache/source.ts"], ignore: ["templates/**"] }),
+    Starship.deadCode({
+      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts"],
+      ignore: ["actions/oracle-cache/bundle/**", "templates/**"],
+    }),
+    Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**"] }),
+    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**"] }),
     Starship.effect(),
     Starship.oracle({
       lock: { file: "oracles.lock" },

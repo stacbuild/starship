@@ -70,7 +70,7 @@ oracle:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.2
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
     - run: bun install --frozen-lockfile
     - run: bunx starship oracle --contexts 4
 ```
@@ -85,8 +85,8 @@ hides a change. Starship rewrites its generated Vitest config only when its cont
 config stays one of the unchanged inputs.
 
 A CI machine starts empty, so the `oracle-cache` step restores the cache before the run and saves it
-after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, TanStack Source,
-and other providers.
+after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI,
+TanStack Source, and other providers.
 
 Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
 
