@@ -1,7 +1,8 @@
-import { realpathSync } from "node:fs";
+import fs, { realpathSync } from "node:fs";
 import nodeModule from "node:module";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMainThread } from "node:worker_threads";
 
 const NOT_FOUND = new Set(["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"]);
 
@@ -11,6 +12,10 @@ const HARNESS =
   /[\\/](?:\.oracle-gaps-[^\\/]+|oracle-gaps-[^\\/]+[\\/]bundles|node_modules[\\/]\.starship-oracle)[\\/]/;
 
 const BUNDLE = /[\\/]oracle-gaps-[^\\/]+[\\/]bundles[\\/](.+)-[0-9a-f]{16}\.mjs$/;
+
+const GAP_SESSION = /[\\/]oracle-gaps[\\/](?:index|daemon)\.mjs$/;
+
+const KERNEL_VERSION = "/proc/version";
 
 function canonical(path) {
   try {
@@ -89,6 +94,32 @@ function resolveFromParents(specifier, context, nextResolve, original) {
     }
   }
   throw original;
+}
+
+function keepKernelVersionUnrecorded() {
+  const unrecorded = fs.readFileSync;
+  Object.defineProperty(fs, "readFileSync", {
+    configurable: true,
+    enumerable: true,
+    get: () => unrecorded,
+    set(recorded) {
+      const value = function (path, ...rest) {
+        const read = path === KERNEL_VERSION ? unrecorded : recorded;
+        return read.call(this, path, ...rest);
+      };
+      Object.defineProperties(value, Object.getOwnPropertyDescriptors(recorded));
+      Object.defineProperty(fs, "readFileSync", {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    },
+  });
+}
+
+if (isMainThread && GAP_SESSION.test(process.argv[1] ?? "")) {
+  keepKernelVersionUnrecorded();
 }
 
 if (
