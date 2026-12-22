@@ -17,5 +17,5 @@ runs:
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ steps.temp.outputs.dir }}/oracle-gaps-*
-        key: starship-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        key: starship-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: starship-${{ inputs.key }}-${{ runner.os }}-${{ runner.arch }}-
