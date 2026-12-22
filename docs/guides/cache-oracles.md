@@ -1,7 +1,7 @@
 # Cache oracle runs in CI
 
 Add one step before `starship oracle`, and CI recomputes only the results your change affects.
-Starship ships that step for GitHub Actions and for TanStack Source. In Starship's own GitHub CI,
+Starship ships that step for GitHub Actions, Depot CI, and TanStack Source. In Starship's own GitHub CI,
 the oracle step takes 8 min 40 s with an empty cache and 15 s when every result is reused.
 
 A local machine needs no setup: `starship oracle` keeps its cache in the OS temporary directory.
@@ -14,7 +14,7 @@ covers that part.
 Add the `oracle-cache` action before the oracle step:
 
 ```yaml
-- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.2
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
 ```
 
 A complete `.github/workflows/oracles.yml`:
@@ -41,10 +41,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.2
+      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
       - run: bun install --frozen-lockfile
       - run: bunx starship oracle --contexts 4
 ```
+
+## Depot CI
+
+Use the same step in `.depot/workflows/`:
+
+```yaml
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
+```
+
+- **Version:** use `starship-v0.3.3` or later. Depot CI restores the cache of an earlier tag but
+  never saves it.
+- **`depot ci run`:** it can restore a cache but not save one. To test the cache, start the workflow
+  from a push, a pull request, or `depot ci dispatch`.
 
 ## TanStack Source
 
@@ -59,7 +72,7 @@ oracleCache(),
 
    ```ts
    import { defineWorkflow, pullRequest, push, setup } from "@tanstack-source/ci";
-   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.2/actions/oracle-cache/source.ts";
+   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.3/actions/oracle-cache/source.ts";
 
    export default defineWorkflow("oracles", {
      on: [pullRequest({ branches: ["main"] }), push({ branches: ["main"] })],
@@ -96,20 +109,23 @@ Run CI twice on one branch and read the log of the second run:
 
 | CI | The cache step prints |
 | :--- | :--- |
-| GitHub Actions | `Cache restored from key: starship-oracle-` and the run id |
+| GitHub Actions, Depot CI | `Cache restored from key: starship-oracle-` and the run id |
 | TanStack Source | `Restored the cache starship-oracle-` and a unique id |
 
 The oracle step of the second run then takes seconds. A cache is saved only when the job passes.
 
-## Rules for both
+## Rules for every CI
 
 - **Run the oracles on pushes to `main`.** A new branch starts from the cache of `main`. Without a
   run on `main`, the first run of every pull request starts empty.
 - **Use the tag of the version you install.** When you upgrade `@stacbuild/starship`, change the
   tag too. On TanStack Source, run `src ci update --pin` again.
 - **Give each oracle job its own `key`.** Two jobs or matrix legs with the same key replace each
-  other's cache. On GitHub Actions, set `with: { key: oracle-${{ matrix.package }} }`. On TanStack
-  Source, call `oracleCache({ key: "oracle-billing" })`.
+  other's cache. On GitHub Actions and Depot CI, set
+  `with: { key: oracle-${{ matrix.package }} }`. On TanStack Source, call `oracleCache({ key: "oracle-billing" })`.
+- **Pass `TMPDIR` through Turborepo.** When the job sets `TMPDIR` and `turbo` runs the oracles, add
+  `"passThroughEnv": ["TMPDIR"]` to the task in `turbo.json`. Otherwise `starship oracle` writes its
+  cache to `/tmp`, where the step does not look.
 - **Put the step before `starship check` too** when you run it without `--fast`, because it then
   runs the oracles.
 

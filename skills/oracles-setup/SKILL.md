@@ -116,7 +116,7 @@ so an unchanged set of oracle files keeps the same config, and the gap
 check's SQLite evidence cache (`evidence.sqlite` in its state directory under
 the OS temporary directory) stays valid between cold runs. To keep
 that cache between CI runs, add Starship's `oracle-cache` step: an action on
-GitHub Actions, and the `oracleCache()` module on TanStack Source, where the
+GitHub Actions and Depot CI, and the `oracleCache()` module on TanStack Source, where the
 action does not work. The guide `docs/guides/cache-oracles.md` in the installed
 `@stacbuild/starship` package has a complete workflow for each. When the package needs a setup file (for
 `configureOracles`, below), write a config file that exports

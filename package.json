@@ -73,6 +73,8 @@
   "scripts": {
     "check": "bun scripts/check.ts",
     "build": "bun scripts/build.ts",
+    "build:action": "bun scripts/build-action.ts",
+    "build:action:check": "bun scripts/build-action.ts --check",
     "typecheck": "bun check --no-script && bun check --no-script -p src/core",
     "effect": "effect-tsgo tsc --noEmit",
     "lint": "bun src/cli/cli.ts lint",
@@ -94,6 +96,8 @@
     "vitest": "4.1.12"
   },
   "devDependencies": {
+    "@actions/cache": "6.3.0",
+    "@actions/core": "3.0.1",
     "@effect/tsgo": "0.73.4",
     "@types/bun": "1.4.4"
   }
