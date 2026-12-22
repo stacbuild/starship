@@ -77,12 +77,12 @@ jobs:
           restore-keys: bun-${{ runner.os }}-
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: /tmp/starship-oracle-cache
-          key: oracle-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'src/**') }}
-          restore-keys: oracle-v1-${{ runner.os }}-
+          path: /tmp/starship-oracle-cache/oracle-gaps-*
+          key: oracle-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'src/**') }}
+          restore-keys: oracle-v2-${{ runner.os }}-
       - run: mkdir -p "$TMPDIR"
       - run: bun install --frozen-lockfile
-      - run: bun run oracle
+      - run: bun run oracle --contexts 4
 
   check:
     name: Check

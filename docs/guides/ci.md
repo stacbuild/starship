@@ -73,12 +73,12 @@ oracle:
         node-version: 22
     - uses: actions/cache@v4
       with:
-        path: /tmp/starship-oracle-cache
-        key: oracle-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'src/**') }}
-        restore-keys: oracle-v1-${{ runner.os }}-
+        path: /tmp/starship-oracle-cache/oracle-gaps-*
+        key: oracle-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'src/**') }}
+        restore-keys: oracle-v2-${{ runner.os }}-
     - run: mkdir -p "$TMPDIR"
     - run: bun install --frozen-lockfile
-    - run: bunx starship oracle
+    - run: bunx starship oracle --contexts 4
 ```
 
 `starship oracle` runs the gap check on Node 22.15.0 or later. It runs cold by default; never pass
@@ -91,10 +91,26 @@ hides a change. Starship rewrites its generated Vitest config only when its cont
 config stays one of the unchanged inputs. To carry the cache between CI runs:
 
 - point `TMPDIR` at a fixed directory and create it before the run;
-- restore and save that directory with `actions/cache`, keyed on the lockfile and the sources;
+- restore and save its `oracle-gaps-*` state directories with `actions/cache`, keyed on the lockfile and the sources;
 - check out to the same path on every run, as GitHub-hosted runners do.
 
 Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
+
+Every environment variable is a recorded input, because Vitest reads the whole environment when it
+starts. `starship oracle` therefore drops the variables that change on every run before it starts
+the gap check: `GITHUB_*` (except `GITHUB_ACTIONS`), `RUNNER_*`, `ACTIONS_*`, `npm_package_*`, and
+the ids of shell and agent sessions. On another CI provider, unset its per-run variables, such as a
+build number, for this step. An oracle cannot read a dropped variable.
+
+The gap check numbers mutants across files in order, and a changed number is a changed input.
+`starship oracle` therefore passes the files that most oracle files load first and the files no
+oracle loads last. An edit to a file no oracle loads reuses everything. An edit to an owned file
+recomputes the oracles that load it, or that load a file after it.
+
+A change to `package.json` recomputes every unit, so a version bump always runs in full.
+
+`--contexts` sets how many mutants run at once. The default is the number of cores minus 2, which
+is 2 on a 4-core GitHub-hosted runner.
 
 ## The oracle lock
 

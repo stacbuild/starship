@@ -17,6 +17,7 @@ import { isProductionFile } from "./files.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
+import { byOracleLoads } from "./source-order.ts";
 import type { BundleOrigins } from "./vitest.ts";
 import { createOracleVitestConfig, exactIncludes, renderOracleVitestConfig } from "./vitest.ts";
 
@@ -197,8 +198,13 @@ const SOURCE_ROOT = "src";
 
 const NON_GAP_OUTCOMES = new Set(["killed", "unowned"]);
 
+const VOLATILE_ENV =
+  /^(?:_|PWD|OLDPWD|SHLVL|TERM_SESSION_ID|ITERM_SESSION_ID|INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|ImageVersion|(?:MEMORY_PRESSURE|GITHUB|RUNNER|ACTIONS|npm_package|npm_lifecycle|CLAUDE|CODEX|T3CODE)_.*)$/;
+
+const STABLE_ENV = new Set(["GITHUB_ACTIONS"]);
+
 export const SETUP_ERROR_HINT =
-  "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module-level Schema at its top crashes on load when the mutant changes that Schema: load the module with `await import(...)` inside the driver instead.";
+  "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module-level Schema at its top crashes on load when the mutant changes that Schema: load the module at the top with a caught `await import(...)` and observe a failed load in the driver instead.";
 
 const VALUE_FLAGS = new Set([
   "--authored",
@@ -256,6 +262,8 @@ const MutantResult = Schema.Struct({
   original: Schema.optionalKey(Schema.String),
   replacement: Schema.optionalKey(Schema.String),
   outcome: Schema.String,
+  class: Schema.optionalKey(Schema.String),
+  detectedOutcome: Schema.optionalKey(Schema.String),
   authored: Schema.optionalKey(Schema.Boolean),
   probeGuard: Schema.optionalKey(Schema.Boolean),
 });
@@ -516,6 +524,14 @@ function joinedList(first: ReadonlyArray<string>, rest: string | undefined): str
     .join(delimiter);
 }
 
+function stableEnv(
+  base: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
+  return Object.fromEntries(
+    Object.entries(base).filter(([name]) => STABLE_ENV.has(name) || !VOLATILE_ENV.test(name)),
+  );
+}
+
 export function oracleGapsEnv(
   base: Readonly<Record<string, string | undefined>>,
   toolchain?: string,
@@ -529,7 +545,7 @@ export function oracleGapsEnv(
       ? { STARSHIP_ORACLE_BUNDLE_ORIGINS: JSON.stringify(bundleOrigins) }
       : {};
   const env = {
-    ...base,
+    ...stableEnv(base),
     ...origins,
     STARSHIP_ORACLE_NODE_MODULES: modules.join(delimiter),
     NODE_OPTIONS: nodeOptions.includes(hook) ? nodeOptions : `${nodeOptions} ${hook}`.trim(),
@@ -965,6 +981,7 @@ function gapsArgs(
     config,
     "--out",
     out,
+    "--ordinary",
   ];
   if (options.daemon === true) {
     args.push("--daemon");
@@ -1128,6 +1145,23 @@ function writeGeneratedConfig(
   }
 }
 
+function outcomeOf(result: MutantResult): string {
+  if (result.outcome !== "uncovered") {
+    return result.outcome;
+  }
+  if (result.detectedOutcome === undefined) {
+    return "unowned";
+  }
+  return result.class === undefined ? result.detectedOutcome : "survived";
+}
+
+function withCallTreeGaps(results: GapResults): GapResults {
+  return {
+    ...results,
+    results: results.results.map((result) => ({ ...result, outcome: outcomeOf(result) })),
+  };
+}
+
 function readResults(path: string): Result.Result<GapResults, string> {
   let text: string;
   try {
@@ -1140,7 +1174,7 @@ function readResults(path: string): Result.Result<GapResults, string> {
     ? Result.fail(
         `oracle-gaps exited 0 but ${path} is not a gap report: ${decoded.failure.message}`,
       )
-    : Result.succeed(decoded.success);
+    : Result.succeed(withCallTreeGaps(decoded.success));
 }
 
 async function stopPackageDaemon(
@@ -1266,7 +1300,7 @@ async function checkPackage(
   const spawned = await spawnGaps(
     options,
     target,
-    gapsArgs(options, target, sources, config, out),
+    gapsArgs(options, target, byOracleLoads(target.dir, sources, oracleFiles), config, out),
     env,
     relay,
     (write) => {
@@ -1316,6 +1350,21 @@ async function checkPackage(
   return judge(options, target, shared, read.success);
 }
 
+function judgedFiles(
+  options: RunOracleOptions,
+  target: PackageTarget,
+  oracleFiles: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (options.sources === undefined) {
+    return oracleFiles;
+  }
+  const selected = new Set(options.sources.map((source) => source.replace(/^\.\//, "")));
+  return oracleFiles.filter((file) => {
+    const owned = ownedSources(target.dir, [file]);
+    return owned.length === 0 || owned.some((source) => selected.has(source));
+  });
+}
+
 function judge(
   options: RunOracleOptions,
   target: PackageTarget,
@@ -1361,7 +1410,7 @@ function judge(
       ],
     });
   }
-  const failures = baselineFailures(results, oracleFiles, !partial);
+  const failures = baselineFailures(results, judgedFiles(options, target, oracleFiles), !partial);
   const gaps = resultGaps(results, declarative);
   const problems = [...shared.problems];
   if (gaps.some((gap) => gap.outcome === "setup-error")) {

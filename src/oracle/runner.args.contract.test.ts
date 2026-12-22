@@ -198,6 +198,28 @@ describe("oracle file names", () => {
   });
 });
 
+describe("the oracle-gaps environment", () => {
+  test("drops the variables that change on every run and keeps the rest", () => {
+    const { NODE_OPTIONS, STARSHIP_ORACLE_NODE_MODULES, ...env } = oracleGapsEnv({
+      CI: "true",
+      CLAUDE_CODE_SESSION_ID: "session",
+      GITHUB_ACTIONS: "true",
+      GITHUB_RUN_ID: "1",
+      GITHUB_SHA: "abc",
+      GITHUB_TOKENISH: undefined,
+      INVOCATION_ID: "2",
+      ORACLE_SEED: "7",
+      PATH: "/bin",
+      RUNNER_TRACKING_ID: "3",
+      _: "/bin/bun",
+      npm_package_version: "1.0.0",
+    });
+    expect(env).toEqual({ CI: "true", GITHUB_ACTIONS: "true", ORACLE_SEED: "7", PATH: "/bin" });
+    expect(NODE_OPTIONS).toContain("--import=");
+    expect(STARSHIP_ORACLE_NODE_MODULES.length).toBeGreaterThan(0);
+  });
+});
+
 describe("replay lines", () => {
   const env = oracleGapsEnv({}, "/pkg/node_modules/.starship-oracle/modules");
   const rewrite = createReplayRewriter("/pkg dir", GENERATED_CONFIG, "node", env);

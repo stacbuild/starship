@@ -83,6 +83,26 @@ describe("starship oracle mutates the owned call tree across files", () => {
   );
 });
 
+describe("starship oracle --source", () => {
+  test(
+    "judges the named source with its own oracle files and does not ask for the others",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "both"), "@fixture/both", {
+        "src/adult.ts": ADULT,
+        "src/adult.oracle.test.ts": adultOracle(),
+        "src/clamp.ts": CLAMP_THROUGH_HELPER,
+        "src/bounds.ts": BOUNDS,
+        "src/clamp.oracle.test.ts": clampOracle(),
+      });
+      const result = await run(root, { cwd: pkg, io: capture().io, sources: ["./src/adult.ts"] });
+      expect(result.packages[0]?.failures).toEqual([]);
+      expect(result.exitCode).toBe(0);
+    },
+    E2E_TIMEOUT_MS,
+  );
+});
+
 describe("--strict-ownership", () => {
   test(
     "warns about unowned functions and orphan files by default, and fails on them when strict",
@@ -160,10 +180,10 @@ function mutant(id: string, outcome: string, source: string, fn: string) {
 
 const OWNED_AND_ORPHANED = [
   mutant("adult.ts:M1", "killed", "src/adult.ts", "isAdult"),
-  mutant("adult.ts:M2", "unowned", "src/adult.ts", "isSenior"),
-  mutant("adult.ts:M3", "unowned", "src/adult.ts", "isSenior"),
-  mutant("orphan.ts:M1", "unowned", "src/orphan.ts", "double"),
-  mutant("http.ts:M1", "unowned", "src/adapters/http.ts", "get"),
+  mutant("adult.ts:M2", "uncovered", "src/adult.ts", "isSenior"),
+  mutant("adult.ts:M3", "uncovered", "src/adult.ts", "isSenior"),
+  mutant("orphan.ts:M1", "uncovered", "src/orphan.ts", "double"),
+  mutant("http.ts:M1", "uncovered", "src/adapters/http.ts", "get"),
 ];
 
 function strictRun(

@@ -530,7 +530,7 @@ describe("schema setup errors starship oracle classifies", () => {
     expect(mixed.stdout).toContain(
       "hint: a setup-error gap means an oracle file failed to load with the mutant in place.",
     );
-    expect(mixed.stdout).toContain("`await import(...)` inside the driver");
+    expect(mixed.stdout).toContain("caught `await import(...)`");
     expect(mixed.result.packages[0]?.problems).toContain(SETUP_ERROR_HINT);
 
     const none = await fakeRun(root, pkg, [KILLED]);
