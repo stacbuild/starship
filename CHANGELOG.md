@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/stacbuild/starship/compare/starship-v0.2.1...starship-v0.3.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* split app kind into service and ui, upgrade thinShell, and ban pure modules in shells ([#52](https://github.com/stacbuild/starship/issues/52))
+
+### Features
+
+* preserve law newlines, add Option A readability lint, widen declarative Schema, and catch cross-file/sprawl laws ([#49](https://github.com/stacbuild/starship/issues/49)) ([d436e43](https://github.com/stacbuild/starship/commit/d436e4348f8d5b5cac712747d7de5f0953f478a0))
+* split app kind into service and ui, upgrade thinShell, and ban pure modules in shells ([#52](https://github.com/stacbuild/starship/issues/52)) ([54619ba](https://github.com/stacbuild/starship/commit/54619ba4d1a84488976671457e0233f6bf1cb625))
+
 ## [0.2.1](https://github.com/stacbuild/starship/compare/starship-v0.2.0...starship-v0.2.1) (2026-12-22)
 
 
