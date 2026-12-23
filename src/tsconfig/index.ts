@@ -4,6 +4,7 @@ export {
   type TsconfigFinding,
   type TsconfigReport,
 } from "./check.ts";
+export { typecheckProjects } from "./projects.ts";
 export {
   resolveTsconfig,
   tsconfigResolver,

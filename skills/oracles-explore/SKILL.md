@@ -374,8 +374,8 @@ approve it.
    Follow `oracles-design` from its first step: the law, then the model, the
    histories, the driver, and the check, all imported from `@stacbuild/starship/oracle`.
    As you build, tell the developer briefly what each part is for. Run
-   `starship lint` and the package's typecheck on the file: Bun strips
-   types without checking them. Send a short update at each part, as a
+   `starship lint` on the file and `starship typecheck`: Bun strips types
+   without checking them. Send a short update at each part, as a
    statement with no question in it.
 
 3. **Run it on the unchanged code with `starship oracle`** (`oracles-setup`

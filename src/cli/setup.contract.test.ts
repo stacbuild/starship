@@ -290,11 +290,12 @@ describe("setup self-check and unified check command", () => {
     expect(Result.isFailure(parseCheckArgs(["--only"]))).toBe(true);
   });
 
-  test("synchronous runCheck and runCli reject async lint/oracle steps clearly", () => {
+  test("synchronous runCheck and runCli reject async steps clearly", () => {
     const dir = makeRepo();
     const syncCheck = runCheck(dir, { steps: ["lint"] });
     expect(syncCheck.exitCode).toBe(1);
     expect(syncCheck.stderr).toContain("runCheckCommand");
+    expect(runCheck(dir, { steps: ["typecheck", "format"] }).stderr).toContain("typecheck, format");
 
     const syncCli = runCli(["check", "--only=lint"], dir);
     expect(syncCli.exitCode).toBe(1);
@@ -315,6 +316,14 @@ describe("setup self-check and unified check command", () => {
       io: io1.io,
       today: "2026-06-01",
       bunVersion: "1.5.0",
+      runTypecheckStep: async () => {
+        calls.push("typecheck");
+        return 0;
+      },
+      runFormatStep: async () => {
+        calls.push("format");
+        return 0;
+      },
       runLintStep: async () => {
         calls.push("lint");
         return 0;
@@ -325,7 +334,7 @@ describe("setup self-check and unified check command", () => {
       },
     });
     expect(ok).toBe(0);
-    expect(calls).toEqual(["lint", "oracle"]);
+    expect(calls).toEqual(["typecheck", "format", "lint", "oracle"]);
     expect(io1.stdout()).toContain("✓ check: passed");
 
     calls.length = 0;
@@ -337,6 +346,14 @@ describe("setup self-check and unified check command", () => {
     const fast = await runCheckCommand(["--fast"], dir, {
       io: ioFast.io,
       today: "2026-06-01",
+      runTypecheckStep: async () => {
+        calls.push("typecheck");
+        return 0;
+      },
+      runFormatStep: async () => {
+        calls.push("format");
+        return 0;
+      },
       runLintStep: async () => {
         calls.push("lint");
         return 0;
@@ -347,7 +364,7 @@ describe("setup self-check and unified check command", () => {
       },
     });
     expect(fast).toBe(0);
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["typecheck", "format", "lint"]);
 
     calls.length = 0;
     writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
@@ -356,6 +373,14 @@ describe("setup self-check and unified check command", () => {
       io: ioNonBlocking.io,
       today: "2026-06-01",
       bunVersion: "1.5.0",
+      runTypecheckStep: async () => {
+        calls.push("typecheck");
+        return 0;
+      },
+      runFormatStep: async () => {
+        calls.push("format");
+        return 0;
+      },
       runLintStep: async () => {
         calls.push("lint");
         return 2;
@@ -366,7 +391,7 @@ describe("setup self-check and unified check command", () => {
       },
     });
     expect(maxExit).toBe(2);
-    expect(calls).toEqual(["lint", "oracle"]);
+    expect(calls).toEqual(["typecheck", "format", "lint", "oracle"]);
     expect(ioNonBlocking.stdout()).toContain("starship/stale-oxlint-config");
     expect(ioNonBlocking.stdout()).toContain("✗ check: failed (exit 2)");
     rmSync(join(dir, "oxlint.config.ts"));

@@ -644,7 +644,7 @@ text file git lists), [`@stacbuild/starship/sunset`](reference/exports.md#sunset
 checker), [`@stacbuild/starship/papercut`](reference/exports.md#papercut) (`papercuts.yaml` Effect Schema + generated JSON
 Schema, `log-papercut` skill, schema check, `triage`), and [`@stacbuild/starship/cli`](reference/exports.md#cli)
 (`starship init`, `starship check`, `starship dag`, `starship explain`,
-`starship lint`, `starship oracle`, `starship oracle lock`, `starship schemas`,
+`starship typecheck`, `starship lint`, `starship oracle`, `starship oracle lock`, `starship schemas`,
 and `starship papercut triage`; see the [CLI reference](reference/cli.md)).
 
 ---
@@ -727,8 +727,8 @@ continuous loops:
      the resolved entries.
 
 3. **The Refactor-First Static Loop (lint/type signal → clean code)** ([`@stacbuild/starship/lint`](reference/exports.md#lint) + [`@stacbuild/starship/effect`](reference/exports.md#effect) + [`@stacbuild/starship/dag`](reference/exports.md#dag))
-   - Strict typecheck, `@effect/tsgo`, workspace DAG checks, and `starship lint`
-     run in seconds across both production and test code. Violations trigger
+   - `starship check` runs the strict typecheck with `@effect/tsgo`, the format
+     check, workspace DAG checks, and `starship lint` in seconds across both production and test code. Violations trigger
      clean refactors rather than rule exceptions, keeping one uniform style that
      agents imitate on the first pass.
 

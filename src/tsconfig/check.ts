@@ -1,8 +1,8 @@
 import { basename } from "node:path";
 import type { PolicyFinding, RuleMeta, StarshipConfig, TsconfigWorkspace } from "../core/index.ts";
-import { compilePolicy, evaluateTsconfigs, matchGlobWithin, packLayers } from "../core/index.ts";
-import { discoverWorkspaces, listRepoFiles, ownerDir } from "../dag/index.ts";
+import { evaluateTsconfigs, packLayers } from "../core/index.ts";
 import { tsconfigResolver } from "./resolve.ts";
+import { declaredFiles } from "./workspace-files.ts";
 
 export type TsconfigFinding = {
   readonly rule: string;
@@ -42,28 +42,9 @@ export function checkTsconfigs(
   config: StarshipConfig,
   options: CheckTsconfigsOptions = {},
 ): TsconfigReport {
-  const pack = packLayers(config).tsconfig;
-  const exclude = pack?.exclude ?? [];
-  const excluded = (file: string): boolean =>
-    exclude.some((pattern) => matchGlobWithin(pattern, file));
-  const discovered = discoverWorkspaces(root).workspaces;
-  const declared = compilePolicy(
-    config,
-    discovered.map(({ name, dir }) => ({ name, dir })),
-  ).workspaces;
-  const dirs = discovered.map((workspace) => workspace.dir);
-  const owned = new Map<string, Array<string>>();
-  for (const file of options.files ?? listRepoFiles(root)) {
-    const owner = ownerDir(dirs, file);
-    if (owner !== undefined) {
-      const list = owned.get(owner) ?? [];
-      list.push(file);
-      owned.set(owner, list);
-    }
-  }
+  const { workspaces: declared, excluded } = declaredFiles(root, config, options.files);
   const resolveTsconfig = tsconfigResolver(root);
-  const workspaces = declared.map((workspace): TsconfigWorkspace => {
-    const files = owned.get(workspace.dir) ?? [];
+  const workspaces = declared.map(({ workspace, files }): TsconfigWorkspace => {
     const tsconfigs = files.filter((file) => TSCONFIG_FILE.test(basename(file)) && !excluded(file));
     const resolved = tsconfigs
       .map(resolveTsconfig)
@@ -76,7 +57,7 @@ export function checkTsconfigs(
       tsconfigs: resolved,
     };
   });
-  const relax = pack?.relax ?? [];
+  const relax = packLayers(config).tsconfig?.relax ?? [];
   const effect = config.packs.some((candidate) => candidate.pack === "effect");
   return {
     checked: workspaces.flatMap((workspace) => workspace.tsconfigs.map(({ file }) => file)),

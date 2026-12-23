@@ -13,8 +13,9 @@ Skills live in `.agents/skills` (symlinked into `.claude/skills`; `starship init
 
 ## Commands
 
-- `bun run check`: full CI gate (typecheck, Effect diagnostics, lint, tests, builds, format, and `starship check`).
-- `bunx starship check`: verifies Starship setup and runs every enabled check end to end (`--fast` skips lint and oracle when CI splits them across parallel jobs).
+- `bun run check`: full CI gate (`starship check`, then the repository's own tests and builds).
+- `bunx starship check`: types and Effect diagnostics, format, lint, boundaries, dead code, ledgers, `oracles.lock`, and every oracle, over the whole workspace (`--fast` skips the oracles). No workspace needs its own `typecheck`, `lint`, or `oracle` script.
+- `bunx starship typecheck`: the types of every workspace, with Effect diagnostics when `Starship.effect()` is in `packs`.
 - `bunx starship lint`: Oxlint through `bun lint`, compiled automatically from [starship.config.ts](starship.config.ts).
 - `bunx starship oracle`: runs every `*.oracle.test.ts` file through the gap check; it fails on a failing oracle, a surviving mutant, or a gap.
 - `bunx starship explain <rule-id>`: prints why a rule exists, its fixes ranked `[safe]`, `[care]`, `[person]`, and an example.

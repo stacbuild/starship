@@ -26,13 +26,15 @@ code, and the `oracles-*` skills for oracle work.
 
 ## Commands
 
-- `bun run check`: typecheck, Effect diagnostics, lint, tests, oracles, build,
-  format check, the rules reference check, and `starship check` (the CI gate).
+- `bun run check`: `starship check --fast`, tests, oracles, build, the action
+  bundle check, and the rules reference check (the CI gate).
   Run it before opening a PR.
 - `bun run build`: writes the publishable package to `dist/` (see
   [Dependencies and releases](#dependencies-and-releases)).
-- `bun run typecheck`, `bun run effect`, `bun run lint`, `bun run test`,
-  `bun run oracle`, `bun run starship:check`: one step each.
+- `bun run starship:check`: `starship check --fast`, which holds the types and
+  Effect diagnostics, format, lint, and every other step but the oracles.
+- `bun run typecheck`, `bun run lint`, `bun run test`, `bun run oracle`: one
+  step each.
 - `bun run starship <command>`: the CLI from source (`dag`, `explain <rule-id>`,
   `schemas`, `papercut triage`).
 - `bun run starship explain <rule-id>`: a rule's reason, its fixes ranked

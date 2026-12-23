@@ -1,6 +1,6 @@
 # CLI reference
 
-The `starship` binary runs from the repository root or any directory below it. `check`, `next`,
+The `starship` binary runs from the repository root or any directory below it. `check`, `typecheck`, `next`,
 `dag`, `explain`, `laws`, `oracle lock`, and `papercut triage` find the root by walking up to the first
 directory that holds `.git`, `starship.config.ts`, `sunsets.yaml`, or `papercuts.yaml`. `init` writes into
 the working directory, and `lint` and `oracle` start from it.
@@ -11,10 +11,11 @@ starship <command> [options]
 
 | Command | Purpose |
 | :--- | :--- |
-| [`check`](#check) | Verify the config, the workspace DAG, and what the packs declare |
+| [`check`](#check) | Run every check: types, format, lint, oracles, and what the packs declare |
 | [`next`](#next) | Print the one next objective toward Full Starship |
 | [`dag`](#dag) | Print the workspace dependency graph |
 | [`explain`](#explain) | Explain a rule, or list every rule |
+| [`typecheck`](#typecheck) | Check the types, and the Effect diagnostics, of every workspace |
 | [`lint`](#lint) | Run Oxlint with the Starship policy |
 | [`oracle`](#oracle) | Run oracle files through the gap check |
 | [`oracle lock`](#oracle-lock) | Write every oracle law into the lock file |
@@ -36,7 +37,7 @@ An unknown command or flag prints the usage and exits 1.
 starship check [--only <steps> | --fast] [--skip-commands] [--warn-due]
 ```
 
-Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 when linting, no
+Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
 stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, and no retired lint rule
 such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`), then runs every
 enabled step in order:
@@ -51,6 +52,8 @@ enabled step in order:
 | `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag |
 | `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
+| `typecheck` | always | [`starship typecheck`](#typecheck) |
+| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml` |
 | `lint` | always | `starship lint` |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
 
@@ -62,14 +65,14 @@ git repository, a walk of the tree). The `context` step does not run the prose r
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
-setup or lint/oracle refusal errors, and `3` on an internal oracle gap-check error. A blocking
-config failure skips the remaining steps and exits `2`; a Bun-version failure skips only `lint` and
-still runs the other steps.
+setup errors, on a refusal by `typecheck`, `lint`, or `oracle`, and on a file `bun fmt` cannot parse, and `3` on an internal oracle gap-check error. A blocking
+config failure skips the remaining steps and exits `2`; a Bun-version failure skips `lint`, fails
+`typecheck` and `format`, and still runs the other steps.
 
 | Option | Effect |
 | :--- | :--- |
-| `--fast` | Run only the fast repo-wide steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`) and skip `lint` and `oracle` (for CI pipelines that split `lint` and `oracle` per workspace). |
-| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--fast` | Run every step but `oracle`, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
+| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
 
@@ -85,7 +88,8 @@ starship next [--json]
 
 Prints one objective: the single next thing that moves the repository toward Full Starship. An
 agent loops `bunx starship next` until it exits 0, fixes each objective, and stops at a human gate.
-`next` reads the repository and runs `starship lint` and `starship oracle`; it never writes
+`next` reads the repository and runs `starship typecheck`, `bun fmt --check`, `starship lint`, and
+`starship oracle`; it never writes
 `starship.config.ts` or `oracles.lock`.
 
 | Exit | Meaning |
@@ -109,10 +113,11 @@ steps run only once the earlier layers are clean:
 2. **Lock gate:** when `Starship.oracle({ lock })` is set and the oracle laws differ from the lock
    file, `next` stops at a `HumanGate` that lists the added, changed, and removed law ids. A lock
    file that cannot be read is an `inputs` cluster instead.
-3. **Fast steps:** `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, and `e2e`, the
-   steps `starship check --fast` runs. An `inputs` or `architecture` cluster stops here, before
-   lint and oracle run.
-4. **Lint:** `starship lint` with a JSON report. Only `error` diagnostics count. A lint run that
+3. **Pack steps:** `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, and `e2e`. An `inputs` or `architecture` cluster stops here, before
+   the steps below run.
+4. **Types, format, and lint:** each type error is a blocking `starship/type-error`, a checker that
+   cannot start is `starship/typecheck-run`, and each file `bun fmt` would change is
+   `starship/unformatted`. `starship lint` runs with a JSON report. Only `error` diagnostics count. A lint run that
    fails without an error diagnostic becomes a blocking `starship/lint-run` cluster. Any cluster
    in `inputs`, `architecture`, `static`, or `specs` stops here, before the oracle step.
 5. **Oracle:** `starship oracle --json` when `Starship.oracle()` is declared. A failing package
@@ -135,7 +140,7 @@ refactoring guard note the lint message carries, and a verify command:
 
 | Cluster from | Verify |
 | :--- | :--- |
-| `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock` | `starship check --only <step>` |
+| `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format` | `starship check --only <step>` |
 | lint | `starship lint <up to 5 files>` |
 | oracle | `starship oracle <package>` |
 
@@ -193,6 +198,34 @@ starship/kind-matrix
     finding: @acme/model (shared) depends on @acme/db (platform)
     fixed: @acme/db depends on @acme/model, and @acme/model keeps only pure values.
 ```
+
+## typecheck
+
+```text
+starship typecheck
+```
+
+Checks the types of every declared workspace from the repository root, up to four projects at a time.
+A project is each tracked `tsconfig.json` in a declared workspace, nested ones included, and each
+tsconfig its `references` name. `Starship.tsconfig({ exclude })` leaves a tsconfig out. A solution
+tsconfig (`"files": []`) adds only its references.
+
+| `packs` | Checker |
+| :--- | :--- |
+| With `Starship.effect()` | `effect-tsgo tsrs --noEmit` from the installed `@effect/tsgo`: TypeScript errors and Effect diagnostics in one pass |
+| Without it | `bun check` |
+
+A project whose tsconfig loads no `@effect/language-service` plugin gets the TypeScript errors
+alone, so a workspace without Effect needs no setting. `@effect/tsgo` ships the checker in its platform
+package: the first run downloads nothing. It has no build for Linux on musl, such as Alpine.
+
+An error in a file that several projects import prints once.
+
+A `check` or `fmt` script in `package.json` never replaces the checker or the formatter.
+
+Exit codes: 0 when every project passes; 1 on a type error or an Effect diagnostic that fails the
+compiler; 2 when `starship.config.ts` does not load, `@effect/tsgo` is missing with
+`Starship.effect()`, or a checker stops without a diagnostic.
 
 ## lint
 

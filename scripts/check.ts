@@ -1,14 +1,10 @@
 const STEPS: ReadonlyArray<string> = [
-  "typecheck",
-  "effect",
-  "lint",
+  "starship:check",
   "test",
   "oracle",
   "build",
   "build:action:check",
-  "format:check",
   "docs:rules:check",
-  "starship:check",
 ];
 
 const failed: Array<string> = [];

@@ -34,13 +34,17 @@ import {
   lockWorkspaces,
 } from "./check-reports.ts";
 import { findRepoRoot, processIo, ruleSources, runLint, runOracleCommand } from "./commands.ts";
+import type { FormatRun } from "./format.ts";
+import { checkFormat } from "./format.ts";
 import {
+  formatFindings,
   lintFindings,
   lintRunFinding,
   lockFindings,
   oracleFindings,
   OracleRunJson,
   stepFindings,
+  typecheckFindings,
   withGuards,
 } from "./next-findings.ts";
 import { formatNextError, formatNextText } from "./objective-text.ts";
@@ -49,11 +53,15 @@ import { declaresOracle } from "./packs.ts";
 import { repoSignals, rootDependencies } from "./repo-signals.ts";
 import type { SetupFinding, SetupRuleId } from "./setup.ts";
 import { checkSetup, SETUP_RULE_META } from "./setup.ts";
+import type { TypecheckRun } from "./typecheck.ts";
+import { checkTypes } from "./typecheck.ts";
 
 export type NextRun = { readonly exitCode: number; readonly report: string };
 
 export type NextCommandDeps = {
   readonly io?: OracleIo;
+  readonly checkTypes?: (root: string, config: StarshipConfig) => Promise<TypecheckRun>;
+  readonly checkFormat?: (root: string) => Promise<FormatRun>;
   readonly runLintReport?: (root: string) => Promise<NextRun>;
   readonly runOracleReport?: (root: string) => Promise<NextRun>;
   readonly today?: string;
@@ -66,6 +74,8 @@ type Session = {
   readonly root: string;
   readonly today: string;
   readonly bunVersion: string | undefined;
+  readonly checkTypes: (root: string, config: StarshipConfig) => Promise<TypecheckRun>;
+  readonly checkFormat: (root: string) => Promise<FormatRun>;
   readonly runLintReport: (root: string) => Promise<NextRun>;
   readonly runOracleReport: (root: string) => Promise<NextRun>;
 };
@@ -323,6 +333,11 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
     return early;
   }
 
+  const types = await session.checkTypes(root, config);
+  const format = await session.checkFormat(root);
+  evaluated.push("typecheck", "format");
+  found.push(...typecheckFindings(types, policy), ...formatFindings(format));
+
   const lintRun = await session.runLintReport(root);
   const lint = decodeLint(lintRun.report);
   if (Result.isFailure(lint)) {
@@ -441,6 +456,8 @@ export async function runNextCommand(
       root: findRepoRoot(cwd),
       today: deps.today ?? todayIsoDate(),
       bunVersion: deps.bunVersion,
+      checkTypes: deps.checkTypes ?? checkTypes,
+      checkFormat: deps.checkFormat ?? checkFormat,
       runLintReport: deps.runLintReport ?? lintReportOf,
       runOracleReport: deps.runOracleReport ?? oracleReportOf(io),
     });

@@ -153,7 +153,8 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship-effect/no-ambient-time-or-random",
     ],
   ],
-  ["static", "blocking", ["starship/lint-run"]],
+  ["static", "blocking", ["starship/lint-run", "starship/type-error", "starship/typecheck-run"]],
+  ["static", "cosmetic", ["starship/unformatted"]],
   [
     "static",
     "structural",
@@ -257,6 +258,8 @@ const STEPS: ReadonlyArray<NextStep> = [
   "lock",
   "lint",
   "oracle",
+  "typecheck",
+  "format",
 ];
 
 const KINDS: ReadonlyArray<StarshipKind> = [

@@ -101,7 +101,7 @@ diff. This search is your main job.
   belongs in and the law that should own it.
 - **Unchecked TypeScript in oracle files.** Bun strips types without
   checking them. Check that the package's `tsconfig.json` covers the oracle
-  files, and that its typecheck and `effect-tsgo` pass without `@ts-ignore` or
+  files, and that `starship typecheck` passes without `@ts-ignore` or
   `@ts-expect-error`.
 - **Runtime imported around the facade.** An oracle file or a helper that
   reaches `@tanstack/oracles` or `fast-check` other than through

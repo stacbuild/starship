@@ -127,8 +127,7 @@ only Starship 0.4.0 and earlier wrote: `No cache found` for that key is normal.
   tag too. On TanStack Source, run `src ci update --pin` again.
 - **Install first.** `npm ci` deletes `node_modules`, and a restored engine with it.
 - **Keep the workspace root at the root of the repository.** The step looks for the engine there.
-- **Put the step before `starship check` too** when you run it without `--fast`, because it then
-  runs the oracles.
+- **Put the step before `starship check`.** It runs the oracles unless you pass `--fast`.
 
 ## When a run is still slow
 

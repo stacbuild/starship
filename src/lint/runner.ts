@@ -76,7 +76,7 @@ export function findLegacyOxlintConfig(cwd: string): string | undefined {
 
 export function bunVersionProblem(version: string): string | undefined {
   return Bun.semver.order(version, MIN_BUN_VERSION) < 0
-    ? `bun lint is built into Bun ${MIN_BUN_VERSION} and later, and this is Bun ${version}; run \`bun upgrade\``
+    ? `Starship needs Bun ${MIN_BUN_VERSION} or later, and this is Bun ${version}; run \`bun upgrade\``
     : undefined;
 }
 

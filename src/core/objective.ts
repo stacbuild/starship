@@ -27,6 +27,8 @@ export const NextStep = Schema.Literals([
   "deadcode",
   "e2e",
   "lock",
+  "typecheck",
+  "format",
   "lint",
   "oracle",
 ]);
@@ -161,6 +163,9 @@ export const NEXT_RULES = {
   ledgerSchema: "starship/ledger-schema",
   lockInvalid: "starship/lock-invalid",
   lintRun: "starship/lint-run",
+  typeError: "starship/type-error",
+  typecheckRun: "starship/typecheck-run",
+  unformatted: "starship/unformatted",
   sunset: "starship/sunset",
   context: "starship/context",
   oracleFailure: "oracle/failure",
@@ -221,7 +226,12 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship-effect/no-ambient-time-or-random",
     ],
   },
-  { layer: "static", fixClass: "blocking", rules: [NEXT_RULES.lintRun] },
+  {
+    layer: "static",
+    fixClass: "blocking",
+    rules: [NEXT_RULES.lintRun, NEXT_RULES.typeError, NEXT_RULES.typecheckRun],
+  },
+  { layer: "static", fixClass: "cosmetic", rules: [NEXT_RULES.unformatted] },
   {
     layer: "static",
     fixClass: "structural",

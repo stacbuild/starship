@@ -39,13 +39,13 @@ const LEDGER_SCHEMA_PLACEHOLDERS: ReadonlyArray<string> = [
 export const SETUP_RULE_META = {
   "starship/bun-version": {
     id: "starship/bun-version",
-    why: "Starship lint uses bun lint built into Bun 1.5.0 and later.",
+    why: "Starship runs the bun check, bun fmt, and bun lint built into Bun 1.5.0 and later.",
     ways: [
       { safety: "safe", text: "Upgrade Bun to 1.5.0 or later with `bun upgrade`." },
       { safety: "person", text: "Pin `packageManager` and `engines.bun` to >= 1.5.0." },
     ],
     example: {
-      finding: "bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4",
+      finding: "Starship needs Bun 1.5.0 or later, and this is Bun 1.4.4",
       fixed: "Bun 1.5.0 active on PATH",
     },
   },

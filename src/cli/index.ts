@@ -15,6 +15,7 @@ export {
   runDag,
   runFastCheck,
   runPapercutTriage,
+  SYNC_CHECK_STEPS,
 } from "./check.ts";
 export type { CheckCommandDeps, RuleSource } from "./commands.ts";
 export {
@@ -30,6 +31,8 @@ export {
 } from "./commands.ts";
 export type { LawsArgs } from "./laws.ts";
 export { LAWS_USAGE, parseLawsArgs, runLaws } from "./laws.ts";
+export type { FormatRun } from "./format.ts";
+export { checkFormat, FORMAT_RULE_META } from "./format.ts";
 export { generateLintConfig } from "./lint-config.ts";
 export type { NextCommandDeps, NextRun } from "./next.ts";
 export { runNextCommand } from "./next.ts";
@@ -45,3 +48,5 @@ export type {
   SetupRuleId,
 } from "./setup.ts";
 export { checkSetup, SETUP_RULE_META } from "./setup.ts";
+export type { ProjectTypes, TypecheckRun, TypeDiagnostic } from "./typecheck.ts";
+export { checkTypes, runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";

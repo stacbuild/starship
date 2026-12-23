@@ -136,7 +136,7 @@ describe("@stacbuild/starship/cli", () => {
     );
     expect(readFileSync(join(dir, "GLOSSARY.md"), "utf8")).toBe("# Custom Glossary\n");
     const formatNote =
-      "Starship wrote the created files in its own format; run your formatter (for example `bun fmt`) when the repository has a formatter config.\n";
+      "Starship wrote the created files in its own format; run `bun fmt` before `starship check`, which fails on an unformatted file.\n";
     expect(init.stdout).toEndWith(formatNote);
     expect(runInit(dir).stdout).not.toContain(formatNote);
 

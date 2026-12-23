@@ -15,6 +15,7 @@ export type ResolvedChain = {
   readonly origins: Readonly<Record<string, string>>;
   readonly paths: TsconfigPaths | undefined;
   readonly isSolution: boolean;
+  readonly references: ReadonlyArray<string>;
 };
 
 export type UnresolvedChain = { readonly file: string; readonly error: string };
@@ -28,6 +29,7 @@ const TsconfigFile = Schema.Struct({
   compilerOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   files: Schema.optionalKey(Schema.Array(Schema.String)),
   include: Schema.optionalKey(Schema.Array(Schema.String)),
+  references: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String }))),
 });
 
 type TsconfigFile = typeof TsconfigFile.Type;
@@ -175,6 +177,10 @@ export function tsconfigResolver(root: string): TsconfigResolver {
       ),
       paths: pathsOf(chain.success),
       isSolution,
+      references:
+        own !== undefined && Result.isSuccess(own)
+          ? (own.success.references ?? []).map(({ path }) => path)
+          : [],
     };
   };
 }

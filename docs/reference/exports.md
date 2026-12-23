@@ -44,7 +44,7 @@ what each file is:
 | :--- | :--- |
 | `Objective` | The Effect Schema tagged union of the five objectives: `Setup`, `HumanGate`, `Cluster`, `Rung`, and `Done`. Build one with `Objective.cases.<Tag>.make` and branch with `Objective.match`. |
 | `NextReport`, `NextError`, `NextOutput` | The `starship next --json` report (version, status, objective, remaining clusters and findings, rung states, and evaluated and skipped steps), its error shape, and their union. Decode stdout with `Schema.decodeUnknownSync(Schema.fromJsonString(NextOutput))`. |
-| `PyramidLayer`, `FixClass`, `NextStep`, `SetupBlocks`, `NEXT_RULES` | The ranking vocabulary: layers `inputs`, `architecture`, `static`, `specs`, and `context`; fix classes `blocking`, `structural`, `local`, and `cosmetic`; the check steps; and the rule ids `next` gives findings that have no rule of their own, such as `starship/lint-run` and `oracle/failure`. |
+| `PyramidLayer`, `FixClass`, `NextStep`, `SetupBlocks`, `NEXT_RULES` | The ranking vocabulary: layers `inputs`, `architecture`, `static`, `specs`, and `context`; fix classes `blocking`, `structural`, `local`, and `cosmetic`; the check steps; and the rule ids `next` gives findings that have no rule of their own, such as `starship/lint-run`, `starship/type-error`, and `oracle/failure`. |
 | `classifyRule` | The layer and fix class of a rule id. A custom rule id is `architecture`, `structural`. |
 | `clusterFindings`, `rankClusters` | Group findings by rule and scope into clusters of at most 5 files and 10 samples, and sort clusters by layer, fix class, workspace kind, findings, rule id, and key. |
 | `chooseObjective` | The one objective: a setup finding, then the oracle-lock gate, then the top cluster (or a person-only gate), then the next rung, else `Done`. |
@@ -93,8 +93,8 @@ what each file is:
 Each preset has two exports so the public name stays stable. Hosts extend `tsconfig.json`, so
 Starship can change how it composes the options behind that name without a host editing its
 `extends`. `tsconfig.base.json` holds the options; Starship's own root `tsconfig.json` extends
-the Effect base directly, and a host may too. Run diagnostics with `effect-tsgo tsc --noEmit` from
-`@effect/tsgo`. The `tsconfig` check step requires the strict floor whichever preset a host
+the Effect base directly, and a host may too. `starship typecheck` runs the diagnostics with
+`effect-tsgo tsrs` from `@effect/tsgo`. The `tsconfig` check step requires the strict floor whichever preset a host
 extends, and with `Starship.effect()` it also requires the Effect plugin.
 
 ## oracle
@@ -137,5 +137,5 @@ package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/orac
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/cli` | Command entrypoints and helpers: `runCheckCommand` (full async `starship check` including `lint` and `oracle`), `runNextCommand` (`starship next`, with injectable lint and oracle runs through `NextCommandDeps` and `NextRun`), `runLint`, `runOracleCommand`, the synchronous subset (`runCli`, `runCheck`, `runFastCheck`, `runDag`, `runExplain`, `runInit`, `runOracleLock`, `runLaws`, `runSchemas`, `runPapercutTriage`), plus `parseLawsArgs` and `LAWS_USAGE` for `starship laws`, `checkSetup`, `SETUP_RULE_META`, `generateLintConfig`, `parseCheckArgs`, `CHECK_STEPS`, `FAST_CHECK_STEPS`, `enabledCheckSteps`, `ruleSources`, and `starshipVersion`. |
+| `@stacbuild/starship/cli` | Command entrypoints and helpers: `runCheckCommand` (full async `starship check` including `typecheck`, `format`, `lint`, and `oracle`), `runNextCommand` (`starship next`, with injectable type, format, lint, and oracle runs through `NextCommandDeps`, `TypecheckRun`, `FormatRun`, and `NextRun`), `runTypecheck`, `checkTypes`, `checkFormat`, `runLint`, `runOracleCommand`, the synchronous subset (`runCli`, `runCheck`, `runFastCheck`, `runDag`, `runExplain`, `runInit`, `runOracleLock`, `runLaws`, `runSchemas`, `runPapercutTriage`), plus `parseLawsArgs` and `LAWS_USAGE` for `starship laws`, `checkSetup`, `SETUP_RULE_META`, `TYPECHECK_RULE_META`, `FORMAT_RULE_META`, `generateLintConfig`, `parseCheckArgs`, `CHECK_STEPS`, `FAST_CHECK_STEPS` (all but `oracle`), `SYNC_CHECK_STEPS` (the steps `runCheck` runs), `enabledCheckSteps`, `ruleSources`, and `starshipVersion`. |
 | `@stacbuild/starship/package.json` | The package manifest. Starship resolves its own skills, templates, schemas, and version through it. |
