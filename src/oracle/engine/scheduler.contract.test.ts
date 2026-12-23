@@ -106,8 +106,20 @@ describe("the engine's queue", () => {
     const runner = runnerWith("own");
     expect(chosenBy(runner, others)).toBe(own.id);
     expect(chosenBy(runner, others)).toBe(long.id);
-    expect(chosenBy(runner, others)).toEqual({ kind: "nothing" });
+    expect(chosenBy(runner, others)).toMatchObject({ kind: "wait" });
     expect(chosenBy(runnerWith("held"))).toBe(held.id);
+  });
+
+  test("takes up a small task once the runners with its file have been busy for long", () => {
+    const small = queued(search("held"), 5);
+    const endless = queued(search("held"), 1);
+    const { chosenBy } = scheduled(small);
+    const stuck: RunnerState = {
+      bundles: new Set(["held"]),
+      running: { queued: endless, since: 0 },
+    };
+    expect(chosenBy(runnerWith(), [stuck], 10)).toMatchObject({ kind: "wait" });
+    expect(chosenBy(runnerWith(), [stuck], 500)).toBe(small.id);
   });
 
   test("puts the whole run of a long file before the searches in other files", () => {

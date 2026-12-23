@@ -8,6 +8,8 @@ import type { FileCases, OracleFile } from "./unmutated.ts";
 
 export type FoundRejection = { readonly file: string; readonly rejection: Rejection };
 
+export type TrialEnding = FoundRejection | "cut" | undefined;
+
 type Trial = {
   readonly mutant: Mutant;
   readonly files: Array<OracleFile>;
@@ -15,7 +17,7 @@ type Trial = {
   file: number;
   round: number;
   isOpen: boolean;
-  found: FoundRejection | undefined;
+  ending: TrialEnding;
 };
 
 type TrialsInput = {
@@ -34,7 +36,7 @@ type Trials = {
   readonly knowOwners: () => void;
   readonly isOpen: (mutant: Mutant) => boolean;
   readonly follow: (onSettled: (mutant: Mutant) => void) => void;
-  readonly foundFor: (mutant: Mutant) => FoundRejection | undefined;
+  readonly endingOf: (mutant: Mutant) => TrialEnding;
   readonly finished: Promise<void>;
 };
 
@@ -104,9 +106,9 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     }
   };
 
-  const settle = (trial: Trial, found?: FoundRejection): void => {
+  const settle = (trial: Trial, ending?: TrialEnding): void => {
     trial.isOpen = false;
-    trial.found = found;
+    trial.ending = ending;
     left -= 1;
     onSettled?.(trial.mutant);
   };
@@ -232,7 +234,7 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     for (const number of unclear) {
       const trial = byNumber.get(number);
       if (trial !== undefined) {
-        settle(trial);
+        settle(trial, "cut");
       }
     }
     const again = notRejected.flatMap(({ mutant, next }) => {
@@ -290,7 +292,7 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
         for (const { cancel } of running.slice(piece + 1)) {
           cancel();
         }
-        settle(trial, rejection && { file: file.file, rejection });
+        settle(trial, rejection === undefined ? "cut" : { file: file.file, rejection });
         finishIfDone();
         return;
       }
@@ -345,7 +347,7 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
             file: 0,
             round: 0,
             isOpen: true,
-            found: undefined,
+            ending: undefined,
           };
           trials.set(mutant.number, trial);
           left += 1;
@@ -369,7 +371,7 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     follow: (listener) => {
       onSettled = listener;
     },
-    foundFor: ({ number }) => trials.get(number)?.found,
+    endingOf: ({ number }) => trials.get(number)?.ending,
     finished: finished.promise,
   };
 };

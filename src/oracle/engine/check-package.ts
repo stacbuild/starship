@@ -362,7 +362,7 @@ export const checkPackage = async (
   const unjudged = new Set(queued);
   const startJudging = (mutant: Mutant): void => {
     if (unjudged.delete(mutant)) {
-      const judged = judge(mutant, trials.foundFor(mutant));
+      const judged = judge(mutant, trials.endingOf(mutant));
       judged.catch(failure.reject);
       judging.push(judged);
     }

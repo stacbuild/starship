@@ -35,6 +35,7 @@ type OracleFileInput = {
 type Compared = "calls" | "observed" | "state";
 
 const CODE_PER_COST = 2000;
+const CALLS_FOR_ONE_HISTORY = 0.1;
 
 const testRows = ({ unit }: FinishedCopy): ReadonlyMap<string, TestRow> =>
   new Map((unit.rows ?? []).filter(([, row]) => row.background !== true));
@@ -111,7 +112,7 @@ export const openOracleFile = ({
     return {
       table: buildCaseTable(rows, recorded, mutants),
       ms: copy.unit.seconds * 1000,
-      callBudget: callBudget(Math.max(0, ...calls)),
+      callBudget: callBudget(Math.ceil(CALLS_FOR_ONE_HISTORY * Math.max(0, ...calls))),
       horizon: backstopMs(hangLimit, copy.unit.seconds),
     };
   };

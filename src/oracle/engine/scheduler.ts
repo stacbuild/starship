@@ -37,6 +37,7 @@ type BundleWork = {
   readonly bundle: string;
   cost: number;
   holders: number;
+  soonFree: number;
   next: QueuedTask;
 };
 
@@ -71,7 +72,7 @@ const workByBundle = (queue: ReadonlyArray<QueuedTask>): ReadonlyMap<string, Bun
     const { bundle } = queued.task;
     const known = works.get(bundle);
     if (known === undefined) {
-      works.set(bundle, { bundle, cost: queued.cost, holders: 0, next: queued });
+      works.set(bundle, { bundle, cost: queued.cost, holders: 0, soonFree: 0, next: queued });
       continue;
     }
     known.cost += queued.cost;
@@ -93,7 +94,7 @@ const costliestFirstShare = (queue: ReadonlyArray<QueuedTask>): QueuedTask | und
 };
 
 const rankOf = (
-  { bundle, cost, holders, next }: BundleWork,
+  { bundle, cost, holders, soonFree, next }: BundleWork,
   runner: RunnerState,
   sharedFor: number,
 ): Rank | { readonly waitMs: number } => {
@@ -104,11 +105,11 @@ const rankOf = (
   if (next.task.kind === "whole" && sharedFor >= LONG_SHARED_RUN_MS) {
     return [TIER.longWholeRun, sharedFor];
   }
-  const left = cost / Math.max(1, holders);
+  const left = cost / Math.max(1, soonFree);
   if (runner.bundles.has(bundle)) {
     return [TIER.ownBundle, left];
   }
-  return holders > 0 && left < TAKE_UP_MS ? { waitMs: Infinity } : [TIER.otherBundle, left];
+  return soonFree > 0 && left < TAKE_UP_MS ? { waitMs: TAKE_UP_MS } : [TIER.otherBundle, left];
 };
 
 export const createScheduler = (): Scheduler => {
@@ -161,11 +162,13 @@ export const createScheduler = (): Scheduler => {
         return take(first);
       }
       const works = workByBundle(queue);
-      for (const { bundles } of runners) {
+      for (const { bundles, running } of runners) {
+        const isSoonFree = running === undefined || now - running.since < TAKE_UP_MS;
         for (const bundle of bundles) {
           const work = works.get(bundle);
           if (work !== undefined) {
             work.holders += 1;
+            work.soonFree += isSoonFree ? 1 : 0;
           }
         }
       }
