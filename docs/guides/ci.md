@@ -70,8 +70,8 @@ oracle:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
     - run: bun install --frozen-lockfile
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
     - run: bunx starship oracle --contexts 4
 ```
 
@@ -80,9 +80,8 @@ oracle:
 `--daemon` in CI.
 
 **The engine.** A CI machine without an engine builds one first, in 3 to 12 s, into
-`node_modules/.starship-oracle/engine/` at the workspace root. The build is the only thing to cache
-for the engine: it judges every mutant on each run. [Cache oracle runs in CI](cache-oracles.md#cache-the-engine)
-says how.
+`node_modules/.starship-oracle/engine/` at the workspace root. The `oracle-cache` step keeps it between
+runs. It keeps no results: the engine judges every mutant on each run.
 
 **One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
 checks every package in one program that shares the CPU cores. One run per package starts an engine
