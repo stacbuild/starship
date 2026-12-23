@@ -57,9 +57,10 @@ const Results = Schema.Struct({
 
 const decodeResults = Schema.decodeUnknownSync(Schema.fromJsonString(Results));
 
-const resultsIn = ({ name, report, problems }: OraclePackageReport) => {
-  if (report === undefined) {
-    throw new Error([`${name} has no report`, ...problems].join("\n"));
+const resultsIn = ({ name, report, status, gapsExitCode, problems }: OraclePackageReport) => {
+  if (report === null) {
+    const ending = `${name} has no report: ${status}, oracle-gaps exit code ${gapsExitCode}`;
+    throw new Error([ending, ...problems].join("\n"));
   }
   const { baseline, results, typecheck } = decodeResults(
     readFileSync(join(report, "..", "results.json"), "utf8"),
