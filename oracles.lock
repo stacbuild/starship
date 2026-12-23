@@ -162,12 +162,13 @@ next-objective-order:
     Every rule has a layer and a fix class.
     A cluster groups findings by rule and group.
     It keeps 10 samples and 5 files, most findings then path, and counts the rest.
-    The output survives a JSON round trip.
+    Only valid output survives a JSON round trip.
   limits: >-
     Findings come from a fourteen-rule pool that spans every layer and fix class, five
     groups, three workspaces, and eight files; classifyRule is judged on every listed id
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
-    small fixed shapes.
+    small fixed shapes; a malformed output has one wrong version, config file, rung,
+    step, or law id.
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -229,7 +230,7 @@ starship-config-decode:
     - A database slice sits outside domain and vendor, or lacks its pack.
     - A ui boundary sits on another kind than ui.
     - A zone names an undeclared zone.
-    - Allowed paths, an allowed term, lock exclusions, or budget paths are empty.
+    - A name, path, pattern, or allowed term is malformed. A needed list is empty.
     - A strict rule selects nothing, or anything but platform and tooling.
     - A statement limit, word limit, budget, or cap is below 1.
     - A custom rule takes a starship id or denies nothing.
@@ -237,9 +238,8 @@ starship-config-decode:
     - The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
-    names, scope globs, node:/bun: modules), paths, and pack options; regular-expression
-    patterns on names and paths are Effect Schema's own checks and are exercised only by
-    these names.
+    names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
+    path, or pattern is a valid one with one wrong character at its start or its end.
 
 strict-ownership:
   package: "@stacbuild/starship"

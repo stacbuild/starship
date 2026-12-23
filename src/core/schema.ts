@@ -124,11 +124,7 @@ export type CustomRule = typeof CustomRule.Type;
 export const CompiledWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
-  kind: StarshipKind,
-  db: Schema.optionalKey(DbSliceName),
-  ui: Schema.optionalKey(UiWorkspaceConfig),
-  zones: Schema.optionalKey(Schema.Array(ZoneRule)),
-  allowedPaths: Schema.optionalKey(Schema.NonEmptyArray(RelativePath)),
+  ...WorkspaceDecl.fields,
 });
 
 export type CompiledWorkspace = typeof CompiledWorkspace.Type;

@@ -21,6 +21,7 @@ import type { Owners } from "./ownership.ts";
 import type { PackageClient } from "./package-client.ts";
 import type { Tally } from "./tally.ts";
 import type { FoundRejection, TrialEnding } from "./trials.ts";
+import { TYPE_ERROR } from "./type-rejections.ts";
 import type { OracleFile } from "./unmutated.ts";
 
 type Step = { readonly file: string; readonly select: ReadonlyArray<string> | null };
@@ -31,6 +32,7 @@ type Judged = {
   readonly listed: ReadonlySet<string>;
   readonly targets: Targets;
   readonly wasCut: boolean;
+  readonly isMistyped: boolean;
 };
 
 type JudgeInput = {
@@ -163,7 +165,7 @@ export const createJudge = (input: JudgeInput): Judge => {
   const finish = (judged: Judged, units: ReadonlyArray<Unit>, cut?: MutantCut): void => {
     const { mutant, owners, targets } = judged;
     const { first, baseline } = input.evidence();
-    input.onResult({
+    const result: JudgedMutant = {
       ...mutant,
       oracleFiles: targets.oracleTargets,
       ordinaryFiles: targets.testTargets,
@@ -172,7 +174,8 @@ export const createJudge = (input: JudgeInput): Judge => {
         judgementOf(judged, units),
         first.failing.size === 0 ? [] : blockersOf(owners, first, targets, baseline, units),
       ),
-    });
+    };
+    input.onResult(judged.isMistyped ? { ...result, outcome: TYPE_ERROR } : result);
   };
 
   const endsJudging = ({ unit }: FinishedCopy): boolean =>
@@ -346,8 +349,9 @@ export const createJudge = (input: JudgeInput): Judge => {
       const evidence = input.evidence();
       const targets = targetsOf(mutant, evidence.baseline, owners, input.oracleFiles);
       const wasCut = ending === "cut";
-      const found = ending === "cut" ? undefined : ending;
-      const judged = { mutant, owners, listed, targets, wasCut };
+      const isMistyped = ending === "mistyped";
+      const found = typeof ending === "string" ? undefined : ending;
+      const judged = { mutant, owners, listed, targets, wasCut, isMistyped };
       if (owners.size === 0 || targets.oracleTargets.length === 0) {
         finish(judged, []);
         return;
@@ -362,6 +366,15 @@ export const createJudge = (input: JudgeInput): Judge => {
         unconfirmed.push(mutant.key ?? mutant.id);
       }
       const { unmutated, valueChanges, baseline } = evidence;
+      const unmutatedUnits = (): ReadonlyArray<Unit> =>
+        targets.oracleTargets.flatMap((file) => {
+          const run = unmutated.get(file);
+          return run === undefined ? [] : [{ ...run, seconds: 0 }];
+        });
+      if (isMistyped) {
+        finish(judged, unmutatedUnits());
+        return;
+      }
       const { nondeterministic } = baseline;
       const isUnchanged = changesNothing(mutant.number, targets, {
         unmutated,
@@ -370,11 +383,7 @@ export const createJudge = (input: JudgeInput): Judge => {
       });
       if (isUnchanged && !isExhaustive) {
         tally.countUnchanged();
-        const units = targets.oracleTargets.flatMap((file) => {
-          const run = unmutated.get(file);
-          return run === undefined ? [] : [{ ...run, seconds: 0 }];
-        });
-        finish(judged, units);
+        finish(judged, unmutatedUnits());
         return;
       }
       await runInOrderTwice(targets.oracleTargets);

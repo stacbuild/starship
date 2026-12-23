@@ -1,6 +1,7 @@
 export type AstNode = {
   readonly type: string;
   readonly start?: number;
+  readonly end?: number;
   readonly parent?: AstNode | null;
   readonly name?: string;
   readonly value?: AstNode | string | number | boolean | bigint | null;

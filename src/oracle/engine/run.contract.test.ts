@@ -23,6 +23,7 @@ const TERMINATED = 143;
 
 const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<PackageCheck> =>
   names.map((name) => ({
+    root,
     directory: root,
     args: ["--package", root, `--${name}`],
     isExhaustive: false,

@@ -8,7 +8,7 @@ import type { FileCases, OracleFile } from "./unmutated.ts";
 
 export type FoundRejection = { readonly file: string; readonly rejection: Rejection };
 
-export type TrialEnding = FoundRejection | "cut" | undefined;
+export type TrialEnding = FoundRejection | "cut" | "mistyped" | undefined;
 
 type Trial = {
   readonly mutant: Mutant;
@@ -17,6 +17,7 @@ type Trial = {
   file: number;
   round: number;
   isOpen: boolean;
+  needsTypes: boolean;
   ending: TrialEnding;
 };
 
@@ -24,6 +25,7 @@ type TrialsInput = {
   readonly client: PackageClient;
   readonly tally: Tally;
   readonly mutants: ReadonlyArray<Mutant>;
+  readonly findMistyped: (mutants: ReadonlyArray<Mutant>) => Promise<ReadonlySet<Mutant>>;
   readonly onError: (error: unknown) => void;
 };
 
@@ -49,6 +51,7 @@ const ROUNDS: ReadonlyArray<Round> = [
   { tries: 192, likelyTries: 60 },
   LAST_ROUND,
 ];
+const TYPES_BEFORE_ROUND = 3;
 const TOGETHER = 16;
 const NEAR = 8;
 const PIECE_MS = 30;
@@ -89,13 +92,16 @@ const addTo = <Key, Value>(map: Map<Key, Array<Value>>, key: Key, value: Value):
   }
 };
 
-export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): Trials => {
+export const createTrials = (input: TrialsInput): Trials => {
+  const { client, tally, mutants, onError } = input;
   const files = new Map<string, OracleFile>();
   const trials = new Map<number, Trial>();
   const waiting = new Map<OracleFile, Array<ReadonlyArray<Trial>>>();
   const finished = Promise.withResolvers<void>();
   const hintsFor = createHints(mutants);
   let parked: Array<ReadonlyArray<Trial>> = [];
+  let untyped: Array<Trial> = [];
+  let awaitingTypes = 0;
   let areOwnersKnown = false;
   let left = 0;
   let onSettled: ((mutant: Mutant) => void) | undefined;
@@ -111,6 +117,33 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     trial.ending = ending;
     left -= 1;
     onSettled?.(trial.mutant);
+    if (trial.needsTypes) {
+      trial.needsTypes = false;
+      awaitingTypes -= 1;
+      checkTypesIfReady();
+    }
+  };
+
+  const checkTypes = async (some: ReadonlyArray<Trial>): Promise<void> => {
+    const mistyped = await input.findMistyped(some.map(({ mutant }) => mutant));
+    for (const trial of some.filter(({ mutant }) => mistyped.has(mutant))) {
+      settle(trial, "mistyped");
+    }
+    startNextRound(some.filter(({ mutant }) => !mistyped.has(mutant)));
+  };
+
+  const checkTypesIfReady = (): void => {
+    if (awaitingTypes === 0 && untyped.length > 0) {
+      const some = untyped;
+      untyped = [];
+      checkTypes(some).catch(onError);
+    }
+  };
+
+  const holdForTypes = (trial: Trial): void => {
+    trial.needsTypes = false;
+    awaitingTypes -= 1;
+    untyped.push(trial);
   };
 
   const ownerFilesOf = (owners: ReadonlySet<string>): ReadonlyArray<OracleFile> =>
@@ -160,6 +193,10 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     const again = rest.filter((trial) => {
       const hasMore =
         trial.round + 1 < ROUNDS.length && trial.files.some((file) => canReach(trial, file));
+      if (trial.needsTypes && (!hasMore || trial.round + 1 === TYPES_BEFORE_ROUND)) {
+        holdForTypes(trial);
+        return false;
+      }
       if (hasMore) {
         trial.round += 1;
         trial.file = 0;
@@ -171,6 +208,7 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
     if (again.length > 0) {
       advance(again);
     }
+    checkTypesIfReady();
     finishIfDone();
   };
 
@@ -347,10 +385,12 @@ export const createTrials = ({ client, tally, mutants, onError }: TrialsInput): 
             file: 0,
             round: 0,
             isOpen: true,
+            needsTypes: mutant.schema === true,
             ending: undefined,
           };
           trials.set(mutant.number, trial);
           left += 1;
+          awaitingTypes += trial.needsTypes ? 1 : 0;
           addTo(groups, first, trial);
         }
       }

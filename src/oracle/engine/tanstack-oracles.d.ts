@@ -171,6 +171,7 @@ declare module "@tanstack/oracles/oracle-gaps/schemata.mjs" {
   export type Mutant = {
     readonly id: string;
     readonly number: number;
+    readonly schema?: boolean;
     readonly source: string;
     readonly position: number;
     readonly operator: string;

@@ -42,7 +42,7 @@ const LAW = {
     "- A database slice sits outside domain and vendor, or lacks its pack.",
     "- A ui boundary sits on another kind than ui.",
     "- A zone names an undeclared zone.",
-    "- Allowed paths, an allowed term, lock exclusions, or budget paths are empty.",
+    "- A name, path, pattern, or allowed term is malformed. A needed list is empty.",
     "- A strict rule selects nothing, or anything but platform and tooling.",
     "- A statement limit, word limit, budget, or cap is below 1.",
     "- A custom rule takes a starship id or denies nothing.",
@@ -52,12 +52,14 @@ const LAW = {
   authority:
     "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps).",
   limits:
-    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; regular-expression patterns on names and paths are Effect Schema's own checks and are exercised only by these names.",
+    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
 
 type PackMode = "absent" | "bare" | "full";
 
 type E2eMode = PackMode | "uncovered";
+
+type IoWallsMode = PackMode | "branches";
 
 type UiPlan = {
   readonly allowServer: boolean;
@@ -91,11 +93,24 @@ type PackPlan = {
   readonly rules: PackMode;
   readonly oxlint: PackMode;
   readonly externalImports: PackMode;
-  readonly ioWalls: PackMode;
+  readonly ioWalls: IoWallsMode;
   readonly e2e: E2eMode;
 };
 
+const MALFORMED = [
+  "package-name",
+  "slice-name",
+  "zone-name",
+  "path",
+  "subpath",
+  "subpath-prefix",
+  "package-pattern",
+  "module-pattern",
+  "rule-id",
+] as const;
+
 const CORRUPTIONS = [
+  ...MALFORMED.flatMap((part) => [`${part}-with-wrong-start`, `${part}-with-wrong-end`] as const),
   "missing-foundation",
   "duplicate-pack",
   "db-on-shared",
@@ -113,6 +128,16 @@ const CORRUPTIONS = [
   "strict-selects-ui-kind",
   "strict-names-service-package",
   "strict-names-ui-package",
+  "strict-kinds-empty",
+  "strict-packages-empty",
+  "strict-exclude-empty",
+  "zone-without-paths",
+  "ui-without-server-paths",
+  "env-module-without-imports",
+  "file-size-without-budgets",
+  "thin-shell-without-budgets",
+  "rules-empty",
+  "deny-kinds-empty",
   "statement-limit-below-one",
   "word-limit-below-one",
   "allowed-term-empty",
@@ -205,7 +230,7 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
     rules: fc.constantFrom("absent", "full"),
     oxlint: modeArbitrary,
     externalImports: fc.constantFrom("absent", "full"),
-    ioWalls: modeArbitrary,
+    ioWalls: fc.constantFrom("absent", "bare", "branches", "full"),
     e2e: fc.constantFrom("absent", "bare", "uncovered", "full"),
   }),
   corruption: fc.oneof(
@@ -345,6 +370,7 @@ const OXLINT_FULL = {
       plugins: ["typescript"],
       env: { browser: false },
     },
+    { files: ["apps/web/**"] },
   ],
 } satisfies Omit<OxlintPack, "pack">;
 
@@ -365,6 +391,10 @@ const EXTERNAL_IMPORTS_FULL: ExternalImportsPack["bans"] = [
 const IO_WALLS_FULL = {
   httpPackages: ["@acme/http", "@vendor/*"],
   adapters: { maxBranches: 6, maxFileBranches: 12 },
+} satisfies Omit<IoWallsPack, "pack">;
+
+const IO_WALLS_BRANCHES = {
+  adapters: { maxBranches: 6 },
 } satisfies Omit<IoWallsPack, "pack">;
 
 const E2E_BARE = { workspaces: [E2E_WORKSPACE] } satisfies Omit<E2ePack, "pack">;
@@ -499,7 +529,10 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       ? null
       : packs.ioWalls === "bare"
         ? { pack: "ioWalls" }
-        : { pack: "ioWalls", ...IO_WALLS_FULL },
+        : {
+            pack: "ioWalls",
+            ...(packs.ioWalls === "branches" ? IO_WALLS_BRANCHES : IO_WALLS_FULL),
+          },
     packs.e2e === "absent" ? null : { pack: "e2e", ...e2eOptions(packs.e2e) },
   ]);
 };
@@ -586,7 +619,7 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       ? null
       : packs.ioWalls === "bare"
         ? Starship.ioWalls()
-        : Starship.ioWalls(IO_WALLS_FULL),
+        : Starship.ioWalls(packs.ioWalls === "branches" ? IO_WALLS_BRANCHES : IO_WALLS_FULL),
     packs.e2e === "absent" ? null : Starship.e2e(e2eOptions(packs.e2e)),
   ]);
 };
@@ -627,42 +660,58 @@ const corruptedInput = (
   corruption: Corruption | null,
 ): StarshipConfigInput => {
   const packs = input.packs;
-  const withPackage = (decl: WorkspaceDecl): StarshipConfigInput => ({
+  const withPackage = (decl: WorkspaceDecl, name = "@acme/bad"): StarshipConfigInput => ({
     ...input,
     workspaces: {
       ...input.workspaces,
-      packages: { ...input.workspaces.packages, "@acme/bad": decl },
+      packages: { ...input.workspaces.packages, [name]: decl },
     },
   });
+  const withPack = (pack: Pack, base = input): StarshipConfigInput => ({
+    ...base,
+    packs: [...packs.filter((each) => each.pack !== pack.pack), pack],
+  });
+  const spoil = (text: string): string =>
+    corruption?.endsWith("-start") === true ? `/${text}` : `${text}\0`;
   const withoutRules = packs.filter((pack) => pack.pack !== "rules");
-  const withBudget = (budget: FileSizePack["budgets"][number]): StarshipConfigInput => ({
-    ...input,
-    packs: [
-      ...packs.filter((pack) => pack.pack !== "fileSize"),
-      Starship.fileSize({ budgets: [budget] }),
-    ],
-  });
-  const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput => ({
-    ...input,
-    packs: [...packs.filter((pack) => pack.pack !== "thinShell"), Starship.thinShell(options)],
-  });
-  const withOracle = (
-    options: Omit<OraclePack, "pack">,
-    base: StarshipConfigInput = input,
-  ): StarshipConfigInput => ({
-    ...base,
-    packs: [...packs.filter((pack) => pack.pack !== "oracle"), Starship.oracle(options)],
-  });
-  const withE2e = (
-    options: Omit<E2ePack, "pack">,
-    base: StarshipConfigInput = input,
-  ): StarshipConfigInput => ({
-    ...base,
-    packs: [...packs.filter((pack) => pack.pack !== "e2e"), Starship.e2e(options)],
-  });
+  const withBudget = (budget: FileSizePack["budgets"][number]): StarshipConfigInput =>
+    withPack(Starship.fileSize({ budgets: [budget] }));
+  const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput =>
+    withPack(Starship.thinShell(options));
+  const withOracle = (options: Omit<OraclePack, "pack">, base = input): StarshipConfigInput =>
+    withPack(Starship.oracle(options), base);
+  const withE2e = (options: Omit<E2ePack, "pack">, base = input): StarshipConfigInput =>
+    withPack(Starship.e2e(options), base);
   switch (corruption) {
     case null:
       return input;
+    case "package-name-with-wrong-start":
+    case "package-name-with-wrong-end":
+      return withPackage({ kind: "shared" }, spoil("@acme/bad"));
+    case "slice-name-with-wrong-start":
+    case "slice-name-with-wrong-end":
+      return withPackage({ kind: "vendor", db: spoil("bad") });
+    case "zone-name-with-wrong-start":
+    case "zone-name-with-wrong-end":
+      return withPackage(zonedDomain([{ name: spoil("pages"), paths: ["src"] }]));
+    case "path-with-wrong-start":
+    case "path-with-wrong-end":
+      return withPack(Starship.sunsets({ file: spoil("ops/sunsets.yaml") }));
+    case "subpath-with-wrong-start":
+    case "subpath-with-wrong-end":
+      return withPack(Starship.database({ package: "@acme/db", runtimeSubpath: spoil("connect") }));
+    case "subpath-prefix-with-wrong-start":
+    case "subpath-prefix-with-wrong-end":
+      return withPack(Starship.database({ package: "@acme/db", schemaPrefix: spoil("tables/") }));
+    case "package-pattern-with-wrong-start":
+    case "package-pattern-with-wrong-end":
+      return withPack(Starship.ioWalls({ httpPackages: [spoil("@vendor/*")] }));
+    case "module-pattern-with-wrong-start":
+    case "module-pattern-with-wrong-end":
+      return withPack(Starship.oracle({ contractBoundaries: [spoil("@acme/db/schema/*")] }));
+    case "rule-id-with-wrong-start":
+    case "rule-id-with-wrong-end":
+      return withPack(Starship.rules([ruleWithId(spoil("acme/bad"))]));
     case "missing-foundation":
       return { ...input, packs: packs.filter((pack) => !isFoundation(pack)) };
     case "duplicate-pack":
@@ -704,7 +753,9 @@ const corruptedInput = (
         zonedDomain([{ name: "pages", paths: ["src/pages"], denyZones: ["ghost"] }]),
       );
     case "empty-allowed-paths":
-      return withPackage(withEmptyAllowedPaths({ kind: "shared", allowedPaths: ALLOWED_PATHS }));
+      return withPackage(
+        withEmpty({ kind: "shared", allowedPaths: ALLOWED_PATHS }, "allowedPaths"),
+      );
     case "strict-without-selector":
       return withOracle({ strict: [{ packages: [VAULT] }, { exclude: ["src/repo"] }] });
     case "strict-selects-always-strict-kind":
@@ -725,6 +776,42 @@ const corruptedInput = (
       );
     case "strict-names-ui-package":
       return withOracle({ strict: [{ packages: ["@acme/bad"] }] }, withPackage({ kind: "ui" }));
+    case "strict-kinds-empty":
+      return withOracle({ strict: [withEmpty({ kind: ["tooling"] }, "kind")] });
+    case "strict-packages-empty":
+      return withOracle({ strict: [withEmpty({ packages: [VAULT] }, "packages")] });
+    case "strict-exclude-empty":
+      return withOracle({
+        strict: [withEmpty({ packages: [VAULT], exclude: ["src/repo"] }, "exclude")],
+      });
+    case "zone-without-paths":
+      return withPackage(zonedDomain([withEmpty({ name: "pages", paths: ["src"] }, "paths")]));
+    case "ui-without-server-paths":
+      return withPackage({
+        kind: "ui",
+        ui: withEmpty({ serverPaths: ["src/server"], allowServer: [] }, "serverPaths"),
+      });
+    case "env-module-without-imports":
+      return withPack(
+        Starship.ambientEnv({
+          envModules: [withEmpty({ source: "env:module", imports: ["env"] }, "imports")],
+        }),
+      );
+    case "file-size-without-budgets":
+      return withPack(Starship.fileSize(withEmpty(FILE_SIZE_FULL, "budgets")));
+    case "thin-shell-without-budgets":
+      return withThinShell(withEmpty(THIN_SHELL_FULL, "budgets"));
+    case "rules-empty":
+      return withPack(withEmpty(Starship.rules(FULL_RULES), "rules"));
+    case "deny-kinds-empty":
+      return withPack(
+        Starship.rules([
+          {
+            ...ruleWithId("acme/kinds"),
+            deny: withEmpty<{ kind: ["shared"] }>({ kind: ["shared"] }, "kind"),
+          },
+        ]),
+      );
     case "word-limit-below-one":
       return withOracle({ maxWords: 0 });
     case "allowed-term-empty":
@@ -732,16 +819,16 @@ const corruptedInput = (
     case "statement-limit-below-one":
       return withOracle({ maxStatementChars: 0 });
     case "lock-exclude-empty":
-      return withOracle({ lock: withEmptyExclude({ exclude: ["@acme/*"] }) });
+      return withOracle({ lock: withEmpty({ exclude: ["@acme/*"] }, "exclude") });
     case "file-budget-below-one":
       return withBudget({ max: 0, paths: ["src"] });
     case "file-budget-without-paths":
-      return withBudget(withEmptyPaths({ max: 10, paths: ["src"] }));
+      return withBudget(withEmpty({ max: 10, paths: ["src"] }, "paths"));
     case "complexity-budget-below-one":
       return withThinShell({ budgets: [{ maxComplexity: 0, paths: ["src/shell"] }] });
     case "complexity-budget-without-paths":
       return withThinShell({
-        budgets: [withEmptyPaths({ maxComplexity: 3, paths: ["src/shell"] })],
+        budgets: [withEmpty({ maxComplexity: 3, paths: ["src/shell"] }, "paths")],
       });
     case "service-complexity-below-one":
       return withThinShell({ serviceMaxComplexity: 0 });
@@ -760,7 +847,7 @@ const corruptedInput = (
         ],
       };
     case "e2e-without-workspaces":
-      return withE2e(withEmptyWorkspaces(E2E_UNCOVERED));
+      return withE2e(withEmpty(E2E_UNCOVERED, "workspaces"));
     case "e2e-workspace-undeclared":
       return withE2e({ workspaces: [E2E_WORKSPACE, GHOST] });
     case "e2e-workspace-not-tooling":
@@ -796,7 +883,7 @@ const corruptedInput = (
     case "empty-deny":
       return {
         ...input,
-        packs: [...withoutRules, Starship.rules([withEmptyDeny(ruleWithId("acme/empty"))])],
+        packs: [...withoutRules, Starship.rules([withEmpty(ruleWithId("acme/empty"), "deny")])],
       };
     case "empty-external-packages":
       return {
@@ -804,7 +891,7 @@ const corruptedInput = (
         packs: [
           ...packs.filter((pack) => pack.pack !== "externalImports"),
           Starship.externalImports([
-            withEmptyPackages({ packages: ["react"], from: memberName(0), why: "Keep it." }),
+            withEmpty({ packages: ["react"], from: memberName(0), why: "Keep it." }, "packages"),
           ]),
         ],
       };
@@ -835,33 +922,8 @@ const withExtraKey = <T extends object>(value: T): T => {
   return extended;
 };
 
-const withEmptyPaths = <T extends object>(value: T): T => {
-  const emptied = { ...value, paths: [] };
-  return emptied;
-};
-
-const withEmptyExclude = <T extends object>(value: T): T => {
-  const emptied = { ...value, exclude: [] };
-  return emptied;
-};
-
-const withEmptyDeny = <T extends object>(value: T): T => {
-  const emptied = { ...value, deny: [] };
-  return emptied;
-};
-
-const withEmptyPackages = <T extends object>(value: T): T => {
-  const emptied = { ...value, packages: [] };
-  return emptied;
-};
-
-const withEmptyWorkspaces = <T extends object>(value: T): T => {
-  const emptied = { ...value, workspaces: [] };
-  return emptied;
-};
-
-const withEmptyAllowedPaths = <T extends object>(value: T): T => {
-  const emptied = { ...value, allowedPaths: [] };
+const withEmpty = <T extends object>(value: T, key: keyof T): T => {
+  const emptied = { ...value, [key]: [] };
   return emptied;
 };
 
