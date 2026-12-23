@@ -107,6 +107,8 @@ export type TaskReply =
   | { readonly kind: "refused"; readonly cause: string; readonly fix: string }
   | { readonly kind: "stale"; readonly missing: string };
 
+export type FileRead = { readonly kind: "read"; readonly path: string | undefined };
+
 export type RunnerRequest =
   | { readonly kind: "package"; readonly package: number; readonly setup: PackageSetup }
   | { readonly kind: "drop"; readonly bundle: string }

@@ -1,40 +1,9 @@
-import { readdirSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { join } from "node:path";
-import { SKIPPED_DIRS, isOracleFile } from "../files.ts";
-import { bundleFile } from "./bundling.ts";
 import { GUARDED_MODULES } from "./guards.ts";
 
 export const GUARDED = "guarded-builtin";
 
 const BUN_MODULES: ReadonlySet<string> = new Set(["bun", "undici", "ws"]);
-
-const oracleFilesUnder = (directory: string): ReadonlyArray<string> =>
-  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      return entry.name.startsWith(".") || SKIPPED_DIRS.includes(entry.name)
-        ? []
-        : oracleFilesUnder(path);
-    }
-    return isOracleFile(entry.name) ? [path] : [];
-  });
-
-export const findInstalledModules = async (root: string): Promise<ReadonlyMap<string, string>> => {
-  const found = new Map<string, string>();
-  await Promise.allSettled(
-    oracleFilesUnder(root).map((file) =>
-      bundleFile({
-        file,
-        replaced: new Map(),
-        onInstalled: (key, path) => {
-          found.set(key, path);
-        },
-      }),
-    ),
-  );
-  return new Map([...found].toSorted(([a], [b]) => (a < b ? -1 : 1)));
-};
 
 const builtins = (): ReadonlyArray<readonly [key: string, source: string]> =>
   builtinModules.flatMap((name) => {

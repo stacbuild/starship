@@ -1,24 +1,25 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
 
 export type OracleCache = {
   readonly name: string;
   readonly prefix: string;
   readonly path: string;
-  readonly entries: () => ReadonlyArray<string>;
+  readonly directory: string;
   readonly keepsUnchanged: boolean;
 };
+
+type Environment = Readonly<Record<string, string | undefined>>;
 
 type CacheScope = {
   readonly key: string;
   readonly machine: string;
   readonly workspace: string;
+  readonly env: Environment;
 };
 
-const ENGINES = "node_modules/.starship-oracle/engine";
-const EVIDENCE = "oracle-gaps-";
 const LOCKFILES: ReadonlyArray<string> = [
   "bun.lock",
   "bun.lockb",
@@ -29,12 +30,27 @@ const LOCKFILES: ReadonlyArray<string> = [
 ];
 const HASH_LENGTH = 16;
 
-function directoriesIn(parent: string, start: string): ReadonlyArray<string> {
-  return existsSync(parent)
-    ? readdirSync(parent, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith(start))
-        .map((entry) => join(parent, entry.name))
-    : [];
+export const HAS_REMOTE =
+  "TURBO_API and TURBO_TOKEN are set, so starship oracle uses that remote cache and this step does nothing";
+
+export function hasRemote({ TURBO_API = "", TURBO_TOKEN = "" }: Environment): boolean {
+  return TURBO_API !== "" && TURBO_TOKEN !== "";
+}
+
+function cacheFolder(workspace: string, env: Environment): string {
+  const { STARSHIP_CACHE_DIR: own = "", XDG_CACHE_HOME: shared = "" } = env;
+  const base =
+    own === "" ? join(shared === "" ? join(homedir(), ".cache") : shared, "starship") : own;
+  return join(resolve(workspace, base), "oracle");
+}
+
+function fromHome(directory: string): string {
+  const home = `${homedir()}${sep}`;
+  return directory.startsWith(home) ? join("~", directory.slice(home.length)) : directory;
+}
+
+function placeOf(directory: string): Pick<OracleCache, "path" | "directory"> {
+  return { path: fromHome(directory), directory };
 }
 
 function lockfileHash(workspace: string): string {
@@ -45,48 +61,40 @@ function lockfileHash(workspace: string): string {
   return hash.digest("hex").slice(0, HASH_LENGTH);
 }
 
-function versionOf(directory: string): string {
-  const files = readdirSync(directory, { recursive: true, encoding: "utf8" }).toSorted();
-  const hash = createHash("sha256");
-  for (const file of files) {
-    const found = statSync(join(directory, file), { throwIfNoEntry: false });
-    hash.update(`${file}\0${found?.mtimeMs}\0${found?.size}\0`);
-  }
-  return `${hash.digest("hex").slice(0, HASH_LENGTH)} ${directory}`;
-}
-
-export function oracleCaches({ key, machine, workspace }: CacheScope): ReadonlyArray<OracleCache> {
+export function oracleCaches(scope: CacheScope): ReadonlyArray<OracleCache> {
+  const { key, machine, workspace, env } = scope;
+  const folder = cacheFolder(workspace, env);
   return [
     {
       name: "engine",
       prefix: `oracle-engine-${machine}-${lockfileHash(workspace)}-`,
-      path: ENGINES,
-      entries: () => directoriesIn(join(workspace, ENGINES), ""),
+      ...placeOf(join(folder, "engine")),
       keepsUnchanged: false,
     },
     {
-      name: "evidence",
-      prefix: `starship-${key}-${machine}-`,
-      path: join(tmpdir(), `${EVIDENCE}*`),
-      entries: () => directoriesIn(tmpdir(), EVIDENCE),
+      name: "results",
+      prefix: `oracle-results-${key}-`,
+      ...placeOf(join(folder, "results")),
       keepsUnchanged: true,
     },
   ];
 }
 
-export function versionsOf({ entries }: OracleCache): ReadonlyArray<string> {
-  return entries().map(versionOf);
+export function entriesOf({ directory }: OracleCache): ReadonlyArray<string> {
+  return existsSync(directory)
+    ? readdirSync(directory).filter((name) => !name.startsWith("."))
+    : [];
 }
 
 export function hasNews(cache: OracleCache, restored: ReadonlyArray<string>): boolean {
-  const directories = cache.entries();
-  const unchanged = directories.filter((directory) => restored.includes(versionOf(directory)));
-  if (unchanged.length === directories.length) {
+  const entries = entriesOf(cache);
+  const unchanged = entries.filter((name) => restored.includes(name));
+  if (unchanged.length === entries.length) {
     return false;
   }
   if (!cache.keepsUnchanged) {
-    for (const directory of unchanged) {
-      rmSync(directory, { recursive: true, force: true });
+    for (const name of unchanged) {
+      rmSync(join(cache.directory, name), { recursive: true, force: true });
     }
   }
   return true;

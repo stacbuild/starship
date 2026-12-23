@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const FORGE = `
-export const cache = ({ key, restoreKeys: [prefix] }) => ({
+export const cache = ({ key, paths, restoreKeys: [prefix] }) => ({
   do: async (ctx) => {
-    console.log("restore " + prefix);
+    console.log("restore " + prefix + " to " + paths);
     ctx.afterJob(() => console.log("save " + key), { name: "Save cache " + key });
   },
 });
@@ -19,8 +19,8 @@ const hooks = [];
 const ctx = { workspace: import.meta.dir, afterJob: (run, options) => hooks.push([run, options?.name]) };
 await oracleCache({ key: "billing" }).do(ctx);
 for (const name of process.argv.slice(2)) {
-  mkdirSync("node_modules/.starship-oracle/engine/" + name, { recursive: true });
-  writeFileSync("node_modules/.starship-oracle/engine/" + name + "/oracle", "an engine");
+  mkdirSync(".cache/starship/oracle/engine/" + name, { recursive: true });
+  writeFileSync(".cache/starship/oracle/engine/" + name + "/oracle.aot", "an engine");
 }
 for (let hook = hooks.pop(); hook !== undefined; hook = hooks.pop()) {
   await hook[0](ctx);
@@ -47,7 +47,7 @@ async function jobThatBuilds(...engines: ReadonlyArray<string>): Promise<Readonl
   writeFileSync(join(dir, "job.ts"), JOB);
   const child = Bun.spawn([process.execPath, "job.ts", ...engines], {
     cwd: dir,
-    env: { PATH: process.env.PATH, TMPDIR: dir },
+    env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir },
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -60,7 +60,10 @@ async function jobThatBuilds(...engines: ReadonlyArray<string>): Promise<Readonl
     .map((line) => line.replace(`${process.platform}-${process.arch}`, "MACHINE"));
 }
 
-const RESTORES = ["restore oracle-engine-MACHINE-HASH-", "restore starship-billing-MACHINE-"];
+const RESTORES = [
+  "restore oracle-engine-MACHINE-HASH- to ~/.cache/starship/oracle/engine",
+  "restore oracle-results-billing- to ~/.cache/starship/oracle/results",
+];
 
 describe("the oracleCache step of TanStack Source", () => {
   test("saves the engine that the job built", async () => {

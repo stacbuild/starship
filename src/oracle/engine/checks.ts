@@ -12,6 +12,7 @@ export type EndedCheck = {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly inputs?: ReadonlyArray<string>;
 };
 
 const isTextList = (value: unknown): value is ReadonlyArray<string> =>

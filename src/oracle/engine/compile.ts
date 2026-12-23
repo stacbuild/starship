@@ -1,10 +1,10 @@
 import { mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BunPlugin } from "bun";
-import { INSTALLED, READ_NODE_ENV } from "./bundling.ts";
 import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
 import { GUARDED_MODULES } from "./guards.ts";
-import { GUARDED, findInstalledModules, installedModulesSource } from "./installed-modules.ts";
+import { INSTALLED, READ_NODE_ENV, findInstalledModules } from "./installed-imports.ts";
+import { GUARDED, installedModulesSource } from "./installed-modules.ts";
 import { typescriptSubset } from "./typescript-subset.ts";
 
 const PROVIDED = "starship-engine";

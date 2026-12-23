@@ -30,10 +30,12 @@ export type PackageMessage =
     }
   | { readonly kind: "cancel"; readonly id: number }
   | { readonly kind: "find owners"; readonly request: OwnersRequest | undefined }
+  | { readonly kind: "loaded"; readonly paths: ReadonlyArray<string> }
   | { readonly kind: "find types"; readonly projects: ReadonlyArray<TypeProject> }
   | {
       readonly kind: "ended";
       readonly code: number;
       readonly stdout: string;
       readonly stderr: string;
+      readonly isRepeatable: boolean;
     };

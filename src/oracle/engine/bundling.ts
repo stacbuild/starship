@@ -1,8 +1,6 @@
-import { realpathSync } from "node:fs";
-import { isBuiltin } from "node:module";
-import { dirname, relative } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
-import type { BunPlugin } from "bun";
+import { INSTALLED, READ_NODE_ENV, installedKey, leaveInstalled } from "./installed-imports.ts";
 import type { Bundle } from "./messages.ts";
 
 type BundleRequest = {
@@ -10,56 +8,16 @@ type BundleRequest = {
   readonly id?: string;
   readonly replaced: ReadonlyMap<string, string>;
   readonly onInstalled?: (key: string, path: string) => void;
+  readonly onLoaded?: OnLoaded | undefined;
 };
 
-export const READ_NODE_ENV = { "process.env.NODE_ENV": "process.env.NODE_ENV" };
+type OnLoaded = (paths: ReadonlyArray<string>) => void;
 
-export const INSTALLED = "/node_modules/";
-const VITEST = /^(?:@vitest\/|vite(?:st)?(?:\/|$))/;
 const VITE_ONLY = /\b__vite(?<name>Env|Glob)\b/;
 const IMPORT =
   /^import\s*(?:(?<whole>[\w$]+)\s*,?\s*)?(?:\*\s*as\s+(?<all>[\w$]+)|\{(?<some>[^}]*)\})?\s*(?:from\s*)?"(?<path>[^"\n]+)";?$/gm;
 const SCRIPT = /\.[cm]?[jt]sx?$/;
 const EXPORT = /^export\s*\{[^}]*\};?$/gm;
-
-const resolved = new Map<string, string>();
-
-const installedKey = (path: string): string => {
-  const start = path.indexOf(INSTALLED);
-  return start < 0 ? path : path.slice(start + INSTALLED.length);
-};
-
-const resolveFrom = (specifier: string, importer: string): string => {
-  const directory = dirname(importer);
-  const key = `${directory}\0${specifier}`;
-  const known = resolved.get(key) ?? realpathSync(Bun.resolveSync(specifier, directory));
-  resolved.set(key, known);
-  return known;
-};
-
-const leaveInstalled = (
-  onInstalled: BundleRequest["onInstalled"],
-  onVitest: (importer: string) => void,
-): BunPlugin => ({
-  name: "leave-installed-packages",
-  setup: (build) => {
-    build.onResolve({ filter: /^[^./#]/ }, ({ path, importer }) => {
-      if (VITEST.test(path)) {
-        onVitest(importer);
-        return { path, external: true };
-      }
-      if (isBuiltin(path)) {
-        return { path, external: true };
-      }
-      const real = resolveFrom(path, importer);
-      if (!real.includes(INSTALLED)) {
-        return { path: real };
-      }
-      onInstalled?.(installedKey(real), real);
-      return { path: real, external: true };
-    });
-  },
-});
 
 const namedImports = (names: string): ReadonlyArray<string> =>
   names.split(",").flatMap((name) => {
@@ -100,6 +58,7 @@ type BuildRequest = {
   readonly root: string;
   readonly replaced: ReadonlyMap<string, string>;
   readonly onInstalled?: (key: string, path: string) => void;
+  readonly onLoaded?: OnLoaded | undefined;
 };
 
 const build = async ({
@@ -107,9 +66,10 @@ const build = async ({
   root,
   replaced,
   onInstalled,
+  onLoaded,
 }: BuildRequest): Promise<ReadonlyArray<Bun.BuildArtifact>> => {
   let vitestUser: string | undefined;
-  const { outputs } = await Bun.build({
+  const { outputs, metafile } = await Bun.build({
     entrypoints: [...files],
     root,
     naming: "[dir]/[name].[ext]",
@@ -122,6 +82,7 @@ const build = async ({
     ],
     files: Object.fromEntries(replaced),
     ignoreDCEAnnotations: true,
+    metafile: onLoaded !== undefined,
     define: {
       ...READ_NODE_ENV,
       "import.meta.env": "__viteEnv",
@@ -134,6 +95,11 @@ const build = async ({
       "Import oracleProperty and fc from @stacbuild/starship/oracle, and keep other tests out of the oracle file.",
     );
   }
+  onLoaded?.(
+    Object.keys(metafile?.inputs ?? {})
+      .map((path) => resolve(path))
+      .filter((path) => !path.includes(INSTALLED)),
+  );
   return outputs;
 };
 
@@ -173,18 +139,21 @@ export const bundleFiles = async (
   files: ReadonlyArray<string>,
   root: string,
   replaced: ReadonlyMap<string, string>,
+  onLoaded?: OnLoaded,
 ): Promise<ReadonlyArray<Bundle>> => {
   const names = files.map((file) => `./${relative(root, file).replace(SCRIPT, ".js")}`);
   const isTogether =
     files.length > 1 &&
     new Set(names).size === files.length &&
     names.every((name) => !name.startsWith("./.."));
-  const outputs = isTogether ? await build({ files, root, replaced }) : [];
+  const outputs = isTogether ? await build({ files, root, replaced, onLoaded }) : [];
   const byName = new Map(outputs.map((output) => [output.path, output]));
   return Promise.all(
     files.map((file, index) => {
       const built = byName.get(names[index] ?? "");
-      return built === undefined ? bundleFile({ file, replaced }) : bundleOf(file, file, built);
+      return built === undefined
+        ? bundleFile({ file, replaced, onLoaded })
+        : bundleOf(file, file, built);
     }),
   );
 };

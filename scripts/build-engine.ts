@@ -1,7 +1,7 @@
 import { cpSync } from "node:fs";
 import { join } from "node:path";
 import type { BunPlugin } from "bun";
-import { READ_NODE_ENV } from "../src/oracle/engine/bundling.ts";
+import { READ_NODE_ENV } from "../src/oracle/engine/installed-imports.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const ENGINE = "src/oracle/engine/";

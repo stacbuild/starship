@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { Option, Result, Schema } from "effect";
+import type { Answer, Answers, PreparedCheck } from "./answers.ts";
+import { answerChecks } from "./answers.ts";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import { tanstackDirectory } from "./engine/engine-files.ts";
-import type { EngineReply } from "./engine/run.ts";
-import { runOnEngine } from "./engine/run.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
+import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
+import { runsInCi } from "./oracle-cache.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { writeSchemaMistakes } from "./schema-mistakes.ts";
@@ -43,6 +45,7 @@ export type RunOracleOptions = {
   readonly out?: string;
   readonly exhaustive?: boolean;
   readonly recheck?: boolean;
+  readonly cache?: boolean;
   readonly bun?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly io?: OracleIo;
@@ -80,6 +83,7 @@ export type OraclePackageReport = {
   readonly sources: ReadonlyArray<string>;
   readonly out: string | null;
   readonly report: string | null;
+  readonly reused: boolean;
   readonly partial: boolean;
   readonly provisional: boolean;
   readonly mutants: number;
@@ -108,6 +112,7 @@ export type OracleCliOptions = {
   strictOwnership: boolean;
   exhaustive: boolean;
   recheck?: boolean;
+  cache: boolean;
   authored?: string;
   only?: string;
   seed?: string;
@@ -159,6 +164,7 @@ export const ORACLE_USAGE = [
   "                        the first rejection (a check of the engine itself)",
   "  --recheck <on|off>    Repeat each rejection by a single history in modules loaded anew",
   "                        (default on when CI is set, off elsewhere)",
+  "  --no-cache            Judge every package, also one that did not change since it last passed",
   "  --docs                Print the directory of the @tanstack/oracles reference docs",
 ].join("\n");
 
@@ -220,7 +226,13 @@ const VALUE_FLAGS = new Set([
   "--recheck",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["--allow-gaps", "--strict-ownership", "--json", "--exhaustive"]);
+const BOOLEAN_FLAGS = new Set([
+  "--allow-gaps",
+  "--strict-ownership",
+  "--json",
+  "--exhaustive",
+  "--no-cache",
+]);
 
 const PROBLEM_LINE = /^(?:refused: |fix: |oracle-gaps: error )/;
 
@@ -711,6 +723,7 @@ function emptyReport(
     sources: [],
     out: null,
     report: null,
+    reused: false,
     partial: false,
     provisional: false,
     mutants: 0,
@@ -855,18 +868,9 @@ function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): O
   });
 }
 
-type PreparedCheck = {
-  readonly kind: "check";
-  readonly target: PackageTarget;
-  readonly root: string;
-  readonly out: string;
-  readonly oracleFiles: ReadonlyArray<string>;
-  readonly sources: ReadonlyArray<string>;
-  readonly args: ReadonlyArray<string>;
-};
-
 type PlannedCheck =
-  PreparedCheck | { readonly kind: "report"; readonly report: OraclePackageReport };
+  | { readonly kind: "check"; readonly target: PackageTarget; readonly check: PreparedCheck }
+  | { readonly kind: "report"; readonly report: OraclePackageReport };
 
 function ends(report: OraclePackageReport): PlannedCheck {
   return { kind: "report", report };
@@ -903,67 +907,49 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
   return {
     kind: "check",
     target,
-    root: workspaceRootOf(target.dir) ?? target.dir,
-    out,
-    oracleFiles,
-    sources,
-    args: gapsArgs(options, target, loaded, out),
+    check: {
+      directory: target.dir,
+      root: workspaceRootOf(target.dir) ?? target.dir,
+      out,
+      oracleFiles,
+      sources,
+      args: gapsArgs(options, target, loaded, out),
+    },
   };
 }
 
-const OFF = new Set(["", "0", "false"]);
-
-function startEngines(
+function answersTo(
   options: RunOracleOptions,
   planned: ReadonlyArray<PlannedCheck>,
-  relay: SignalRelay,
-): (check: PreparedCheck) => Promise<EngineReply> {
-  const replies = new Map<PreparedCheck, Promise<EngineReply>>();
+  signals: SignalRelay,
+): Answers {
   const io = options.io ?? processIo;
-  const env = oracleEnv({ ...process.env, ...options.env }, options.envPrefix);
-  const isCi = !OFF.has(options.env?.["CI"] ?? process.env["CI"] ?? "");
-  const start = ({ root }: PreparedCheck): void => {
-    const checks = planned.flatMap((plan) =>
-      plan.kind === "check" && plan.root === root ? [plan] : [],
-    );
-    const answers = runOnEngine({
-      build: {
-        root,
-        bun: options.bun ?? process.execPath,
-        signals: relay,
-        tell: (line) => {
-          io.stderr(`starship oracle: ${line}\n`);
-        },
+  const env = { ...process.env, ...options.env };
+  const isExhaustive = options.exhaustive === true;
+  const isWhole = options.only === undefined && options.authored === undefined;
+  return answerChecks(
+    planned.flatMap((plan) => (plan.kind === "check" ? [plan.check] : [])),
+    {
+      bun: options.bun ?? process.execPath,
+      env: oracleEnv(env, options.envPrefix),
+      cacheEnv: env,
+      signals,
+      tell: (line) => {
+        io.stderr(`starship oracle: ${line}\n`);
       },
-      checks: checks.map(({ target, args, oracleFiles }) => ({
-        root,
-        directory: target.dir,
-        args,
-        oracleFiles,
-        isExhaustive: options.exhaustive === true,
-        confirmsRejections: options.recheck ?? isCi,
-      })),
-      env,
-    });
-    for (const [index, answer] of answers.entries()) {
-      const check = checks[index];
-      if (check !== undefined) {
-        replies.set(check, answer);
-      }
-    }
-  };
-  return async (check) => {
-    if (!replies.has(check)) {
-      start(check);
-    }
-    return replies.get(check) ?? { kind: "failed", problem: "the Bun engine did not start" };
-  };
+      isExhaustive,
+      confirmsRejections: options.recheck ?? runsInCi(env),
+      reusesResults:
+        options.cache !== false && !isOn(env["TURBO_FORCE"]) && isWhole && !isExhaustive,
+    },
+  );
 }
 
 function checkPackage(
   options: RunOracleOptions,
-  { target, out, oracleFiles, sources }: PreparedCheck,
-  reply: EngineReply,
+  target: PackageTarget,
+  { out, oracleFiles, sources }: PreparedCheck,
+  { reply, isReused }: Answer,
 ): OraclePackageReport {
   if (reply.kind === "failed") {
     const problems = [reply.problem];
@@ -993,6 +979,7 @@ function checkPackage(
     sources,
     out,
     gapsExitCode: reply.code,
+    reused: isReused,
     partial: options.only !== undefined,
     problems,
     replays,
@@ -1005,6 +992,19 @@ function checkPackage(
     return emptyReport(target, "error", 3, { ...shared, problems: [...problems, results.failure] });
   }
   return judge(options, target, shared, results.success);
+}
+
+function reportOn(
+  options: RunOracleOptions,
+  target: PackageTarget,
+  check: PreparedCheck,
+  answer: Answer,
+): OraclePackageReport {
+  const report = checkPackage(options, target, check, answer);
+  if (report.status === "passed" && report.gaps.length === 0) {
+    answer.keep();
+  }
+  return report;
 }
 
 function judgedFiles(
@@ -1116,6 +1116,7 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
     const notes = [
       ...(report.strictOwnership ? ["strict ownership"] : []),
       ...(report.partial ? ["partial run (--only)"] : []),
+      ...(report.reused ? ["unchanged since an earlier run"] : []),
       ...(report.gaps.length > 0 && report.exitCode === 0 ? ["gaps allowed (--allow-gaps)"] : []),
     ];
     lines.push(
@@ -1181,17 +1182,22 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
     const planned = targets.map((target) =>
       planCheck(options, target, join(outRoot(), uniqueSlug(slugOf(target, cwd), used))),
     );
-    const replyOf = startEngines(options, planned, relay);
+    const answers = answersTo(options, planned, relay);
     for (const plan of planned) {
       if (relay.received() !== undefined) {
         break;
       }
       const report =
-        plan.kind === "report" ? plan.report : checkPackage(options, plan, await replyOf(plan));
+        plan.kind === "report"
+          ? plan.report
+          : reportOn(options, plan.target, plan.check, await answers.to(plan.check));
       packages.push(report);
       if (options.json !== true && (report.status !== "skipped" || announceSkips)) {
         io.stdout(renderOracleReport(report, cwd));
       }
+    }
+    if (relay.received() === undefined) {
+      await answers.finish();
     }
   } finally {
     relay.dispose();
@@ -1304,6 +1310,7 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
     allowGaps: flags.has("--allow-gaps"),
     strictOwnership: flags.has("--strict-ownership"),
     exhaustive: flags.has("--exhaustive"),
+    cache: !flags.has("--no-cache"),
   };
   const authored = values.get("--authored");
   if (authored !== undefined) {

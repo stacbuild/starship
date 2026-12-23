@@ -95,11 +95,14 @@ imports `@stacbuild/starship/oracle/route`, which loads no Node built-ins.
 
 **No config file.** `starship oracle` finds the oracle files of a package
 itself, never those of a nested package. The first run in a repository builds
-the program that runs them, the Bun engine, in 3 to 20 s. To keep the engine
-between CI runs, add Starship's `oracle-cache` step: an action on GitHub Actions
-and Depot CI, and the `oracleCache()` module on TanStack Source, where the
-action does not work. The guide `docs/guides/cache-oracles.md` in the installed
-`@stacbuild/starship` package has a complete workflow for each.
+the program that runs them, the Bun engine, in 3 to 20 s. A package that
+passed is not judged again until something that its result depends on changes.
+All worktrees of a machine share both in `~/.cache/starship/`.
+CI and local machines share them through a remote cache with Turborepo's API,
+such as Depot Cache: `starship oracle` uses it when `TURBO_API`, `TURBO_TOKEN`,
+and `TURBO_TEAM` are set. Without one, add Starship's `oracle-cache` step to
+CI. The guide `docs/guides/cache-oracles.md` in the installed
+`@stacbuild/starship` package sets up each.
 
 **Keep oracle files out of the ordinary test run.** Only the gap check tells
 whether an oracle is done, and it runs every oracle file itself; E2E files run
@@ -416,6 +419,9 @@ Options:
   loaded anew. It is on when `CI` is set and off elsewhere.
 - `--exhaustive`: judge every mutant by whole runs, a check of the Bun engine
   itself. Use it when you doubt a verdict; it takes 10 to 20 times as long.
+- `--no-cache`: judge every package, also one that did not change since it
+  last passed. Use it when an oracle depends on something Starship cannot see,
+  such as today's date.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
   checked. Strict packages (step 3) get this without the flag.

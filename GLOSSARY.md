@@ -79,11 +79,14 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Gap:** a mutant of owned code that every oracle file survives.
 - **Strict ownership:** a mode where a mutant in code no oracle owns also
   fails the run.
-- **Engine:** the compiled program in
-  `node_modules/.starship-oracle/engine/` with which Bun runs the gap check for
+- **Engine:** the compiled program with which Bun runs the gap check for
   `starship oracle`.
 - **Refusal:** the end of a check that the engine cannot run, such as one that
   imports Vitest. It exits with 2 and prints a fix.
+- **Kept result:** the saved report of a package that passed, which
+  `starship oracle` uses again until something it depends on changes.
+- **Remote cache:** a server with Turborepo's Remote Cache API, where CI puts
+  engines and kept results for every machine of the team.
 - **Copy:** one run of an oracle file with one mutant switched on, or with
   none.
 - **Single history:** one history of one test, which the engine runs with a

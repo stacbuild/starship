@@ -35,6 +35,7 @@ export type PackageClient = {
     limit?: TimeLimit,
   ) => Running<FinishedCopy>;
   readonly search: (task: CaseSearch, cost: number) => Running<FinishedSearch>;
+  readonly loaded: (paths: ReadonlyArray<string>) => void;
   readonly findOwners: (request: OwnersRequest | undefined) => void;
   readonly findTypes: (projects: ReadonlyArray<TypeProject>) => void;
   readonly owners: Promise<OwnersReply>;
@@ -107,6 +108,9 @@ export const createClient = (
       run(task, cost, SEARCH_LIMIT, (reply) =>
         reply.kind === "searched" ? reply.search : undefined,
       ),
+    loaded: (paths) => {
+      post({ kind: "loaded", paths });
+    },
     findOwners: (request) => {
       post({ kind: "find owners", request });
     },
