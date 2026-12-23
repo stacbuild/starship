@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/stacbuild/starship/compare/starship-v0.3.4...starship-v0.3.5) (2026-12-23)
+
+
+### Features
+
+* **oracle:** run starship oracle on a cached single-workspace Bun engine ([#69](https://github.com/stacbuild/starship/issues/69)) ([b7a993c](https://github.com/stacbuild/starship/commit/b7a993c5191f80b96cc4bc0921d4be87af52ec80))
+
 ## [0.3.4](https://github.com/stacbuild/starship/compare/starship-v0.3.3...starship-v0.3.4) (2026-12-23)
 
 
