@@ -1,14 +1,14 @@
-import { readFileSync, writeSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { createAnalyses } from "./analyses.ts";
 import type { EndedCheck, PackageCheck } from "./checks.ts";
 import { readChecks } from "./checks.ts";
 import type { CheckRequest, PackageAnswer, PackageMessage } from "./package-messages.ts";
+import { createReplies } from "./replies.ts";
 import type { Runners } from "./runners.ts";
 import { startRunners } from "./runners.ts";
 
 const STDIN = 0;
-const STDOUT = 1;
 const INTERNAL_ERROR = 3;
 const FEWEST_WORKERS = 2;
 const MOST_WORKERS = 16;
@@ -30,11 +30,8 @@ const setVitestEnvironment = ({ env }: Pick<NodeJS.Process, "env">): void => {
   env["NODE_ENV"] ??= "test";
 };
 
-const writeLine = (ended: EndedCheck): void => {
-  const line = Buffer.from(`${JSON.stringify(ended)}\n`);
-  for (let written = 0; written < line.length;) {
-    written += writeSync(STDOUT, line, written);
-  }
+const leave = (code: number): void => {
+  process.exit(code);
 };
 
 const run = (checks: ReadonlyArray<PackageCheck>): void => {
@@ -47,16 +44,20 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   });
   const analyses = createAnalyses(checks.length, post);
   const open = new Set(checks.keys());
+  const replies = createReplies();
 
   const end = (ended: EndedCheck): void => {
     if (!open.delete(ended.check)) {
       return;
     }
-    writeLine(ended);
+    replies.send(ended);
     runners.leave(ended.check);
     analyses.leave(ended.check);
     if (open.size === 0) {
-      process.exit(0);
+      replies.sent().then(
+        () => leave(0),
+        () => leave(INTERNAL_ERROR),
+      );
     }
   };
 
