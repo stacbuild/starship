@@ -287,7 +287,7 @@ oracle files of all of them. The engine prints a package's lines when that packa
 The installed packages that your oracles load are compiled into the engine, so `starship oracle`
 builds it in your repository, in `node_modules/.starship-oracle/engine/` at the workspace root. It
 builds again when the lockfile, a patch in `patchedDependencies`, Bun, or Starship changes, and when
-an oracle starts to load another installed package. A build takes 3 to 12 s. The newest three
+an oracle starts to load another installed package. A build takes 3 to 20 s. The newest three
 engines stay, about 175 MB each.
 
 Node runs the check, with `oracle-gaps` and Vitest, in these cases:
