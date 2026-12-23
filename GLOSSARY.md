@@ -79,6 +79,13 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Gap:** a mutant of owned code that every oracle file survives.
 - **Strict ownership:** a mode where a mutant in code no oracle owns also
   fails the run.
+- **Engine:** the compiled Bun program in
+  `node_modules/.starship-oracle/engine/` that runs the gap check for
+  `starship oracle`.
+- **Hand-over:** the engine's refusal of a check that it cannot run as Vitest
+  would, such as one with a fake clock; Node then runs that check.
+- **Copy:** one run of an oracle file with one mutant switched on, or with
+  none.
 - **Oracle lock:** `oracles.lock`, the reviewed copy of every law that
   `starship check` compares against the oracle files.
 

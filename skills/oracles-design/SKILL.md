@@ -620,8 +620,8 @@ says, within the rules below.
   1). Stop, read the card, and write its parts list for that function before
   you add a history.
 
-For repeated gap-closing runs on one package, add `--daemon` to keep Vitest
-warm. To verify a fix for a few mutants, pass `--only <id,id>`: a partial run,
+For repeated gap-closing runs on a package that Node checks, add `--daemon` to
+keep Vitest warm. To verify a fix for a few mutants, pass `--only <id,id>`: a partial run,
 so finish with a full cold `starship oracle` before calling gaps closed.
 
 ## 9. Report the evidence

@@ -1,6 +1,6 @@
 # Exports reference
 
-`@stacbuild/starship` publishes 31 subpath exports and two binaries. Each module lives in
+`@stacbuild/starship` publishes 37 subpath exports and two binaries. Each module lives in
 `src/<module>/` and ships as bundled JavaScript with `.d.ts` types. `core` imports no other
 module; `dag`, `lint`, and `context` import only `core`; `tsconfig` imports `core` and `dag`;
 `deadcode` imports `core`, `dag`, and `tsconfig`; `oracle` imports only `core`, for the test-file
@@ -110,6 +110,7 @@ extends, and with `Starship.effect()` it also requires the Effect plugin.
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at, including `oracle/law-readability`, `oracle/no-redundant-callee-law`, and `oracle/no-sibling-law-sprawl`. |
 | `@stacbuild/starship/oracle/files` | The test-file grammar from `core` that the runner and the oracle lint rules share: the globs, `TEST_KINDS`, `testKindOf`, the classifiers, `isSourceFile`, `isDeclarationFile`, and `SOURCE_EXTENSIONS`. |
 | `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither. It needs Node 22.15.0 or later. |
+| `@stacbuild/starship/oracle/engine/compile`, `/main`, `/worker`, `/owners`, `/framework`, `/vitest` | The files `starship oracle` compiles [the Bun engine](cli.md#the-bun-engine) from. They are subpaths so that Starship finds its own files, and they have no types. Do not import them. |
 
 `@tanstack/oracles`, Vitest, fast-check, and esbuild are optional peer dependencies of
 `@stacbuild/starship`: a repository that turns on `Starship.oracle()` installs them beside

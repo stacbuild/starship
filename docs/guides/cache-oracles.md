@@ -1,13 +1,30 @@
 # Cache oracle runs in CI
 
-Add one step before `starship oracle`, and CI recomputes only the results your change affects.
-Starship ships that step for GitHub Actions, Depot CI, and TanStack Source. In Starship's own GitHub CI,
-the oracle step takes 8 min 40 s with an empty cache and 15 s when every result is reused.
+`starship oracle` has two caches, one for each program that runs the check:
 
-A local machine needs no setup: `starship oracle` keeps its cache in the OS temporary directory.
+| The check runs on | What to cache | What it saves |
+| :--- | :--- | :--- |
+| [The Bun engine](../reference/cli.md#the-bun-engine), the default | `node_modules/.starship-oracle/engine/` at the workspace root | The engine's build, 3 to 12 s. The engine judges every mutant on each run. |
+| Node: `--engine node`, and each check that the engine leaves to Node | `oracle-gaps-*` in the OS temporary directory | The results your change does not affect. |
+
+[Cache the engine](#cache-the-engine) covers the first. The rest of this guide covers the second. Add
+its step only when the log of `starship oracle` says that Node runs a check. Starship ships that step
+for GitHub Actions, Depot CI, and TanStack Source. In Starship's own GitHub CI, the oracle step on
+Node takes 8 min 40 s with an empty cache and 15 s when every result is reused.
+
+A local machine needs no setup: both caches stay where `starship oracle` writes them.
 
 Before you start, `bunx starship oracle` must pass on your machine. The `oracles-setup` skill
 covers that part.
+
+## Cache the engine
+
+Restore `node_modules/.starship-oracle/engine/` after the install step and before `starship oracle`,
+with the cache step of your CI provider. Key it by operating system, CPU architecture, and lockfile.
+An old cache is safe: `starship oracle` finds that the key of its engine differs and builds a new one.
+
+Compare the time of the two before you keep the step: an engine is about 175 MB, and a machine with a
+slow cache restores it no faster than it builds one.
 
 ## GitHub Actions
 

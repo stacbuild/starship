@@ -19,7 +19,7 @@ into zones, one per module under `src/`.
 | [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
 | [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
-| [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, optional peer check, Vitest config, gap runner, law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts`), oracle Oxlint rules (test-kind placement, the plain-rule check of `readability.ts`, and the package-wide call graph and law index behind `oracle/no-redundant-callee-law` and `oracle/no-sibling-law-sprawl` included) |
+| [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, optional peer check, Vitest config, gap runner, the Bun engine that runs the gap check ([below](#oracle-engine)), law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts`), oracle Oxlint rules (test-kind placement, the plain-rule check of `readability.ts`, and the package-wide call graph and law index behind `oracle/no-redundant-callee-law` and `oracle/no-sibling-law-sprawl` included) |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
 | [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint and ownership waivers, quarantines |
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), skill links, and command output |
@@ -29,6 +29,31 @@ into zones, one per module under `src/`.
 grammar and placement matrix in `src/core/test-kinds.ts`, which lint and the
 runner share. `src/core` also has its own
 [tsconfig.json](src/core/tsconfig.json) without Bun types.
+
+## Oracle engine
+
+`starship oracle` runs the gap check on a Bun program that `src/oracle/engine/` compiles in the
+user's repository. [docs/reference/cli.md](docs/reference/cli.md#the-bun-engine) says what users see.
+
+| Part | Files |
+| :--- | :--- |
+| Choose, find, or build the engine | `run.ts` runs a check on the engine or returns nothing, so that `runner.ts` starts Node; `build.ts` finds the engine by its key or builds it under a lock |
+| Compile it | `compile.ts` runs as its own process; `installed-modules.ts` lists the installed modules that oracle files load; `typescript-subset.ts` cuts the TypeScript of `@tanstack/oracles` down to its parser |
+| Main thread | `main.ts` takes the arguments of `oracle-gaps` and ends with its exit codes; `check-package.ts` runs the phases; `pool.ts` and `queue.ts` hand copies to workers; `judging.ts` and `authored.ts` judge mutants; `report.ts` writes the report |
+| Worker thread | `worker.ts` answers requests; `copy.ts` runs one copy of an oracle file; `lean-sites.ts` and `recording.ts` are the mutant switch; `guards.ts`, `clocks.ts`, and `isolation.ts` keep a copy from reaching out of its thread or into the next copy |
+| Owners thread | `owners.ts` finds the owner of each function with the full TypeScript |
+
+- **Hand-over:** the engine exits 78 when a check is not for it, and Node runs the check. It exits
+  79 when an installed module is not compiled in, and `run.ts` builds it again, once
+  (`hand-over.ts`).
+- **One boundary for `@tanstack/oracles`:** `tanstack-oracles.d.ts` and `tanstack-judging.d.ts`
+  declare the types of its untyped modules. [patches/](patches/) exports those modules, splits
+  `analyze()` for the engine's threads, and adds the hooks the engine records with.
+- **Two settings:** the engine compiles from `src/` in this repository and from
+  `dist/oracle/engine/` in a user's. [scripts/build-engine.ts](scripts/build-engine.ts) bundles the
+  patched modules into `dist/`, because users install `@tanstack/oracles` unpatched.
+- **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, and `plain-data.ts` run for every
+  mutant and every generated case. Validate before them, not in them.
 
 ## Package assets
 
@@ -40,7 +65,8 @@ runner share. `src/core` also has its own
 | [tsconfig/](tsconfig/) | the strict presets behind `@stacbuild/starship/tsconfig.json` and the `@effect/tsgo` presets behind `@stacbuild/starship/effect/tsconfig.json`, which extend them |
 | [actions/](actions/) | `oracle-cache`, the step that keeps the oracle evidence cache between CI runs: `action.yml` and `github.ts` for GitHub Actions and Depot CI, `source.ts` for TanStack Source; `bun run build:action` writes the committed `bundle/` from `github.ts`; repositories use it from a release tag, not from npm |
 | [docs/](docs/) | getting started, the adoption, CI, and oracle cache guides, the CLI, config, exports, and rules references (`bun run docs:rules` generates the rules page), the manifesto, and its influences |
-| `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts); gitignored |
+| [patches/](patches/) | the Bun patch of `@tanstack/oracles` that the oracle engine needs; the published package bundles the patched modules |
+| `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts) and [scripts/build-engine.ts](scripts/build-engine.ts); gitignored |
 
 ## Verification
 

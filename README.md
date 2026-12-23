@@ -8,7 +8,7 @@ rule and ranked fixes. The host keeps its runtime: Starship runs no Postgres, br
 
 ## Requirements
 
-- Bun 1.5.0 or later (`starship lint` runs the built-in `bun lint`), and Node 22.15.0 or later for `starship oracle`.
+- Bun 1.5.0 or later (`starship lint` runs the built-in `bun lint`), and Node 22.15.0 or later for the oracle checks that `starship oracle` runs [on Node](docs/reference/cli.md#the-bun-engine).
 - `@effect/tsgo` when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
 - Starship is `0.x`: a minor release can change a rule, so pin the exact version and read [CHANGELOG.md](https://github.com/stacbuild/starship/blob/main/CHANGELOG.md).
 

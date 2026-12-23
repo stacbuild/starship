@@ -436,8 +436,11 @@ Options:
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the
   [mutant gap search](#reference-docs) card describes.
-- `--daemon`: keep a warm per-package daemon while you iterate on gaps. CI and
-  the final run stay cold, the default.
+- `--engine node`: run the check on Node and Vitest. By default Starship's
+  compiled Bun engine runs it, and leaves to Node what it cannot run, such as
+  an oracle on `useOracleClock`; the log then says why.
+- `--daemon`: keep a warm per-package daemon while you iterate on gaps that
+  Node checks. CI and the final run stay cold, the default.
 - `--stop-daemon`: stop the warm daemon of each package, then exit.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
@@ -451,8 +454,8 @@ Options:
   `configureOracles` changes it.
 - `--source <a,b>`, `--config <file>`, `--contexts <n>`, `--out <dir>`: the
   files to mutate (by default every production file under `src/` and every
-  file the `owns` entries name), the Vitest config, the number of warm Vitest
-  contexts, and the report directory.
+  file the `owns` entries name), the Vitest config, the number of worker threads
+  (warm Vitest contexts on Node), and the report directory.
 
 Each `replay:` line runs the Vitest installed beside Starship, and each
 `Replay:` and `Rerun:` line runs Starship's `oracle-replay`, with the run's

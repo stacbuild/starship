@@ -75,14 +75,22 @@ oracle:
     - run: bunx starship oracle --contexts 4
 ```
 
-`starship oracle` runs the gap check on Node 22.15.0 or later. It runs cold by default; never pass
+`starship oracle` runs the gap check on its Bun engine, and on Node 22.15.0 or later when a check is
+[not for the engine](../reference/cli.md#the-bun-engine). It runs cold by default; never pass
 `--daemon` in CI.
 
-**The evidence cache.** The gap check stores the evidence of each run in `evidence.sqlite`, in a
-state directory under the OS temporary directory, keyed by the package's real path. A later cold
+**The engine.** A CI machine without an engine builds one first, in 3 to 12 s, into
+`node_modules/.starship-oracle/engine/` at the workspace root. The build is the only thing to cache
+for the engine: it judges every mutant on each run. [Cache oracle runs in CI](cache-oracles.md#cache-the-engine)
+says how.
+
+**The evidence cache.** On Node, the gap check stores the evidence of each run in `evidence.sqlite`,
+in a state directory under the OS temporary directory, keyed by the package's real path. A later cold
 run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never
 hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
 config stays one of the unchanged inputs.
+
+The rest of this section is about checks that run on Node.
 
 A CI machine starts empty, so the `oracle-cache` step restores the cache before the run and saves it
 after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI,
