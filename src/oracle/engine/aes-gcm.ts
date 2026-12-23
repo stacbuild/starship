@@ -144,7 +144,9 @@ const rememberRawKeys: Wrap = (run) =>
     return imported;
   };
 
-export const installAesGcm = (subtle: SubtleCrypto): void => {
+type Ciphering = Pick<SubtleCrypto, "decrypt" | "encrypt" | "importKey">;
+
+export const installAesGcm = (subtle: Ciphering): void => {
   const decrypt = subtle.decrypt.bind(subtle);
   const encrypt = subtle.encrypt.bind(subtle);
   wrapMember(subtle, "importKey", rememberRawKeys);
