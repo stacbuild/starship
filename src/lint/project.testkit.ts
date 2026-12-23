@@ -1,4 +1,3 @@
-import { test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -70,7 +69,7 @@ const lintAll = (
   if (!report.startsWith("{")) {
     throw new Error(`bun lint gave no report: ${report}${stderr.toString()}`);
   }
-  const { diagnostics } = Schema.decodeUnknownSync(Report)(report);
+  const { diagnostics } = Schema.decodeSync(Report)(report);
   return projects.map((_, index) =>
     diagnostics
       .filter(({ filename }) => filename.startsWith(`${index}/`))
@@ -78,15 +77,14 @@ const lintAll = (
   );
 };
 
-type LintTest = (
-  name: string,
+type Linted = (
   project: LintProject,
   check: (diags: ReadonlyArray<DiagnosticSummary>) => void,
-) => void;
+) => () => void;
 
-export const lintTests = (): LintTest => {
+export const lintTogether = (): Linted => {
   const projects: Array<LintProject> = [];
-  let linted: ReadonlyArray<ReadonlyArray<DiagnosticSummary>> | undefined;
+  let results: ReadonlyArray<ReadonlyArray<DiagnosticSummary>> | undefined;
   const lintOnce = (): ReadonlyArray<ReadonlyArray<DiagnosticSummary>> => {
     const root = scratch();
     try {
@@ -95,12 +93,12 @@ export const lintTests = (): LintTest => {
       rmSync(root, { recursive: true, force: true });
     }
   };
-  return (name, project, check) => {
+  return (project, check) => {
     const index = projects.push(project) - 1;
-    test(name, () => {
-      linted ??= lintOnce();
-      check(linted[index] ?? []);
-    });
+    return () => {
+      results ??= lintOnce();
+      check(results[index] ?? []);
+    };
   };
 };
 

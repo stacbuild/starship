@@ -13,6 +13,7 @@ export const buildIn = (root: string, received?: NodeJS.Signals): Told => {
     told,
     build: {
       root,
+      aot: false,
       signals: { received: () => received, track: () => () => undefined },
       tell: (line) => {
         told.push(line);

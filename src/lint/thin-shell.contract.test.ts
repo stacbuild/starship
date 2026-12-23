@@ -5,7 +5,7 @@ import type { LintProject } from "./project.testkit.ts";
 import {
   hitsFrom,
   lines,
-  lintTests,
+  lintTogether,
   messageOf,
   pkg,
   ROOT,
@@ -111,7 +111,7 @@ const DEEP = lines(
   "}",
 );
 
-const lintTest = lintTests();
+const linted = lintTogether();
 
 describe("cognitive complexity", () => {
   test("scores nesting, else chains, whole switches, operator sequences, and labeled jumps as SonarSource defines them", () => {
@@ -175,100 +175,106 @@ describe("cognitive complexity", () => {
 });
 
 describe("thin-shell", () => {
-  lintTest(
+  test(
     "Starship.thinShell() alone caps service functions at 6 and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
-    shellProject({
-      "apps/api/src/six.ts": ifs(6),
-      "apps/api/src/seven.ts": ifs(7),
-      "apps/api/src/seven.contract.test.ts": ifs(7),
-      "apps/api/src/seven.testkit.ts": ifs(7),
-      "apps/web/src/eight.tsx": ifs(8),
-      "apps/web/src/nine.tsx": ifs(9),
-      "apps/spa/src/nine.ts": ifs(9),
-      "packages/orders/src/orders.ts": ifs(20),
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-        "apps/api/src/seven.ts": 1,
-        "apps/web/src/nine.tsx": 1,
-        "apps/spa/src/nine.ts": 1,
-      });
-      expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/seven.ts")).toBe(
-        "`pick` in apps/api/src/seven.ts has cognitive complexity 7, over its thin-shell service cap of 6. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
-      );
-      expect(messageOf(diags, "starship(thin-shell)", "apps/web/src/nine.tsx")).toContain(
-        "has cognitive complexity 9, over its thin-shell ui cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more.",
-      );
-    },
+    linted(
+      shellProject({
+        "apps/api/src/six.ts": ifs(6),
+        "apps/api/src/seven.ts": ifs(7),
+        "apps/api/src/seven.contract.test.ts": ifs(7),
+        "apps/api/src/seven.testkit.ts": ifs(7),
+        "apps/web/src/eight.tsx": ifs(8),
+        "apps/web/src/nine.tsx": ifs(9),
+        "apps/spa/src/nine.ts": ifs(9),
+        "packages/orders/src/orders.ts": ifs(20),
+      }),
+      (diags) => {
+        expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
+          "apps/api/src/seven.ts": 1,
+          "apps/web/src/nine.tsx": 1,
+          "apps/spa/src/nine.ts": 1,
+        });
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/seven.ts")).toBe(
+          "`pick` in apps/api/src/seven.ts has cognitive complexity 7, over its thin-shell service cap of 6. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
+        );
+        expect(messageOf(diags, "starship(thin-shell)", "apps/web/src/nine.tsx")).toContain(
+          "has cognitive complexity 9, over its thin-shell ui cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more.",
+        );
+      },
+    ),
   );
 
   const mode = "declare const MODE: number;";
 
-  lintTest(
+  test(
     "scores a file's code outside functions as one unit against its cap, class fields included, and reports it once at its first increment",
-    shellProject({
-      "apps/api/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
-      "apps/api/src/field.ts": lines(mode, "export class Box {", `  level = ${rungs(4)};`, "}"),
-      "apps/api/src/spread.ts": lines(
-        mode,
-        ...Array.from({ length: 7 }, (_, index) => `export const L${index} = ${rungs(1)};`),
-      ),
-      "apps/api/src/three.ts": lines(mode, `export const LEVEL = ${rungs(3)};`),
-      "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(3)};`, ifs(6)),
-      "apps/web/src/three.tsx": lines(mode, `export const LEVEL = ${rungs(3)};`),
-      "apps/api/src/deep.testkit.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
-      "packages/orders/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-        "apps/api/src/deep.ts": 1,
-        "apps/api/src/field.ts": 1,
-        "apps/api/src/spread.ts": 1,
-      });
-      expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/deep.ts")).toStartWith(
-        "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 6. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
-      );
-    },
-  );
-
-  lintTest(
-    "options move the kind caps, and the last budget that matches a path overrides its cap or adds a path of another kind",
-    shellProject(
-      {
-        "apps/api/src/three.ts": ifs(3),
-        "apps/api/src/legacy/five.ts": ifs(5),
-        "apps/api/src/legacy/hooks/two.ts": ifs(2),
-        "apps/web/src/two.ts": ifs(2),
-        "packages/orders/src/shell/run.ts": `${ifs(3, "run")}export const rows = [1].map((x) => (x ? 1 : x > 1 ? 2 : x > 2 ? 3 : 4));\n`,
-        "packages/orders/src/orders.ts": ifs(9),
-      },
-      {
-        serviceMaxComplexity: 2,
-        uiMaxComplexity: 1,
-        budgets: [
-          { maxComplexity: 5, paths: ["apps/api/src/legacy"] },
-          { maxComplexity: 1, paths: ["apps/api/src/legacy/hooks/**"] },
-          { maxComplexity: 2, paths: ["packages/*/src/shell"] },
-        ],
+    linted(
+      shellProject({
+        "apps/api/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
+        "apps/api/src/field.ts": lines(mode, "export class Box {", `  level = ${rungs(4)};`, "}"),
+        "apps/api/src/spread.ts": lines(
+          mode,
+          ...Array.from({ length: 7 }, (_, index) => `export const L${index} = ${rungs(1)};`),
+        ),
+        "apps/api/src/three.ts": lines(mode, `export const LEVEL = ${rungs(3)};`),
+        "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(3)};`, ifs(6)),
+        "apps/web/src/three.tsx": lines(mode, `export const LEVEL = ${rungs(3)};`),
+        "apps/api/src/deep.testkit.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
+        "packages/orders/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
+      }),
+      (diags) => {
+        expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
+          "apps/api/src/deep.ts": 1,
+          "apps/api/src/field.ts": 1,
+          "apps/api/src/spread.ts": 1,
+        });
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/deep.ts")).toStartWith(
+          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 6. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
+        );
       },
     ),
-    (diags) => {
-      expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-        "apps/api/src/three.ts": 1,
-        "apps/api/src/legacy/hooks/two.ts": 1,
-        "apps/web/src/two.ts": 1,
-        "packages/orders/src/shell/run.ts": 2,
-      });
-      const messages = diags
-        .filter(({ filename }) => filename === "packages/orders/src/shell/run.ts")
-        .map(({ message }) => message);
-      expect(messages.find((message) => message.startsWith("`run`"))).toContain(
-        "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Move the decisions into a pure `runDecision` in packages/orders/src/run-rules.ts.",
-      );
-      expect(messages.find((message) => message.startsWith("`callback`"))).toContain(
-        "Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]",
-      );
-    },
+  );
+
+  test(
+    "options move the kind caps, and the last budget that matches a path overrides its cap or adds a path of another kind",
+    linted(
+      shellProject(
+        {
+          "apps/api/src/three.ts": ifs(3),
+          "apps/api/src/legacy/five.ts": ifs(5),
+          "apps/api/src/legacy/hooks/two.ts": ifs(2),
+          "apps/web/src/two.ts": ifs(2),
+          "packages/orders/src/shell/run.ts": `${ifs(3, "run")}export const rows = [1].map((x) => (x ? 1 : x > 1 ? 2 : x > 2 ? 3 : 4));\n`,
+          "packages/orders/src/orders.ts": ifs(9),
+        },
+        {
+          serviceMaxComplexity: 2,
+          uiMaxComplexity: 1,
+          budgets: [
+            { maxComplexity: 5, paths: ["apps/api/src/legacy"] },
+            { maxComplexity: 1, paths: ["apps/api/src/legacy/hooks/**"] },
+            { maxComplexity: 2, paths: ["packages/*/src/shell"] },
+          ],
+        },
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
+          "apps/api/src/three.ts": 1,
+          "apps/api/src/legacy/hooks/two.ts": 1,
+          "apps/web/src/two.ts": 1,
+          "packages/orders/src/shell/run.ts": 2,
+        });
+        const messages = diags
+          .filter(({ filename }) => filename === "packages/orders/src/shell/run.ts")
+          .map(({ message }) => message);
+        expect(messages.find((message) => message.startsWith("`run`"))).toContain(
+          "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Move the decisions into a pure `runDecision` in packages/orders/src/run-rules.ts.",
+        );
+        expect(messages.find((message) => message.startsWith("`callback`"))).toContain(
+          "Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]",
+        );
+      },
+    ),
   );
 
   const limited = {
@@ -281,10 +287,9 @@ describe("thin-shell", () => {
     "packages/orders/src/orders.ts": `${DEEP}${longFunction(60)}`,
   };
 
-  lintTest(
+  test(
     "Oxlint's own max-depth and max-lines-per-function run on shell production files only, and count neither blank nor comment lines",
-    shellProject(limited),
-    (diags) => {
+    linted(shellProject(limited), (diags) => {
       expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({
         "apps/api/src/deep.ts": 1,
         "apps/web/src/deep.tsx": 1,
@@ -292,69 +297,70 @@ describe("thin-shell", () => {
       expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
       });
-    },
+    }),
   );
 
-  lintTest(
+  test(
     "max-depth and max-lines-per-function take the pack's limits",
-    shellProject(limited, { maxDepth: 3, maxLinesPerFunction: 20 }),
-    (diags) => {
+    linted(shellProject(limited, { maxDepth: 3, maxLinesPerFunction: 20 }), (diags) => {
       expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({});
       expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
         "apps/api/src/fits.ts": 1,
       });
-    },
+    }),
   );
 });
 
 describe("thin-shell scope", () => {
   const busy = `${DEEP}${longFunction(60)}${ifs(9)}`;
 
-  lintTest(
+  test(
     "a workspace of another kind inside a service directory keeps no shell limit, and a lint waiver turns each rule off for its path only",
-    {
-      config: starshipConfig(
-        {
-          workspaces: {
-            packages: { "@acme/api": { kind: "service" }, "@acme/orders": { kind: "domain" } },
-          },
-          packs: [{ pack: "core" }, { pack: "thinShell" }],
-        },
-        {
-          lintOverrides: [
-            {
-              files: ["apps/api/src/waived.ts"],
-              rules: {
-                "max-depth": "off",
-                "max-lines-per-function": "off",
-                "starship/thin-shell": "off",
-                "starship/no-pure-modules-in-shell": "off",
-              },
+    linted(
+      {
+        config: starshipConfig(
+          {
+            workspaces: {
+              packages: { "@acme/api": { kind: "service" }, "@acme/orders": { kind: "domain" } },
             },
-          ],
+            packs: [{ pack: "core" }, { pack: "thinShell" }],
+          },
+          {
+            lintOverrides: [
+              {
+                files: ["apps/api/src/waived.ts"],
+                rules: {
+                  "max-depth": "off",
+                  "max-lines-per-function": "off",
+                  "starship/thin-shell": "off",
+                  "starship/no-pure-modules-in-shell": "off",
+                },
+              },
+            ],
+          },
+        ),
+        files: {
+          "package.json": ROOT("apps/api", "apps/api/plugin"),
+          "tsconfig.json": TSCONFIG,
+          "apps/api/package.json": pkg("@acme/api"),
+          "apps/api/plugin/package.json": pkg("@acme/orders"),
+          "apps/api/src/busy.ts": busy,
+          "apps/api/src/waived.ts": busy,
+          "apps/api/plugin/src/busy.ts": busy,
         },
-      ),
-      files: {
-        "package.json": ROOT("apps/api", "apps/api/plugin"),
-        "tsconfig.json": TSCONFIG,
-        "apps/api/package.json": pkg("@acme/api"),
-        "apps/api/plugin/package.json": pkg("@acme/orders"),
-        "apps/api/src/busy.ts": busy,
-        "apps/api/src/waived.ts": busy,
-        "apps/api/plugin/src/busy.ts": busy,
       },
-    },
-    (diags) => {
-      for (const code of [
-        "eslint(max-depth)",
-        "eslint(max-lines-per-function)",
-        "starship(thin-shell)",
-        "starship(no-pure-modules-in-shell)",
-      ]) {
-        expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": 1 });
-      }
-    },
+      (diags) => {
+        for (const code of [
+          "eslint(max-depth)",
+          "eslint(max-lines-per-function)",
+          "starship(thin-shell)",
+          "starship(no-pure-modules-in-shell)",
+        ]) {
+          expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": 1 });
+        }
+      },
+    ),
   );
 });
 
@@ -366,47 +372,52 @@ describe("host limits", () => {
     "}",
   );
 
-  lintTest(
+  test(
     "the host's own max-depth and max-lines-per-function still hold in shell tests, testkits, and nested workspaces of another kind",
-    {
-      config: starshipConfig({
-        workspaces: {
-          packages: { "@acme/api": { kind: "service" }, "@acme/orders": { kind: "domain" } },
-        },
-        packs: [
-          { pack: "core" },
-          { pack: "thinShell" },
-          {
-            pack: "oxlint",
-            rules: { "max-depth": ["error", 4], "max-lines-per-function": ["error", { max: 100 }] },
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: {
+            packages: { "@acme/api": { kind: "service" }, "@acme/orders": { kind: "domain" } },
           },
-        ],
-      }),
-      files: {
-        "package.json": ROOT("apps/api", "apps/api/plugin"),
-        "tsconfig.json": TSCONFIG,
-        "apps/api/package.json": pkg("@acme/api"),
-        "apps/api/plugin/package.json": pkg("@acme/orders"),
-        "apps/api/src/three.ts": DEEP,
-        "apps/api/src/three.contract.test.ts": `${DEEP}${longFunction(20)}`,
-        "apps/api/src/five.contract.test.ts": deeper,
-        "apps/api/src/five.testkit.ts": deeper,
-        "apps/api/src/long.testkit.ts": longFunction(60),
-        "apps/api/plugin/src/three.ts": DEEP,
-        "apps/api/plugin/src/five.ts": deeper,
+          packs: [
+            { pack: "core" },
+            { pack: "thinShell" },
+            {
+              pack: "oxlint",
+              rules: {
+                "max-depth": ["error", 4],
+                "max-lines-per-function": ["error", { max: 100 }],
+              },
+            },
+          ],
+        }),
+        files: {
+          "package.json": ROOT("apps/api", "apps/api/plugin"),
+          "tsconfig.json": TSCONFIG,
+          "apps/api/package.json": pkg("@acme/api"),
+          "apps/api/plugin/package.json": pkg("@acme/orders"),
+          "apps/api/src/three.ts": DEEP,
+          "apps/api/src/three.contract.test.ts": `${DEEP}${longFunction(20)}`,
+          "apps/api/src/five.contract.test.ts": deeper,
+          "apps/api/src/five.testkit.ts": deeper,
+          "apps/api/src/long.testkit.ts": longFunction(60),
+          "apps/api/plugin/src/three.ts": DEEP,
+          "apps/api/plugin/src/five.ts": deeper,
+        },
       },
-    },
-    (diags) => {
-      expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({
-        "apps/api/src/three.ts": 1,
-        "apps/api/src/five.contract.test.ts": 1,
-        "apps/api/src/five.testkit.ts": 1,
-        "apps/api/plugin/src/five.ts": 1,
-      });
-      expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
-        "apps/api/src/long.testkit.ts": 1,
-      });
-    },
+      (diags) => {
+        expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({
+          "apps/api/src/three.ts": 1,
+          "apps/api/src/five.contract.test.ts": 1,
+          "apps/api/src/five.testkit.ts": 1,
+          "apps/api/plugin/src/five.ts": 1,
+        });
+        expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
+          "apps/api/src/long.testkit.ts": 1,
+        });
+      },
+    ),
   );
 });
 
@@ -426,350 +437,370 @@ const inApi = (files: Readonly<Record<string, string>>): Readonly<Record<string,
   Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/api/src/${name}`, text]));
 
 describe("no-pure-modules-in-shell", () => {
-  lintTest(
+  test(
     "flags a service file or ui server file that exports functions and reaches nothing, once, on every export form, and skips JSX, tests, testkits, and browser files",
-    shellProject({
-      "apps/api/src/policy.ts": lines(
-        'import { Option, Schema } from "effect";',
-        'import type { Layer } from "effect";',
-        'import type { Socket } from "node:net";',
-        "export const Money = Schema.Number;",
-        "export type Wire = Layer.Layer<never> | Socket | Request;",
-        "function hidden(a: number): number {",
-        "  return a;",
-        "}",
-        "const local = (a: number): number => hidden(a);",
-        "export { local as renamed, hidden };",
-        "export function first(value: number): Option.Option<number> {",
-        "  return Option.some(value);",
-        "}",
-        "export default local;",
-      ),
-      "apps/api/src/anonymous.mts": "export default () => 1;\n",
-      "apps/api/src/shadow.ts": lines(
-        "export function place(location: string, history: ReadonlyArray<string>): string {",
-        "  const document = { fetch: location };",
-        "  return history.includes(document.fetch) ? location : `${document.fetch}?`;",
-        "}",
-      ),
-      "apps/api/src/view.tsx": PURE,
-      "apps/api/src/total.contract.test.ts": PURE,
-      "apps/api/src/total.testkit.ts": PURE,
-      "apps/api/src/total.d.ts": "export declare function total(a: number): number;\n",
-      "apps/web/src/server/total.ts": PURE,
-      "apps/web/src/total.ts": PURE,
-      "apps/spa/src/total.ts": PURE,
-      "packages/orders/src/total.ts": PURE,
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/api/src/policy.ts": 1,
-        "apps/api/src/anonymous.mts": 1,
-        "apps/api/src/shadow.ts": 1,
-        "apps/web/src/server/total.ts": 1,
-      });
-      expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
-        "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
-      );
-      expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
-        "it exports `default`",
-      );
-    },
-  );
-
-  lintTest(
-    "checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace",
-    shellProject(
-      {
-        "apps/web/src/total.ts": PURE,
-        "apps/web/src/view.tsx": PURE,
-        "apps/spa/src/total.ts": PURE,
-      },
-      { checkUiBrowserPureModules: true },
-    ),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/web/src/total.ts": 1,
-        "apps/spa/src/total.ts": 1,
-      });
-    },
-  );
-
-  lintTest(
-    "passes a file without exported functions",
-    shellProject(
-      inApi({
-        "constants.ts": lines(
-          "export const RETRIES = 3;",
-          "export const NAMES = ['a'].map((x) => x);",
-          "export const LIMITS = { retries: RETRIES, nested: { names: NAMES } };",
-          "declare const pipe: <A, B>(a: A, f: (a: A) => B) => B;",
-          "export const PIPED = pipe(1, (x) => x + 1);",
-          "declare const keyBy: <A>(rows: ReadonlyArray<A>, f: (row: A) => string) => Record<string, A>;",
-          'export const BY_ID = keyBy([{ id: "a" }], (row) => row.id);',
-          "export const RUN = ((x: number) => x)(1);",
-        ),
-        "tool.config.ts": lines(
-          'import { defineConfig } from "tool";',
-          "export default defineConfig(() => ({ port: 1 }));",
-        ),
-        "schema.ts": lines(
-          'import { Schema } from "effect";',
-          'import { makeFilter } from "effect/Schema";',
-          "export const Id = Schema.String;",
-          "export const NonEmpty = makeFilter((s: string) => s.length > 0);",
-          "export type Id = typeof Id.Type;",
-        ),
-        "class.ts": "export class Box {\n  open(): number {\n    return 1;\n  }\n}\n",
-        "local.ts": "const add = (a: number): number => a;\nexport const two = add(2);\n",
-        "reexport.ts": 'export { total } from "@acme/orders";\nexport * from "@acme/orders";\n',
-        "types.d.mts": "export declare const x: () => number;\n",
-      }),
-    ),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({});
-    },
-  );
-
-  lintTest(
-    "passes a file with any import, global, or syntax that belongs to a shell",
-    shellProject(
-      inApi({
-        "node.ts": importing("node:path"),
-        "bun.ts": importing("bun:sqlite"),
-        "worker.ts": importing("cloudflare:workers"),
-        "react.ts": importing("react/jsx-runtime"),
-        "react-dom.ts": importing("react-dom/client"),
-        "tanstack.ts": importing("@tanstack/react-start"),
-        "effect.ts": importing("effect", "Effect"),
-        "effect-subpath.ts": importing("effect/Layer"),
-        "effect-module.ts": importing("effect/Effect"),
-        "http-api.ts": importing("effect/http-api", "HttpApiBuilder"),
-        "http-unstable.ts": importing("effect/unstable/httpapi"),
-        "http-server.ts": importing("effect", "HttpServerResponse"),
-        "http-package.ts": importing("@acme/http/client"),
-        "database.ts": importing("@acme/db"),
-        "orm.ts": importing("orm/pg"),
-        "dynamic.ts": using('import("node:fs")'),
-        "fetch.ts": using('fetch("https://acme.test")'),
-        "timer.ts": using("setTimeout(() => 1, 1)"),
-        "global.ts": using("globalThis.name"),
-        "crypto.ts": using("crypto.randomUUID()"),
-        "xhr.ts": using("new XMLHttpRequest()"),
-        "xhr-global.ts": using("new window.XMLHttpRequest()"),
-        "socket-pair.ts": using("new WebSocketPair()"),
-        "rewriter.ts": using("new HTMLRewriter()"),
-        "readable.ts": using("new ReadableStream()"),
-        "writable.ts": using("new WritableStream()"),
-        "transform.ts": using("new TransformStream()"),
-        "self.ts": using("self.name"),
-        "meta-env.ts": using("import.meta.env.MODE"),
-        "meta-env-parts.ts": "const { env } = import.meta;\nexport const run = () => env;\n",
-        "async-binding.ts": lines(
-          "type Env = { readonly DB: { run(sql: string): Promise<number> } };",
-          'export const run = async (env: Env) => env.DB.run("select 1");',
-        ),
-        "await.ts": "const ready = await Promise.resolve(1);\nexport const run = () => ready;\n",
-        "for-await.ts": lines(
-          "const seen: Array<number> = [];",
-          "for await (const item of [Promise.resolve(1)]) {",
-          "  seen.push(item);",
+    linted(
+      shellProject({
+        "apps/api/src/policy.ts": lines(
+          'import { Option, Schema } from "effect";',
+          'import type { Layer } from "effect";',
+          'import type { Socket } from "node:net";',
+          "export const Money = Schema.Number;",
+          "export type Wire = Layer.Layer<never> | Socket | Request;",
+          "function hidden(a: number): number {",
+          "  return a;",
           "}",
-          "export const run = () => seen;",
+          "const local = (a: number): number => hidden(a);",
+          "export { local as renamed, hidden };",
+          "export function first(value: number): Option.Option<number> {",
+          "  return Option.some(value);",
+          "}",
+          "export default local;",
         ),
-        "bare-crypto.ts": importing("crypto", "createHash"),
-        "bare-path.ts": importing("path", "join"),
-        "bare-subpath.ts": importing("fs/promises", "readFile"),
-        ...Object.fromEntries(
-          [
-            "Stream",
-            "Queue",
-            "PubSub",
-            "Deferred",
-            "Fiber",
-            "Ref",
-            "Scope",
-            "SynchronizedRef",
-          ].flatMap((name) => [
-            [`effect-${name}.ts`, importing("effect", name)],
-            [`effect-module-${name}.ts`, importing(`effect/${name}`)],
-          ]),
+        "apps/api/src/anonymous.mts": "export default () => 1;\n",
+        "apps/api/src/shadow.ts": lines(
+          "export function place(location: string, history: ReadonlyArray<string>): string {",
+          "  const document = { fetch: location };",
+          "  return history.includes(document.fetch) ? location : `${document.fetch}?`;",
+          "}",
         ),
-        "typeof.ts": using('typeof window === "undefined"'),
-        "generator.ts": "export function* run() {\n  yield* [1];\n}\n",
-        "durable.ts":
-          "declare const DurableObject: new () => object;\nexport class Room extends DurableObject {}\nexport const run = () => 1;\n",
-        "handler.ts":
-          "export const run = () => 1;\nconst worker = { queue: () => run() };\nexport default worker;\n",
-        "handler-inline.ts": "export const run = () => 1;\nexport default { scheduled() {} };\n",
+        "apps/api/src/view.tsx": PURE,
+        "apps/api/src/total.contract.test.ts": PURE,
+        "apps/api/src/total.testkit.ts": PURE,
+        "apps/api/src/total.d.ts": "export declare function total(a: number): number;\n",
+        "apps/web/src/server/total.ts": PURE,
+        "apps/web/src/total.ts": PURE,
+        "apps/spa/src/total.ts": PURE,
+        "packages/orders/src/total.ts": PURE,
       }),
-    ),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({});
-    },
-  );
-
-  lintTest(
-    "flags functions exported inside object literals and wrapped calls, and names each one",
-    shellProject(
-      inApi({
-        "object.ts": lines(
-          "const cap = (x: number): number => x;",
-          "const rules = { cap, limit: 3, deep: { decide(x: number) { return x; } } } as const;",
-          "export { rules as policy };",
-          "export const frozen = Object.freeze({ decide: (x: number) => x });",
-        ),
-        "wrapped.ts": lines(
-          'import { memo } from "tiny-memo";',
-          'import * as tools from "tiny-tools";',
-          "const score = (x: number): number => x;",
-          "export const inline = memo((x: number) => x);",
-          "export const named = memo(score);",
-          "export const member = tools.memoize(function (x: number) { return x; });",
-        ),
-        "default.ts": "export default { decide: (x: number) => x };\n",
-        "alias.ts": "const a = (x: number): number => x;\nconst b = a;\nexport { b };\n",
-      }),
-    ),
-    (diags) => {
-      const names = (file: string): string | undefined =>
-        messageOf(diags, RULE, `apps/api/src/${file}`)?.match(/it exports (.*?) and reaches/)?.[1];
-      expect(names("object.ts")).toBe("`policy.cap`, `policy.deep.decide`, `frozen.decide`");
-      expect(names("wrapped.ts")).toBe("`inline`, `named`, `member`");
-      expect(names("default.ts")).toBe("`default.decide`");
-      expect(names("alias.ts")).toBe("`b`");
-    },
-  );
-
-  lintTest(
-    "passes a module that composes two isolated packages, itself or with a relative module, and flags one that uses a single package or a type of the second",
-    {
-      config: starshipConfig({
-        workspaces: {
-          packages: {
-            "@acme/api": { kind: "service" },
-            "@acme/orders": { kind: "domain" },
-            "@acme/pay": { kind: "vendor" },
-            "@acme/model": { kind: "shared" },
-          },
-        },
-        packs: [{ pack: "core" }, { pack: "thinShell" }],
-      }),
-      files: {
-        "package.json": ROOT("packages/*", "apps/*"),
-        "tsconfig.json": TSCONFIG,
-        "apps/api/package.json": pkg("@acme/api"),
-        "packages/orders/package.json": pkg("@acme/orders"),
-        "packages/pay/package.json": pkg("@acme/pay"),
-        "packages/model/package.json": pkg("@acme/model"),
-        ...inApi({
-          "two.ts": both('import { pay } from "@acme/pay";\nexport const p = pay;'),
-          "relative.ts": both('import { pay } from "./pay.ts";\nexport const p = pay;'),
-          "pay.ts": 'import { pay as raw } from "@acme/pay";\nexport const pay = raw;\n',
-          "one.ts": both(""),
-          "typed.ts": both('import type { Pay } from "@acme/pay";\nexport type P = Pay;'),
-          "shared.ts": both('import { m } from "@acme/model";\nexport const p = m;'),
-        }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/policy.ts": 1,
+          "apps/api/src/anonymous.mts": 1,
+          "apps/api/src/shadow.ts": 1,
+          "apps/web/src/server/total.ts": 1,
+        });
+        expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
+          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
+        );
+        expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
+          "it exports `default`",
+        );
       },
-    },
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/api/src/one.ts": 1,
-        "apps/api/src/typed.ts": 1,
-        "apps/api/src/shared.ts": 1,
-      });
-    },
+    ),
   );
 
-  lintTest(
-    "follows the workspace's own package name and its # subpath imports to a shell signal, and stops at pure or unknown targets",
-    shellProject({
-      "apps/api/package.json": pkg("@acme/api", {
-        exports: { "./env": "./src/env.ts", "./pure/*": { default: "./src/pure/*.ts" } },
-        imports: {
-          "#env": { worker: "./dist/env.js", default: "./src/env.ts" },
-          "#lib/*": "./src/pure/*.ts",
-          "#hash": "node:crypto",
-          "#edge": "@acme/edge",
-          "#money": "@acme/model",
+  test(
+    "checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace",
+    linted(
+      shellProject(
+        {
+          "apps/web/src/total.ts": PURE,
+          "apps/web/src/view.tsx": PURE,
+          "apps/spa/src/total.ts": PURE,
         },
-      }),
-      ...inApi({
-        "env.ts": 'import { env } from "cloudflare:workers";\nexport const use = env;\n',
-        "pure/sum.ts": "export const use = 1;\n",
-        "self.ts": wraps("@acme/api/env"),
-        "self-pure.ts": wraps("@acme/api/pure/sum"),
-        "self-unknown.ts": wraps("@acme/api/gone"),
-        "hash-env.ts": wraps("#env"),
-        "hash-builtin.ts": wraps("#hash"),
-        "hash-platform.ts": wraps("#edge"),
-        "hash-pure.ts": wraps("#lib/sum"),
-        "hash-shared.ts": wraps("#money"),
-        "hash-unknown.ts": wraps("#gone"),
-      }),
-      "apps/web/src/server/hash.ts": wraps("#env"),
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/api/src/self-pure.ts": 1,
-        "apps/api/src/self-unknown.ts": 1,
-        "apps/api/src/hash-pure.ts": 1,
-        "apps/api/src/hash-shared.ts": 1,
-        "apps/api/src/hash-unknown.ts": 1,
-        "apps/web/src/server/hash.ts": 1,
-      });
-    },
+        { checkUiBrowserPureModules: true },
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/web/src/total.ts": 1,
+          "apps/spa/src/total.ts": 1,
+        });
+      },
+    ),
   );
 
-  lintTest(
+  test(
+    "passes a file without exported functions",
+    linted(
+      shellProject(
+        inApi({
+          "constants.ts": lines(
+            "export const RETRIES = 3;",
+            "export const NAMES = ['a'].map((x) => x);",
+            "export const LIMITS = { retries: RETRIES, nested: { names: NAMES } };",
+            "declare const pipe: <A, B>(a: A, f: (a: A) => B) => B;",
+            "export const PIPED = pipe(1, (x) => x + 1);",
+            "declare const keyBy: <A>(rows: ReadonlyArray<A>, f: (row: A) => string) => Record<string, A>;",
+            'export const BY_ID = keyBy([{ id: "a" }], (row) => row.id);',
+            "export const RUN = ((x: number) => x)(1);",
+          ),
+          "tool.config.ts": lines(
+            'import { defineConfig } from "tool";',
+            "export default defineConfig(() => ({ port: 1 }));",
+          ),
+          "schema.ts": lines(
+            'import { Schema } from "effect";',
+            'import { makeFilter } from "effect/Schema";',
+            "export const Id = Schema.String;",
+            "export const NonEmpty = makeFilter((s: string) => s.length > 0);",
+            "export type Id = typeof Id.Type;",
+          ),
+          "class.ts": "export class Box {\n  open(): number {\n    return 1;\n  }\n}\n",
+          "local.ts": "const add = (a: number): number => a;\nexport const two = add(2);\n",
+          "reexport.ts": 'export { total } from "@acme/orders";\nexport * from "@acme/orders";\n',
+          "types.d.mts": "export declare const x: () => number;\n",
+        }),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({});
+      },
+    ),
+  );
+
+  test(
+    "passes a file with any import, global, or syntax that belongs to a shell",
+    linted(
+      shellProject(
+        inApi({
+          "node.ts": importing("node:path"),
+          "bun.ts": importing("bun:sqlite"),
+          "worker.ts": importing("cloudflare:workers"),
+          "react.ts": importing("react/jsx-runtime"),
+          "react-dom.ts": importing("react-dom/client"),
+          "tanstack.ts": importing("@tanstack/react-start"),
+          "effect.ts": importing("effect", "Effect"),
+          "effect-subpath.ts": importing("effect/Layer"),
+          "effect-module.ts": importing("effect/Effect"),
+          "http-api.ts": importing("effect/http-api", "HttpApiBuilder"),
+          "http-unstable.ts": importing("effect/unstable/httpapi"),
+          "http-server.ts": importing("effect", "HttpServerResponse"),
+          "http-package.ts": importing("@acme/http/client"),
+          "database.ts": importing("@acme/db"),
+          "orm.ts": importing("orm/pg"),
+          "dynamic.ts": using('import("node:fs")'),
+          "fetch.ts": using('fetch("https://acme.test")'),
+          "timer.ts": using("setTimeout(() => 1, 1)"),
+          "global.ts": using("globalThis.name"),
+          "crypto.ts": using("crypto.randomUUID()"),
+          "xhr.ts": using("new XMLHttpRequest()"),
+          "xhr-global.ts": using("new window.XMLHttpRequest()"),
+          "socket-pair.ts": using("new WebSocketPair()"),
+          "rewriter.ts": using("new HTMLRewriter()"),
+          "readable.ts": using("new ReadableStream()"),
+          "writable.ts": using("new WritableStream()"),
+          "transform.ts": using("new TransformStream()"),
+          "self.ts": using("self.name"),
+          "meta-env.ts": using("import.meta.env.MODE"),
+          "meta-env-parts.ts": "const { env } = import.meta;\nexport const run = () => env;\n",
+          "async-binding.ts": lines(
+            "type Env = { readonly DB: { run(sql: string): Promise<number> } };",
+            'export const run = async (env: Env) => env.DB.run("select 1");',
+          ),
+          "await.ts": "const ready = await Promise.resolve(1);\nexport const run = () => ready;\n",
+          "for-await.ts": lines(
+            "const seen: Array<number> = [];",
+            "for await (const item of [Promise.resolve(1)]) {",
+            "  seen.push(item);",
+            "}",
+            "export const run = () => seen;",
+          ),
+          "bare-crypto.ts": importing("crypto", "createHash"),
+          "bare-path.ts": importing("path", "join"),
+          "bare-subpath.ts": importing("fs/promises", "readFile"),
+          ...Object.fromEntries(
+            [
+              "Stream",
+              "Queue",
+              "PubSub",
+              "Deferred",
+              "Fiber",
+              "Ref",
+              "Scope",
+              "SynchronizedRef",
+            ].flatMap((name) => [
+              [`effect-${name}.ts`, importing("effect", name)],
+              [`effect-module-${name}.ts`, importing(`effect/${name}`)],
+            ]),
+          ),
+          "typeof.ts": using('typeof window === "undefined"'),
+          "generator.ts": "export function* run() {\n  yield* [1];\n}\n",
+          "durable.ts":
+            "declare const DurableObject: new () => object;\nexport class Room extends DurableObject {}\nexport const run = () => 1;\n",
+          "handler.ts":
+            "export const run = () => 1;\nconst worker = { queue: () => run() };\nexport default worker;\n",
+          "handler-inline.ts": "export const run = () => 1;\nexport default { scheduled() {} };\n",
+        }),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({});
+      },
+    ),
+  );
+
+  test(
+    "flags functions exported inside object literals and wrapped calls, and names each one",
+    linted(
+      shellProject(
+        inApi({
+          "object.ts": lines(
+            "const cap = (x: number): number => x;",
+            "const rules = { cap, limit: 3, deep: { decide(x: number) { return x; } } } as const;",
+            "export { rules as policy };",
+            "export const frozen = Object.freeze({ decide: (x: number) => x });",
+          ),
+          "wrapped.ts": lines(
+            'import { memo } from "tiny-memo";',
+            'import * as tools from "tiny-tools";',
+            "const score = (x: number): number => x;",
+            "export const inline = memo((x: number) => x);",
+            "export const named = memo(score);",
+            "export const member = tools.memoize(function (x: number) { return x; });",
+          ),
+          "default.ts": "export default { decide: (x: number) => x };\n",
+          "alias.ts": "const a = (x: number): number => x;\nconst b = a;\nexport { b };\n",
+        }),
+      ),
+      (diags) => {
+        const names = (file: string): string | undefined =>
+          messageOf(diags, RULE, `apps/api/src/${file}`)?.match(
+            /it exports (.*?) and reaches/,
+          )?.[1];
+        expect(names("object.ts")).toBe("`policy.cap`, `policy.deep.decide`, `frozen.decide`");
+        expect(names("wrapped.ts")).toBe("`inline`, `named`, `member`");
+        expect(names("default.ts")).toBe("`default.decide`");
+        expect(names("alias.ts")).toBe("`b`");
+      },
+    ),
+  );
+
+  test(
+    "passes a module that composes two isolated packages, itself or with a relative module, and flags one that uses a single package or a type of the second",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: {
+            packages: {
+              "@acme/api": { kind: "service" },
+              "@acme/orders": { kind: "domain" },
+              "@acme/pay": { kind: "vendor" },
+              "@acme/model": { kind: "shared" },
+            },
+          },
+          packs: [{ pack: "core" }, { pack: "thinShell" }],
+        }),
+        files: {
+          "package.json": ROOT("packages/*", "apps/*"),
+          "tsconfig.json": TSCONFIG,
+          "apps/api/package.json": pkg("@acme/api"),
+          "packages/orders/package.json": pkg("@acme/orders"),
+          "packages/pay/package.json": pkg("@acme/pay"),
+          "packages/model/package.json": pkg("@acme/model"),
+          ...inApi({
+            "two.ts": both('import { pay } from "@acme/pay";\nexport const p = pay;'),
+            "relative.ts": both('import { pay } from "./pay.ts";\nexport const p = pay;'),
+            "pay.ts": 'import { pay as raw } from "@acme/pay";\nexport const pay = raw;\n',
+            "one.ts": both(""),
+            "typed.ts": both('import type { Pay } from "@acme/pay";\nexport type P = Pay;'),
+            "shared.ts": both('import { m } from "@acme/model";\nexport const p = m;'),
+          }),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/one.ts": 1,
+          "apps/api/src/typed.ts": 1,
+          "apps/api/src/shared.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
+    "follows the workspace's own package name and its # subpath imports to a shell signal, and stops at pure or unknown targets",
+    linted(
+      shellProject({
+        "apps/api/package.json": pkg("@acme/api", {
+          exports: { "./env": "./src/env.ts", "./pure/*": { default: "./src/pure/*.ts" } },
+          imports: {
+            "#env": { worker: "./dist/env.js", default: "./src/env.ts" },
+            "#lib/*": "./src/pure/*.ts",
+            "#hash": "node:crypto",
+            "#edge": "@acme/edge",
+            "#money": "@acme/model",
+          },
+        }),
+        ...inApi({
+          "env.ts": 'import { env } from "cloudflare:workers";\nexport const use = env;\n',
+          "pure/sum.ts": "export const use = 1;\n",
+          "self.ts": wraps("@acme/api/env"),
+          "self-pure.ts": wraps("@acme/api/pure/sum"),
+          "self-unknown.ts": wraps("@acme/api/gone"),
+          "hash-env.ts": wraps("#env"),
+          "hash-builtin.ts": wraps("#hash"),
+          "hash-platform.ts": wraps("#edge"),
+          "hash-pure.ts": wraps("#lib/sum"),
+          "hash-shared.ts": wraps("#money"),
+          "hash-unknown.ts": wraps("#gone"),
+        }),
+        "apps/web/src/server/hash.ts": wraps("#env"),
+      }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/self-pure.ts": 1,
+          "apps/api/src/self-unknown.ts": 1,
+          "apps/api/src/hash-pure.ts": 1,
+          "apps/api/src/hash-shared.ts": 1,
+          "apps/api/src/hash-unknown.ts": 1,
+          "apps/web/src/server/hash.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
     "counts a value import of a platform workspace as wiring, directly or through a relative module, but not a type-only one or an import of a domain or shared workspace",
-    shellProject({
-      "apps/web/src/server/binding.ts": wraps("@acme/edge/web"),
-      "apps/web/src/server/hop.ts": wraps("./binding.ts"),
-      "apps/web/src/server/typed.ts":
-        'import type { Edge } from "@acme/edge/web";\nexport const run = (edge: Edge) => [edge];\n',
-      "apps/api/src/root.ts": wraps("@acme/edge"),
-      "apps/api/src/lookalike.ts": wraps("@acme/edge-tools"),
-      "apps/api/src/domain.ts": wraps("@acme/orders"),
-      "apps/api/src/shared.ts": wraps("@acme/model"),
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/web/src/server/typed.ts": 1,
-        "apps/api/src/lookalike.ts": 1,
-        "apps/api/src/domain.ts": 1,
-        "apps/api/src/shared.ts": 1,
-      });
-    },
+    linted(
+      shellProject({
+        "apps/web/src/server/binding.ts": wraps("@acme/edge/web"),
+        "apps/web/src/server/hop.ts": wraps("./binding.ts"),
+        "apps/web/src/server/typed.ts":
+          'import type { Edge } from "@acme/edge/web";\nexport const run = (edge: Edge) => [edge];\n',
+        "apps/api/src/root.ts": wraps("@acme/edge"),
+        "apps/api/src/lookalike.ts": wraps("@acme/edge-tools"),
+        "apps/api/src/domain.ts": wraps("@acme/orders"),
+        "apps/api/src/shared.ts": wraps("@acme/model"),
+      }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/web/src/server/typed.ts": 1,
+          "apps/api/src/lookalike.ts": 1,
+          "apps/api/src/domain.ts": 1,
+          "apps/api/src/shared.ts": 1,
+        });
+      },
+    ),
   );
 
-  lintTest(
+  test(
     "follows relative value imports through the workspace, survives an import cycle, and ignores type-only imports and other workspaces",
-    shellProject({
-      ...inApi({
-        "a.ts": 'import { b } from "./b.ts";\nexport const a = () => b();\n',
-        "b.ts": 'import { c } from "./c";\nexport const b = () => c;\n',
-        "c.ts": 'import { env } from "cloudflare:workers";\nexport const c = env;\n',
-        "loop-a.ts": 'import { two } from "./loop-b.ts";\nexport const one = () => two;\n',
-        "loop-b.ts": 'import { one } from "./loop-a.ts";\nexport const two = () => one;\n',
-        "typed.ts":
-          'import type { c } from "./c.ts";\nexport const typed = (x: typeof c) => [x];\n',
-        "component.ts": 'import { View } from "./view.tsx";\nexport const view = () => View;\n',
-        "view.tsx": "export const View = () => <p>hi</p>;\n",
-        "missing.ts": 'import { gone } from "./gone.ts";\nexport const run = () => gone;\n',
-        "foreign.ts":
-          'import { run } from "../../../packages/orders/src/run.ts";\nexport const go = () => run;\n',
+    linted(
+      shellProject({
+        ...inApi({
+          "a.ts": 'import { b } from "./b.ts";\nexport const a = () => b();\n',
+          "b.ts": 'import { c } from "./c";\nexport const b = () => c;\n',
+          "c.ts": 'import { env } from "cloudflare:workers";\nexport const c = env;\n',
+          "loop-a.ts": 'import { two } from "./loop-b.ts";\nexport const one = () => two;\n',
+          "loop-b.ts": 'import { one } from "./loop-a.ts";\nexport const two = () => one;\n',
+          "typed.ts":
+            'import type { c } from "./c.ts";\nexport const typed = (x: typeof c) => [x];\n',
+          "component.ts": 'import { View } from "./view.tsx";\nexport const view = () => View;\n',
+          "view.tsx": "export const View = () => <p>hi</p>;\n",
+          "missing.ts": 'import { gone } from "./gone.ts";\nexport const run = () => gone;\n',
+          "foreign.ts":
+            'import { run } from "../../../packages/orders/src/run.ts";\nexport const go = () => run;\n',
+        }),
+        "packages/orders/src/run.ts": 'export { readFileSync as run } from "node:fs";\n',
       }),
-      "packages/orders/src/run.ts": 'export { readFileSync as run } from "node:fs";\n',
-    }),
-    (diags) => {
-      expect(hitsFrom(diags, RULE)).toEqual({
-        "apps/api/src/loop-a.ts": 1,
-        "apps/api/src/loop-b.ts": 1,
-        "apps/api/src/typed.ts": 1,
-        "apps/api/src/missing.ts": 1,
-        "apps/api/src/foreign.ts": 1,
-      });
-    },
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/loop-a.ts": 1,
+          "apps/api/src/loop-b.ts": 1,
+          "apps/api/src/typed.ts": 1,
+          "apps/api/src/missing.ts": 1,
+          "apps/api/src/foreign.ts": 1,
+        });
+      },
+    ),
   );
 });
