@@ -79,7 +79,7 @@ oracle:
 [not for the engine](../reference/cli.md#the-bun-engine). It runs cold by default; never pass
 `--daemon` in CI.
 
-**The engine.** A CI machine without an engine builds one first, in 3 to 12 s, into
+**The engine.** A CI machine without an engine builds one first, in 3 to 20 s, into
 `node_modules/.starship-oracle/engine/` at the workspace root. The `oracle-cache` step keeps it between
 runs. It keeps no results: the engine judges every mutant on each run.
 

@@ -11,6 +11,8 @@ CI, and TanStack Source, and keeps two things between runs:
 After the job passes, the step saves only what the job changed. A run that reuses its engine uploads
 nothing.
 
+In Starship's own GitHub CI, building the engine takes 13 to 20 s. Restoring both takes 2 s.
+
 A local machine needs no setup: both stay where `starship oracle` writes them.
 
 Before you start, `bunx starship oracle` must pass on your machine. The `oracles-setup` skill
