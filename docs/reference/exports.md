@@ -1,6 +1,6 @@
 # Exports reference
 
-`@stacbuild/starship` publishes 37 subpath exports and two binaries. Each module lives in
+`@stacbuild/starship` publishes 38 subpath exports and two binaries. Each module lives in
 `src/<module>/` and ships as bundled JavaScript with `.d.ts` types. `core` imports no other
 module; `dag`, `lint`, and `context` import only `core`; `tsconfig` imports `core` and `dag`;
 `deadcode` imports `core`, `dag`, and `tsconfig`; `oracle` imports only `core`, for the test-file
