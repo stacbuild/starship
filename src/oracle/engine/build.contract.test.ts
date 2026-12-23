@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Result } from "effect";
-import { E2E_TIMEOUT_MS, scratchDirs, writeFiles } from "../runner.testkit.ts";
+import { scratchDirs, writeFiles } from "../runner.testkit.ts";
 import { enginePath, oracleEngine } from "./build.ts";
-import { buildIn, enginesOf, writeEngine, writeOldEngine } from "./engine.testkit.ts";
+import { BUILT, buildIn, enginesOf, writeEngine, writeOldEngine } from "./engine.testkit.ts";
 
 const scratch = scratchDirs();
 const DAY_MS = 86_400_000;
@@ -44,7 +44,7 @@ describe("the engine's key", () => {
 describe("building the engine", () => {
   test("keeps an engine that is there, and starts no build after a signal", async () => {
     const root = scratch.make();
-    const stopped = buildIn(root, "SIGINT");
+    const stopped = buildIn(root, { received: "SIGINT" });
     expect(problemOf(await oracleEngine(stopped.build))).toBe("the build was stopped");
 
     const engine = writeEngine(root);
@@ -54,37 +54,33 @@ describe("building the engine", () => {
     expect([...told, ...stopped.told]).toEqual([]);
   });
 
-  test(
-    "builds once for two runs at once, past the lock of a run that ended, and keeps the newest three",
-    async () => {
-      const root = scratch.make();
-      const engines = enginesOf(root);
-      for (const days of [1, 2, 3, 4]) {
-        writeOldEngine(join(engines, `day-${days}`, "oracle"), days * DAY_MS);
-      }
-      writeEngine(root);
-      const engine = writeOldEngine(enginePath(root), DAY_MS);
-      writeFileSync(`${engine}.lock`, String(ENDED_PROCESS));
+  test("builds once for two runs at once, past the lock of a run that ended, and keeps the newest three", async () => {
+    const root = scratch.make();
+    const engines = enginesOf(root);
+    for (const days of [1, 2, 3, 4]) {
+      writeOldEngine(join(engines, `day-${days}`, "oracle.aot"), days * DAY_MS);
+    }
+    writeEngine(root);
+    const engine = writeOldEngine(enginePath(root), DAY_MS);
+    writeFileSync(`${engine}.lock`, String(ENDED_PROCESS));
 
-      const one = buildIn(root);
-      const other = buildIn(root);
-      const built = await Promise.all([
-        oracleEngine(one.build, true),
-        oracleEngine(other.build, true),
-      ]);
+    const one = buildIn(root);
+    const other = buildIn(root);
+    const built = await Promise.all([
+      oracleEngine(one.build, true),
+      oracleEngine(other.build, true),
+    ]);
 
-      expect(built).toEqual([Result.succeed(engine), Result.succeed(engine)]);
-      expect([...one.told, ...other.told]).toEqual([
-        "building the Bun engine, once for this lockfile",
-      ]);
-      expect(readdirSync(dirname(engine))).toEqual(["oracle"]);
-      expect(readdirSync(engines).toSorted()).toEqual(
-        [engine.split("/").at(-2) ?? "", "day-1", "day-2"].toSorted(),
-      );
-      expect(Bun.file(engine).size).toBeGreaterThan("an engine".length);
-    },
-    E2E_TIMEOUT_MS,
-  );
+    expect(built).toEqual([Result.succeed(engine), Result.succeed(engine)]);
+    expect([...one.told, ...other.told]).toEqual([
+      "building the Bun engine, once for this lockfile",
+    ]);
+    expect(readdirSync(dirname(engine))).toEqual(["oracle.aot"]);
+    expect(readdirSync(engines).toSorted()).toEqual(
+      [engine.split("/").at(-2) ?? "", "day-1", "day-2"].toSorted(),
+    );
+    expect(readFileSync(engine, "utf8")).toBe(BUILT);
+  });
 
   test("gives the reason when it cannot build", async () => {
     const root = scratch.make();

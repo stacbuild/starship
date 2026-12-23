@@ -10,19 +10,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { Option, Result, Schema } from "effect";
+import type { SignalRelay } from "../signals.ts";
 import { ENGINE_FILES } from "./engine-files.ts";
-
-export type EngineKind = "bun" | "node";
-
-type Signals = {
-  readonly received: () => NodeJS.Signals | undefined;
-  readonly track: (child: Bun.Subprocess) => () => void;
-};
 
 export type EngineBuild = {
   readonly root: string;
-  readonly aot: boolean;
-  readonly signals: Signals;
+  readonly bun: string;
+  readonly signals: SignalRelay;
   readonly tell: (line: string) => void;
 };
 
@@ -80,7 +74,7 @@ const engineKey = (root: string): string => {
 };
 
 export const enginePath = (root: string): string =>
-  join(root, ENGINE_DIRECTORY, engineKey(root), "oracle");
+  join(root, ENGINE_DIRECTORY, engineKey(root), "oracle.aot");
 
 const isAlive = (pid: number): boolean => {
   try {
@@ -119,18 +113,15 @@ const removeOldEngines = (root: string): void => {
 };
 
 const compile = async (build: EngineBuild, engine: string): Promise<void> => {
-  const { root, aot, signals, tell } = build;
+  const { root, bun, signals, tell } = build;
   tell("building the Bun engine, once for this lockfile");
-  const child = Bun.spawn(
-    [process.execPath, ENGINE_FILES.compile, root, engine, ...(aot ? ["--aot"] : [])],
-    {
-      cwd: root,
-      env: { ...process.env, BUN_BE_BUN: "1" },
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-    },
-  );
+  const child = Bun.spawn([bun, ENGINE_FILES.compile, root, engine], {
+    cwd: root,
+    env: { ...process.env, BUN_BE_BUN: "1" },
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   const untrack = signals.track(child);
   const problem = (await new Response(child.stderr).text()).trim();
   const exitCode = await child.exited;

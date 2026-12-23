@@ -1,8 +1,10 @@
 @tanstack/oracles 0.0.8
 https://github.com/TanStack/oracles
 
-The Bun engine of `starship oracle` contains modules of this package, changed by
-patches/@tanstack%2Foracles@0.0.8.patch in the Starship repository.
+oracle/tanstack-oracles/ holds a copy of this package, changed by
+patches/@tanstack%2Foracles@0.0.8.patch in the Starship repository, and the Bun
+engine of `starship oracle` contains modules of it. The copy holds its own
+TypeScript with the licenses in oracle/tanstack-oracles/dist/typescript/.
 
 MIT License
 

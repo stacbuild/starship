@@ -1,10 +1,10 @@
 import { Option, Result, Schema } from "effect";
-import { describeError, pumpLines } from "../gaps-process.ts";
+import { describeError, pumpLines } from "../streams.ts";
 import type { EngineBuild } from "./build.ts";
 import { oracleEngine } from "./build.ts";
 import type { PackageCheck } from "./checks.ts";
 import { checksText } from "./checks.ts";
-import { NOT_FOR_ENGINE, STALE_ENGINE } from "./hand-over.ts";
+import { STALE_ENGINE } from "./stale-engine.ts";
 
 export type EngineReply =
   | {
@@ -13,7 +13,7 @@ export type EngineReply =
       readonly stdout: string;
       readonly stderr: string;
     }
-  | { readonly kind: "left to Node"; readonly note: string | undefined };
+  | { readonly kind: "failed"; readonly problem: string };
 
 type EngineRun = {
   readonly build: EngineBuild;
@@ -31,6 +31,8 @@ const EndedCheck = Schema.Struct({
 type Exit = { readonly code: number; readonly problem: string };
 
 const COLLECTOR = { BUN_JSC_numberOfGCMarkers: "1", BUN_JSC_useConcurrentGC: "0" };
+const OUT_OF_MEMORY = 137;
+const EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
 
 const decodeEnded = Schema.decodeUnknownOption(Schema.fromJsonString(EndedCheck));
 
@@ -39,9 +41,9 @@ const askEngine = async (
   engine: string,
   onEnded: (ended: typeof EndedCheck.Type) => void,
 ): Promise<Exit> => {
-  const child = Bun.spawn([engine], {
+  const child = Bun.spawn([build.bun, "--aot-program-file", engine], {
     cwd: build.root,
-    env: { ...env, ...COLLECTOR, BUN: process.execPath },
+    env: { ...env, ...COLLECTOR, BUN: build.bun },
     stdin: new Blob([checksText(checks)]),
     stdout: "pipe",
     stderr: "pipe",
@@ -60,13 +62,14 @@ const askEngine = async (
   }
 };
 
-const leftToNode = (reason?: string): EngineReply => ({
-  kind: "left to Node",
-  note:
-    reason === undefined
-      ? undefined
-      : `oracle-gaps: note not for this engine, so Node runs the check: ${reason}`,
-});
+const stoppedEarly = ({ code, problem }: Exit): string =>
+  [
+    `the Bun engine stopped with exit code ${code} before it finished this check`,
+    ...(code === OUT_OF_MEMORY
+      ? ["the system ended it, most often for lack of memory: a lower --contexts uses less"]
+      : []),
+    ...(problem === "" ? [] : [problem]),
+  ].join(": ");
 
 export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>> => {
   const { build, checks } = run;
@@ -87,28 +90,23 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
   const askOnce = async (engine: string, isRebuilt: boolean): Promise<void> => {
     const asked = [...open];
     const missing = new Set<string>();
-    const { code, problem } = await askEngine(
+    const exit = await askEngine(
       { ...run, checks: checks.filter((_, check) => open.has(check)) },
       engine,
       (ended) => {
         const check = asked[ended.check] ?? -1;
-        if (ended.code === STALE_ENGINE && !isRebuilt) {
-          missing.add(ended.stderr);
-        } else if (ended.code === STALE_ENGINE || ended.code === NOT_FOR_ENGINE) {
-          settle(check, leftToNode(ended.stderr));
+        const { code, stdout, stderr } = ended;
+        if (code !== STALE_ENGINE) {
+          settle(check, { kind: "ended", code, stdout, stderr });
+        } else if (isRebuilt) {
+          settle(check, { kind: "failed", problem: `${stderr}, even after a new build` });
         } else {
-          const { code: exitCode, stdout, stderr } = ended;
-          settle(check, { kind: "ended", code: exitCode, stdout, stderr });
+          missing.add(stderr);
         }
       },
     );
-    if (build.signals.received() !== undefined) {
-      settleOpen({ kind: "ended", code, stdout: "", stderr: "" });
-    } else if (missing.size === 0 && open.size > 0) {
-      build.tell(
-        `the Bun engine stopped with exit code ${code}, so Node runs the rest: ${problem}`,
-      );
-      settleOpen(leftToNode());
+    if (build.signals.received() === undefined && missing.size === 0) {
+      settleOpen({ kind: "failed", problem: stoppedEarly(exit) });
     }
     for (const reason of missing) {
       build.tell(`${reason}, so the engine is built again`);
@@ -117,23 +115,32 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
 
   const ask = async (): Promise<void> => {
     for (const isRebuilt of [false, true]) {
-      if (open.size > 0) {
+      if (open.size > 0 && build.signals.received() === undefined) {
         const engine = await oracleEngine(build, isRebuilt);
         if (Result.isFailure(engine)) {
-          throw new Error(
-            `the Bun engine did not build, so Node runs this check: ${engine.failure}`,
-          );
+          throw new Error(`the Bun engine did not build: ${engine.failure}`);
         }
         await askOnce(engine.success, isRebuilt);
       }
     }
   };
 
-  ask().catch((error: unknown) => {
-    if (build.signals.received() === undefined) {
-      build.tell(describeError(error));
-    }
-    settleOpen(leftToNode());
-  });
+  const settleRest = (problem: string): void => {
+    const signal = build.signals.received();
+    settleOpen(
+      signal === undefined
+        ? { kind: "failed", problem }
+        : { kind: "ended", code: EXIT_CODES[signal], stdout: "", stderr: "" },
+    );
+  };
+
+  ask().then(
+    () => {
+      settleRest("the Bun engine gave no answer for this check");
+    },
+    (error: unknown) => {
+      settleRest(describeError(error));
+    },
+  );
   return replies.map(({ promise }) => promise);
 };

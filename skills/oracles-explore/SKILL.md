@@ -132,8 +132,7 @@ Until the developer wants to keep the work and finish setting up, change only:
 - the package's `@stacbuild/starship` dev dependency, when the package does not
   declare it yet (`oracles-setup` step 2). Never install or import
   `@tanstack/oracles`, `fast-check`, or `vitest` directly: `@stacbuild/starship/oracle`
-  re-exports the runtime and `fc`, and `starship oracle` loads Vitest for the
-  package.
+  re-exports the runtime and `fc`.
 - oracle files, with their laws
 - the smallest production fix for a bug the developer confirmed, after the
   oracle fails on it (step 5)
@@ -369,18 +368,18 @@ approve it.
 
 1. **Declare what is missing**, and nothing more: the `@stacbuild/starship` dev
    dependency when the package lacks it (`oracles-setup` step 2). The package
-   needs no Vitest config and no Vitest dependency.
+   needs no config file and no other dependency.
 
 2. **Write the oracle file**, `<module>.oracle.test.ts` beside the module.
    Follow `oracles-design` from its first step: the law, then the model, the
    histories, the driver, and the check, all imported from `@stacbuild/starship/oracle`.
    As you build, tell the developer briefly what each part is for. Run
-   `starship lint` and the package's typecheck on the file: Vitest strips
+   `starship lint` and the package's typecheck on the file: Bun strips
    types without checking them. Send a short update at each part, as a
    statement with no question in it.
 
 3. **Run it on the unchanged code with `starship oracle`** (`oracles-setup`
-   step 7), never with Vitest on its own. It prints each oracle file's result
+   step 7), not with `bun test`, which skips the mutants. It prints each oracle file's result
    first, with a failing law's replay, then each gap as it is judged. Start it
    in the background with a log at a path of its own, and read its new lines
    every few seconds.

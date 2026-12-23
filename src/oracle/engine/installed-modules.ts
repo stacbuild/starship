@@ -1,8 +1,7 @@
 import { readdirSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join } from "node:path";
-import { isOracleFile } from "../files.ts";
-import { SKIPPED_DIRS } from "../vitest.ts";
+import { SKIPPED_DIRS, isOracleFile } from "../files.ts";
 import { bundleFile } from "./bundling.ts";
 import { GUARDED_MODULES } from "./guards.ts";
 

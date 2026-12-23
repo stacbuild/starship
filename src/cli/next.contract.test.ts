@@ -136,7 +136,6 @@ async function runNext(
     },
     today: TODAY,
     bunVersion: "1.5.0",
-    peerInstalled: () => true,
     runLintReport: async () => {
       calls.push("lint");
       return CLEAN_LINT;
@@ -182,8 +181,6 @@ function lintRun(exitCode: number, diagnostics: ReadonlyArray<Diagnostic>): Next
 }
 
 const lintOnce = (run: NextRun) => async () => run;
-
-const withoutEsbuild = (name: string): boolean => name !== "esbuild";
 
 const LADDER_PACKS: ReadonlyArray<string> = [
   "Starship.core(),",
@@ -287,16 +284,6 @@ describe("starship next", () => {
     expect(installed.stdout).toContain("  run:     bunx starship init\n");
     expect(installed.stdout).not.toContain("bun add");
     expect(installed.stdout).toContain("  then:    starship next\n");
-  });
-
-  test("missing oracle peers become a Setup objective with the tested install command", async () => {
-    const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
-    const result = await runNext(dir, ["--json"], { peerInstalled: (name) => name !== "vitest" });
-    expect(result.exitCode).toBe(1);
-    expect(result.calls).toEqual([]);
-    const report = reportOf(result.stdout);
-    expect(report.objective).toMatchObject({ _tag: "Setup", rule: "starship/oracle-peers" });
-    expect(JSON.stringify(report.objective)).toContain("bun add --dev --exact @tanstack/oracles");
   });
 
   test("an architecture lint cluster outranks a static one and keeps 5 files and 10 samples", async () => {
@@ -513,23 +500,20 @@ describe("starship next", () => {
     });
 
     const dir = ladderRepo([...LADDER_PACKS, FILE_SIZE_SNIPPET]);
-    const oracle = reportOf(
-      (await runNext(dir, ["--json"], { peerInstalled: withoutEsbuild })).stdout,
-    );
+    const oracle = reportOf((await runNext(dir, ["--json"])).stdout);
     expect(oracle.rungs.on).toContain("fileSize");
     expect(oracle.objective).toMatchObject({
       _tag: "Rung",
       rung: "oracle",
       config: { snippet: "Starship.oracle()," },
     });
-    expect(JSON.stringify(oracle.objective)).toContain("bun add --dev --exact @tanstack/oracles");
+    expect(JSON.stringify(oracle.objective)).not.toContain("bun add");
 
-    const text = await runNext(dir, [], { peerInstalled: withoutEsbuild });
+    const text = await runNext(dir, []);
     expect(text.stdout).toStartWith("→ next rung: oracle (specs)\n");
     expect(text.stdout).toContain(
       "  config:  starship.config.ts, packs:\n             Starship.oracle(),\n",
     );
-    expect(text.stdout).toContain("  install: bun add --dev --exact @tanstack/oracles");
     expect(text.stdout).toContain("  read:    oracles-setup\n");
   });
 
@@ -663,7 +647,7 @@ describe("starship next", () => {
 
     const help = await runNext(dir, ["--help"]);
     expect(help.exitCode).toBe(0);
-    expect(help.stdout).toStartWith("Usage: starship next [--json] [--daemon]\n");
+    expect(help.stdout).toStartWith("Usage: starship next [--json]\n");
 
     const unreadable = await runNext(dir, ["--json"], {
       runLintReport: async () => ({ exitCode: 1, report: "not json" }),
@@ -691,7 +675,7 @@ describe("starship next", () => {
     expect(result.exitCode).toBe(0);
   });
 
-  test("starship check --only setup catches bun-version and oracle-peers problems that next verifies with it", async () => {
+  test("starship check --only setup catches the bun-version problem that next verifies with it", async () => {
     const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
     let out = "";
     const code = await runCheckCommand(["--only", "setup"], dir, {
@@ -703,11 +687,9 @@ describe("starship next", () => {
       },
       today: TODAY,
       bunVersion: "1.4.4",
-      peerInstalled: () => false,
     });
     expect(code).toBe(2);
     expect(out).toContain("starship/bun-version");
-    expect(out).toContain("starship/oracle-peers");
   });
 
   test("a client-only ui workspace without server paths skips the ui rung and gets a zero-option thinShell rung", async () => {

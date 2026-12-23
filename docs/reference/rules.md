@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 98 rules, grouped below by the export that reports them.
+Starship ships 97 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -16,7 +16,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 12 |
 | `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 9 |
+| `@stacbuild/starship/cli` | 8 |
 
 ## `@stacbuild/starship/core`
 
@@ -1278,7 +1278,7 @@ fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { ht
 
 ### `oracle/no-direct-tanstack`
 
-@stacbuild/starship/oracle wraps the oracle runtime, fast-check, and Vitest in the versions its peer dependencies allow and the gap check and lint rules expect, so every oracle file imports them through it.
+@stacbuild/starship/oracle wraps the oracle runtime and fast-check in the versions its peer dependencies allow and the gap check and lint rules expect, so every oracle file imports them through it.
 
 Fixes:
 
@@ -1487,22 +1487,6 @@ Example:
 ```text
 finding: bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4
 fixed:   Bun 1.5.0 active on PATH
-```
-
-### `starship/oracle-peers`
-
-Starship.oracle() requires its optional peer dependencies to run mutation gap checks.
-
-Fixes:
-
-- `[safe]` Install the missing oracle peer dependencies reported in the finding.
-- `[person]` Remove Starship.oracle() from starship.config.ts if this repository does not run oracles.
-
-Example:
-
-```text
-finding: Starship.oracle() needs missing peer dependency @tanstack/oracles
-fixed:   bun add -d @tanstack/oracles vitest fast-check esbuild
 ```
 
 ### `starship/stale-oxlint-config`

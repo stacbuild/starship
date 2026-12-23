@@ -1,5 +1,5 @@
+import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
 import type { CaseTable } from "./case-table.ts";
-import { HandOver } from "./hand-over.ts";
 import type {
   Bundle,
   CaseSearch,
@@ -15,6 +15,7 @@ import type {
 import type { OwnersReply, OwnersRequest } from "./ownership.ts";
 import type { PackageAnswer, PackageMessage } from "./package-messages.ts";
 import type { TimeLimit } from "./scheduler.ts";
+import { StaleEngine } from "./stale-engine.ts";
 import type { TypeErrors, TypeProject } from "./type-errors.ts";
 
 type Running<Result> = {
@@ -66,8 +67,10 @@ export const createClient = (
       waiting.delete(id);
       if (reply.kind === "failed") {
         reject(new Error(reply.error));
-      } else if (reply.kind === "hand over") {
-        reject(new HandOver(reply.reason, reply.stale));
+      } else if (reply.kind === "refused") {
+        reject(new Refusal(reply.cause, reply.fix));
+      } else if (reply.kind === "stale") {
+        reject(new StaleEngine(reply.missing));
       } else {
         resolve(read(reply));
       }

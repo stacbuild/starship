@@ -2,14 +2,9 @@ import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { Schema } from "effect";
 import { buildEngine, builtEngineFile, isEngineFile } from "./build-engine.ts";
+import { buildFramework } from "./build-framework.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const OPTIONAL_PEERS: ReadonlyArray<string> = [
-  "@tanstack/oracles",
-  "vitest",
-  "fast-check",
-  "esbuild",
-];
 const SHARED_DEPENDENCIES: ReadonlySet<string> = new Set(["effect"]);
 const DIST = join(ROOT, "dist");
 const ASSETS: ReadonlyArray<string> = ["skills", "templates", "schemas", "tsconfig", "docs"];
@@ -58,6 +53,7 @@ const build = Bun.spawnSync(
     "--splitting",
     "--target=bun",
     "--chunk-naming=chunks/[name]-[hash].[ext]",
+    "--external=@tanstack/oracles",
     `--outdir=${DIST}`,
     ...entries,
   ],
@@ -69,6 +65,7 @@ if (build.exitCode !== 0) {
 }
 
 const engineFiles = await buildEngine(code.filter(isEngineFile), DIST);
+const frameworkFiles = buildFramework(ROOT, DIST);
 
 for (const asset of ASSETS) {
   cpSync(join(ROOT, asset), join(DIST, asset), { recursive: true });
@@ -98,25 +95,11 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
-const unpinnedPeers = OPTIONAL_PEERS.filter((name) => source.dependencies[name] === undefined);
-if (unpinnedPeers.length > 0) {
-  process.stderr.write(
-    `✗ build: package.json dependencies pin no version of ${unpinnedPeers.join(", ")}\n`,
-  );
-  process.exit(1);
-}
 const dependencies = Object.fromEntries(
-  Object.entries(source.dependencies).flatMap(([name, version]) =>
-    OPTIONAL_PEERS.includes(name)
-      ? []
-      : [[name, SHARED_DEPENDENCIES.has(name) ? `^${version}` : version]],
-  ),
-);
-const peerDependencies = Object.fromEntries(
-  OPTIONAL_PEERS.map((name) => [name, `^${source.dependencies[name]}`]),
-);
-const peerDependenciesMeta = Object.fromEntries(
-  OPTIONAL_PEERS.map((name) => [name, { optional: true }]),
+  Object.entries(source.dependencies).map(([name, version]) => [
+    name,
+    SHARED_DEPENDENCIES.has(name) ? `^${version}` : version,
+  ]),
 );
 
 const manifest = Schema.decodeSync(Schema.fromJsonString(Manifest))(generated);
@@ -127,10 +110,8 @@ writeFileSync(
       ...manifest,
       ...metadata,
       dependencies,
-      peerDependencies,
-      peerDependenciesMeta,
       exports,
-      files: [...built.files, ...engineFiles, ...ASSETS],
+      files: [...built.files, ...engineFiles, ...frameworkFiles, ...ASSETS],
     },
     null,
     2,

@@ -60,7 +60,7 @@ code, and the `oracles-*` skills for oracle work.
   `@stacbuild/starship/<subpath>`. Oracle files import
   `@stacbuild/starship/oracle`, so the lock and the oracle lint rules see them.
 - **Own files by export:** code that needs a file of this package (a lint
-  plugin, the default Oxlint config, the oracle Node hook, `package.json` for
+  plugin, the default Oxlint config, the oracle engine, `package.json` for
   skills, templates, and schemas) resolves it with
   `import.meta.resolve("@stacbuild/starship/<subpath>")`, never
   `import.meta.dir`. Bundling moves code into shared chunks, so only the
@@ -70,7 +70,7 @@ code, and the `oracles-*` skills for oracle work.
   workspace discovery, lint scopes, the oracle runner, and the lock.
 - **Oracle engine:** `starship oracle` compiles `src/oracle/engine/` into a
   Bun program and checks every package in it; [CONTEXT-MAP.md](CONTEXT-MAP.md#oracle-engine)
-  maps its files. A gap that differs from `starship oracle --engine node`
+  maps its files. A gap that differs from `starship oracle --exhaustive`
   is a bug in the engine, and so is another result, except `killed` or `type-error` for a
   [mistake in a schema](docs/reference/cli.md#mistakes-in-schemas).
 - **Core stays Bun-free:** `src/core/tsconfig.json` typechecks it without Bun
@@ -102,9 +102,10 @@ code, and the `oracles-*` skills for oracle work.
 ## Dependencies and releases
 
 - Pin exact versions. `bunfig.toml` requires versions at least 7 days old.
-- [patches/](patches/) holds one Bun patch, of `@tanstack/oracles`. To upgrade
-  that package, make the patch again with `bun patch`, then compare
-  `bun run oracle` with `bun run oracle --engine node`.
+- [patches/](patches/) holds one Bun patch, of `@tanstack/oracles`, which
+  `bun run build` copies into `dist/`. To upgrade that package, make the patch
+  again with `bun patch`, then compare `bun run oracle` with
+  `bun run oracle --exhaustive`.
 - PR titles follow Conventional Commits (`feat:`, `fix:`, `chore:`); the
   squash-merge title drives Release Please, which opens the release PR and
   publishes to npm with provenance on merge.

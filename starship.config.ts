@@ -80,7 +80,7 @@ export default Starship.define({
         { max: 700, paths: ["src/cli/commands.ts", "src/oracle/lock.ts"] },
         { max: 900, paths: ["src/effect/plugin.ts"] },
         { max: 1500, paths: ["src/oracle/plugin.ts"] },
-        { max: 1850, paths: ["src/oracle/runner.ts"] },
+        { max: 1400, paths: ["src/oracle/runner.ts"] },
       ],
     }),
   ],

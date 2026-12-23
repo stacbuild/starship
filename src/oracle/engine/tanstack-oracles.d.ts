@@ -22,10 +22,7 @@ declare module "@tanstack/oracles/oracle-gaps/args.mjs" {
     readonly config: string | undefined;
     readonly tsconfig: string | undefined;
   };
-  export function parseArgs(
-    argv: ReadonlyArray<string>,
-    cwd: string,
-  ): (GapOptions & { readonly stop?: never }) | { readonly stop: true; readonly pkg: string };
+  export function parseArgs(argv: ReadonlyArray<string>, cwd: string): GapOptions;
 }
 
 declare module "@tanstack/oracles/oracle-gaps/typescript" {

@@ -23,8 +23,7 @@
   "type": "module",
   "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": ">=1.5.0",
-    "node": ">=22.15.0"
+    "bun": ">=1.5.0"
   },
   "repository": {
     "type": "git",
@@ -55,13 +54,11 @@
     "./tsconfig.base.json": "./tsconfig/strict.base.json",
     "./oracle": "./src/oracle/index.ts",
     "./oracle/route": "./src/oracle/route.ts",
-    "./oracle/vitest": "./src/oracle/vitest.ts",
     "./oracle/runner": "./src/oracle/runner.ts",
     "./oracle/lock": "./src/oracle/lock.ts",
     "./oracle/lint": "./src/oracle/lint.ts",
     "./oracle/plugin": "./src/oracle/plugin.ts",
     "./oracle/files": "./src/oracle/files.ts",
-    "./oracle/node-path-hook": "./src/oracle/node-path-hook.mjs",
     "./oracle/engine/compile": "./src/oracle/engine/compile.ts",
     "./oracle/engine/main": "./src/oracle/engine/main.ts",
     "./oracle/engine/package": "./src/oracle/engine/package.ts",
@@ -95,17 +92,15 @@
   },
   "dependencies": {
     "@cloudflare/oxlint-config": "0.2.0",
-    "@tanstack/oracles": "0.0.8",
     "effect": "4.1.5",
-    "esbuild": "0.28.2",
     "fast-check": "4.11.0",
-    "oxc-parser": "0.152.0",
-    "vitest": "4.1.12"
+    "oxc-parser": "0.152.0"
   },
   "devDependencies": {
     "@actions/cache": "6.3.0",
     "@actions/core": "3.0.1",
     "@effect/tsgo": "0.73.4",
+    "@tanstack/oracles": "0.0.8",
     "@types/bun": "1.4.4"
   },
   "patchedDependencies": {

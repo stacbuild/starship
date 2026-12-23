@@ -94,10 +94,10 @@ const resultsJson = (run: FinishedRun, id: string, inputs: string): string => {
 
 export const writeReport = (run: FinishedRun, stream: Stream): string => {
   const { options, baseline, typecheck, results, tally, mutantSeconds } = run;
-  const { out, pkg, config } = options;
+  const { out, pkg } = options;
   const id = runId(run);
   const inputs = inputsOf(run);
-  const report = { results, run: { id, inputs }, excluded: [], baseline, config, typecheck };
+  const report = { results, run: { id, inputs }, excluded: [], baseline, typecheck };
   const write = (name: string, text: string): void => {
     writeFileSync(join(out, name), text);
   };

@@ -9,12 +9,12 @@ const LIBRARY = "dist/typescript/lib/typescript.cjs";
 const BODY_START = "((module) => {";
 const BODY_END = "})({ get exports()";
 
-const READERS: ReadonlyArray<string> = [
-  "declarations",
-  "native-source",
-  "owners",
-  "schemata",
-  "typecheck",
+export const FRAMEWORK_READERS: ReadonlyArray<string> = [
+  "oracle-gaps/declarations.mjs",
+  "oracle-gaps/native-source.mjs",
+  "oracle-gaps/owners.mjs",
+  "oracle-gaps/schemata.mjs",
+  "oracle-gaps/typecheck.mjs",
 ];
 const READ_NAME = /\bts\s*\.\s*(?<name>[A-Za-z]\w*)/g;
 const ENGINE_NAMES: ReadonlyArray<string> = [
@@ -60,8 +60,8 @@ const libraryBody = (oracles: string): string => {
 };
 
 const readNames = (oracles: string): ReadonlySet<string> => {
-  const read = READERS.flatMap((reader) => {
-    const text = readFileSync(join(oracles, "oracle-gaps", `${reader}.mjs`), "utf8");
+  const read = FRAMEWORK_READERS.flatMap((reader) => {
+    const text = readFileSync(join(oracles, reader), "utf8");
     return Array.from(text.matchAll(READ_NAME), ({ groups }) => groups?.["name"] ?? "");
   });
   return new Set([...ENGINE_NAMES, ...read].filter((name) => !PROGRAM_NAMES.has(name)));

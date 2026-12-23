@@ -364,7 +364,7 @@ const noDirectTanstack: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Import the oracle runtime, fast-check, and Vitest through @stacbuild/starship/oracle, never @tanstack/oracles, fast-check, @fast-check/vitest, or vitest directly.",
+        "Import the oracle runtime and fast-check through @stacbuild/starship/oracle, never @tanstack/oracles, fast-check, @fast-check/vitest, or vitest directly.",
     },
     schema: [],
   },
@@ -378,7 +378,7 @@ const noDirectTanstack: RuleDefinition = {
         context.report({
           node: reference.node,
           message: oracleMessage(
-            `Import "${reference.specifier}" through @stacbuild/starship/oracle instead: it re-exports the oracle runtime (oracleProperty, differs, pass, violation, configureOracles, scheduleFrom, useOracleClock, and the rest) and fast-check as \`fc\`, and \`starship oracle\` runs Vitest for the package, so one package pins the versions the gap check and the lint rules expect.`,
+            `Import "${reference.specifier}" through @stacbuild/starship/oracle instead: it re-exports the oracle runtime (oracleProperty, differs, pass, violation, configureOracles, scheduleFrom, and the rest) and fast-check as \`fc\`, so one package pins the versions the gap check and the lint rules expect.`,
             "oracle/no-direct-tanstack",
           ),
         });

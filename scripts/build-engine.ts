@@ -6,8 +6,6 @@ import { READ_NODE_ENV } from "../src/oracle/engine/bundling.ts";
 const ROOT = join(import.meta.dir, "..");
 const ENGINE = "src/oracle/engine/";
 const NOTICES = "THIRD_PARTY_NOTICES.txt";
-const PATCHED = "oracle-gaps";
-const PATCHED_FOR_NODE = ["classify.mjs", "report.mjs", "schemata.mjs"];
 const PROVIDED_BY_HOST = [
   "effect",
   "fast-check",
@@ -50,9 +48,5 @@ export const buildEngine = async (
     plugins: [patchedFramework],
   });
   cpSync(join(ROOT, ENGINE, NOTICES), join(outdir, NOTICES));
-  for (const name of PATCHED_FOR_NODE) {
-    const installed = join(ROOT, "node_modules/@tanstack/oracles", PATCHED, name);
-    cpSync(installed, join(outdir, PATCHED, name));
-  }
   return ["oracle/engine"];
 };

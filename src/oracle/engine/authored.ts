@@ -8,12 +8,12 @@ import type { JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
 import { bundleFile } from "./bundling.ts";
 import { buildProblemOf } from "./error-text.ts";
 import type { Evidence } from "./evidence.ts";
-import { isHandOver } from "./hand-over.ts";
 import type { PatchedSource } from "./instrumenting.ts";
 import type { Bundle } from "./messages.ts";
 import type { Owners } from "./ownership.ts";
 import type { PackageClient } from "./package-client.ts";
 import type { Tally } from "./tally.ts";
+import { isRefusal } from "./refusals.ts";
 
 type AuthoredInput = {
   readonly client: PackageClient;
@@ -55,7 +55,7 @@ const bundlePatched = async (
   try {
     return await bundleWith(code);
   } catch (error) {
-    if (isHandOver(error)) {
+    if (isRefusal(error)) {
       throw error;
     }
     const original = instrumented.get(path) ?? readFileSync(path, "utf8");
