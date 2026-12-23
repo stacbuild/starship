@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import type { EngineKind } from "./engine/build.ts";
 import {
   ADULT,
   E2E_TIMEOUT_MS,
@@ -14,7 +13,9 @@ import {
   scratchDirs,
   writeFiles,
 } from "./runner.testkit.ts";
-import type { OracleRunResult } from "./runner.ts";
+import type { OraclePackageReport, RunOracleOptions } from "./runner.ts";
+
+type EngineOptions = Pick<RunOracleOptions, "engine" | "exhaustive" | "recheck">;
 
 const scratch = scratchDirs();
 
@@ -25,12 +26,30 @@ afterEach(() => {
 const BUILDING = "starship oracle: building the Bun engine, once for this lockfile";
 const CRASH_WORDING = /^(?<kind>\w+Error): .*/;
 const NODE_RUNS = "so Node runs the check: ";
+const UNREPEATED = "did not repeat";
+const TYPE_ERROR = 2322;
 
 const Results = Schema.Struct({
   baseline: Schema.Array(Schema.Json),
+  typecheck: Schema.optionalKey(
+    Schema.Struct({
+      diagnostics: Schema.Array(
+        Schema.Struct({
+          file: Schema.String,
+          line: Schema.Int,
+          column: Schema.Int,
+          code: Schema.Int,
+        }),
+      ),
+    }),
+  ),
   results: Schema.Array(
     Schema.StructWithRest(
-      Schema.Struct({ outcome: Schema.String, detail: Schema.optionalKey(Schema.String) }),
+      Schema.Struct({
+        outcome: Schema.String,
+        detail: Schema.optionalKey(Schema.String),
+        by: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
       [Schema.Record(Schema.String, Schema.Json)],
     ),
   ),
@@ -38,28 +57,32 @@ const Results = Schema.Struct({
 
 const decodeResults = Schema.decodeUnknownSync(Schema.fromJsonString(Results));
 
-const resultsOf = ({ packages }: OracleRunResult) => {
-  const [report] = packages;
-  const { baseline, results } = decodeResults(
-    readFileSync(join(report?.report ?? "", "..", "results.json"), "utf8"),
+const resultsIn = ({ report }: OraclePackageReport) => {
+  const { baseline, results, typecheck } = decodeResults(
+    readFileSync(join(report ?? "", "..", "results.json"), "utf8"),
   );
   return {
     baseline,
-    results: results.map(({ seconds, detail, ...result }) => ({
-      ...result,
-      detail: detail?.replace(CRASH_WORDING, "$<kind>"),
-    })),
+    typecheck,
+    results: results.map(({ seconds, by, laws, randomAlso, detail, ...result }) =>
+      result.outcome === "killed"
+        ? { ...result, isNamed: by !== undefined && by.length > 0 }
+        : { ...result, by, laws, detail: detail?.replace(CRASH_WORDING, "$<kind>") },
+    ),
   };
 };
 
-const runWith = async (root: string, pkg: string, engine?: EngineKind) => {
+const runWith = async (root: string, pkg: string, options: EngineOptions = {}) => {
   const told: Array<string> = [];
   const { io } = capture((text) => {
     told.push(...text.split("\n"));
   });
-  const result = await runBuilding(root, { cwd: pkg, io, seed: "1", ...(engine && { engine }) });
+  const result = await runBuilding(root, { cwd: pkg, io, seed: "1", ...options });
   const notes = told.filter(
-    (line) => line.startsWith("starship oracle: ") || line.includes("not for this engine"),
+    (line) =>
+      line.startsWith("starship oracle: ") ||
+      line.includes("not for this engine") ||
+      line.includes(UNREPEATED),
   );
   return { result, notes };
 };
@@ -163,6 +186,43 @@ const OUTSIDE = {
   },
 } as const;
 
+const WORKSPACE = {
+  clocked: {
+    "src/adult.ts": ADULT,
+    "src/adult.oracle.test.ts": lines(...OUTSIDE.clock.oracle, adultOracle()),
+  },
+  limits: {
+    "limit.txt": "18",
+    "src/adult.ts": lines(
+      'import { readFileSync } from "node:fs";',
+      "export function isAdult(age: number): boolean {",
+      '  return age >= Number(readFileSync("limit.txt", "utf8"));',
+      "}",
+    ),
+    "src/adult.oracle.test.ts": adultOracle(),
+  },
+  plain: { "src/adult.ts": ADULT, "src/adult.oracle.test.ts": adultOracle() },
+  typed: {
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        allowImportingTsExtensions: true,
+        noEmit: true,
+      },
+      include: ["src"],
+    }),
+    "src/types.d.ts": "declare var FIRST_AGE: number;",
+    "src/adult.ts": ADULT,
+    "src/adult.oracle.test.ts": lines(
+      adultOracle(),
+      "export const age = (): number => FIRST_AGE;",
+      'export const wrong: number = "eighteen";',
+    ),
+  },
+};
+
 describe("starship oracle on the Bun engine", () => {
   test(
     "gives each mutant the result that Node gives it",
@@ -172,19 +232,59 @@ describe("starship oracle on the Bun engine", () => {
         "src/shares.ts": SHARES,
         "src/shares.oracle.test.ts": SHARES_ORACLE,
       });
-      const onBun = await runWith(root, pkg);
-      const bun = resultsOf(onBun.result);
-      const onNode = await runWith(root, pkg, "node");
-      const node = resultsOf(onNode.result);
+      const onBun = await runWith(root, pkg, { recheck: true });
+      const [bun] = onBun.result.packages.map(resultsIn);
+      const inFull = await runWith(root, pkg, { exhaustive: true });
+      const [full] = inFull.result.packages.map(resultsIn);
+      const onNode = await runWith(root, pkg, { engine: "node" });
+      const [node] = onNode.result.packages.map(resultsIn);
 
       expect(onBun.notes).toEqual([BUILDING]);
+      expect(inFull.notes).toEqual([]);
       expect(onNode.notes).toEqual([]);
       expect(bun).toEqual(node);
-      expect(new Set(bun.results.map(({ outcome }) => outcome))).toEqual(
+      expect(full).toEqual(node);
+      expect(new Set(bun?.results.map(({ outcome }) => outcome))).toEqual(
         new Set(["crashed", "killed", "survived"]),
       );
-      expect(onBun.result.exitCode).toBe(1);
-      expect(onNode.result.exitCode).toBe(1);
+      expect([onBun, inFull, onNode].map(({ result }) => result.exitCode)).toEqual([1, 1, 1]);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "checks every package of a workspace in one engine, each in its own directory and with its own types, and leaves only the one it cannot run to Node",
+    async () => {
+      const root = scratch.make();
+      const repo = join(root, "repo");
+      writeFiles(repo, {
+        "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+      });
+      for (const [name, files] of Object.entries(WORKSPACE)) {
+        fixturePackage(join(repo, "packages", name), `@fixture/${name}`, files);
+      }
+      const onBun = await runWith(root, repo);
+      const bun = onBun.result.packages.map(resultsIn);
+      const onNode = await runWith(root, repo, { engine: "node" });
+      const node = onNode.result.packages.map(resultsIn);
+
+      expect(onBun.notes).toEqual([
+        BUILDING,
+        `oracle-gaps: note not for this engine, ${NODE_RUNS}${OUTSIDE.clock.reason}`,
+      ]);
+      expect(onBun.result.packages.map(({ name, status }) => [name, status])).toEqual([
+        ["@fixture/clocked", "passed"],
+        ["@fixture/limits", "passed"],
+        ["@fixture/plain", "passed"],
+        ["@fixture/typed", "passed"],
+      ]);
+      expect(bun).toEqual(node);
+      expect(bun.map(({ typecheck }) => typecheck?.diagnostics.map(({ code }) => code))).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        [TYPE_ERROR],
+      ]);
     },
     E2E_TIMEOUT_MS,
   );
@@ -237,8 +337,8 @@ describe("starship oracle on the Bun engine", () => {
       });
       const second = await runWith(root, pkg);
       expect(second.notes).toHaveLength(2);
-      expect(second.notes[0]).toEndWith(
-        "so it is built again: ages/index.js is not compiled into this engine",
+      expect(second.notes[0]).toBe(
+        "starship oracle: ages/index.js is not compiled into this engine, so the engine is built again",
       );
       expect(second.notes[1]).toBe(BUILDING);
       expect(second.result.packages.map(({ status }) => status)).toEqual(["passed"]);

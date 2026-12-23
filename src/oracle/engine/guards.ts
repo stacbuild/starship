@@ -1,5 +1,6 @@
 import { handOver } from "./hand-over.ts";
 import { countUntilSettled, countWithCallback } from "./outside-work.ts";
+import { PATH_MODULES } from "./package-directory.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
 
@@ -32,18 +33,19 @@ const REFUSED = new Map<string, Refusal>([
   ["http", { what: NETWORK, calls: ["request", "get", "createServer"] }],
   ["https", { what: NETWORK, calls: ["request", "get", "createServer"] }],
   ["http2", { what: NETWORK, calls: ["connect", "createServer", "createSecureServer"] }],
+  ["fs/promises", { what: "a file watcher or glob", calls: ["glob", "watch"] }],
   [
     "fs",
     {
-      what: "a file stream or watcher",
-      calls: ["createReadStream", "createWriteStream", "watch", "watchFile"],
+      what: "a file stream, watcher, or glob",
+      calls: ["createReadStream", "createWriteStream", "glob", "globSync", "watch", "watchFile"],
     },
   ],
 ]);
 
 const ASYNCHRONOUS = new Map<string, RegExp>([
   ["fs", /^(?!exists$|constants$|promises$)[a-z](?!.*Sync$)/],
-  ["fs/promises", /^(?!watch$)[a-z]/],
+  ["fs/promises", /^(?!watch$|glob$)[a-z]/],
   ["dns", /^(?:lookup|resolve|reverse)/],
   ["dns/promises", /^[a-z]/],
   [
@@ -74,7 +76,7 @@ const REFUSED_BY_BUN: ReadonlyArray<readonly [name: string, what: string]> = [
 ];
 
 export const GUARDED_MODULES: ReadonlyArray<string> = [
-  ...new Set([...REFUSED.keys(), ...ASYNCHRONOUS.keys()]),
+  ...new Set([...REFUSED.keys(), ...ASYNCHRONOUS.keys(), ...PATH_MODULES]),
 ];
 
 const refuse =

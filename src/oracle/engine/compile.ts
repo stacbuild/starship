@@ -92,7 +92,12 @@ const compile = async (root: string, engine: string): Promise<void> => {
   };
   try {
     await Bun.build({
-      entrypoints: [ENGINE_FILES.main, ENGINE_FILES.worker, ENGINE_FILES.owners],
+      entrypoints: [
+        ENGINE_FILES.main,
+        ENGINE_FILES.package,
+        ENGINE_FILES.worker,
+        ENGINE_FILES.owners,
+      ],
       root: dirname(ENGINE_FILES.main),
       target: "bun",
       format: "esm",

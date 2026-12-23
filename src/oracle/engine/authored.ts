@@ -12,13 +12,11 @@ import { isHandOver } from "./hand-over.ts";
 import type { PatchedSource } from "./instrumenting.ts";
 import type { Bundle } from "./messages.ts";
 import type { Owners } from "./ownership.ts";
-import type { Pool, Slot } from "./pool.ts";
-import type { Queue, Task } from "./queue.ts";
+import type { PackageClient } from "./package-client.ts";
 import type { Tally } from "./tally.ts";
 
 type AuthoredInput = {
-  readonly pool: Pool;
-  readonly queue: Queue;
+  readonly client: PackageClient;
   readonly tally: Tally;
   readonly owners: Owners;
   readonly testFiles: ReadonlySet<string>;
@@ -37,6 +35,7 @@ type Job = {
 };
 
 const NO_MUTANT = -1;
+const COST = 100;
 
 const failingSource = (source: string, error: unknown, original: string): string => {
   const { message, position } = buildProblemOf(error);
@@ -100,45 +99,39 @@ const judge = ({ result, unit, files, units }: Job, evidence: Evidence): void =>
   );
 };
 
-export const judgeAuthoredMutants = (
+export const judgeAuthoredMutants = async (
   patchedSources: ReadonlyArray<PatchedSource>,
-  { pool, queue, tally, owners, testFiles, code, evidence }: AuthoredInput,
-): ReadonlyArray<JudgedMutant> => {
-  const runFile = async (job: Job, file: string, slot: Slot): Promise<void> => {
+  { client, tally, owners, testFiles, code, evidence }: AuthoredInput,
+): Promise<ReadonlyArray<JudgedMutant>> => {
+  const jobs: Array<Job> = [];
+
+  const runFile = async (job: Job, file: string): Promise<void> => {
     const id = `${file}\0${job.result.id}`;
-    pool.provide(await bundlePatched(job, file, id, code));
+    client.provide(await bundlePatched(job, file, id, code));
     const { callBudget, horizonMs, ignored } = evidence.ofFile(file);
-    const copy = await pool.ask(
-      slot,
+    const copy = await client.copy(
       {
         kind: "copy",
         file,
         bundle: id,
-        records: false,
         mutant: NO_MUTANT,
         select: null,
         ignore: ignored,
         callBudget,
         horizon: horizonMs,
+        stopsAtKill: true,
       },
+      COST,
       { ms: horizonMs, cause: "backstop" },
-    );
-    pool.drop(slot, id);
-    if (copy.unit.cause === "no progress") {
-      pool.replace(slot);
+    ).done;
+    client.drop(id);
+    if (copy !== undefined) {
+      tally.count(copy);
+      job.units.set(file, countOnly(copy.unit, evidence.baseline.work));
     }
-    tally.count(copy);
-    job.units.set(file, countOnly(copy.unit, evidence.baseline.work));
-    if (job.units.size === job.files.length) {
-      judge(job, evidence);
-    }
-    queue.close();
   };
 
-  const tasksOf = (job: Job): ReadonlyArray<Task> =>
-    job.files.map((file) => ({ run: (slot) => runFile(job, file, slot) }));
-
-  return patchedSources.map((patched) => {
+  const results = patchedSources.map((patched) => {
     if (patched.applied === undefined) {
       return resultOf(patched, "does-not-apply");
     }
@@ -147,18 +140,20 @@ export const judgeAuthoredMutants = (
       return resultOf(patched, "uncovered", unit.name);
     }
     const files = [...unit.owners].filter((file) => testFiles.has(file)).toSorted();
-    const job = {
-      result: resultOf(patched, "", unit.name),
-      unit,
-      patched,
-      files,
-      units: new Map(),
-    };
-    queue.open(files.length);
-    if (files.length === 0) {
-      judge(job, evidence);
-    }
-    queue.add("urgent", tasksOf(job));
-    return job.result;
+    const result = resultOf(patched, "", unit.name);
+    jobs.push({ result, unit, patched, files, units: new Map() });
+    return result;
   });
+
+  const steps = jobs.flatMap((job) => job.files.map((file) => ({ job, file }))).values();
+  const runNext = async (): Promise<void> => {
+    for (const { job, file } of steps) {
+      await runFile(job, file);
+    }
+  };
+  await Promise.all(Array.from({ length: client.workers }, runNext));
+  for (const job of jobs) {
+    judge(job, evidence);
+  }
+  return results;
 };

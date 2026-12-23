@@ -1,5 +1,6 @@
 import asyncHooks from "node:async_hooks";
 import { types } from "node:util";
+import { installAesGcm } from "./aes-gcm.ts";
 import { countUntilSettled } from "./outside-work.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
@@ -96,6 +97,16 @@ const trackFibers = (): void => {
   };
 };
 
+const rememberIntlLists = (): void => {
+  const { supportedValuesOf } = Intl;
+  const lists = new Map<string, ReadonlyArray<string>>();
+  Intl.supportedValuesOf = (key) => {
+    const list = lists.get(key) ?? supportedValuesOf(key);
+    lists.set(key, list);
+    return [...list];
+  };
+};
+
 export const installClocks = (): void => {
   wrapMember(globalThis, "setTimeout", (start) => reading(tracking("once", dueAfter)(start)));
   wrapMember(globalThis, "setInterval", (start) => reading(tracking("repeating", dueAfter)(start)));
@@ -114,10 +125,12 @@ export const installClocks = (): void => {
   wrapMember(process, "uptime", reading);
   wrapMember(AbortSignal, "timeout", reading);
   const { subtle } = crypto;
+  installAesGcm(subtle);
   for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(subtle))) {
     if (name !== "constructor") {
       wrapMember(subtle, name, countUntilSettled);
     }
   }
   trackFibers();
+  rememberIntlLists();
 };

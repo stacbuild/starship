@@ -8,6 +8,7 @@ export type CopySites = {
 };
 
 export type LeanSites = CopySites & {
+  readonly touchedMutant: () => boolean;
   readonly reset: (mutant: number | null, budget: number, probes: ReadonlySet<number>) => void;
 };
 

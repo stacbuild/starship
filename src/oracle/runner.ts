@@ -14,8 +14,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, Result, Schema } from "effect";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import type { EngineKind } from "./engine/build.ts";
+import type { EngineReply } from "./engine/run.ts";
 import { runOnEngine } from "./engine/run.ts";
 import { isProductionFile } from "./files.ts";
+import type { LineHandler, OracleIo, OracleSignals, SignalRelay, Spawned } from "./gaps-process.ts";
+import {
+  createRelay,
+  describeError,
+  processIo,
+  processSignals,
+  spawnGaps,
+} from "./gaps-process.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
@@ -24,19 +33,8 @@ import type { BundleOrigins } from "./vitest.ts";
 import { createOracleVitestConfig, exactIncludes, renderOracleVitestConfig } from "./vitest.ts";
 
 export { declarativeBindings } from "./declarative.ts";
+export type { OracleIo, OracleSignal, OracleSignals } from "./gaps-process.ts";
 export { discoverOracleFiles } from "./package-files.ts";
-
-export type OracleIo = {
-  readonly stdout: (text: string) => void;
-  readonly stderr: (text: string) => void;
-};
-
-export type OracleSignal = "SIGINT" | "SIGTERM";
-
-export type OracleSignals = {
-  readonly on: (signal: OracleSignal, listener: () => void) => void;
-  readonly off: (signal: OracleSignal, listener: () => void) => void;
-};
 
 export type StrictOwnership = {
   readonly exclude: ReadonlyArray<string>;
@@ -62,6 +60,8 @@ export type RunOracleOptions = {
   readonly out?: string;
   readonly node?: string;
   readonly engine?: EngineKind;
+  readonly exhaustive?: boolean;
+  readonly recheck?: boolean;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly io?: OracleIo;
   readonly signals?: OracleSignals;
@@ -129,6 +129,8 @@ export type OracleCliOptions = {
   json: boolean;
   allowGaps: boolean;
   strictOwnership: boolean;
+  exhaustive: boolean;
+  recheck?: boolean;
   authored?: string;
   only?: string;
   seed?: string;
@@ -189,6 +191,10 @@ export const ORACLE_USAGE = [
   "  --out <dir>           Directory for the oracle-gaps reports",
   "  --engine <bun|node>   What runs the check (default bun, which leaves to Node what it cannot",
   "                        run; node runs every check on Node and Vitest)",
+  "  --exhaustive          On the Bun engine, run every test that can reach a mutant, without a",
+  "                        shortcut or a stop at the first rejection (a check of the engine itself)",
+  "  --recheck <on|off>    On the Bun engine, repeat each rejection by a single history in modules",
+  "                        loaded anew (default on when CI is set, off elsewhere)",
   "  --docs                Print the directory of the @tanstack/oracles reference docs",
 ].join("\n");
 
@@ -260,6 +266,7 @@ const VALUE_FLAGS = new Set([
   "--config",
   "--out",
   "--engine",
+  "--recheck",
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -268,9 +275,8 @@ const BOOLEAN_FLAGS = new Set([
   "--daemon",
   "--stop-daemon",
   "--json",
+  "--exhaustive",
 ]);
-
-const SIGNALS: ReadonlyArray<OracleSignal> = ["SIGINT", "SIGTERM"];
 
 const ESCAPE = String.fromCharCode(27);
 
@@ -340,24 +346,6 @@ type PackageManifest = typeof PackageManifest.Type;
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(PackageManifest));
 
 const decodeResults = Schema.decodeUnknownResult(Schema.fromJsonString(GapResults));
-
-const processIo: OracleIo = {
-  stdout: (text) => {
-    process.stdout.write(text);
-  },
-  stderr: (text) => {
-    process.stderr.write(text);
-  },
-};
-
-const processSignals: OracleSignals = {
-  on: (signal, listener) => {
-    process.on(signal, listener);
-  },
-  off: (signal, listener) => {
-    process.off(signal, listener);
-  },
-};
 
 function readManifest(dir: string): PackageManifest | undefined {
   const path = join(dir, "package.json");
@@ -689,27 +677,6 @@ export function createWarningFilter(): (line: string) => boolean {
   };
 }
 
-async function pumpLines(
-  stream: ReadableStream<Uint8Array>,
-  onLine: (line: string) => void,
-): Promise<void> {
-  const decoder = new TextDecoder();
-  let pending = "";
-  for await (const chunk of stream) {
-    pending += decoder.decode(chunk, { stream: true });
-    let newline = pending.indexOf("\n");
-    while (newline !== -1) {
-      onLine(pending.slice(0, newline));
-      pending = pending.slice(newline + 1);
-      newline = pending.indexOf("\n");
-    }
-  }
-  pending += decoder.decode();
-  if (pending.length > 0) {
-    onLine(pending);
-  }
-}
-
 const CAMPAIGN_UNIT =
   /^(?:fixed seed -?\d+|random seed|fixed history|constructed history|enumerated history): /;
 
@@ -1022,7 +989,6 @@ function gapsArgs(
   out: string,
 ): ReadonlyArray<string> {
   const args = [
-    gapsBinary(),
     "--package",
     target.dir,
     "--source",
@@ -1070,83 +1036,6 @@ function slugOf(target: PackageTarget, root: string): string {
   const label = target.name ?? relative(root, target.dir);
   const slug = label.replaceAll(/[^A-Za-z0-9._-]+/g, "+").replace(/^[+.]+/, "");
   return slug.length > 0 ? slug : "package";
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-type SignalRelay = {
-  readonly received: () => OracleSignal | undefined;
-  readonly track: (child: { kill(signal: OracleSignal): void }) => () => void;
-};
-
-type Spawned = {
-  readonly code: number | undefined;
-  readonly error: string | undefined;
-};
-
-async function runGaps(
-  options: RunOracleOptions,
-  target: PackageTarget,
-  args: ReadonlyArray<string>,
-  env: OracleGapsEnv,
-  relay: SignalRelay,
-  onLine: (write: (text: string) => void) => (line: string) => void,
-): Promise<Spawned> {
-  const spawn = (command: ReadonlyArray<string>, runEnv: OracleGapsEnv): Promise<Spawned> =>
-    spawnGaps(options, target, command, runEnv, relay, onLine);
-  const [, ...checkArgs] = args;
-  const io = options.io ?? processIo;
-  const onEngine =
-    options.engine === "node" || options.node !== undefined
-      ? undefined
-      : await runOnEngine(
-          {
-            root: workspaceRootOf(target.dir) ?? target.dir,
-            signals: relay,
-            tell: (line) => {
-              io.stderr(`starship oracle: ${line}\n`);
-            },
-          },
-          (engine) => spawn([engine, ...checkArgs], { ...env, BUN: process.execPath }),
-        );
-  return onEngine ?? spawn([options.node ?? "node", ...args], env);
-}
-
-async function spawnGaps(
-  options: RunOracleOptions,
-  target: PackageTarget,
-  command: ReadonlyArray<string>,
-  env: OracleGapsEnv,
-  relay: SignalRelay,
-  onLine: (write: (text: string) => void) => (line: string) => void,
-): Promise<Spawned> {
-  const io = options.io ?? processIo;
-  try {
-    const child = Bun.spawn([...command], {
-      cwd: target.dir,
-      env,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const untrack = relay.track(child);
-    try {
-      await Promise.all([
-        pumpLines(child.stdout, onLine(io.stdout)),
-        pumpLines(child.stderr, onLine(io.stderr)),
-      ]);
-      return { code: await child.exited, error: undefined };
-    } finally {
-      untrack();
-    }
-  } catch (error) {
-    return {
-      code: undefined,
-      error: `could not start oracle-gaps under ${command[0] ?? "node"}: ${describeError(error)}`,
-    };
-  }
 }
 
 function prepareOut(out: string): string | undefined {
@@ -1264,13 +1153,13 @@ async function stopPackageDaemon(
 ): Promise<OraclePackageReport> {
   const echo = options.json !== true;
   const problems: Array<string> = [];
-  const spawned = await spawnGaps(
-    options,
-    target,
-    [options.node ?? "node", gapsBinary(), "--stop-daemon", "--package", target.dir],
-    oracleGapsEnv({ ...process.env, ...options.env }),
+  const spawned = await spawnGaps({
+    command: [options.node ?? "node", gapsBinary(), "--stop-daemon", "--package", target.dir],
+    cwd: target.dir,
+    env: oracleGapsEnv({ ...process.env, ...options.env }),
     relay,
-    (write) => (line) => {
+    io: options.io ?? processIo,
+    onLine: (write) => (line) => {
       const plain = stripAnsi(line);
       if (/^(?:refused|fix): /.test(plain) || plain.startsWith("oracle-gaps: error ")) {
         problems.push(plain);
@@ -1279,7 +1168,7 @@ async function stopPackageDaemon(
         write(`${line}\n`);
       }
     },
-  );
+  });
   if (spawned.code === undefined) {
     return emptyReport(target, "error", 3, {
       problems: [spawned.error ?? "oracle-gaps did not run"],
@@ -1327,69 +1216,169 @@ function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): O
   });
 }
 
-async function checkPackage(
-  options: RunOracleOptions,
-  target: PackageTarget,
-  out: string,
-  relay: SignalRelay,
-): Promise<OraclePackageReport> {
+type PreparedCheck = {
+  readonly kind: "check";
+  readonly target: PackageTarget;
+  readonly root: string;
+  readonly out: string;
+  readonly oracleFiles: ReadonlyArray<string>;
+  readonly sources: ReadonlyArray<string>;
+  readonly config: string;
+  readonly args: ReadonlyArray<string>;
+  readonly env: OracleGapsEnv;
+};
+
+type PlannedCheck =
+  | PreparedCheck
+  | { readonly kind: "stop daemon"; readonly target: PackageTarget }
+  | { readonly kind: "report"; readonly report: OraclePackageReport };
+
+function ends(report: OraclePackageReport): PlannedCheck {
+  return { kind: "report", report };
+}
+
+function planCheck(options: RunOracleOptions, target: PackageTarget, out: string): PlannedCheck {
   if (target.problem !== undefined) {
-    return emptyReport(target, "refused", 2, { problems: [target.problem] });
+    return ends(emptyReport(target, "refused", 2, { problems: [target.problem] }));
   }
   const oracleFiles = discoverOracleFiles(target.dir);
   if (oracleFiles.length === 0) {
-    return withoutOracleFiles(options, target);
+    return ends(withoutOracleFiles(options, target));
   }
   if (options.stopDaemon === true) {
-    return stopPackageDaemon(options, target, relay);
+    return { kind: "stop daemon", target };
   }
   const sources =
     options.sources === undefined
       ? defaultSources(target.dir, oracleFiles)
       : options.sources.map((source) => source.replace(/^\.\//, ""));
   if (sources.length === 0) {
-    return emptyReport(target, "refused", 2, {
-      oracleFiles,
-      problems: [
-        "no source to mutate: keep production code under src/, declare owns: ['lib/x.ts#fn'] on each oracleProperty, or pass --source",
-      ],
-    });
+    return ends(
+      emptyReport(target, "refused", 2, {
+        oracleFiles,
+        problems: [
+          "no source to mutate: keep production code under src/, declare owns: ['lib/x.ts#fn'] on each oracleProperty, or pass --source",
+        ],
+      }),
+    );
   }
   const bundleOrigins = linkedWorkspaceOrigins(target.dir);
-  let config = options.config;
-  if (config === undefined) {
-    const problem = writeGeneratedConfig(target, oracleFiles, bundleOrigins);
-    if (problem !== undefined) {
-      return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [problem] });
-    }
-    config = GENERATED_CONFIG;
-  }
-  const outProblem = prepareOut(out);
-  if (outProblem !== undefined) {
-    return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [outProblem] });
-  }
-  const toolchain = linkToolchain(target.dir);
+  const config = options.config ?? GENERATED_CONFIG;
+  const problem =
+    (options.config === undefined
+      ? writeGeneratedConfig(target, oracleFiles, bundleOrigins)
+      : undefined) ?? prepareOut(out);
+  const toolchain = problem === undefined ? linkToolchain(target.dir) : Result.fail(problem);
   if (Result.isFailure(toolchain)) {
-    return emptyReport(target, "error", 3, { oracleFiles, sources, problems: [toolchain.failure] });
+    return ends(
+      emptyReport(target, "error", 3, { oracleFiles, sources, problems: [toolchain.failure] }),
+    );
   }
-  const env = oracleGapsEnv(
-    { ...process.env, ...options.env },
-    toolchain.success,
-    bundleOrigins,
-    options.envPrefix,
-  );
+  const loaded = byOracleLoads(target.dir, sources, oracleFiles);
+  return {
+    kind: "check",
+    target,
+    root: workspaceRootOf(target.dir) ?? target.dir,
+    out,
+    oracleFiles,
+    sources,
+    config,
+    args: gapsArgs(options, target, loaded, config, out),
+    env: oracleGapsEnv(
+      { ...process.env, ...options.env },
+      toolchain.success,
+      bundleOrigins,
+      options.envPrefix,
+    ),
+  };
+}
+
+const OFF = new Set(["", "0", "false"]);
+
+function startEngines(
+  options: RunOracleOptions,
+  planned: ReadonlyArray<PlannedCheck>,
+  relay: SignalRelay,
+): (check: PreparedCheck) => Promise<EngineReply | undefined> {
+  const replies = new Map<PreparedCheck, Promise<EngineReply>>();
+  const io = options.io ?? processIo;
+  const isCi = !OFF.has(options.env?.["CI"] ?? process.env["CI"] ?? "");
+  const start = ({ root, env }: PreparedCheck): void => {
+    const checks = planned.flatMap((plan) =>
+      plan.kind === "check" && plan.root === root ? [plan] : [],
+    );
+    const answers = runOnEngine({
+      build: {
+        root,
+        signals: relay,
+        tell: (line) => {
+          io.stderr(`starship oracle: ${line}\n`);
+        },
+      },
+      checks: checks.map(({ target, args }) => ({
+        directory: target.dir,
+        args,
+        isExhaustive: options.exhaustive === true,
+        confirmsRejections: options.recheck ?? isCi,
+      })),
+      env,
+    });
+    for (const [index, answer] of answers.entries()) {
+      const check = checks[index];
+      if (check !== undefined) {
+        replies.set(check, answer);
+      }
+    }
+  };
+  return async (check) => {
+    if (options.engine === "node" || options.node !== undefined) {
+      return undefined;
+    }
+    if (!replies.has(check)) {
+      start(check);
+    }
+    return replies.get(check);
+  };
+}
+
+function writeLines(text: string, onLine: (line: string) => void): void {
+  for (const line of text.split("\n").slice(0, -1)) {
+    onLine(line);
+  }
+}
+
+async function runCheck(
+  options: RunOracleOptions,
+  { target, args, env }: PreparedCheck,
+  reply: EngineReply | undefined,
+  relay: SignalRelay,
+  onLine: LineHandler,
+): Promise<Spawned> {
+  const io = options.io ?? processIo;
+  if (reply?.kind === "ended") {
+    writeLines(reply.stderr, onLine(io.stderr));
+    writeLines(reply.stdout, onLine(io.stdout));
+    return { code: reply.code, error: undefined };
+  }
+  if (reply?.note !== undefined) {
+    onLine(io.stderr)(reply.note);
+  }
+  const command = [options.node ?? "node", gapsBinary(), ...args];
+  return spawnGaps({ command, cwd: target.dir, env, relay, io, onLine });
+}
+
+async function checkPackage(
+  options: RunOracleOptions,
+  check: PreparedCheck,
+  reply: EngineReply | undefined,
+  relay: SignalRelay,
+): Promise<OraclePackageReport> {
+  const { target, out, oracleFiles, sources, config, env } = check;
   const problems: Array<string> = [];
   const replays: Array<string> = [];
   const echo = options.json !== true;
   const rewrite = createReplayRewriter(target.dir, config, options.node ?? "node", env);
-  const args = gapsArgs(
-    options,
-    target,
-    byOracleLoads(target.dir, sources, oracleFiles),
-    config,
-    out,
-  );
-  const spawned = await runGaps(options, target, args, env, relay, (write) => {
+  const spawned = await runCheck(options, check, reply, relay, (write) => {
     const keep = createWarningFilter();
     return (raw) => {
       if (!keep(raw)) {
@@ -1589,38 +1578,6 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   return `${lines.join("\n")}\n`;
 }
 
-function createRelay(signals: OracleSignals): SignalRelay & { readonly dispose: () => void } {
-  let received: OracleSignal | undefined;
-  const children = new Set<{ kill(signal: OracleSignal): void }>();
-  const listeners = SIGNALS.map((signal) => {
-    const listener = (): void => {
-      received ??= signal;
-      for (const child of children) {
-        child.kill(signal);
-      }
-    };
-    signals.on(signal, listener);
-    return { signal, listener };
-  });
-  return {
-    received: () => received,
-    track: (child) => {
-      children.add(child);
-      if (received !== undefined) {
-        child.kill(received);
-      }
-      return () => {
-        children.delete(child);
-      };
-    },
-    dispose: () => {
-      for (const { signal, listener } of listeners) {
-        signals.off(signal, listener);
-      }
-    },
-  };
-}
-
 function uniqueSlug(slug: string, used: Set<string>): string {
   let candidate = slug;
   let suffix = 2;
@@ -1659,12 +1616,20 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
   const used = new Set<string>();
   try {
     const announceSkips = (options.targets ?? []).length > 0 || targets.length === 1;
-    for (const target of targets) {
+    const planned = targets.map((target) =>
+      planCheck(options, target, join(outRoot(), uniqueSlug(slugOf(target, cwd), used))),
+    );
+    const replyOf = startEngines(options, planned, relay);
+    for (const plan of planned) {
       if (relay.received() !== undefined) {
         break;
       }
-      const slug = uniqueSlug(slugOf(target, cwd), used);
-      const report = await checkPackage(options, target, join(outRoot(), slug), relay);
+      const report =
+        plan.kind === "report"
+          ? plan.report
+          : plan.kind === "check"
+            ? await checkPackage(options, plan, await replyOf(plan), relay)
+            : await stopPackageDaemon(options, plan.target, relay);
       packages.push(report);
       if (options.json !== true && (report.status !== "skipped" || announceSkips)) {
         io.stdout(renderOracleReport(report, cwd));
@@ -1782,6 +1747,7 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
     json: flags.has("--json"),
     allowGaps: flags.has("--allow-gaps"),
     strictOwnership: flags.has("--strict-ownership"),
+    exhaustive: flags.has("--exhaustive"),
   };
   const authored = values.get("--authored");
   if (authored !== undefined) {
@@ -1820,6 +1786,13 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
       return { kind: "invalid", error: `--engine must be bun or node, not ${engine}` };
     }
     options.engine = engine;
+  }
+  const recheck = values.get("--recheck");
+  if (recheck !== undefined) {
+    if (recheck !== "on" && recheck !== "off") {
+      return { kind: "invalid", error: `--recheck must be on or off, not ${recheck}` };
+    }
+    options.recheck = recheck === "on";
   }
   return { kind: "run", options };
 }

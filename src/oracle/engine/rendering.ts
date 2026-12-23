@@ -8,11 +8,20 @@ const TEN_YEARS_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
 const startedAt = realClocks.time();
 
-const names = { uuids: new Map<string, string>(), objects: new Map<object, string>() };
+const noNames = () => ({ uuids: new Map<string, string>(), objects: new Map<object, string>() });
+
+let names = noNames();
 
 export const forgetNames = (): void => {
-  names.uuids.clear();
-  names.objects.clear();
+  names = noNames();
+};
+
+export const enterHistoryNames = (): (() => void) => {
+  const outer = names;
+  names = noNames();
+  return () => {
+    names = outer;
+  };
 };
 
 const withoutUuids = (text: string): string =>

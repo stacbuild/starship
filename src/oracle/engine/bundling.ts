@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname } from "node:path";
+import { dirname, relative } from "node:path";
 import type { BunPlugin } from "bun";
 import { HandOver } from "./hand-over.ts";
 import type { Bundle } from "./messages.ts";
@@ -19,6 +19,7 @@ const VITEST = /^(?:@vitest\/|vite(?:st)?(?:\/|$))/;
 const VITE_ONLY = /\b__vite(?<name>Env|Glob)\b/;
 const IMPORT =
   /^import\s*(?:(?<whole>[\w$]+)\s*,?\s*)?(?:\*\s*as\s+(?<all>[\w$]+)|\{(?<some>[^}]*)\})?\s*(?:from\s*)?"(?<path>[^"\n]+)";?$/gm;
+const SCRIPT = /\.[cm]?[jt]sx?$/;
 const EXPORT = /^export\s*\{[^}]*\};?$/gm;
 
 const resolved = new Map<string, string>();
@@ -93,15 +94,24 @@ const asFunction = (text: string): Pick<Bundle, "code" | "installed"> => {
   };
 };
 
-export const bundleFile = async ({
-  file,
-  id = file,
+type BuildRequest = {
+  readonly files: ReadonlyArray<string>;
+  readonly root: string;
+  readonly replaced: ReadonlyMap<string, string>;
+  readonly onInstalled?: (key: string, path: string) => void;
+};
+
+const build = async ({
+  files,
+  root,
   replaced,
   onInstalled,
-}: BundleRequest): Promise<Bundle> => {
+}: BuildRequest): Promise<ReadonlyArray<Bun.BuildArtifact>> => {
   let unsupported: string | undefined;
-  const built = await Bun.build({
-    entrypoints: [file],
+  const { outputs } = await Bun.build({
+    entrypoints: [...files],
+    root,
+    naming: "[dir]/[name].[ext]",
     format: "esm",
     target: "bun",
     plugins: [
@@ -117,12 +127,50 @@ export const bundleFile = async ({
       "import.meta.glob": "__viteGlob",
     },
   });
-  const text = (await built.outputs[0]?.text()) ?? "";
+  if (unsupported !== undefined) {
+    throw new HandOver(unsupported);
+  }
+  return outputs;
+};
+
+const bundleOf = async (
+  id: string,
+  file: string,
+  built: Bun.BuildArtifact | undefined,
+): Promise<Bundle> => {
+  const text = (await built?.text()) ?? "";
   const viteOnly = VITE_ONLY.exec(text)?.groups?.["name"]?.toLowerCase();
-  const reason =
-    unsupported ?? (viteOnly === undefined ? undefined : `${file} uses import.meta.${viteOnly}`);
-  if (reason !== undefined) {
-    throw new HandOver(reason);
+  if (viteOnly !== undefined) {
+    throw new HandOver(`${file} uses import.meta.${viteOnly}`);
   }
   return { id, file, ...asFunction(text) };
+};
+
+export const bundleFile = async ({
+  file,
+  id = file,
+  ...request
+}: BundleRequest): Promise<Bundle> => {
+  const [built] = await build({ files: [file], root: dirname(file), ...request });
+  return bundleOf(id, file, built);
+};
+
+export const bundleFiles = async (
+  files: ReadonlyArray<string>,
+  root: string,
+  replaced: ReadonlyMap<string, string>,
+): Promise<ReadonlyArray<Bundle>> => {
+  const names = files.map((file) => `./${relative(root, file).replace(SCRIPT, ".js")}`);
+  const isTogether =
+    files.length > 1 &&
+    new Set(names).size === files.length &&
+    names.every((name) => !name.startsWith("./.."));
+  const outputs = isTogether ? await build({ files, root, replaced }) : [];
+  const byName = new Map(outputs.map((output) => [output.path, output]));
+  return Promise.all(
+    files.map((file, index) => {
+      const built = byName.get(names[index] ?? "");
+      return built === undefined ? bundleFile({ file, replaced }) : bundleOf(file, file, built);
+    }),
+  );
 };

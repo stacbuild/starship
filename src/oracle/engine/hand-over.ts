@@ -11,12 +11,19 @@ export class HandOver extends Error {
   }
 }
 
-let firstReason: string | undefined;
+const reasons = new Map<string, string>();
+let owner = "";
 
-export const handOverReason = (): string | undefined => firstReason;
+export const enterOwner = (entered: string): void => {
+  owner = entered;
+};
+
+export const handOverReason = (): string | undefined => reasons.get(owner);
 
 export const handOver = (reason: string): never => {
-  firstReason ??= reason;
+  if (!reasons.has(owner)) {
+    reasons.set(owner, reason);
+  }
   throw new HandOver(reason);
 };
 

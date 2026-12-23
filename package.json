@@ -64,6 +64,7 @@
     "./oracle/node-path-hook": "./src/oracle/node-path-hook.mjs",
     "./oracle/engine/compile": "./src/oracle/engine/compile.ts",
     "./oracle/engine/main": "./src/oracle/engine/main.ts",
+    "./oracle/engine/package": "./src/oracle/engine/package.ts",
     "./oracle/engine/worker": "./src/oracle/engine/worker.ts",
     "./oracle/engine/owners": "./src/oracle/engine/owners.ts",
     "./oracle/engine/framework": "./src/oracle/engine/framework.ts",

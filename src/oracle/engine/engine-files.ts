@@ -6,6 +6,7 @@ const own = (subpath: string): string =>
 export const ENGINE_FILES = {
   compile: own("oracle/engine/compile"),
   main: own("oracle/engine/main"),
+  package: own("oracle/engine/package"),
   worker: own("oracle/engine/worker"),
   owners: own("oracle/engine/owners"),
   framework: own("oracle/engine/framework"),

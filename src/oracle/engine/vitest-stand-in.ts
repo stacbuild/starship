@@ -30,8 +30,12 @@ const registry: Registry = {
   tests: [],
 };
 
-export const startFile = (filepath: string): void => {
+export const enterFile = (filepath: string): void => {
   registry.file = { filepath };
+};
+
+export const startFile = (filepath: string): void => {
+  enterFile(filepath);
   registry.tests = [];
 };
 

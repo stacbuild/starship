@@ -81,7 +81,7 @@ describe("building the engine", () => {
       expect(readdirSync(engines).toSorted()).toEqual(
         [engine.split("/").at(-2) ?? "", "day-1", "day-2"].toSorted(),
       );
-      expect(Bun.spawnSync([engine, "--nonsense"]).exitCode).toBe(2);
+      expect(Bun.spawnSync([engine], { stdin: Buffer.from("[]") }).exitCode).toBe(0);
     },
     E2E_TIMEOUT_MS,
   );

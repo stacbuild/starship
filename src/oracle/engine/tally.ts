@@ -13,6 +13,7 @@ type Counts = {
 
 export type Tally = {
   readonly count: (copy: FinishedCopy) => void;
+  readonly countTried: (cases: number) => void;
   readonly countUnmutated: (runs: ReadonlyArray<FinishedCopy>, needed: number) => void;
   readonly countUnchanged: () => void;
   readonly countOverBudget: () => void;
@@ -42,6 +43,9 @@ export const createTally = (): Tally => {
         counts.cut += 1;
         counts.idle += unit.cause === "no progress" ? 1 : 0;
       }
+    },
+    countTried: (cases) => {
+      counts.computed += cases;
     },
     countUnmutated: (runs, needed) => {
       outputs.push(...runs.map(({ output }) => output));

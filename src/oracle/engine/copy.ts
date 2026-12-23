@@ -8,9 +8,11 @@ import type {
 } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { clockUse, liveTimers, realClocks } from "./clocks.ts";
 import { describeFailure, messageOf } from "./error-text.ts";
+import { followHistories, startRun, stopFollowing } from "./histories.ts";
 import { rememberGlobals } from "./isolation.ts";
+import type { RecordedTest } from "./messages.ts";
 import type { TestObservations } from "./observing.ts";
-import { observeTest, stopObserving } from "./observing.ts";
+import { observeTest, observedIn, stopObserving } from "./observing.ts";
 import { captureOutput } from "./output.ts";
 import { outsideWork } from "./outside-work.ts";
 import { seedRandomness } from "./randomness.ts";
@@ -28,15 +30,22 @@ type Copy = {
   readonly counter: CopySites;
   readonly recording: Recording | undefined;
   readonly mutated: boolean;
+  readonly stopsAtKill: boolean;
   readonly select: ReadonlyArray<string> | null;
   readonly ignore: ReadonlyArray<string>;
   readonly horizon: number | undefined;
+  readonly claim: ((tests: number) => number | undefined) | undefined;
 };
+
+type RanCopy = { readonly unit: Unit; readonly recorded: ReadonlyArray<RecordedTest> };
+
+type OrderedTest = { readonly test: RegisteredTest; readonly position: number };
 
 type Progress = {
   readonly tests: Array<TestResult>;
   readonly rows: Array<readonly [string, TestRow]>;
   readonly early: Array<LawVerdict & { readonly test: string }>;
+  readonly recorded: Array<RecordedTest>;
   started: boolean;
   killed: boolean;
   cut: { readonly cause: string; readonly test: CutTest } | undefined;
@@ -44,6 +53,7 @@ type Progress = {
 
 const AGREEMENT_LAW = "reach agreement";
 const LONGEST_MESSAGE = 2000;
+const LONGEST_FIRST: ReadonlyArray<RegExp> = [/: generated$/, /^calibration/];
 
 const unhandled: Array<string> = [];
 
@@ -93,30 +103,46 @@ const startTest = (key: string): void => {
   seedRandomness(key);
 };
 
-const failsLaw = (seen: TestObservations): boolean =>
+export const failsLaw = (seen: TestObservations): boolean =>
   [...seen.verdicts.values()].some(
     ({ law, route }) => law !== AGREEMENT_LAW && reproducibleRoutes.has(route ?? seen.route ?? ""),
   );
 
+function* claimedTests(claim: (tests: number) => number | undefined): Iterable<OrderedTest> {
+  const rank = ({ test }: OrderedTest): number => {
+    const at = LONGEST_FIRST.findIndex((names) => names.test(test.name));
+    return at < 0 ? LONGEST_FIRST.length : at;
+  };
+  const tests = registeredTests().map((test, position) => ({ test, position }));
+  const inOrder = tests.toSorted((a, b) => rank(a) - rank(b) || a.position - b.position);
+  for (let at = claim(inOrder.length); at !== undefined; at = claim(inOrder.length)) {
+    yield* inOrder.slice(at, at + 1);
+  }
+}
+
 const runOne = async (
   copy: Copy,
   progress: Progress,
-  test: RegisteredTest,
+  { test, position }: OrderedTest,
   key: string,
   fullName: string,
 ): Promise<void> => {
   const { counter, recording } = copy;
   progress.started = true;
   startTest(key);
-  const seen = observeTest((verdict) => {
-    if (!counter.spun()) {
-      progress.early.push({ test: fullName, ...verdict });
-    }
+  const seen = observeTest({
+    onVerdict: (verdict) => {
+      if (!counter.spun()) {
+        progress.early.push({ test: fullName, ...verdict });
+      }
+    },
   });
+  followHistories(0, recording);
   const began = realClocks.monotonic();
   counter.begin();
   let ending: TestEnding = await runTest(test, copy.horizon);
   stopObserving();
+  stopFollowing();
   const calls = counter.end();
   const ms = realClocks.monotonic() - began;
   const clocked = clockUse.seen || outsideWork.seen ? { clocked: true as const } : {};
@@ -144,7 +170,7 @@ const runOne = async (
       key,
       hash: "",
       count: 0,
-      observed: seen.observed.length > 0 ? String(Bun.hash(seen.observed.join("\n"))) : undefined,
+      observed: observedIn(seen),
       ...recording?.ofTest(),
       calls,
       verdicts: [...seen.verdicts.values()],
@@ -156,19 +182,26 @@ const runOne = async (
       message: message.slice(0, LONGEST_MESSAGE),
     },
   ]);
+  if (recording !== undefined) {
+    progress.recorded.push({ key, position, ...recording.ofHistories() });
+  }
   progress.killed =
-    copy.mutated && ending.kind === "failed" && !copy.ignore.includes(key) && failsLaw(seen);
+    copy.stopsAtKill && ending.kind === "failed" && !copy.ignore.includes(key) && failsLaw(seen);
 };
 
 const runTests = async (copy: Copy, progress: Progress): Promise<void> => {
   const chosen = copy.select === null ? undefined : new Set(copy.select);
-  for (const test of registeredTests()) {
+  const tests =
+    copy.claim === undefined
+      ? registeredTests().map((test, position) => ({ test, position }))
+      : claimedTests(copy.claim);
+  for (const { test, position } of tests) {
     const fullName = `${test.suite} > ${test.name}`;
     const key = `${copy.file} > ${fullName}`;
     if (test.skipped || progress.killed || chosen?.has(key) === false) {
       skipTest(progress, test, key, fullName);
     } else {
-      await runOne(copy, progress, test, key, fullName);
+      await runOne(copy, progress, { test, position }, key, fullName);
       if (progress.cut !== undefined) {
         return;
       }
@@ -223,12 +256,13 @@ const unitOf = (
   };
 };
 
-export const runCopy = async (copy: Copy): Promise<Unit> => {
+export const runCopy = async (copy: Copy): Promise<RanCopy> => {
   const started = realClocks.monotonic();
   const progress: Progress = {
     tests: [],
     rows: [],
     early: [],
+    recorded: [],
     started: false,
     killed: false,
     cut: undefined,
@@ -237,6 +271,7 @@ export const runCopy = async (copy: Copy): Promise<Unit> => {
   unhandled.length = 0;
   liveTimers.clear();
   startFile(copy.file);
+  startRun();
   seedRandomness("module");
   captureOutput();
   const restore = rememberGlobals();
@@ -250,5 +285,6 @@ export const runCopy = async (copy: Copy): Promise<Unit> => {
     });
   }
   restore();
-  return unitOf(copy, progress, setupErrors, (realClocks.monotonic() - started) / 1000);
+  const seconds = (realClocks.monotonic() - started) / 1000;
+  return { unit: unitOf(copy, progress, setupErrors, seconds), recorded: progress.recorded };
 };

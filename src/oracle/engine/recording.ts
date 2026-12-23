@@ -1,5 +1,7 @@
 import type { ShownOperand, TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import mutationSwitch from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
+import type { HistoryFollower } from "./histories.ts";
+import type { RecordedTest } from "./messages.ts";
 import type { CopySites } from "./sites.ts";
 
 type SiteRecord = {
@@ -11,9 +13,19 @@ type SiteRecord = {
 
 type SiteRows = Required<Pick<TestRow, "hits" | "infected" | "operands" | "outcomes">>;
 
-export type Recording = CopySites & {
-  readonly ofTest: () => SiteRows;
-  readonly ofBackground: () => SiteRows;
+export type Recording = CopySites &
+  HistoryFollower & {
+    readonly ofTest: () => SiteRows;
+    readonly ofHistories: () => Pick<RecordedTest, "outside" | "histories">;
+    readonly ofBackground: () => SiteRows;
+  };
+
+type HistoryRecord = {
+  readonly changed: Set<number>;
+  readonly from: number;
+  calls: number;
+  observed: string;
+  isJudged: boolean;
 };
 
 const LONGEST_TEXT = 40;
@@ -53,11 +65,17 @@ const show = (value: unknown): ShownOperand => {
   return [typeof value, Object.is(value, -0) ? "-0" : String(value)];
 };
 
+const flattened = (histories: ReadonlyArray<HistoryRecord>): Int32Array =>
+  Int32Array.from(histories.flatMap(({ changed }) => [changed.size, ...changed]));
+
 export const createRecording = (probes: ReadonlySet<number>): Recording => {
   const background = emptyRecord();
   let test = emptyRecord();
   let current = background;
   let calls = 0;
+  let outside = new Set<number>();
+  let histories: Array<HistoryRecord> = [];
+  let open: HistoryRecord | undefined;
   const sites = mutationSwitch({
     active: null,
     hit(id) {
@@ -68,6 +86,9 @@ export const createRecording = (probes: ReadonlySet<number>): Recording => {
     },
     infect(id) {
       current.infected.add(id);
+      if (current !== background) {
+        (open?.changed ?? outside).add(id);
+      }
     },
     operand(id, a, b) {
       if (current !== background && !current.operands.has(id)) {
@@ -86,13 +107,35 @@ export const createRecording = (probes: ReadonlySet<number>): Recording => {
       test = emptyRecord();
       current = test;
       calls = 0;
+      outside = new Set();
+      histories = [];
+      open = undefined;
     },
     end() {
       current = background;
       return calls;
     },
     spun: () => false,
+    began() {
+      open = { changed: new Set(), from: calls, calls: 0, observed: "", isJudged: false };
+    },
+    ended(observed, isJudged) {
+      if (open !== undefined) {
+        histories.push({ ...open, calls: calls - open.from, observed, isJudged });
+        open = undefined;
+      }
+    },
     ofTest: () => rowsOf(test),
+    ofHistories: () => ({
+      outside: Int32Array.from(outside),
+      histories: histories.every(({ isJudged }) => isJudged)
+        ? {
+            changed: flattened(histories),
+            calls: Int32Array.from(histories, (history) => history.calls),
+            observed: histories.map(({ observed }) => observed),
+          }
+        : undefined,
+    }),
     ofBackground: () => rowsOf(background),
   };
 };

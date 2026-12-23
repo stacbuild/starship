@@ -24,6 +24,7 @@ declare module "@tanstack/oracles/oracle-gaps/args.mjs" {
   };
   export function parseArgs(
     argv: ReadonlyArray<string>,
+    cwd: string,
   ): (GapOptions & { readonly stop?: never }) | { readonly stop: true; readonly pkg: string };
 }
 
@@ -176,6 +177,7 @@ declare module "@tanstack/oracles/oracle-gaps/schemata.mjs" {
     readonly probeGuard?: boolean;
     readonly key?: string;
     readonly function?: string;
+    readonly anchor?: string;
   };
   export type InstrumentingCompiler = Compiler & {
     readonly createProgram: (

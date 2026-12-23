@@ -1,5 +1,5 @@
 diff --git a/oracle-gaps/analysis.mjs b/oracle-gaps/analysis.mjs
-index 3782f7d..0a34770 100644
+index 3782f7dd0c80a4e9aec35763d20d911797581cfb..0a3477029f8c156b6d315c8260b0ac2610a72902 100644
 --- a/oracle-gaps/analysis.mjs
 +++ b/oracle-gaps/analysis.mjs
 @@ -51,7 +51,7 @@ export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
@@ -70,7 +70,7 @@ index 3782f7d..0a34770 100644
 -  }
  }
 diff --git a/package.json b/package.json
-index 3c63028..553f741 100644
+index 3c63028b49ef90b0b2513f45878d1d5bca6ceab9..553f741fdea1b86c0a04b329df40f78b7e249c07 100644
 --- a/package.json
 +++ b/package.json
 @@ -45,6 +45,7 @@
@@ -82,7 +82,7 @@ index 3c63028..553f741 100644
    },
    "bin": {
 diff --git a/src/oracle-property.ts b/src/oracle-property.ts
-index adf1abf..eb075f0 100644
+index adf1abf0d434c6e23e7216cc569a71e387bc9c21..afe0b303a4fd9e149f694cdacd3be3d7992aa630 100644
 --- a/src/oracle-property.ts
 +++ b/src/oracle-property.ts
 @@ -381,6 +381,7 @@ export function differs(
@@ -93,7 +93,7 @@ index adf1abf..eb075f0 100644
    try {
      return (
        encodeData(actual, ``, `compared`, true, false) ===
-@@ -795,6 +796,12 @@ declare global {
+@@ -795,6 +796,24 @@ declare global {
    // Installed by the gap report's test setup, absent otherwise.
    var __oracleObserve:
      ((checkpoint: string, value: unknown) => void) | undefined
@@ -103,10 +103,22 @@ index adf1abf..eb075f0 100644
 +    | undefined
 +  // The clock-tracking `Date` of a runner that cannot replace `Date.prototype.constructor`.
 +  var __oracleTrackedDate: unknown
++  // Installed by a runner that follows each history of a unit, absent otherwise.
++  // `run` changes with each run of the registered tests, since one registration
++  // can serve many runs. While `collect` is set, it takes each history's own
++  // check, which then does not run; it throws to end the unit early.
++  var __oracleHistories:
++    | {
++        readonly run: number
++        readonly collect: ((check: () => Promise<void>) => void) | undefined
++        readonly begin: () => void
++        readonly end: (reached: ReadonlySet<string> | undefined) => void
++      }
++    | undefined
    // Production probes call this in development builds; see `probes`.
    var __oracleProbe: ((name: string, condition: unknown) => void) | undefined
    // Installed by the gap report's test setup, absent otherwise. It receives
-@@ -957,6 +964,9 @@ export function oracleProperty<const THistory, TExpected, TPlan = THistory>(
+@@ -957,6 +976,9 @@ export function oracleProperty<const THistory, TExpected, TPlan = THistory>(
  
  const timeoutOf = (options: { timeout?: number }) => options.timeout ?? 120_000
  
@@ -116,7 +128,36 @@ index adf1abf..eb075f0 100644
  /** Whether no path replay is selected, or the selected one names this unit. */
  const replaySelects = (unit: string) =>
    replayConfig().replayPath === undefined || replayConfig().replayUnit === unit
-@@ -1331,7 +1341,9 @@ function encodeData(
+@@ -1029,6 +1051,12 @@ function enumeratedTests<THistory, TExpected, TPlan>(
+   // What each history whose test started in this run entered, by its index:
+   // nothing until it is judged in time.
+   const entries = new Map<number, ReadonlySet<string>>()
++  let entriesOf = globalThis.__oracleHistories?.run
++  const renewEntries = () => {
++    if (entriesOf === globalThis.__oracleHistories?.run) return
++    entriesOf = globalThis.__oracleHistories?.run
++    entries.clear()
++  }
+   // Every enumerated history is data; one that is not fails registration.
+   const named = histories.map((history, index) => {
+     const text = encodeData(history, `history ${index}`, `history`)
+@@ -1049,6 +1077,7 @@ function enumeratedTests<THistory, TExpected, TPlan>(
+     run: async (task, signal) => {
+       // A history whose test started is never run again by the reach test,
+       // which would overlap a driver still running after a timeout.
++      renewEntries()
+       entries.set(index, new Set())
+       const { verdict, reached } = await runOne(options, history)
+       // A judgment that arrives after its test timed out is not this run's.
+@@ -1065,6 +1094,7 @@ function enumeratedTests<THistory, TExpected, TPlan>(
+     route: `calibration`,
+     replays: [],
+     run: async () => {
++      renewEntries()
+       const counts = new Map([...(declared ?? [])].map((state) => [state, 0]))
+       for (const [index, { history }] of named.entries()) {
+         let reached = entries.get(index)
+@@ -1331,7 +1361,9 @@ function encodeData(
    const constructorOf = (prototype: object | null): unknown => {
      const constructor: unknown =
        prototype && descriptor(prototype, `constructor`)?.value
@@ -127,7 +168,7 @@ index adf1abf..eb075f0 100644
        ? `proxy`
        : constructor
    }
-@@ -1717,6 +1729,11 @@ async function recordGuarded<TPlan>(
+@@ -1717,6 +1749,11 @@ async function recordGuarded<TPlan>(
      await probeWindows.run(window, () =>
        driver(plan, (checkpoint, value) => {
          if (dataError !== undefined) throw dataError
@@ -139,16 +180,33 @@ index adf1abf..eb075f0 100644
          const where = `observation ${observations.length} (${JSON.stringify(checkpoint)})`
          try {
            // Checked, and encoded only for the determinism test.
-@@ -2600,7 +2617,7 @@ function generatedTests<THistory, TExpected, TPlan>(
+@@ -2600,11 +2637,24 @@ function generatedTests<THistory, TExpected, TPlan>(
      let firstKind: string | undefined
      const keeps = (kind: string) => (firstKind ??= kind) === kind
      return async (history: THistory) => {
 -      if (firstKind !== undefined && performance.now() >= shrinkUntil) return
 +      if (firstKind !== undefined && realNow() >= shrinkUntil) return
        let outcome: Awaited<ReturnType<typeof runOne>>
++      const histories = globalThis.__oracleHistories
++      if (histories?.collect !== undefined) {
++        const none = new Map([...counts.keys()].map((state) => [state, 0]))
++        histories.collect(() =>
++          predicateFor(constructionOf, none, Infinity, rerun, new Map())(
++            history,
++          ),
++        )
++        return
++      }
++      histories?.begin()
        try {
          outcome = await runOne(options, history)
-@@ -2703,7 +2720,7 @@ function generatedTests<THistory, TExpected, TPlan>(
++        histories?.end(outcome.reached)
+       } catch (error) {
++        histories?.end(undefined)
+         if (
+           keeps(
+             error instanceof OracleModelError
+@@ -2703,7 +2753,7 @@ function generatedTests<THistory, TExpected, TPlan>(
      random: boolean,
    ) => {
      // Vitest's clock for the test is already running.

@@ -4,7 +4,7 @@ import {
   judgeMutant,
   targetsOf,
 } from "@tanstack/oracles/oracle-gaps/classify.mjs";
-import type { Targets, Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
+import type { Targets, TestRow, Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import {
   changesNothing,
   countedCopies,
@@ -18,10 +18,10 @@ import type { Evidence } from "./evidence.ts";
 import { backgroundOf, fileOf, kills, passesAlone } from "./evidence.ts";
 import type { FinishedCopy } from "./messages.ts";
 import type { Owners } from "./ownership.ts";
-import type { Pool, Slot } from "./pool.ts";
-import type { Queue } from "./queue.ts";
+import type { PackageClient } from "./package-client.ts";
 import type { Tally } from "./tally.ts";
-import { runUnmutated } from "./unmutated.ts";
+import type { FoundRejection } from "./trials.ts";
+import type { OracleFile } from "./unmutated.ts";
 
 type Step = { readonly file: string; readonly select: ReadonlyArray<string> | null };
 
@@ -32,33 +32,26 @@ type Judged = {
   readonly targets: Targets;
 };
 
-type Attempt = {
-  readonly steps: ReadonlyArray<Step>;
-  readonly copies: Map<number, FinishedCopy>;
-  readonly isLast: boolean;
-  killedAt: number;
-  isSettled: boolean;
-};
-
 type JudgeInput = {
-  readonly pool: Pool;
-  readonly queue: Queue;
+  readonly client: PackageClient;
   readonly tally: Tally;
   readonly owners: Owners;
+  readonly files: ReadonlyMap<string, OracleFile>;
   readonly oracleFiles: ReadonlySet<string>;
   readonly evidence: () => Evidence;
+  readonly readAgain: () => void;
   readonly relative: (file: string) => string;
+  readonly isExhaustive: boolean;
+  readonly confirmsRejections: boolean;
   readonly onResult: (result: JudgedMutant) => void;
-  readonly onError: (error: unknown) => void;
 };
 
-const newAttempt = (steps: ReadonlyArray<Step>, isLast: boolean): Attempt => ({
-  steps,
-  copies: new Map(),
-  isLast,
-  killedAt: Infinity,
-  isSettled: false,
-});
+export type Judge = {
+  readonly judge: (mutant: Mutant, found: FoundRejection | undefined) => Promise<void>;
+  readonly unconfirmed: () => ReadonlyArray<string>;
+};
+
+const SHORT_COST = 10;
 
 const sameTest = (unit: Unit, first: Evidence["first"], key: string): boolean => {
   const alone = new Map(unit.rows).get(key);
@@ -70,29 +63,54 @@ const sameTest = (unit: Unit, first: Evidence["first"], key: string): boolean =>
   );
 };
 
-export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
-  const { pool, queue, tally, relative } = input;
+export const createJudge = (input: JudgeInput): Judge => {
+  const { client, tally, relative, files, isExhaustive } = input;
   const alone = new Map<string, Promise<FinishedCopy>>();
+  const unconfirmed: Array<string> = [];
 
-  const runAlone = ({ file, select }: Step): Promise<FinishedCopy> => {
-    const key = `${file}\0${select?.join("\0") ?? ""}`;
-    const known = alone.get(key);
-    if (known !== undefined) {
-      return known;
+  const runAlone = async ({ file, select }: Step): Promise<FinishedCopy> => {
+    const copy = await client.copy(
+      { kind: "whole", file, bundle: file, select, records: false },
+      SHORT_COST,
+    ).done;
+    if (copy === undefined) {
+      throw new Error(`${file} did not run`);
     }
-    const finished = Promise.withResolvers<FinishedCopy>();
-    alone.set(key, finished.promise);
-    queue.add("urgent", [
-      {
-        run: async (slot) => {
-          const copy = await runUnmutated(pool, slot, { file, select, records: false });
-          tally.count(copy);
-          finished.resolve(copy);
-        },
-      },
-    ]);
-    return finished.promise;
+    tally.count(copy);
+    return copy;
   };
+
+  const runAloneOnce = (step: Step): Promise<FinishedCopy> => {
+    const key = `${step.file}\0${step.select?.join("\0") ?? ""}`;
+    const running = alone.get(key) ?? runAlone(step);
+    alone.set(key, running);
+    return running;
+  };
+
+  const startCopy = (mutant: Mutant, { file, select }: Step, stopsAtKill: boolean) => {
+    const { callBudget, horizonMs, ignored, limitMs } = input.evidence().ofFile(file);
+    return client.copy(
+      {
+        kind: "copy",
+        file,
+        bundle: file,
+        mutant: mutant.number,
+        select,
+        ignore: ignored,
+        callBudget,
+        horizon: horizonMs,
+        stopsAtKill,
+      },
+      files.get(file)?.cases()?.ms ?? SHORT_COST,
+      { ms: limitMs, cause: "out of time" },
+    );
+  };
+
+  const testsIn = (file: string): ReadonlyArray<string> =>
+    input
+      .evidence()
+      .ofFile(file)
+      .tests.map(({ key }) => key);
 
   const stepsOf = ({ targets }: Judged): ReadonlyArray<Step> =>
     targets.oracleTargets.flatMap((file) => {
@@ -104,11 +122,6 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
       return (chunks ?? [null]).map((select) => ({ file, select }));
     });
 
-  const testsIn = (file: string): ReadonlyArray<string> => {
-    const { tests } = input.evidence().ofFile(file);
-    return tests.map(({ key }) => key);
-  };
-
   const widerStep = async ({ targets }: Judged, file: string): Promise<Step> => {
     const whole: Step = { file, select: null };
     const keys = testsIn(file);
@@ -118,7 +131,7 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
       return whole;
     }
     const step = { file, select: keys.slice(start) };
-    const { unit } = await runAlone(step);
+    const { unit } = await runAloneOnce(step);
     const evidence = input.evidence();
     return passesAlone(evidence, unit) &&
       step.select.every((key) => sameTest(unit, evidence.first, key))
@@ -126,7 +139,7 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
       : whole;
   };
 
-  const cutOf = ({ targets }: Judged, { steps }: Attempt, at: number): MutantCut => {
+  const cutOf = ({ targets }: Judged, steps: ReadonlyArray<Step>, at: number): MutantCut => {
     const reaching = targets.oracleKeys.filter((key) => key !== backgroundOf(fileOf(key)));
     const ran = steps
       .slice(0, at)
@@ -141,6 +154,9 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
     return { ...count, next: [relative(file), ...names].join(" > "), file: relative(file), names };
   };
 
+  const judgementOf = (judged: Judged, units: ReadonlyArray<Unit>) =>
+    judgeMutant(judged.mutant, { ...judged, units, baseline: input.evidence().baseline });
+
   const finish = (judged: Judged, units: ReadonlyArray<Unit>, cut?: MutantCut): void => {
     const { mutant, owners, targets } = judged;
     const { first, baseline } = input.evidence();
@@ -150,64 +166,60 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
       ordinaryFiles: targets.testTargets,
       cut,
       ...blockedOr(
-        judgeMutant(mutant, { ...judged, units, baseline }),
-        blockersOf(owners, first, targets, baseline, units),
+        judgementOf(judged, units),
+        first.failing.size === 0 ? [] : blockersOf(owners, first, targets, baseline, units),
       ),
     });
   };
 
-  const start = (judged: Judged, attempt: Attempt, lane: "urgent" | "mutants"): void => {
-    const taskOf = (step: Step, at: number) => ({
-      isNeeded: () => at <= attempt.killedAt,
-      run: async (slot: Slot) => {
-        const { callBudget, horizonMs, ignored, limitMs } = input.evidence().ofFile(step.file);
-        const copy = await pool.ask(
-          slot,
-          {
-            kind: "copy",
-            ...step,
-            bundle: step.file,
-            records: false,
-            mutant: judged.mutant.number,
-            ignore: ignored,
-            callBudget,
-            horizon: horizonMs,
-          },
-          { ms: limitMs, cause: "out of time" },
-        );
-        const { unit } = copy;
-        if (unit.cause === "no progress") {
-          pool.replace(slot);
+  const endsJudging = ({ unit }: FinishedCopy): boolean =>
+    unit.killed === true ||
+    (unit.timedOut && unit.cause !== "spin" && (kills(input.evidence(), unit) || cutByTime(unit)));
+
+  const runSteps = async (
+    { mutant }: Judged,
+    steps: ReadonlyArray<Step>,
+  ): Promise<ReadonlyArray<FinishedCopy>> => {
+    const copies: Array<FinishedCopy> = [];
+    const [first, ...others] = steps;
+    const firstCopy =
+      first === undefined ? undefined : await startCopy(mutant, first, !isExhaustive).done;
+    if (firstCopy === undefined) {
+      return copies;
+    }
+    copies.push(firstCopy);
+    if (!isExhaustive && endsJudging(firstCopy)) {
+      return copies;
+    }
+    const running = others.map((step) => startCopy(mutant, step, !isExhaustive));
+    const cancelAfter = running.map(async ({ done }, at) => {
+      const copy = await done;
+      if (!isExhaustive && copy !== undefined && endsJudging(copy)) {
+        for (const { cancel } of running.slice(at + 1)) {
+          cancel();
         }
-        attempt.copies.set(at, copy);
-        const evidence = input.evidence();
-        if (
-          unit.killed === true ||
-          (unit.timedOut && unit.cause !== "spin" && (kills(evidence, unit) || cutByTime(unit)))
-        ) {
-          attempt.killedAt = Math.min(attempt.killedAt, at);
-        } else if (at === 0) {
-          queue.add(
-            "urgent",
-            attempt.steps.slice(1).map((next, index) => taskOf(next, index + 1)),
-          );
-        }
-        decide(judged, attempt).catch(input.onError);
-      },
+      }
     });
-    queue.add(
-      lane,
-      attempt.steps.slice(0, 1).map((step) => taskOf(step, 0)),
-    );
+    await Promise.all(cancelAfter);
+    for (const { done } of running) {
+      const copy = await done;
+      if (copy === undefined) {
+        return copies;
+      }
+      copies.push(copy);
+      if (!isExhaustive && endsJudging(copy)) {
+        return copies;
+      }
+    }
+    return copies;
   };
 
-  const decide = async (judged: Judged, attempt: Attempt): Promise<void> => {
-    const needed = attempt.steps.slice(0, attempt.killedAt + 1);
-    const copies = needed.flatMap((_, at) => attempt.copies.get(at) ?? []);
-    if (attempt.isSettled || copies.length < needed.length) {
-      return;
-    }
-    attempt.isSettled = true;
+  const judgeByCopies = async (
+    judged: Judged,
+    steps: ReadonlyArray<Step>,
+    isLast: boolean,
+  ): Promise<void> => {
+    const copies = await runSteps(judged, steps);
     for (const copy of copies) {
       tally.count(copy);
     }
@@ -224,50 +236,151 @@ export const createJudge = (input: JudgeInput): ((mutant: Mutant) => void) => {
     );
     const at = units.length - 1;
     const last = units[at];
-    const step = attempt.steps[at];
+    const step = steps[at];
     if (overBudget) {
       tally.countOverBudget();
     } else if (
       last !== undefined &&
       step !== undefined &&
       step.select !== null &&
-      !attempt.isLast &&
+      !isLast &&
       kills(evidence, last) &&
-      !passesAlone(evidence, (await runAlone(step)).unit)
+      !passesAlone(evidence, (await runAloneOnce(step)).unit)
     ) {
       const wider = await Promise.all(
         judged.targets.oracleTargets.map((file) => widerStep(judged, file)),
       );
-      start(judged, newAttempt(wider, true), "urgent");
+      await judgeByCopies(judged, wider, true);
       return;
     }
-    finish(judged, units, last?.cause === "out of time" ? cutOf(judged, attempt, at) : undefined);
-    queue.close();
+    finish(judged, units, last?.cause === "out of time" ? cutOf(judged, steps, at) : undefined);
   };
 
-  return (mutant) => {
-    const { owners, listed } = input.owners.at(mutant.source, mutant.position);
-    const evidence = input.evidence();
-    const targets = targetsOf(mutant, evidence.baseline, owners, input.oracleFiles);
-    const judged = { mutant, owners, listed, targets };
-    if (owners.size === 0 || targets.oracleTargets.length === 0) {
-      finish(judged, []);
-      return;
+  const runInOrderTwice = async (targets: ReadonlyArray<string>): Promise<void> => {
+    const differing = targets.flatMap((target) => {
+      const file = files.get(target);
+      return file?.differsInCalls() === true ? [file] : [];
+    });
+    if (differing.length > 0) {
+      await Promise.all(differing.map((file) => file.runInOrderTwice()));
+      input.readAgain();
     }
-    const { unmutated, valueChanges, baseline } = evidence;
-    const { nondeterministic } = baseline;
-    if (changesNothing(mutant.number, targets, { unmutated, valueChanges, nondeterministic })) {
-      tally.countUnchanged();
-      finish(
-        judged,
-        targets.oracleTargets.flatMap((file) => {
-          const unit = unmutated.get(file);
-          return unit === undefined ? [] : [{ ...unit, seconds: 0 }];
-        }),
-      );
-      return;
+  };
+
+  const rejectingUnit = ({ file, rejection }: FoundRejection): Unit | undefined => {
+    const table = files.get(file)?.cases()?.table;
+    const key = table?.tests[table.testOf[rejection.place] ?? -1];
+    const { unit } = files.get(file)?.runs()[1] ?? {};
+    const test = unit?.tests?.find((each) => each.key === key);
+    if (key === undefined || test === undefined) {
+      return undefined;
     }
-    queue.open(1);
-    start(judged, newAttempt(stepsOf(judged), false), "mutants");
+    const { byWork, calls, message, route, verdicts } = rejection;
+    const unmutated = new Map(unit?.rows).get(key);
+    const row: TestRow = byWork
+      ? { key, ...unmutated, calls }
+      : {
+          key,
+          hash: "",
+          count: 0,
+          ...rejection.row,
+          calls,
+          verdicts,
+          route,
+          state: "fail",
+          message,
+        };
+    return {
+      file,
+      timedOut: false,
+      seconds: 0,
+      duration: 0,
+      setupErrors: [],
+      hooks: [],
+      tests: [byWork ? test : { ...test, state: "failed", message }],
+      unhandled: [],
+      rows: [[key, row]],
+      killed: !byWork,
+    };
+  };
+
+  const rejectsAgain = async (
+    judged: Judged,
+    file: string,
+    key: string,
+    select: ReadonlyArray<string>,
+  ): Promise<boolean> => {
+    const copy = await startCopy(judged.mutant, { file, select }, false).done;
+    if (copy === undefined || copy.unit.timedOut) {
+      return false;
+    }
+    tally.count(copy);
+    const { rows, tests } = copy.unit;
+    const only = {
+      ...copy.unit,
+      rows: rows.filter(([row]) => row === key),
+      tests: tests.filter((test) => test.key === key),
+    };
+    return (
+      judgementOf(judged, [only]).outcome === "killed" &&
+      passesAlone(input.evidence(), (await runAloneOnce({ file, select })).unit)
+    );
+  };
+
+  const isConfirmed = async (judged: Judged, { file, rows = [] }: Unit): Promise<boolean> => {
+    const [[key] = [""]] = rows;
+    const tests = testsIn(file);
+    return (
+      (await rejectsAgain(judged, file, key, [key])) ||
+      (await rejectsAgain(judged, file, key, tests.slice(0, tests.indexOf(key) + 1)))
+    );
+  };
+
+  return {
+    judge: async (mutant, found) => {
+      const { owners, listed } = input.owners.at(mutant.source, mutant.position);
+      const evidence = input.evidence();
+      const targets = targetsOf(mutant, evidence.baseline, owners, input.oracleFiles);
+      const judged = { mutant, owners, listed, targets };
+      if (owners.size === 0 || targets.oracleTargets.length === 0) {
+        finish(judged, []);
+        return;
+      }
+      const isTarget = found !== undefined && targets.oracleTargets.includes(found.file);
+      const unit = isTarget ? rejectingUnit(found) : undefined;
+      if (unit !== undefined && judgementOf(judged, [unit]).outcome === "killed") {
+        if (!input.confirmsRejections || (await isConfirmed(judged, unit))) {
+          finish(judged, [unit]);
+          return;
+        }
+        unconfirmed.push(mutant.key ?? mutant.id);
+      }
+      const { unmutated, valueChanges, baseline } = evidence;
+      const { nondeterministic } = baseline;
+      const isUnchanged = changesNothing(mutant.number, targets, {
+        unmutated,
+        valueChanges,
+        nondeterministic,
+      });
+      if (isUnchanged && !isExhaustive) {
+        tally.countUnchanged();
+        const units = targets.oracleTargets.flatMap((file) => {
+          const run = unmutated.get(file);
+          return run === undefined ? [] : [{ ...run, seconds: 0 }];
+        });
+        finish(judged, units);
+        return;
+      }
+      await runInOrderTwice(targets.oracleTargets);
+      const exact = {
+        ...judged,
+        targets: targetsOf(mutant, input.evidence().baseline, owners, input.oracleFiles),
+      };
+      const steps = isUnchanged
+        ? targets.oracleTargets.map((file) => ({ file, select: null }))
+        : stepsOf(exact);
+      await judgeByCopies(exact, steps, isUnchanged);
+    },
+    unconfirmed: () => unconfirmed,
   };
 };

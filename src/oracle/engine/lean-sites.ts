@@ -4,6 +4,7 @@ import type { LeanSites } from "./sites.ts";
 export function createLeanSites(): LeanSites {
   let active: number | null = null;
   let counting = false;
+  let touched = false;
   let calls = 0;
   let limit = Infinity;
   let uncounted: ReadonlySet<number> | undefined;
@@ -19,6 +20,9 @@ export function createLeanSites(): LeanSites {
   const count = (id: number): void => {
     if (counting && (uncounted === undefined || !uncounted.has(id))) {
       calls += 1;
+    }
+    if (id === active) {
+      touched = true;
     }
     if (calls > limit) {
       spin();
@@ -119,6 +123,7 @@ export function createLeanSites(): LeanSites {
     sites,
     begin() {
       counting = true;
+      touched = false;
       calls = 0;
     },
     end() {
@@ -126,6 +131,7 @@ export function createLeanSites(): LeanSites {
       return calls;
     },
     spun: () => limit === -1,
+    touchedMutant: () => touched,
     reset(mutant, budget, probes) {
       active = mutant;
       counting = false;

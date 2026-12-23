@@ -1,4 +1,4 @@
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { EngineBuild } from "./build.ts";
 import { enginePath } from "./build.ts";
@@ -31,5 +31,20 @@ export const writeOldEngine = (path: string, age: number): string => {
 };
 
 export const writeEngine = (root: string): string => writeOldEngine(enginePath(root), 0);
+
+export const writeAnsweringEngine = (
+  root: string,
+  replies: ReadonlyArray<string>,
+  exitCode = 0,
+): string => {
+  const engine = writeEngine(root);
+  writeFileSync(join(root, "replies.txt"), replies.map((reply) => `${reply}\n`).join(""));
+  writeFileSync(
+    engine,
+    ["#!/bin/sh", "cat > asked.json", "cat replies.txt", `exit ${exitCode}`, ""].join("\n"),
+  );
+  chmodSync(engine, 0o755);
+  return engine;
+};
 
 export const enginesOf = (root: string): string => join(root, ENGINES);
