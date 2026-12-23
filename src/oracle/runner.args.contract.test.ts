@@ -80,6 +80,25 @@ describe("starship oracle arguments", () => {
     });
   });
 
+  test("takes the engine that runs the check, and only one of the two", () => {
+    expect(parseOracleArgs(["--engine", "node"])).toMatchObject({
+      kind: "run",
+      options: { engine: "node" },
+    });
+    expect(parseOracleArgs(["--engine=bun"])).toMatchObject({
+      kind: "run",
+      options: { engine: "bun" },
+    });
+    expect(parseOracleArgs(["--engine", "deno"])).toEqual({
+      kind: "invalid",
+      error: "--engine must be bun or node, not deno",
+    });
+    expect(parseOracleArgs(["--engine"])).toEqual({
+      kind: "invalid",
+      error: "--engine needs a value",
+    });
+  });
+
   test("rejects unknown options, missing values, malformed numbers and prefixes, and empty sources", () => {
     expect(parseOracleArgs(["--waive"])).toEqual({
       kind: "invalid",

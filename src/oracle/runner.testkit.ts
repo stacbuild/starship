@@ -1,6 +1,17 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Result } from "effect";
+import { enginePath, oracleEngine } from "./engine/build.ts";
 import type { OracleIo, OracleRunResult, RunOracleOptions } from "./runner.ts";
 import { runOracle } from "./runner.ts";
 
@@ -78,12 +89,51 @@ export function capture(onLine: (text: string) => void = () => undefined): Captu
   };
 }
 
-export function run(
-  root: string,
-  options: Omit<RunOracleOptions, "out" | "contexts"> & {
-    readonly contexts?: number;
-  },
-): Promise<OracleRunResult> {
+type RunOptions = Omit<RunOracleOptions, "out" | "contexts"> & {
+  readonly contexts?: number;
+};
+
+let builtEngine: Promise<string | undefined> | undefined;
+
+const buildEngine = async (): Promise<string | undefined> => {
+  const dir = mkdtempSync(join(tmpdir(), "starship-oracle-engine-"));
+  process.once("exit", () => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const engine = await oracleEngine({
+    root: fixturePackage(dir, "@fixture/engine", {
+      "src/adult.ts": ADULT,
+      "src/adult.oracle.test.ts": adultOracle(),
+    }),
+    signals: { received: () => undefined, track: () => () => undefined },
+    tell: () => undefined,
+  });
+  return Result.getOrUndefined(engine);
+};
+
+const directoriesBetween = (root: string, dir: string): ReadonlyArray<string> =>
+  dir === root || dir === dirname(dir) ? [dir] : [dir, ...directoriesBetween(root, dirname(dir))];
+
+const shareEngine = async (root: string, cwd: string): Promise<void> => {
+  builtEngine ??= buildEngine();
+  const built = await builtEngine;
+  for (const dir of directoriesBetween(root, cwd)) {
+    const engine = enginePath(dir);
+    if (built !== undefined && existsSync(join(dir, "package.json")) && !existsSync(engine)) {
+      mkdirSync(dirname(engine), { recursive: true });
+      linkSync(built, engine);
+    }
+  }
+};
+
+export async function run(root: string, options: RunOptions): Promise<OracleRunResult> {
+  if (options.engine !== "node" && options.node === undefined) {
+    await shareEngine(root, options.cwd);
+  }
+  return runBuilding(root, options);
+}
+
+export function runBuilding(root: string, options: RunOptions): Promise<OracleRunResult> {
   return runOracle({
     contexts: 2,
     ...options,
