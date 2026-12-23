@@ -20,15 +20,19 @@ type TypedPackage = {
   readonly tsconfig: string | undefined;
 };
 
-export type JudgedMistake = {
-  readonly id: string;
-  readonly outcome: string;
-  readonly detectedOutcome?: string | undefined;
+type SchemaMistake = {
+  readonly number?: number | undefined;
   readonly source?: string | undefined;
   readonly schema?: boolean | undefined;
   readonly position?: number | undefined;
   readonly original?: string | undefined;
   readonly replacement?: string | undefined;
+};
+
+export type JudgedMistake = SchemaMistake & {
+  readonly id: string;
+  readonly outcome: string;
+  readonly detectedOutcome?: string | undefined;
 };
 
 type Change = { readonly file: string; readonly text: string };
@@ -76,7 +80,7 @@ const problemsByCopy = (
   return problems;
 };
 
-const changeOf = (directory: string, mistake: JudgedMistake): Change => {
+const changeOf = (directory: string, mistake: SchemaMistake): Change => {
   const { source = "", position = 0, original = "", replacement = "" } = mistake;
   const file = join(directory, source);
   const text = readFileSync(file, "utf8");
@@ -122,29 +126,41 @@ const rejectedOf = async (
   }
 };
 
-export const withTypeErrors = async <Judged extends JudgedMistake>(
+export const findMistyped = async <Mistake extends SchemaMistake>(
   { root, directory, tsconfig = "tsconfig.json" }: TypedPackage,
-  results: ReadonlyArray<Judged>,
-): Promise<ReadonlyArray<Judged>> => {
+  mistakes: ReadonlyArray<Mistake>,
+): Promise<ReadonlySet<Mistake>> => {
   const top = realpathSync(root);
   const pkg = realpathSync(directory);
   const config = relative(top, resolve(pkg, tsconfig));
-  const unnoticed = results.filter(isUnnoticedSchemaMistake);
+  const mistyped = new Set<Mistake>();
   if (config.startsWith("..") || isAbsolute(config) || !existsSync(join(top, config))) {
-    return results;
+    return mistyped;
   }
-  const rejected = new Set<Judged>();
-  for (let start = 0; start < unnoticed.length; start += COPIES_AT_ONCE) {
-    const chunk = unnoticed.slice(start, start + COPIES_AT_ONCE);
+  for (let start = 0; start < mistakes.length; start += COPIES_AT_ONCE) {
+    const chunk = mistakes.slice(start, start + COPIES_AT_ONCE);
     const changes = chunk.map((mistake) => changeOf(pkg, mistake));
     for (const index of await rejectedOf(top, config, changes)) {
       const mistake = chunk[index];
       if (mistake !== undefined) {
-        rejected.add(mistake);
+        mistyped.add(mistake);
       }
     }
   }
+  return mistyped;
+};
+
+export const withTypeErrors = async <Judged extends JudgedMistake>(
+  typed: TypedPackage,
+  results: ReadonlyArray<Judged>,
+  wellTyped: ReadonlySet<number | undefined> = new Set(),
+): Promise<ReadonlyArray<Judged>> => {
+  const unnoticed = results.filter(isUnnoticedSchemaMistake);
+  const mistyped = await findMistyped(
+    typed,
+    unnoticed.filter(({ number }) => !wellTyped.has(number)),
+  );
   return results.map((result) =>
-    rejected.has(result) ? { ...result, outcome: TYPE_ERROR } : result,
+    mistyped.has(result) ? { ...result, outcome: TYPE_ERROR } : result,
   );
 };

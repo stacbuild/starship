@@ -46,7 +46,7 @@ import { createStream, logNote } from "./stream.ts";
 import { createTally } from "./tally.ts";
 import { testFilesOf } from "./test-files.ts";
 import { createTrials } from "./trials.ts";
-import { isUnnoticedSchemaMistake, withTypeErrors } from "./type-rejections.ts";
+import { findMistyped, isUnnoticedSchemaMistake, withTypeErrors } from "./type-rejections.ts";
 import { planTypecheck } from "./typecheck.ts";
 import type { OracleFile } from "./unmutated.ts";
 import { openOracleFile } from "./unmutated.ts";
@@ -247,7 +247,21 @@ export const checkPackage = async (
     Promise.race([value, failure.promise]);
   const tally = createTally();
   const files = new Map<string, OracleFile>();
-  const trials = createTrials({ client, tally, mutants, onError: failure.reject });
+  const typed = { root, directory: pkg, tsconfig: options.tsconfig };
+  const wellTyped = new Set<number | undefined>();
+  const trials = createTrials({
+    client,
+    tally,
+    mutants,
+    findMistyped: async (some) => {
+      const mistyped = await findMistyped(typed, some);
+      for (const mutant of some.filter((each) => !mistyped.has(each))) {
+        wellTyped.add(mutant.number);
+      }
+      return mistyped;
+    },
+    onError: failure.reject,
+  });
 
   const open = async (names: ReadonlyArray<string>): Promise<void> => {
     for (const bundle of await bundleAll(names, pkg, code)) {
@@ -386,11 +400,9 @@ export const checkPackage = async (
   await orFailure(trials.finished);
   await orFailure(Promise.all(judging));
   results.sort(byNumber);
-  const typed = await orFailure(
-    withTypeErrors({ root, directory: pkg, tsconfig: options.tsconfig }, results),
-  );
+  const judged = await orFailure(withTypeErrors(typed, results, wellTyped));
   const patched = await orFailure(byHand);
-  for (const result of gapsOf([...typed.filter(isUnnoticedSchemaMistake), ...patched])) {
+  for (const result of gapsOf([...judged.filter(isUnnoticedSchemaMistake), ...patched])) {
     stream.log(gapLine(result));
   }
   if (unconfirmed().length > 0) {
@@ -417,7 +429,7 @@ export const checkPackage = async (
       baseline,
       typecheck: typecheckReport,
       tally,
-      results: [...typed, ...patched],
+      results: [...judged, ...patched],
       mutantSeconds,
     },
     stream,

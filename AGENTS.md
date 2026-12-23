@@ -70,8 +70,9 @@ code, and the `oracles-*` skills for oracle work.
   workspace discovery, lint scopes, the oracle runner, and the lock.
 - **Oracle engine:** `starship oracle` compiles `src/oracle/engine/` into a
   Bun program and checks every package in it; [CONTEXT-MAP.md](CONTEXT-MAP.md#oracle-engine)
-  maps its files. A result that differs from `starship oracle --engine node`
-  is a bug in the engine.
+  maps its files. A gap that differs from `starship oracle --engine node`
+  is a bug in the engine, and so is another result, except `killed` or `type-error` for a
+  [mistake in a schema](docs/reference/cli.md#mistakes-in-schemas).
 - **Core stays Bun-free:** `src/core/tsconfig.json` typechecks it without Bun
   types, and its oracles own every function under strict ownership.
 

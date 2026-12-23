@@ -305,6 +305,10 @@ that mistake. The verdict counts these beside the kills, and `--json` counts the
 ✓ starship oracle @acme/cards: passed, 3 oracle file(s), 412 mutant(s), 390 killed, 22 rejected by TypeScript, 0 gap(s), 0 unowned
 ```
 
+The Bun engine runs this check on a mutant that passes the first 252 histories of each test file. A
+mutant that TypeScript rejects runs no more histories, so one that only a later history notices
+counts as rejected there and as killed on Node or with `--exhaustive`. The gaps are the same.
+
 The check uses the package's `tsconfig.json`. Without one, or for a name that the mutant leaves
 unused, nothing is rejected. On Node, the `oracle-gaps` stream and `summary.md` still list the
 rejected mutants as gaps; the verdict does not.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AstNode } from "./ast.ts";
 import { memberName, programStatements, single, unwrap, walk } from "./ast.ts";
@@ -240,6 +240,8 @@ export const writeSchemaMistakes = (pkg: string, sources: ReadonlyArray<string>)
     }
   }
   const target = join(pkg, SCHEMA_MISTAKES);
+  const writing = `${target}.${process.pid}`;
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, JSON.stringify(mistakes));
+  writeFileSync(writing, JSON.stringify(mistakes));
+  renameSync(writing, target);
 };
