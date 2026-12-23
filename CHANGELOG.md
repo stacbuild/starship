@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/stacbuild/starship/compare/starship-v0.3.5...starship-v0.4.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oracle:** judge realistic mistakes in Effect schemas ([#72](https://github.com/stacbuild/starship/issues/72))
+
+### Features
+
+* **oracle:** judge realistic mistakes in Effect schemas ([#72](https://github.com/stacbuild/starship/issues/72)) ([aa9da01](https://github.com/stacbuild/starship/commit/aa9da010758c352010ee9273db8ebe313ade1776))
+
 ## [0.3.5](https://github.com/stacbuild/starship/compare/starship-v0.3.4...starship-v0.3.5) (2026-12-23)
 
 
