@@ -31,7 +31,7 @@ slow cache restores it no faster than it builds one.
 Add the `oracle-cache` action before the oracle step:
 
 ```yaml
-- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
 ```
 
 A complete `.github/workflows/oracles.yml`:
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
+      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
       - run: bun install --frozen-lockfile
       - run: bunx starship oracle --contexts 4
 ```
@@ -68,11 +68,11 @@ jobs:
 Use the same step in `.depot/workflows/`:
 
 ```yaml
-- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
 ```
 
-- **Version:** use `starship-v0.3.3` or later. Depot CI restores the cache of an earlier tag but
-  never saves it.
+- **Version:** use Starship 0.3.4 or later, for the package and the tag. Before 0.3.3, Depot CI never
+  saves the cache. With 0.3.3, the first run on each kernel build recomputes every result.
 - **`depot ci run`:** it can restore a cache but not save one. To test the cache, start the workflow
   from a push, a pull request, or `depot ci dispatch`.
 
@@ -89,7 +89,7 @@ oracleCache(),
 
    ```ts
    import { defineWorkflow, pullRequest, push, setup } from "@tanstack-source/ci";
-   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.3/actions/oracle-cache/source.ts";
+   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.4/actions/oracle-cache/source.ts";
 
    export default defineWorkflow("oracles", {
      on: [pullRequest({ branches: ["main"] }), push({ branches: ["main"] })],
@@ -151,8 +151,8 @@ The oracle step of the second run then takes seconds. A cache is saved only when
 These runs recompute every result, and the next run is fast again:
 
 - the first run after `package.json` changes, which includes a version bump;
-- the first run on a machine with a different Linux kernel. GitHub has two kinds of machine, Azure
-  and AWS, and the cache keeps the results of both;
+- the first run on each Linux kernel build with Starship 0.3.3 or earlier. Depot CI machines run
+  many kernel builds, so upgrade to 0.3.4;
 - the first run after an upgrade of Node.js or `@tanstack/oracles`.
 
 An edit to a file that many oracles load recomputes most results. [The evidence

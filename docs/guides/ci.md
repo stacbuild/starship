@@ -70,7 +70,7 @@ oracle:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.3
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
     - run: bun install --frozen-lockfile
     - run: bunx starship oracle --contexts 4
 ```
@@ -110,9 +110,9 @@ therefore passes the gap check only these:
 
 An oracle or its Vitest config cannot read any other variable.
 
-Vite also reads the Linux kernel version when it starts. GitHub runs jobs on machines with
-different kernels, so the first run on each kernel is a full run. The cache holds the evidence of
-every kernel it has run on.
+Vite also reads the Linux kernel version (`/proc/version`) when it starts, to detect WSL. CI machines
+run different kernel builds, so `starship oracle` keeps that one file out of the recorded inputs.
+Vite still reads its real text.
 
 The gap check numbers mutants across files in order, and a changed number is a changed input.
 `starship oracle` therefore passes the files that most oracle files load first and the files no
