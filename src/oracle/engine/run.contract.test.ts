@@ -75,7 +75,7 @@ describe("runOnEngine", () => {
 
   test("ends every open check with the exit code of an engine that a signal stopped", async () => {
     const root = scratch.make();
-    writeEngine(root);
+    await writeEngine(root);
     const starts = [{ replies: [replying(0, 0)], exitCode: TERMINATED }];
     const { build, told } = buildIn(root, { starts });
     let received: OracleSignal | undefined;
@@ -94,7 +94,7 @@ describe("runOnEngine", () => {
 
   test("builds an engine that misses an installed module again, and asks it only for the checks still open", async () => {
     const root = scratch.make();
-    writeEngine(root);
+    await writeEngine(root);
     const missing = "ages/index.js is not compiled into this engine";
     const { build, told } = buildIn(root, {
       starts: [
@@ -111,7 +111,7 @@ describe("runOnEngine", () => {
 
   test("says why there is no engine, unless a signal stopped the build", async () => {
     const root = scratch.make();
-    writeFiles(root, { "node_modules/.starship-oracle/engine": "a file, not a folder" });
+    writeFiles(root, { "cache/oracle/engine": "a file, not a folder" });
     const { build, told } = buildIn(root);
     const replies = await runIn(build, ["first", "second"]);
     expect(replies).toHaveLength(2);

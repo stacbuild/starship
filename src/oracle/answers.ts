@@ -1,0 +1,177 @@
+import type { PackageCheck } from "./engine/checks.ts";
+import type { EngineReply } from "./engine/run.ts";
+import { runOnEngine } from "./engine/run.ts";
+import type { Environment } from "./environment.ts";
+import type { ResultSource } from "./kept-results.ts";
+import { keepResult, now, restoreResult } from "./kept-results.ts";
+import type { OracleCache } from "./oracle-cache.ts";
+import { oracleCache } from "./oracle-cache.ts";
+import type { PackageInputs } from "./package-inputs.ts";
+import { inputsOf } from "./package-inputs.ts";
+import type { SignalRelay } from "./signals.ts";
+import { describeError } from "./streams.ts";
+
+export type PreparedCheck = {
+  readonly directory: string;
+  readonly root: string;
+  readonly out: string;
+  readonly oracleFiles: ReadonlyArray<string>;
+  readonly sources: ReadonlyArray<string>;
+  readonly args: ReadonlyArray<string>;
+};
+
+export type Answer = {
+  readonly reply: EngineReply;
+  readonly isReused: boolean;
+  readonly keep: () => void;
+};
+
+type AnswerSettings = {
+  readonly bun: string;
+  readonly env: Environment;
+  readonly cacheEnv: Environment;
+  readonly signals: SignalRelay;
+  readonly tell: (line: string) => void;
+  readonly isExhaustive: boolean;
+  readonly confirmsRejections: boolean;
+  readonly reusesResults: boolean;
+};
+
+type Lookup = {
+  readonly check: PreparedCheck;
+  readonly inputs: PackageInputs | undefined;
+  readonly source: ResultSource | undefined;
+};
+
+export type Answers = {
+  readonly to: (check: PreparedCheck) => Promise<Answer>;
+  readonly finish: () => Promise<void>;
+};
+
+const UNDECIDING: ReadonlySet<string> = new Set(["--package", "--source", "--out", "--contexts"]);
+const REUSED: Answer = {
+  reply: { kind: "ended", code: 0, stdout: "", stderr: "" },
+  isReused: true,
+  keep: () => undefined,
+};
+const UNANSWERED: EngineReply = { kind: "failed", problem: "the Bun engine did not start" };
+
+const decidingArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  args.filter((arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
+
+const inputsFor = (
+  { root, directory, oracleFiles, sources, args }: PreparedCheck,
+  { env, reusesResults }: AnswerSettings,
+): Promise<PackageInputs | undefined> =>
+  reusesResults
+    ? inputsOf({
+        root,
+        directory,
+        judged: [...oracleFiles, ...sources],
+        settings: decidingArgs(args),
+        env,
+      })
+    : Promise.resolve(undefined);
+
+const lookUp = async (
+  cache: OracleCache,
+  check: PreparedCheck,
+  settings: AnswerSettings,
+): Promise<Lookup> => {
+  const inputs = await inputsFor(check, settings);
+  const source =
+    inputs === undefined
+      ? undefined
+      : await restoreResult(check, { cache, inputs, isConfirmed: settings.confirmsRejections });
+  return { check, inputs, source };
+};
+
+const tellSource = (lookups: ReadonlyArray<Lookup>, tell: AnswerSettings["tell"]): void => {
+  const { length } = lookups.filter(({ source }) => source === "the remote cache");
+  if (length > 0) {
+    tell(`took the result of ${length} package(s) from the remote cache`);
+  }
+};
+
+const answerAll = async (
+  root: string,
+  cache: OracleCache,
+  checks: ReadonlyArray<PreparedCheck>,
+  settings: AnswerSettings,
+): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
+  const { bun, env, signals, tell, isExhaustive, confirmsRejections } = settings;
+  const startedAt = now();
+  const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings)));
+  tellSource(lookups, tell);
+  const asked = lookups.filter(({ source }) => source === undefined);
+  const replies = runOnEngine({
+    build: { root, bun, cache, signals, tell },
+    checks: asked.map(({ check: { directory, args, oracleFiles } }): PackageCheck => ({
+      root,
+      directory,
+      args,
+      oracleFiles,
+      isExhaustive,
+      confirmsRejections,
+    })),
+    env,
+  });
+  const answers = new Map(checks.map((check) => [check, Promise.resolve(REUSED)]));
+  for (const [index, { check, inputs }] of asked.entries()) {
+    const answered = replies[index] ?? Promise.resolve(UNANSWERED);
+    answers.set(
+      check,
+      answered.then((reply) => ({
+        reply,
+        isReused: false,
+        keep: () => {
+          if (inputs === undefined || reply.kind !== "ended" || reply.inputs === undefined) {
+            return;
+          }
+          const isConfirmed = confirmsRejections;
+          try {
+            keepResult(check, { cache, inputs, isConfirmed, read: reply.inputs, startedAt });
+          } catch (error) {
+            tell(`the result of ${check.directory} is not kept: ${describeError(error)}`);
+          }
+        },
+      })),
+    );
+  }
+  return answers;
+};
+
+export const answerChecks = (
+  checks: ReadonlyArray<PreparedCheck>,
+  settings: AnswerSettings,
+): Answers => {
+  const groups = new Map<string, Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>>>();
+  const caches: Array<OracleCache> = [];
+  const answersIn = (root: string): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
+    const cache = oracleCache({ root, env: settings.cacheEnv, tell: settings.tell });
+    caches.push(cache);
+    return answerAll(
+      root,
+      cache,
+      checks.filter((each) => each.root === root),
+      settings,
+    );
+  };
+  return {
+    to: async (check) => {
+      const group = groups.get(check.root) ?? answersIn(check.root);
+      groups.set(check.root, group);
+      const answers = await group;
+      return (
+        (await answers.get(check)) ?? {
+          reply: UNANSWERED,
+          isReused: false,
+          keep: () => undefined,
+        }
+      );
+    },
+    finish: async () => {
+      await Promise.all(caches.map((cache) => cache.finish()));
+    },
+  };
+};

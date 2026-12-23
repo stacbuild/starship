@@ -6,7 +6,7 @@ the oracle lock, and every oracle. Your pipeline adds only the tasks your reposi
 `test` and `build`.
 
 The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5.0 or later.
-[Cache oracle runs in CI](cache-oracles.md) also has a complete TanStack Source workflow.
+[Share oracle results](cache-oracles.md) also has a complete TanStack Source workflow.
 
 ## starship check
 
@@ -19,7 +19,7 @@ check:
       with:
         bun-version: 1.5.0
     - run: bun install --frozen-lockfile
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.5.0 # x-release-please-version
     - run: bunx starship check
     - run: bunx turbo run test build
 ```
@@ -96,22 +96,27 @@ oracle:
       with:
         bun-version: 1.5.0
     - run: bun install --frozen-lockfile
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.5.0 # x-release-please-version
     - run: bunx starship oracle --contexts 4
 ```
 
 `starship oracle` runs the gap check on [its Bun engine](../reference/cli.md#the-bun-engine). The job
 needs no Node.
 
-**The engine.** A CI machine without an engine builds one first, in 3 to 20 s, into
-`node_modules/.starship-oracle/engine/` at the workspace root. The `oracle-cache` step keeps it between
-runs. It keeps no results: the engine judges every mutant on each run.
-[Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI, TanStack Source,
-and other providers.
+**What CI does not repeat.** A package that passed is not judged again until something that its result
+depends on changes ([what counts](../reference/cli.md#results-kept-between-runs)). CI and local
+machines share these results, and CI jobs share the engine, through a remote cache such as Depot Cache.
+Without one, the `oracle-cache` step keeps both between CI runs.
+[Share oracle results](cache-oracles.md) sets up either.
 
 **One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
 checks every package in one program that shares the CPU cores. One run per package starts an engine
-for each and takes longer in total.
+for each and takes longer in total. With Turborepo, make it
+[a root task without a cache](cache-oracles.md#with-turborepo).
+
+**A nightly run.** Kept results trust that Starship knows everything a result depends on. To check
+that, run `starship oracle --no-cache` on `main` every night: it judges every package again.
+`TURBO_FORCE=true` does the same.
 
 **The second look.** When `CI` is set, the engine repeats each rejection by a single history in
 modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.

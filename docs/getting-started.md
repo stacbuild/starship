@@ -268,4 +268,4 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
   to `Starship.deadCode({ entry })`.
 
 Next: [adopt modules one at a time](guides/adopt-incrementally.md), [set up CI](guides/ci.md), and
-[cache oracle runs in CI](guides/cache-oracles.md).
+[share oracle results](guides/cache-oracles.md).

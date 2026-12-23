@@ -1,4 +1,5 @@
 import { isAbsolute, join, resolve } from "node:path";
+import { FILE_READ, enterReader, noteFileCall, noteUntracedRead } from "./file-reads.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
 
@@ -12,6 +13,7 @@ let directory = process.cwd();
 
 export const enterPackage = (entered: string): void => {
   directory = entered;
+  enterReader(entered);
 };
 
 const resolvePlaces =
@@ -26,6 +28,20 @@ const resolvePlaces =
       }
       return run.apply(this, args);
     };
+
+const notingReads =
+  (call: string): Wrap =>
+  (run) =>
+    function (...args) {
+      noteFileCall(call, args);
+      return run.apply(this, args);
+    };
+
+const untraced: Wrap = (run) =>
+  function (...args) {
+    noteUntracedRead();
+    return run.apply(this, args);
+  };
 
 const placesOf = (call: string): ReadonlyArray<number> => {
   if (NAMES_A_LINK.test(call)) {
@@ -56,8 +72,16 @@ export const installPackageDirectory = (): void => {
   for (const name of ["fs", "fs/promises"]) {
     const module = process.getBuiltinModule(`node:${name}`) ?? {};
     for (const call of Object.keys(module).filter((key) => FILE_CALL.test(key))) {
+      if (FILE_READ.test(call)) {
+        wrapMember(module, call, notingReads(call));
+      }
       wrapMember(module, call, resolvePlaces(placesOf(call)));
     }
+  }
+  wrapMember(Bun, "file", notingReads("file"));
+  wrapMember(Bun, "file", resolvePlaces([0]));
+  for (const scan of ["scan", "scanSync"]) {
+    wrapMember(Bun.Glob.prototype, scan, untraced);
   }
   const path = process.getBuiltinModule("node:path");
   wrapMember(path, "resolve", startAtPackage);

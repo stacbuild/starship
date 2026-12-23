@@ -8,7 +8,7 @@ import { createClient } from "./package-client.ts";
 import type { CheckRequest, PackageAnswer, PackageMessage } from "./package-messages.ts";
 import { STALE_ENGINE, isStale } from "./stale-engine.ts";
 
-type Ended = Omit<EndedCheck, "check">;
+type Ended = Pick<EndedCheck, "code" | "stdout" | "stderr"> & { readonly isRepeatable: boolean };
 
 const post = (message: PackageMessage): void => {
   postMessage(message);
@@ -16,10 +16,10 @@ const post = (message: PackageMessage): void => {
 
 const endWith = (error: unknown, out: string | undefined): Ended => {
   if (isStale(error)) {
-    return { code: STALE_ENGINE, stdout: "", stderr: error.message };
+    return { code: STALE_ENGINE, stdout: "", stderr: error.message, isRepeatable: false };
   }
   const { exitCode, stderr, done } = endRun(error, out);
-  return { code: exitCode, stdout: done === "" ? "" : `${done}\n`, stderr };
+  return { code: exitCode, stdout: done === "" ? "" : `${done}\n`, stderr, isRepeatable: false };
 };
 
 const run = async (check: PackageCheck, client: PackageClient): Promise<Ended> => {

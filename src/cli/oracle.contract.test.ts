@@ -7,7 +7,7 @@ import { LINT_FLAGS } from "../lint/index.ts";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
 import type { OracleIo } from "../oracle/runner.ts";
-import { shareEngine } from "../oracle/runner.testkit.ts";
+import { shareEngine, testEnv } from "../oracle/runner.testkit.ts";
 import { oracleStrictPackages, runOracleCommand } from "./index.ts";
 import { ownershipWaiversOf } from "./strict-ownership.ts";
 
@@ -707,6 +707,7 @@ describe("strict ownership from starship.config.ts", () => {
       ["packages/orders", "--allow-gaps", "--json", "--contexts", "1"],
       root,
       io(captured),
+      testEnv(root),
     );
     expect(code).toBe(1);
     expect(JSON.parse(captured.stdout.join(""))).toMatchObject({

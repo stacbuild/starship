@@ -24,6 +24,7 @@ describe("starship oracle arguments", () => {
         "src/a.ts,src/b.ts",
         "--out",
         "reports",
+        "--no-cache",
       ]),
     ).toEqual({
       kind: "run",
@@ -33,6 +34,7 @@ describe("starship oracle arguments", () => {
         allowGaps: true,
         strictOwnership: true,
         exhaustive: true,
+        cache: false,
         authored: "mutants",
         only: "src/a.ts:M1,src/a.ts:M2",
         seed: "-4",
@@ -51,6 +53,7 @@ describe("starship oracle arguments", () => {
         allowGaps: false,
         strictOwnership: false,
         exhaustive: false,
+        cache: true,
       },
     });
   });

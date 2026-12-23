@@ -1,5 +1,5 @@
 import type { CaseTable } from "./case-table.ts";
-import type { Bundle, PackageSetup, RunnerRequest, TaskReply } from "./messages.ts";
+import type { Bundle, FileRead, PackageSetup, RunnerRequest, TaskReply } from "./messages.ts";
 import type { QueuedTask } from "./scheduler.ts";
 import { createScheduler } from "./scheduler.ts";
 
@@ -20,7 +20,10 @@ export type Runners = {
   readonly leave: (owner: number) => void;
 };
 
-type OnReply = (queued: QueuedTask, reply: TaskReply) => void;
+type RunnersListener = {
+  readonly onReply: (queued: QueuedTask, reply: TaskReply) => void;
+  readonly onRead: (owner: number, path: string | undefined) => void;
+};
 
 const LOOK_EVERY_MS = 250;
 const NOTHING_LEFT: TaskReply = { kind: "nothing left" };
@@ -52,7 +55,7 @@ const post = ({ worker }: Runner, request: RunnerRequest): void => {
   worker.postMessage(request);
 };
 
-export const startRunners = (count: number, onReply: OnReply): Runners => {
+export const startRunners = (count: number, { onReply, onRead }: RunnersListener): Runners => {
   const scheduler = createScheduler();
   const bundles = new Map<string, Bundle>();
   const tables = new Map<string, CaseTable>();
@@ -71,8 +74,15 @@ export const startRunners = (count: number, onReply: OnReply): Runners => {
 
   const connect = (runner: Runner): void => {
     const { worker } = runner;
-    worker.onmessage = ({ data }: MessageEvent<TaskReply>) => {
-      if (runner.worker === worker) {
+    worker.onmessage = ({ data }: MessageEvent<TaskReply | FileRead>) => {
+      if (runner.worker !== worker) {
+        return;
+      }
+      if (data.kind === "read") {
+        if (runner.running !== undefined) {
+          onRead(runner.running.queued.package, data.path);
+        }
+      } else {
         finish(runner, data);
         if (madeNoProgress(data)) {
           replace(runner);

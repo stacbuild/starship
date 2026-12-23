@@ -1,9 +1,9 @@
 name: Starship oracle cache
-description: Restores the Bun engine and the evidence cache of `starship oracle`, and saves what changed after the job passes.
+description: Restores the Bun engine and the results of `starship oracle`, and saves what changed after the job passes.
 
 inputs:
   key:
-    description: Name of the evidence cache. Set a different one in each job or matrix leg that runs oracles.
+    description: Name of the results cache. Set a different one in each job or matrix leg that runs oracles.
     default: oracle
 
 runs:
