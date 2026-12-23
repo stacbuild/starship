@@ -37,11 +37,11 @@ repository and Bun runs (`bun --aot-program-file`). [docs/reference/cli.md](docs
 
 | Part | Files |
 | :--- | :--- |
-| Choose, find, or build the engine | `run.ts` asks one engine for the checks of all packages (`checks.ts`) and gives `runner.ts` each answer; `build.ts` finds the engine by its key or builds it under a lock |
+| Choose, find, or build the engine | `../answers.ts` takes the kept result of a package whose inputs did not change (`../package-inputs.ts`, `../kept-results.ts`) from the machine's folder (`../oracle-cache.ts`) or a server with Turborepo's API (`../remote-cache.ts`), and asks the engine for the others; `run.ts` asks one engine for the checks of all packages (`checks.ts`) and gives `runner.ts` each answer; `build.ts` finds the engine by its key or builds it under a lock |
 | Compile it | `compile.ts` runs as its own process; `installed-modules.ts` lists the installed modules that oracle files load; `typescript-subset.ts` cuts the TypeScript of `@tanstack/oracles` down to its parser |
 | Main thread | `main.ts` reads the list of checks and starts a thread for each package; `scheduler.ts` and `runners.ts` hand the tasks of all packages to one set of workers; `analyses.ts` starts one owners thread and one type check for all packages; `replies.ts` writes one line for each check that ends |
 | Package thread | `package.ts` ends one check with the exit codes of `oracle-gaps`; `check-package.ts` runs its phases; `package-client.ts` talks to the main thread; `unmutated.ts` runs a file without a mutant and `case-table.ts` lists the histories that reach each mutant; `trials.ts` tries mutants on single histories; `judging.ts` and `authored.ts` judge mutants; `report.ts` writes the report |
-| Worker thread | `worker.ts` answers tasks; `copy.ts` runs one copy of an oracle file; `search.ts` and `kept-modules.ts` run single histories in modules that stay loaded; `lean-sites.ts` and `recording.ts` are the mutant switch; `package-directory.ts` gives each package its own working directory; `guards.ts`, `clocks.ts`, and `isolation.ts` keep a copy from reaching out of its thread or into the next copy |
+| Worker thread | `worker.ts` answers tasks; `copy.ts` runs one copy of an oracle file; `search.ts` and `kept-modules.ts` run single histories in modules that stay loaded; `lean-sites.ts` and `recording.ts` are the mutant switch; `package-directory.ts` gives each package its own working directory, and `file-reads.ts` reports what a copy reads; `guards.ts`, `clocks.ts`, and `isolation.ts` keep a copy from reaching out of its thread or into the next copy |
 | Owners thread | `owners.ts` finds the owner of each function of all packages with the full TypeScript |
 
 - **Refusals:** a check that the engine cannot run, such as one that imports Vitest, ends with 2, a
@@ -75,7 +75,7 @@ repository and Bun runs (`bun --aot-program-file`). [docs/reference/cli.md](docs
 | [templates/](templates/) | starter files `starship init` copies |
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
 | [tsconfig/](tsconfig/) | the strict presets behind `@stacbuild/starship/tsconfig.json` and the `@effect/tsgo` presets behind `@stacbuild/starship/effect/tsconfig.json`, which extend them |
-| [actions/](actions/) | `oracle-cache`, the step that keeps the oracle engine between CI runs: `action.yml` and `github.ts` for GitHub Actions and Depot CI, `source.ts` for TanStack Source, and `caches.ts`, what both keep and when they save it; `bun run build:action` writes the committed `bundle/` from `github.ts`; repositories use it from a release tag, not from npm |
+| [actions/](actions/) | `oracle-cache`, the step that keeps the oracle engine and results between CI runs without a remote cache: `action.yml` and `github.ts` for GitHub Actions and Depot CI, `source.ts` for TanStack Source, and `caches.ts`, what both keep and when they save it; `bun run build:action` writes the committed `bundle/` from `github.ts`; repositories use it from a release tag, not from npm |
 | [docs/](docs/) | getting started, the adoption, CI, and oracle cache guides, the CLI, config, exports, and rules references (`bun run docs:rules` generates the rules page), the manifesto, and its influences |
 | [patches/](patches/) | the Bun patch of `@tanstack/oracles` that the oracle engine needs; the published package holds the patched copy |
 | `dist/` | the published package `bun run build` writes from [scripts/build.ts](scripts/build.ts), `build-engine.ts`, and `build-framework.ts`; gitignored |

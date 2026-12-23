@@ -251,6 +251,7 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
 | `--recheck <on\|off>` | Repeat each rejection by a single history in modules loaded anew (default: on when `CI` is set, off elsewhere). |
+| `--no-cache` | Judge every package, also one that [did not change](#results-kept-between-runs) since it last passed. |
 | `--docs` | Print the directory of the `@tanstack/oracles` reference docs. |
 | `-h`, `--help` | Print the oracle usage. |
 
@@ -312,10 +313,10 @@ check covers the oracle files of all of them. The engine prints a package's line
 is done.
 
 The installed packages that your oracles load are compiled into the engine, so `starship oracle`
-builds it in your repository, in `node_modules/.starship-oracle/engine/` at the workspace root. It
-builds again when the lockfile, a patch in `patchedDependencies`, Bun, or Starship changes, and when
-an oracle starts to load another installed package. A build takes 3 to 20 s. The newest three
-engines stay, about 55 MB each. The engine judges every mutant on each run.
+builds it for your repository, in `~/.cache/starship/oracle/engine/`. All worktrees with the same
+lockfile use the same engine. It builds again when the lockfile, a patch in `patchedDependencies`, Bun,
+or Starship changes, and when an oracle starts to load another installed package. A build takes 3 to
+20 s, and CI can [share it](../guides/cache-oracles.md).
 
 A run ends with exit code 3 when the engine does not build, or stops before it answers, for example
 when the machine runs out of memory. The line that starts with `starship oracle:` gives the reason.
@@ -334,6 +335,54 @@ An oracle sees only these environment variables, so that a verdict does not depe
 - `CI`, `GITHUB_ACTIONS`, `DEBUG`, `NODE_ENV`, `TZ`, and the variables for the path, home, user,
   shell, locale, terminal colors, and temporary directory;
 - names that start with `ORACLE_` or the `--env-prefix`.
+
+#### Results kept between runs
+
+When a package passes with no gaps, `starship oracle` keeps its result. The next run uses it again
+when nothing that the result depends on changed, and says so:
+
+```text
+✓ starship oracle @acme/cards: passed, 3 oracle file(s), 412 mutant(s), 390 killed, 22 rejected by TypeScript, 0 gap(s), 0 unowned; unchanged since an earlier run
+```
+
+Any change to one of these makes the package run again:
+
+- a file in the package's TypeScript program: its sources, tests, and oracle files, and every file
+  of another workspace package that they import, for a value or only for a type;
+- a `package.json` or `tsconfig.json` beside or above those files, a config that one of them
+  extends, or the root `bunfig.toml`;
+- a file that an oracle loads or reads while it runs through `node:fs` or `Bun.file`, or looks for
+  and does not find;
+- the lockfile, a patch in `patchedDependencies`, the installed version of a package that its types
+  come from, Bun, or Starship;
+- an option that can change a verdict, such as `--seed`, or a variable an oracle sees, except those
+  that describe the machine, such as `PATH`, `HOME`, `LANG`, and `CI`.
+
+The operating system and the CPU architecture are not on this list, so a result from Linux in CI also
+counts on a Mac. An oracle that only fails on one of them can then pass on the other. Give code that
+depends on the machine its platform or time zone as a value, so that one run tests every case.
+
+A run with `CI` set [looks twice](#single-histories-first) at each rejection. It never uses the result
+of a run that looked only once.
+
+A change to `starship.config.ts` alone needs no new run, unless the package's `tsconfig.json` includes
+that file. Starship applies the config to the kept result, so a package that becomes strict still
+fails on its unowned code.
+
+Nothing is kept in these cases, so the next run judges the package again:
+
+- the package fails or has a gap;
+- a test gives another value when it runs again;
+- the package has no `tsconfig.json`, or its `tsconfig.json` leaves out an oracle file or a file to
+  mutate;
+- an oracle lists files with `Bun.Glob`, or reads or copies a directory with everything in it;
+- the run uses `--only`, `--authored`, or `--exhaustive`, which also never use a kept result.
+
+A run cannot see that an oracle depends on today's date, or on a file that it opens as a SQLite
+database. Give such code a clock or its data, or pass `--no-cache`.
+
+The results are in `~/.cache/starship/oracle/results/`, for all worktrees of the machine. With a remote
+cache, every machine also uses the results of CI: [Share oracle results](../guides/cache-oracles.md).
 
 #### Replays
 

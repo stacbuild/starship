@@ -12,6 +12,7 @@ export type EngineReply =
       readonly code: number;
       readonly stdout: string;
       readonly stderr: string;
+      readonly inputs?: ReadonlyArray<string> | undefined;
     }
   | { readonly kind: "failed"; readonly problem: string };
 
@@ -26,6 +27,7 @@ const EndedCheck = Schema.Struct({
   code: Schema.Int,
   stdout: Schema.String,
   stderr: Schema.String,
+  inputs: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 type Exit = { readonly code: number; readonly problem: string };
@@ -95,9 +97,9 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
       engine,
       (ended) => {
         const check = asked[ended.check] ?? -1;
-        const { code, stdout, stderr } = ended;
+        const { code, stdout, stderr, inputs } = ended;
         if (code !== STALE_ENGINE) {
-          settle(check, { kind: "ended", code, stdout, stderr });
+          settle(check, { kind: "ended", code, stdout, stderr, inputs });
         } else if (isRebuilt) {
           settle(check, { kind: "failed", problem: `${stderr}, even after a new build` });
         } else {

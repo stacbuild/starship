@@ -37,8 +37,19 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   const post = (check: number, answer: PackageAnswer): void => {
     packages[check]?.postMessage(answer);
   };
-  const runners: Runners = startRunners(workers, (queued, reply) => {
-    post(queued.package, { kind: "reply", id: queued.id, reply });
+  const inputs = checks.map(() => new Set<string>());
+  const untraced = new Set<number>();
+  const runners: Runners = startRunners(workers, {
+    onReply: (queued, reply) => {
+      post(queued.package, { kind: "reply", id: queued.id, reply });
+    },
+    onRead: (owner, path) => {
+      if (path === undefined) {
+        untraced.add(owner);
+      } else {
+        inputs[owner]?.add(path);
+      }
+    },
   });
   const analyses = createAnalyses(checks.length, post);
   const open = new Set(checks.keys());
@@ -81,6 +92,11 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
       case "cancel":
         runners.cancel(check, message.id);
         return;
+      case "loaded":
+        for (const path of message.paths) {
+          inputs[check]?.add(path);
+        }
+        return;
       case "find owners":
         analyses.owners(check, message.request);
         return;
@@ -88,8 +104,10 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
         analyses.types(check, message.projects);
         return;
       case "ended": {
-        const { code, stdout, stderr } = message;
-        end({ check, code, stdout, stderr });
+        const { code, stdout, stderr, isRepeatable } = message;
+        const isTraced = isRepeatable && !untraced.has(check);
+        const traced = isTraced ? { inputs: [...(inputs[check] ?? [])].toSorted() } : {};
+        end({ check, code, stdout, stderr, ...traced });
       }
     }
   };

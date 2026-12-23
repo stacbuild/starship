@@ -7,6 +7,7 @@ import { watchCases } from "./case-watch.ts";
 import { installClocks } from "./clocks.ts";
 import { recordUnhandled, runCopy } from "./copy.ts";
 import { stackOf } from "./error-text.ts";
+import { onFileRead } from "./file-reads.ts";
 import { installHistories } from "./histories.ts";
 import { rememberGlobals } from "./isolation.ts";
 import { keepModules } from "./kept-modules.ts";
@@ -14,6 +15,7 @@ import type { LoadedFile } from "./loading.ts";
 import { loadFile } from "./loading.ts";
 import type {
   CaseSearch,
+  FileRead,
   FinishedCopy,
   MutantCopy,
   PackageSetup,
@@ -207,6 +209,12 @@ const receive = async (request: RunnerRequest): Promise<void> => {
   }
 };
 
+const tellRead = (path: string | undefined): void => {
+  const read: FileRead = { kind: "read", path };
+  postMessage(read);
+};
+
+onFileRead(tellRead);
 installClocks();
 installObservers();
 installHistories();

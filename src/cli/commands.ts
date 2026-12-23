@@ -261,6 +261,7 @@ export async function runOracleCommand(
   args: ReadonlyArray<string>,
   cwd: string,
   io: OracleIo = processIo,
+  env: Readonly<Record<string, string | undefined>> = {},
 ): Promise<number> {
   const parsed = parseOracleArgs(args);
   if (parsed.kind === "help") {
@@ -285,6 +286,7 @@ export async function runOracleCommand(
     ...parsed.options,
     cwd,
     io,
+    env,
     strictPackages: strictPackages.success,
   });
   return result.exitCode;

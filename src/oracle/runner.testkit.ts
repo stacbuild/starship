@@ -12,7 +12,8 @@ import { dirname, join, resolve } from "node:path";
 import { Result } from "effect";
 import { enginePath, oracleEngine } from "./engine/build.ts";
 import type { FakeStart } from "./engine/engine.testkit.ts";
-import { fakeBun } from "./engine/engine.testkit.ts";
+import { cacheIn, fakeBun } from "./engine/engine.testkit.ts";
+import { NO_REMOTE_ENV } from "./remote-cache.testkit.ts";
 import type { OracleIo, OracleRunResult, RunOracleOptions } from "./runner.ts";
 import { runOracle } from "./runner.ts";
 
@@ -123,6 +124,7 @@ const buildSharedEngine = (): Promise<Result.Result<string, string>> => {
   });
   return oracleEngine({
     root: SHARED_ENGINE,
+    cache: cacheIn(SHARED_ENGINE),
     bun: process.execPath,
     signals: { received: () => undefined, track: () => () => undefined },
     tell: () => undefined,
@@ -135,14 +137,24 @@ const directoriesBetween = (root: string, dir: string): ReadonlyArray<string> =>
 export const shareEngine = async (root: string, cwd: string): Promise<void> => {
   sharedEngine ??= buildSharedEngine();
   const built = Result.getOrThrow(await sharedEngine);
+  const cache = cacheIn(root);
   for (const dir of directoriesBetween(root, cwd)) {
-    const engine = enginePath(dir);
-    if (existsSync(join(dir, "package.json")) && !existsSync(engine)) {
+    if (!existsSync(join(dir, "package.json"))) {
+      continue;
+    }
+    const engine = await enginePath(dir, cache);
+    if (!existsSync(engine)) {
       mkdirSync(dirname(engine), { recursive: true });
       symlinkSync(built, engine);
     }
   }
 };
+
+export const testEnv = (root: string) => ({
+  ...NO_REMOTE_ENV,
+  CI: "",
+  STARSHIP_CACHE_DIR: join(root, "cache"),
+});
 
 export async function run(
   root: string,
@@ -156,7 +168,7 @@ export async function run(
     ...options,
     bun: fake === undefined ? process.execPath : fakeBun(root, fake),
     out: join(root, "out"),
-    env: { TMPDIR: join(root, "tmp"), ...options.env },
+    env: { ...testEnv(root), TMPDIR: join(root, "tmp"), ...options.env },
   });
 }
 

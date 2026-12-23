@@ -50,7 +50,11 @@ import { planTypecheck } from "./typecheck.ts";
 import type { OracleFile } from "./unmutated.ts";
 import { openOracleFile } from "./unmutated.ts";
 
-export type CheckOutput = { readonly stdout: string; readonly stderr: string };
+export type CheckOutput = {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly isRepeatable: boolean;
+};
 
 const LISTED_NAMES = 10;
 const UNREAD =
@@ -122,16 +126,23 @@ const unlessRefused = async <Value>(
   }
 };
 
-const bundleOrFail = (file: string, code: ReadonlyMap<string, string>): Promise<Bundle> =>
-  unlessRefused(bundleFile({ file, replaced: code }), (problem) => failingBundle(file, problem));
+const bundleOrFail = (
+  file: string,
+  code: ReadonlyMap<string, string>,
+  onLoaded: PackageClient["loaded"],
+): Promise<Bundle> =>
+  unlessRefused(bundleFile({ file, replaced: code, onLoaded }), (problem) =>
+    failingBundle(file, problem),
+  );
 
 const bundleAll = (
   files: ReadonlyArray<string>,
   pkg: string,
   code: ReadonlyMap<string, string>,
+  onLoaded: PackageClient["loaded"],
 ): Promise<ReadonlyArray<Bundle>> =>
-  unlessRefused(bundleFiles(files, pkg, code), () =>
-    Promise.all(files.map((file) => bundleOrFail(file, code))),
+  unlessRefused(bundleFiles(files, pkg, code, onLoaded), () =>
+    Promise.all(files.map((file) => bundleOrFail(file, code, onLoaded))),
   );
 
 const chooseFirstFiles = (
@@ -272,7 +283,7 @@ export const checkPackage = async (
   });
 
   const open = async (names: ReadonlyArray<string>): Promise<void> => {
-    for (const bundle of await bundleAll(names, pkg, code)) {
+    for (const bundle of await bundleAll(names, pkg, code, client.loaded)) {
       client.provide(bundle);
       const file: OracleFile = openOracleFile({
         client,
@@ -452,5 +463,9 @@ export const checkPackage = async (
     },
     stream,
   );
-  return { stdout: `${logNote(out)}\n${summary}\n`, stderr: stream.text() };
+  return {
+    stdout: `${logNote(out)}\n${summary}\n`,
+    stderr: stream.text(),
+    isRepeatable: evidence.baseline.nondeterministic.size === 0,
+  };
 };

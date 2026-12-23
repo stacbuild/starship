@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { OracleCache } from "./caches.ts";
-import { hasNews, oracleCaches, versionsOf } from "./caches.ts";
+import { entriesOf, hasNews, oracleCaches } from "./caches.ts";
 
 const dirs: Array<string> = [];
 
@@ -30,7 +30,8 @@ function write(dir: string, path: string, text: string): string {
 }
 
 function engineCacheOf(workspace: string, machine = "Linux-X64"): OracleCache {
-  const found = oracleCaches({ key: "oracle", machine, workspace }).find(
+  const env = { STARSHIP_CACHE_DIR: "cache" };
+  const found = oracleCaches({ key: "oracle", machine, workspace, env }).find(
     ({ name }) => name === "engine",
   );
   if (found === undefined) {
@@ -39,7 +40,7 @@ function engineCacheOf(workspace: string, machine = "Linux-X64"): OracleCache {
   return found;
 }
 
-const ENGINE = "node_modules/.starship-oracle/engine/a/oracle";
+const ENGINES = "cache/oracle/engine";
 
 describe("the engine's cache", () => {
   test("is looked up by machine and lockfile", () => {
@@ -50,31 +51,30 @@ describe("the engine's cache", () => {
     expect(engineCacheOf(one, "Linux-ARM64").prefix).not.toBe(prefix);
   });
 
-  test("shares no key with the evidence of a job, whatever its key", () => {
+  test("shares no key with the results of a job, whatever its key", () => {
     const workspace = workspaceWith({});
     const prefixes = ["engine", "oracle-engine"].flatMap((key) =>
-      oracleCaches({ key, machine: "Linux-X64", workspace }).map(({ prefix }) => prefix),
+      oracleCaches({ key, machine: "Linux-X64", workspace, env: {} }).map(({ prefix }) => prefix),
     );
     const [engine = ""] = prefixes;
-    const evidence = prefixes.filter((prefix) => prefix !== engine);
-    expect(evidence).toHaveLength(2);
-    expect(evidence.filter((prefix) => engine.startsWith(prefix))).toEqual([]);
+    const results = prefixes.filter((prefix) => prefix !== engine);
+    expect(results).toHaveLength(2);
+    expect(results.filter((prefix) => engine.startsWith(prefix))).toEqual([]);
   });
 
-  test("has news when an engine with the same name was built again", () => {
-    const workspace = workspaceWith({ [ENGINE]: "an engine" });
+  test("has news only when the job built an engine, and then holds only that one", () => {
+    const workspace = workspaceWith({ [`${ENGINES}/a/oracle.aot`]: "an engine" });
     const cache = engineCacheOf(workspace);
-    const restored = versionsOf(cache);
+    const restored = entriesOf(cache);
     expect(hasNews(cache, restored)).toBe(false);
-    const later = new Date(Date.now() + 1000);
-    utimesSync(join(workspace, ENGINE), later, later);
+    write(workspace, `${ENGINES}/b/oracle.aot`, "the next engine");
     expect(hasNews(cache, restored)).toBe(true);
-    expect(versionsOf(cache)).toHaveLength(1);
+    expect(entriesOf(cache)).toEqual(["b"]);
   });
 
   test("has no news without an engine", () => {
     const cache = engineCacheOf(workspaceWith({}));
-    expect(versionsOf(cache)).toEqual([]);
+    expect(entriesOf(cache)).toEqual([]);
     expect(hasNews(cache, [])).toBe(false);
   });
 });

@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { OracleCache } from "../oracle-cache.ts";
+import { oracleCache } from "../oracle-cache.ts";
 import type { OracleSignal } from "../signals.ts";
 import type { EngineBuild } from "./build.ts";
 import { enginePath } from "./build.ts";
@@ -15,7 +17,7 @@ export type FakeStart = {
   readonly exitCode?: number;
 };
 
-const ENGINES = "node_modules/.starship-oracle/engine";
+const CACHE = "cache";
 const ASKED = "asked.json";
 
 const FAKE_BUN = [
@@ -60,17 +62,33 @@ export const checksAsked = (engineRoot: string): ReadonlyArray<PackageCheck> => 
   return existsSync(asked) ? readChecks(readFileSync(asked, "utf8")) : [];
 };
 
+export const cacheIn = (root: string): OracleCache =>
+  oracleCache({
+    root,
+    env: { STARSHIP_CACHE_DIR: join(root, CACHE) },
+    tell: () => undefined,
+  });
+
 type Told = { readonly build: EngineBuild; readonly told: ReadonlyArray<string> };
 
 export const buildIn = (
   root: string,
-  { received, starts = [] }: { received?: OracleSignal; starts?: ReadonlyArray<FakeStart> } = {},
+  {
+    received,
+    starts = [],
+    cache = cacheIn(root),
+  }: {
+    received?: OracleSignal;
+    starts?: ReadonlyArray<FakeStart>;
+    cache?: OracleCache;
+  } = {},
 ): Told => {
   const told: Array<string> = [];
   return {
     told,
     build: {
       root,
+      cache,
       bun: fakeBun(root, ...starts),
       signals: { received: () => received, track: () => () => undefined },
       tell: (line) => {
@@ -89,6 +107,7 @@ export const writeOldEngine = (path: string, age: number): string => {
   return path;
 };
 
-export const writeEngine = (root: string): string => writeOldEngine(enginePath(root), 0);
+export const writeEngine = async (root: string): Promise<string> =>
+  writeOldEngine(await enginePath(root, cacheIn(root)), 0);
 
-export const enginesOf = (root: string): string => join(root, ENGINES);
+export const enginesOf = (root: string): string => join(cacheIn(root).folder, "engine");

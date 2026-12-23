@@ -4,23 +4,31 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { Option, Result, Schema } from "effect";
+import { installedPackages } from "../installed-packages.ts";
+import type { OracleCache } from "../oracle-cache.ts";
+import { removeUnused } from "../oracle-cache.ts";
 import type { SignalRelay } from "../signals.ts";
 import { ENGINE_FILES } from "./engine-files.ts";
+import { findInstalledModules } from "./installed-imports.ts";
 
 export type EngineBuild = {
   readonly root: string;
+  readonly cache: OracleCache;
   readonly bun: string;
   readonly signals: SignalRelay;
   readonly tell: (line: string) => void;
 };
 
-const ENGINE_DIRECTORY = "node_modules/.starship-oracle/engine";
+const ENGINES = "engine";
 
 const LOCKFILES: ReadonlyArray<string> = [
   "bun.lock",
@@ -30,8 +38,8 @@ const LOCKFILES: ReadonlyArray<string> = [
   "pnpm-lock.yaml",
   "yarn.lock",
 ];
-const KEY_LENGTH = 16;
-const KEPT_ENGINES = 3;
+const TEST_FILE = /\.test(?:kit)?\.ts$/;
+const KEPT_ENGINES = 8;
 const WAIT_MS = 100;
 const UNSIGNED_LOCK_MS = 10_000;
 
@@ -55,26 +63,58 @@ const patchFiles = (root: string): ReadonlyArray<string> =>
     onSome: ({ patchedDependencies }) => Object.values(patchedDependencies),
   });
 
+const filesIn = (directory: string, recursive: boolean): ReadonlyArray<string> =>
+  readdirSync(directory, { recursive, withFileTypes: true }).flatMap((entry) =>
+    entry.isFile() && !TEST_FILE.test(entry.name) ? [join(entry.parentPath, entry.name)] : [],
+  );
+
 const ownFiles = (): ReadonlyArray<string> => {
-  const directory = dirname(ENGINE_FILES.main);
-  return readdirSync(directory, { recursive: true, encoding: "utf8" })
-    .map((name) => join(directory, name))
-    .filter((path) => statSync(path).isFile())
-    .toSorted();
+  const engine = dirname(ENGINE_FILES.main);
+  return [...filesIn(dirname(engine), false), ...filesIn(engine, true)].toSorted();
 };
 
-const engineKey = (root: string): string => {
+const lockfilesIn = (root: string): ReadonlyArray<string> => {
+  const locked = LOCKFILES.flatMap((name) => {
+    const path = join(root, name);
+    return existsSync(path) ? [readIfPresent(path)] : [];
+  });
+  return locked.length > 0 ? locked : [realpathSync(root)];
+};
+
+export const sourcesKey = (root: string): string => {
   const hash = createHash("sha256");
-  hash.update(`${Bun.version} ${Bun.revision} ${process.platform} ${process.arch}\0`);
-  const installed = [...LOCKFILES, ...patchFiles(root)].map((name) => join(root, name));
-  for (const path of [ENGINE_FILES.manifest, ...ownFiles(), ...installed]) {
-    hash.update(`${readIfPresent(path)}\0`);
+  hash.update(`${Bun.version} ${Bun.revision}\0`);
+  for (const text of [
+    ...[ENGINE_FILES.manifest, ...ownFiles()].map(readIfPresent),
+    ...lockfilesIn(root),
+    ...patchFiles(root).map((name) => readIfPresent(join(root, name))),
+  ]) {
+    hash.update(`${text}\0`);
   }
-  return hash.digest("hex").slice(0, KEY_LENGTH);
+  return hash.digest("hex");
 };
 
-export const enginePath = (root: string): string =>
-  join(root, ENGINE_DIRECTORY, engineKey(root), "oracle.aot");
+const engineKey = async (root: string): Promise<string> => {
+  const installed = await findInstalledModules(root);
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        ENGINES,
+        process.platform,
+        process.arch,
+        sourcesKey(root),
+        [...installed.keys()],
+        installedPackages(installed.values()),
+      ]),
+    )
+    .digest("hex");
+};
+
+const engineAt = ({ folder }: OracleCache, key: string): string =>
+  join(folder, ENGINES, key, "oracle.aot");
+
+export const enginePath = async (root: string, cache: OracleCache): Promise<string> =>
+  engineAt(cache, await engineKey(realpathSync(root)));
 
 const isAlive = (pid: number): boolean => {
   try {
@@ -102,14 +142,19 @@ const isAbandoned = (lock: string): boolean => {
   );
 };
 
-const removeOldEngines = (root: string): void => {
-  const directory = join(root, ENGINE_DIRECTORY);
-  const newestFirst = readdirSync(directory)
-    .map((name) => join(directory, name))
-    .toSorted((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  for (const old of newestFirst.slice(KEPT_ENGINES)) {
-    rmSync(old, { recursive: true, force: true });
+const place = (engine: string, bytes: Uint8Array): void => {
+  const writing = `${engine}.${process.pid}`;
+  writeFileSync(writing, bytes);
+  renameSync(writing, engine);
+};
+
+const download = async ({ cache }: EngineBuild, key: string): Promise<boolean> => {
+  const packed = await cache.download(key);
+  if (packed === undefined) {
+    return false;
   }
+  place(engineAt(cache, key), await Bun.zstdDecompress(packed));
+  return true;
 };
 
 const compile = async (build: EngineBuild, engine: string): Promise<void> => {
@@ -129,11 +174,21 @@ const compile = async (build: EngineBuild, engine: string): Promise<void> => {
   if (exitCode !== 0 || !existsSync(engine)) {
     throw new Error(problem === "" ? `the build ended with exit code ${exitCode}` : problem);
   }
-  removeOldEngines(root);
+};
+
+const obtain = async (build: EngineBuild, key: string, isStale: boolean): Promise<void> => {
+  const { cache } = build;
+  const engine = engineAt(cache, key);
+  if (isStale || !(await download(build, key))) {
+    await compile(build, engine);
+    cache.upload(key, await Bun.zstdCompress(readFileSync(engine)));
+  }
+  removeUnused({ directory: join(cache.folder, ENGINES), most: KEPT_ENGINES });
 };
 
 const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> => {
-  const engine = enginePath(build.root);
+  const key = await engineKey(realpathSync(build.root));
+  const engine = engineAt(build.cache, key);
   const lock = `${engine}.lock`;
   const staleSince = isStale && existsSync(engine) ? statSync(engine).mtimeMs : 0;
   const isReady = (): boolean => existsSync(engine) && statSync(engine).mtimeMs > staleSince;
@@ -148,7 +203,7 @@ const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> 
     if (takeLock(lock)) {
       try {
         if (!isReady()) {
-          await compile(build, engine);
+          await obtain(build, key, isStale);
         }
       } finally {
         rmSync(lock, { force: true });
@@ -157,6 +212,8 @@ const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> 
       await Bun.sleep(WAIT_MS);
     }
   }
+  const usedAt = new Date();
+  utimesSync(dirname(engine), usedAt, usedAt);
   return engine;
 };
 
