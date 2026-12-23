@@ -114,7 +114,7 @@ const buildEngine = async (): Promise<string | undefined> => {
 const directoriesBetween = (root: string, dir: string): ReadonlyArray<string> =>
   dir === root || dir === dirname(dir) ? [dir] : [dir, ...directoriesBetween(root, dirname(dir))];
 
-const shareEngine = async (root: string, cwd: string): Promise<void> => {
+export const shareEngine = async (root: string, cwd: string): Promise<void> => {
   builtEngine ??= buildEngine();
   const built = await builtEngine;
   for (const dir of directoriesBetween(root, cwd)) {
@@ -130,10 +130,6 @@ export async function run(root: string, options: RunOptions): Promise<OracleRunR
   if (options.engine !== "node" && options.node === undefined) {
     await shareEngine(root, options.cwd);
   }
-  return runBuilding(root, options);
-}
-
-export function runBuilding(root: string, options: RunOptions): Promise<OracleRunResult> {
   return runOracle({
     contexts: 2,
     ...options,

@@ -7,6 +7,7 @@ import { LINT_FLAGS } from "../lint/index.ts";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
 import type { OracleIo } from "../oracle/runner.ts";
+import { shareEngine } from "../oracle/runner.testkit.ts";
 import { oracleStrictPackages, runOracleCommand } from "./index.ts";
 import { ownershipWaiversOf } from "./strict-ownership.ts";
 
@@ -737,6 +738,7 @@ describe("strict ownership from starship.config.ts", () => {
       "packages/orders/src/adult.oracle.test.ts": GOOD_ORACLE,
     });
     linkModules(root);
+    await shareEngine(root, root);
     const captured: Captured = { stdout: [], stderr: [] };
     const code = await runOracleCommand(
       ["packages/orders", "--allow-gaps", "--json", "--contexts", "1"],

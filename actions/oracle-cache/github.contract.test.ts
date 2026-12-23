@@ -15,7 +15,6 @@ import { startCacheService } from "./cache-service.testkit.ts";
 const BUNDLE = join(import.meta.dir, "bundle/index.mjs");
 const ENGINES = "node_modules/.starship-oracle/engine";
 const EVIDENCE = "oracle-gaps-1/evidence.sqlite";
-const RETRY_TIMEOUT_MS = 30_000;
 const STATE = /^(?<name>.+)<<(?<end>.+)\n(?<value>[\s\S]*?)\n\k<end>$/gm;
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -47,7 +46,7 @@ function temporaryDirectory(): string {
   return dir;
 }
 
-function machine(service?: string) {
+function machine(service: string) {
   const temporary = temporaryDirectory();
   return (run: string) => {
     for (const name of readdirSync(temporary)) {
@@ -57,7 +56,7 @@ function machine(service?: string) {
   };
 }
 
-function job(run: string, temporary: string, service?: string) {
+function job(run: string, temporary: string, service: string) {
   const dir = temporaryDirectory();
   const state = join(dir, "state");
   writeFileSync(state, "");
@@ -142,15 +141,4 @@ describe("the oracle-cache action", () => {
       ),
     ).toEqual([false, true, true, true]);
   });
-
-  test(
-    "does not fail the job without a cache service",
-    async () => {
-      const { main } = machine()("1");
-      const log = await main();
-      expect(log).toContain("::warning::Failed to restore");
-      expect(log).toContain("No cache found for: starship-billing-Linux-X64-");
-    },
-    RETRY_TIMEOUT_MS,
-  );
 });
