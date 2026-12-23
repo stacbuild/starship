@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ADULT,
   adultOracle,
   capture,
-  fakeNode,
   fixturePackage,
   lines,
   run,
@@ -479,18 +478,12 @@ const setupError = (id: string, fn: string) => ({
   function: fn,
 });
 
-function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>) {
-  const report = join(root, "results.json");
-  writeFileSync(
-    report,
-    JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
-  );
+async function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>) {
   const output = capture();
-  const env = { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report };
-  return run(root, { cwd: pkg, io: output.io, node: fakeNode(root), env }).then((result) => ({
-    result,
-    stdout: output.stdout(),
-  }));
+  const report = { baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results };
+  const fake = { results: JSON.stringify(report) };
+  const result = await run(root, { cwd: pkg, io: output.io, fake });
+  return { result, stdout: output.stdout() };
 }
 
 describe("a setup error starship oracle reports", () => {

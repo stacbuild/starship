@@ -67,21 +67,19 @@ oracle:
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version: 1.5.0
-    - uses: actions/setup-node@v7
-      with:
-        node-version: 22
     - run: bun install --frozen-lockfile
     - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
     - run: bunx starship oracle --contexts 4
 ```
 
-`starship oracle` runs the gap check on its Bun engine, and on Node 22.15.0 or later when a check is
-[not for the engine](../reference/cli.md#the-bun-engine). It runs cold by default; never pass
-`--daemon` in CI.
+`starship oracle` runs the gap check on [its Bun engine](../reference/cli.md#the-bun-engine). The job
+needs no Node.
 
 **The engine.** A CI machine without an engine builds one first, in 3 to 20 s, into
 `node_modules/.starship-oracle/engine/` at the workspace root. The `oracle-cache` step keeps it between
 runs. It keeps no results: the engine judges every mutant on each run.
+[Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI, TanStack Source,
+and other providers.
 
 **One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
 checks every package in one program that shares the CPU cores. One run per package starts an engine
@@ -97,51 +95,10 @@ run when no file of the workspace changed:
 ```
 
 The task runs the `oracle` script of the root `package.json`, such as `"oracle": "starship oracle"`,
-with `turbo run oracle`. The engine keeps no results of its own between runs.
+with `turbo run oracle`.
 
 **The second look.** When `CI` is set, the engine repeats each rejection by a single history in
 modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.
-
-**The evidence cache.** On Node, the gap check stores the evidence of each run in `evidence.sqlite`,
-in a state directory under the OS temporary directory, keyed by the package's real path. A later cold
-run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never
-hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
-config stays one of the unchanged inputs.
-
-The rest of this section is about checks that run on Node.
-
-A CI machine starts empty, so the `oracle-cache` step restores the cache before the run and saves it
-after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI,
-TanStack Source, and other providers.
-
-Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
-
-Every environment variable is a recorded input, because Vitest reads the whole environment when it
-starts, and a CI provider sets different ones on each run and each machine. `starship oracle`
-therefore passes the gap check only these:
-
-- `CI`, `GITHUB_ACTIONS`, `DEBUG`, `TZ`, and the variables for the path, home, shell, locale,
-  terminal colors, and temporary directory;
-- `NODE_ENV`, `NODE_OPTIONS`, `NODE_PATH`, and `NODE_PRESERVE_SYMLINKS`;
-- names that start with `ORACLE_`, the `--env-prefix`, `VITE_`, or `VITEST_`;
-- the settings of the `asdf`, `mise`, `nvm`, `proto`, and `volta` version managers.
-
-An oracle or its Vitest config cannot read any other variable.
-
-Vite also reads the Linux kernel version (`/proc/version`) when it starts, to detect WSL. CI machines
-run different kernel builds, so `starship oracle` keeps that one file out of the recorded inputs.
-Vite still reads its real text.
-
-The gap check numbers mutants across files in order, and a changed number is a changed input.
-`starship oracle` therefore passes the files that most oracle files load first and the files no
-oracle loads last. An edit to a file no oracle loads reuses everything. An edit to an owned file
-recomputes the oracles that load it, or that load a file after it.
-
-A change to `package.json` recomputes every unit, so the first run after a version bump is a full
-run.
-
-`--contexts` sets how many mutants run at once. The default is the number of cores minus 2, which
-is 2 on a 4-core GitHub-hosted runner.
 
 ## The oracle lock
 

@@ -441,43 +441,6 @@ describe("starship oracle", () => {
   });
 });
 
-const withoutVitest = (name: string): boolean => name !== "vitest";
-
-describe("starship oracle without the oracle peers", () => {
-  test("stops with the install command once Starship.oracle() is declared or an oracle file exists, and runs a repository that needs neither", async () => {
-    const plain = scratchProject({
-      "package.json": JSON.stringify({ name: "@example/plain", private: true }),
-      "starship.config.ts": `export default ${JSON.stringify({ workspaces: { packages: {} }, packs: [{ pack: "core" }] })};\n`,
-    });
-    const skipped: Captured = { stdout: [], stderr: [] };
-    expect(await runOracleCommand([], plain, io(skipped), withoutVitest)).toBe(0);
-    expect(skipped.stdout.join("")).toContain("no *.oracle.test.ts files");
-
-    writeFileSync(join(plain, "src.oracle.test.ts"), "export {};\n");
-    const file: Captured = { stdout: [], stderr: [] };
-    expect(await runOracleCommand([], plain, io(file), withoutVitest)).toBe(2);
-    expect(file.stderr.join("")).toStartWith("starship oracle: vitest is not installed.");
-
-    const declared = scratchProject({
-      "package.json": JSON.stringify({ name: "@example/declared", private: true }),
-      "starship.config.ts": `export default ${JSON.stringify({ workspaces: { packages: {} }, packs: [{ pack: "core" }, { pack: "oracle" }] })};\n`,
-    });
-    const pack: Captured = { stdout: [], stderr: [] };
-    expect(await runOracleCommand([], declared, io(pack), withoutVitest)).toBe(2);
-    expect(pack.stderr.join("")).toContain("\n  bun add --dev --exact @tanstack/oracles@");
-    expect(pack.stdout).toEqual([]);
-    const json: Captured = { stdout: [], stderr: [] };
-    expect(await runOracleCommand(["--json"], declared, io(json), withoutVitest)).toBe(2);
-    expect(JSON.parse(json.stdout.join(""))).toEqual({ exitCode: 2, packages: [] });
-
-    const docs: Captured = { stdout: [], stderr: [] };
-    expect(await runOracleCommand(["--docs"], declared, io(docs), () => false)).toBe(2);
-    expect(docs.stderr.join("")).toStartWith(
-      "starship oracle: @tanstack/oracles is not installed.",
-    );
-  });
-});
-
 const STRICT_CONFIG: StarshipConfigInput = {
   workspaces: {
     packages: {

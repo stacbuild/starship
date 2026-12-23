@@ -59,7 +59,7 @@ const testsOf = (first: Pass, second: Pass): ReadonlyMap<string, ReadonlyArray<T
 export const readEvidence = (
   runs: ReadonlyMap<string, UnmutatedRuns>,
   oracleFiles: ReadonlySet<string>,
-  options: { readonly ordinary: boolean; readonly hangLimit: number },
+  options: { readonly hangLimit: number },
 ): Evidence => {
   const files = [...runs.keys()];
   const passed = (of: ReadonlyArray<string>, run: 0 | 1): Pass =>
@@ -71,7 +71,7 @@ export const readEvidence = (
     oracleFiles,
     failed: new Set(first.failed.keys()),
     broken,
-    ordinary: options.ordinary,
+    ordinary: false,
   });
   for (const key of first.rows.keys()) {
     if (broken.has(fileOf(key))) {

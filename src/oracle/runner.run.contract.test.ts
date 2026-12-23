@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { checksAsked } from "./engine/engine.testkit.ts";
 import {
   ADULT,
   BUN_STYLE_TEST,
@@ -13,19 +14,11 @@ import {
   run,
   scratchDirs,
 } from "./runner.testkit.ts";
-import { GENERATED_CONFIG } from "./runner.ts";
 
 const scratch = scratchDirs();
 
 afterEach(() => {
   scratch.dispose();
-});
-
-const ciRun = (id: string) => ({
-  GITHUB_ENV: `/tmp/set_env_${id}`,
-  GITHUB_RUN_ID: id,
-  HCA_CLOUD_PROVIDER: `cloud-${id}`,
-  RUNNER_TRACKING_ID: id,
 });
 
 describe("runOracle end to end", () => {
@@ -56,9 +49,7 @@ describe("runOracle end to end", () => {
       expect(report?.mutants).toBeGreaterThan(0);
       expect(report?.killed).toBe(report?.mutants);
       expect(existsSync(report?.report ?? "")).toBe(true);
-      expect(existsSync(join(pkg, GENERATED_CONFIG))).toBe(true);
       expect(output.stdout()).toContain("✓ starship oracle @fixture/adult: passed");
-      expect(output.stdout()).not.toContain("UNRESOLVED_IMPORT");
     },
     E2E_TIMEOUT_MS,
   );
@@ -90,15 +81,16 @@ describe("runOracle end to end", () => {
     E2E_TIMEOUT_MS,
   );
 
-  test("exits 0 without starting oracle-gaps when the package has no oracle files", async () => {
+  test("exits 0 without asking the engine when the package has no oracle files", async () => {
     const root = scratch.make();
     const pkg = fixturePackage(join(root, "plain"), "@fixture/plain", {
       "src/adult.ts": ADULT,
       "src/adult.test.ts": BUN_STYLE_TEST,
     });
     const output = capture();
-    const result = await run(root, { cwd: pkg, io: output.io, node: join(root, "no-such-node") });
+    const result = await run(root, { cwd: pkg, io: output.io, fake: {} });
     expect(result.exitCode).toBe(0);
+    expect(checksAsked(pkg)).toEqual([]);
     expect(result.packages[0]?.status).toBe("skipped");
     expect(output.stdout()).toContain("no *.oracle.test.ts files");
   });
@@ -111,77 +103,10 @@ describe("runOracle end to end", () => {
     });
     writeFileSync(join(root, "out"), "not a directory");
     const output = capture();
-    const result = await run(root, {
-      cwd: pkg,
-      json: true,
-      io: output.io,
-      node: join(root, "no-such-node"),
-    });
+    const result = await run(root, { cwd: pkg, json: true, io: output.io, fake: {} });
     expect(result.exitCode).toBe(3);
     expect(result.packages[0]?.status).toBe("error");
     expect(result.packages[0]?.problems[0]).toContain("cannot prepare the report directory");
     expect(JSON.parse(output.stdout())).toMatchObject({ exitCode: 3 });
   });
-
-  test(
-    "reuses the evidence cache across unchanged runs, even when a CI run changes its own variables",
-    async () => {
-      const root = scratch.make();
-      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
-        "src/adult.ts": ADULT,
-        "src/adult.oracle.test.ts": adultOracle(),
-      });
-
-      const first = await run(root, {
-        cwd: pkg,
-        io: capture().io,
-        engine: "node",
-        env: ciRun("1"),
-      });
-      expect(first.exitCode).toBe(0);
-      const generated = join(pkg, GENERATED_CONFIG);
-      const before = statSync(generated).mtimeMs;
-
-      const second = await run(root, {
-        cwd: pkg,
-        io: capture().io,
-        engine: "node",
-        env: ciRun("2"),
-      });
-      expect(second.exitCode).toBe(0);
-      expect(statSync(generated).mtimeMs).toBe(before);
-      const reportPath = second.packages[0]?.report;
-      expect(reportPath).toBeDefined();
-      const resultsPath = join(reportPath ?? "", "..", "results.json");
-      const results: unknown = JSON.parse(readFileSync(resultsPath, "utf8"));
-      expect(results).toMatchObject({
-        evidence: {
-          computed: 0,
-        },
-      });
-    },
-    E2E_TIMEOUT_MS,
-  );
-
-  test(
-    "reuses the evidence cache when an edit adds mutants to a file no oracle loads",
-    async () => {
-      const root = scratch.make();
-      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
-        "src/aaa.ts": CLAMP,
-        "src/adult.ts": ADULT,
-        "src/adult.oracle.test.ts": adultOracle(),
-      });
-      const first = await run(root, { cwd: pkg, io: capture().io, engine: "node" });
-      expect(first.exitCode).toBe(0);
-      writeFileSync(join(pkg, "src/aaa.ts"), `${CLAMP}${ADULT}`);
-      const second = await run(root, { cwd: pkg, io: capture().io, engine: "node" });
-      expect(second.packages[0]?.unowned).toBeGreaterThan(first.packages[0]?.unowned ?? 0);
-      const results: unknown = JSON.parse(
-        readFileSync(join(second.packages[0]?.report ?? "", "..", "results.json"), "utf8"),
-      );
-      expect(results).toMatchObject({ evidence: { computed: 0 } });
-    },
-    E2E_TIMEOUT_MS,
-  );
 });

@@ -232,7 +232,6 @@ declare module "@tanstack/oracles/oracle-gaps/report.mjs" {
     readonly run: { readonly id: string; readonly inputs: string };
     readonly excluded: ReadonlyArray<never>;
     readonly baseline: ReadonlyArray<BaselineFile>;
-    readonly config: string | undefined;
     readonly typecheck: TypecheckReport;
   };
   export function authoredKey(source: string, id: string): string;
@@ -264,10 +263,7 @@ declare module "@tanstack/oracles/oracle-gaps/stream.mjs" {
     readonly total: number;
     readonly gaps: number;
   }): string;
-  export function baselineLines(
-    files: ReadonlyArray<BaselineFile>,
-    config: string | undefined,
-  ): ReadonlyArray<string>;
+  export function baselineLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
   export function verdictLine(files: ReadonlyArray<BaselineFile>): string;
   export function blockedLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
 }

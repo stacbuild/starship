@@ -1,3 +1,29 @@
+diff --git a/dist/esm/oracle-property.js b/dist/esm/oracle-property.js
+index b686615d797a1cfdaebd8fdd275771158cd254fa..50cfe312c32f9a7160befd3e1159c1048bcaf15f 100644
+--- a/dist/esm/oracle-property.js
++++ b/dist/esm/oracle-property.js
+@@ -1141,19 +1141,10 @@ function commandOf(env, command, pattern, args = []) {
+     )
+   };
+ }
+-function replayCommand() {
+-  const agent = process.env.npm_config_user_agent ?? ``;
+-  return agent.startsWith(`pnpm/`) ? `pnpm exec oracle-replay` : agent.startsWith(`yarn/`) ? `yarn run oracle-replay` : `npx --no -- oracle-replay`;
+-}
++const replayCommand = () => `bun test`;
+ function replayFileArgs() {
+   const path = expect.getState().testPath;
+-  if (path === void 0) return [];
+-  const word = (at) => at.startsWith(`-`) ? `./${at}` : at;
+-  for (let dir = dirname(path); ; dir = dirname(dir)) {
+-    if (existsSync(join(dir, `.git`))) return [word(relative(dir, path))];
+-    if (dirname(dir) === dir) break;
+-  }
+-  return [word(relative(process.cwd(), path) || path)];
++  return path === void 0 ? [] : [`./${relative(process.cwd(), path)}`];
+ }
+ function commandLines(label, command) {
+   if (command === void 0) return [];
 diff --git a/oracle-gaps/analysis.mjs b/oracle-gaps/analysis.mjs
 index 3782f7dd0c80a4e9aec35763d20d911797581cfb..0a3477029f8c156b6d315c8260b0ac2610a72902 100644
 --- a/oracle-gaps/analysis.mjs
@@ -82,7 +108,7 @@ index 4e3c3faa93ca2b7c281a8b2dd9b1bd56090e383f..a079c1f825da407d0b784946b689babf
  
  // Whether a deterministic owner test, or the loaded code of an owner file,
 diff --git a/oracle-gaps/report.mjs b/oracle-gaps/report.mjs
-index 3417f5e066e7e831089f9455a25e7c95bd148e46..499ebfb96cee2b12af50b4f26685eb2e437917e7 100644
+index 3417f5e066e7e831089f9455a25e7c95bd148e46..40c0f9c5123402d2993d3691de632c9bcbdcaf33 100644
 --- a/oracle-gaps/report.mjs
 +++ b/oracle-gaps/report.mjs
 @@ -190,6 +190,8 @@ function distinguishingDirective(g) {
@@ -94,6 +120,19 @@ index 3417f5e066e7e831089f9455a25e7c95bd148e46..499ebfb96cee2b12af50b4f26685eb2e
    if (g.operator === `field-drop`)
      return `Add an owner history that reads the property dropped on line ${line}, so that its absence changes an asserted result, and assert on the result.`
    if (g.operator === `delete-call`)
+@@ -403,9 +405,9 @@ export function renderReport({
+           `  - Time the next test with no mutant: ${codeSpan(
+             commandLine(
+               [
+-                `oracle-replay`,
+-                ...(config === undefined ? [] : [`--config`, config]),
+-                gap.cut.file,
++                `bun`,
++                `test`,
++                `./${gap.cut.file}`,
+                 `-t`,
+                 escapeControls(replayPattern(gap.cut.names)),
+               ],
 diff --git a/oracle-gaps/schemata.mjs b/oracle-gaps/schemata.mjs
 index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c20096057 100644
 --- a/oracle-gaps/schemata.mjs
@@ -194,6 +233,43 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c
      if (ids.loop !== undefined) {
        const { text: condition, at } = emitted.get(loopCondition)
        return `${out.slice(0, at)}${G}.v(${G}.m(${ids.loop}) ? false : ${condition})${out.slice(at + condition.length)}`
+diff --git a/oracle-gaps/stream.mjs b/oracle-gaps/stream.mjs
+index 014347f4e61612ead5d944b0cc8ea07b6f27f0f9..a42da842cc142526f61edbe8f1caf87cab562067 100644
+--- a/oracle-gaps/stream.mjs
++++ b/oracle-gaps/stream.mjs
+@@ -187,11 +187,8 @@ function violationLines(message) {
+  * the config `--config` named, relative to the package: Vitest would
+  * discover another config or none, so the replay names it too.
+  */
+-export function baselineLines(files, config, platform = process.platform) {
+-  const vitest =
+-    config === undefined
+-      ? [`vitest`, `run`]
+-      : [`vitest`, `run`, `--config`, config]
++export function baselineLines(files, _config, platform = process.platform) {
++  const rerun = (file) => [`bun`, `test`, `./${file}`]
+   return files.flatMap(({ file, ordinary, replays = true, failure, tests }) => {
+     const name = `${file}${ordinary ? ` (ordinary)` : ``}`
+     const ran = tests.filter(
+@@ -213,7 +210,7 @@ export function baselineLines(files, config, platform = process.platform) {
+           `baseline`,
+           `fail ${name}: ${tests.length === 0 ? `did not load` : `failed outside its tests`}: ${codeSpan(escapeControls(failure.split(`\n`)[0]))}`,
+         ),
+-        ...(replays ? replayLines([...vitest, file], platform) : []),
++        ...(replays ? replayLines(rerun(file), platform) : []),
+       ]
+     const message = first.message ?? ``
+     return [
+@@ -226,8 +223,7 @@ export function baselineLines(files, config, platform = process.platform) {
+       ...(replays
+         ? replayLines(
+             [
+-              ...vitest,
+-              file,
++              ...rerun(file),
+               ...(first.names === undefined
+                 ? []
+                 : [`-t`, escapeControls(replayPattern(first.names))]),
 diff --git a/package.json b/package.json
 index 3c63028b49ef90b0b2513f45878d1d5bca6ceab9..553f741fdea1b86c0a04b329df40f78b7e249c07 100644
 --- a/package.json
@@ -207,9 +283,20 @@ index 3c63028b49ef90b0b2513f45878d1d5bca6ceab9..553f741fdea1b86c0a04b329df40f78b
    },
    "bin": {
 diff --git a/src/oracle-property.ts b/src/oracle-property.ts
-index adf1abf0d434c6e23e7216cc569a71e387bc9c21..afe0b303a4fd9e149f694cdacd3be3d7992aa630 100644
+index adf1abf0d434c6e23e7216cc569a71e387bc9c21..76c83f6dd2eb62c9c0dc27a96c01f0605abf34a5 100644
 --- a/src/oracle-property.ts
 +++ b/src/oracle-property.ts
+@@ -298,8 +298,8 @@
+  * through `oracleProperty` (maintainer decision, 2026-11-11).
+  */
+ import { AsyncLocalStorage } from 'node:async_hooks'
+-import { appendFileSync, existsSync } from 'node:fs'
+-import { dirname, join, relative } from 'node:path'
++import { appendFileSync } from 'node:fs'
++import { relative } from 'node:path'
+ import { inspect, isDeepStrictEqual, types } from 'node:util'
+ import fc from 'fast-check'
+ import * as vitestApi from 'vitest'
 @@ -381,6 +381,7 @@ export function differs(
  }
  
@@ -305,7 +392,53 @@ index adf1abf0d434c6e23e7216cc569a71e387bc9c21..afe0b303a4fd9e149f694cdacd3be3d7
          const where = `observation ${observations.length} (${JSON.stringify(checkpoint)})`
          try {
            // Checked, and encoded only for the determinism test.
-@@ -2600,11 +2637,24 @@ function generatedTests<THistory, TExpected, TPlan>(
+@@ -2429,39 +2466,17 @@ function commandOf(
+   }
+ }
+ 
+-/**
+- * The command that runs the package's bin, through the package manager that
+- * ran the tests (npm and pnpm name it to every child in
+- * `npm_config_user_agent`): `pnpm exec`, whose shims npx cannot run on
+- * Windows; `yarn run`; or `npx --no --`, which never downloads a package and
+- * passes every argument on (npm itself reads `-t` and `--config` otherwise).
+- */
+-function replayCommand(): string {
+-  const agent = process.env.npm_config_user_agent ?? ``
+-  return agent.startsWith(`pnpm/`)
+-    ? `pnpm exec oracle-replay`
+-    : agent.startsWith(`yarn/`)
+-      ? `yarn run oracle-replay`
+-      : `npx --no -- oracle-replay`
+-}
++/** The command that reruns a test file: Bun runs `vitest` imports itself. */
++const replayCommand = (): string => `bun test`
+ 
+ /**
+- * The test file a printed command names: the running file, relative to its
+- * repository's root (the nearest directory with a `.git` entry), so the line
+- * runs as printed from any directory of the repository, on any machine
+- * (maintainer decision, 2026-12-10). Outside a repository it is relative to
+- * the directory the run started in; outside a test file it names none.
++ * The test file a printed command names, relative to the directory the run
++ * started in, with the `./` that makes `bun test` take it as one file and not
++ * as a filter; outside a test file it names none.
+  */
+ function replayFileArgs(): ReadonlyArray<string> {
+   const path = expect.getState().testPath
+-  if (path === undefined) return []
+-  // A path that starts with `-` would read as an option.
+-  const word = (at: string) => (at.startsWith(`-`) ? `./${at}` : at)
+-  for (let dir = dirname(path); ; dir = dirname(dir)) {
+-    if (existsSync(join(dir, `.git`))) return [word(relative(dir, path))]
+-    if (dirname(dir) === dir) break
+-  }
+-  return [word(relative(process.cwd(), path) || path)]
++  return path === undefined ? [] : [`./${relative(process.cwd(), path)}`]
+ }
+ 
+ /** The lines that print a command under `label`: one per shell on Windows. */
+@@ -2600,11 +2615,24 @@ function generatedTests<THistory, TExpected, TPlan>(
      let firstKind: string | undefined
      const keeps = (kind: string) => (firstKind ??= kind) === kind
      return async (history: THistory) => {
@@ -331,7 +464,7 @@ index adf1abf0d434c6e23e7216cc569a71e387bc9c21..afe0b303a4fd9e149f694cdacd3be3d7
          if (
            keeps(
              error instanceof OracleModelError
-@@ -2703,7 +2753,7 @@ function generatedTests<THistory, TExpected, TPlan>(
+@@ -2703,7 +2731,7 @@ function generatedTests<THistory, TExpected, TPlan>(
      random: boolean,
    ) => {
      // Vitest's clock for the test is already running.

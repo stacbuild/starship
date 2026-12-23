@@ -24,9 +24,7 @@ const workersFor = (checks: ReadonlyArray<PackageCheck>): number => {
     : Math.max(FEWEST_WORKERS, Math.min(MOST_WORKERS, availableParallelism()));
 };
 
-const setVitestEnvironment = ({ env }: Pick<NodeJS.Process, "env">): void => {
-  env["TEST"] = "true";
-  env["VITEST"] = "true";
+const setTestEnvironment = ({ env }: Pick<NodeJS.Process, "env">): void => {
   env["NODE_ENV"] ??= "test";
 };
 
@@ -111,7 +109,7 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   });
 };
 
-setVitestEnvironment(process);
+setTestEnvironment(process);
 const checks = readChecks(readFileSync(STDIN, "utf8"));
 if (checks.length > 0) {
   run(checks);

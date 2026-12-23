@@ -1,3 +1,5 @@
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const own = (subpath: string): string =>
@@ -13,3 +15,12 @@ export const ENGINE_FILES = {
   vitest: own("oracle/engine/vitest"),
   manifest: own("package.json"),
 } as const;
+
+const SHIPPED = "oracle/tanstack-oracles";
+
+export const tanstackDirectory = (): string => {
+  const shipped = join(dirname(ENGINE_FILES.manifest), SHIPPED);
+  return existsSync(shipped)
+    ? shipped
+    : dirname(realpathSync(Bun.resolveSync("@tanstack/oracles/package.json", import.meta.dir)));
+};

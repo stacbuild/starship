@@ -2,14 +2,14 @@ import { mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BunPlugin } from "bun";
 import { INSTALLED, READ_NODE_ENV } from "./bundling.ts";
-import { ENGINE_FILES } from "./engine-files.ts";
+import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
 import { GUARDED_MODULES } from "./guards.ts";
 import { GUARDED, findInstalledModules, installedModulesSource } from "./installed-modules.ts";
 import { typescriptSubset } from "./typescript-subset.ts";
 
 const PROVIDED = "starship-engine";
 const FRAMEWORK =
-  /(?:^|\/node_modules\/)@tanstack\/oracles(?:\/dist\/esm\/index\.js|(?:\/dist\/esm)?\/route(?:\.js)?)?$/;
+  /(?:(?:^|\/node_modules\/)@tanstack\/oracles(?:\/route)?|\/(?:@tanstack\/|tanstack-)oracles\/dist\/esm\/(?:index|route)\.js)$/;
 const SHARED = /^(?:effect|fast-check)(?:\/|$)/;
 const FRAMEWORK_OWNER =
   /(?:@stacbuild\/starship\/oracle|@tanstack\/oracles\/dist\/esm)\/index\.js$/;
@@ -29,9 +29,7 @@ const guardedSource = (name: string): string => {
 const providedSources = (
   installed: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, () => string> => {
-  const oracles = dirname(
-    realpathSync(Bun.resolveSync("@tanstack/oracles/package.json", dirname(ENGINE_FILES.compile))),
-  );
+  const oracles = tanstackDirectory();
   const library = JSON.stringify(`${oracles}/dist/typescript/lib/typescript.cjs`);
   return new Map([
     ["framework", () => `export * from ${JSON.stringify(`${oracles}/src/index.ts`)};`],
@@ -80,11 +78,17 @@ const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
   };
 };
 
-const compile = async (root: string, engine: string, aot: boolean): Promise<void> => {
+const compile = async (root: string, engine: string): Promise<void> => {
   const building = `${engine}.${process.pid}`;
+  const program = {
+    outfile: building,
+    aot: true,
+    aotAllowCodeFromDisk: true,
+    autoloadPackageJson: true,
+    autoloadTsconfig: true,
+    runtime: false,
+  };
   mkdirSync(dirname(engine), { recursive: true });
-  const quick = { outfile: building, autoloadPackageJson: true, autoloadTsconfig: true };
-  const native = { ...quick, aot: true, aotAllowCodeFromDisk: true };
   try {
     await Bun.build({
       entrypoints: [
@@ -99,7 +103,7 @@ const compile = async (root: string, engine: string, aot: boolean): Promise<void
       plugins: [engineModules(await findInstalledModules(root))],
       define: READ_NODE_ENV,
       minify: { syntax: true, whitespace: true, identifiers: false },
-      compile: aot ? native : quick,
+      compile: program,
     });
     renameSync(building, engine);
   } finally {
@@ -107,8 +111,8 @@ const compile = async (root: string, engine: string, aot: boolean): Promise<void
   }
 };
 
-const [root, engine, mode] = process.argv.slice(2);
+const [root, engine] = process.argv.slice(2);
 if (root === undefined || engine === undefined) {
-  throw new Error("usage: compile.ts <workspace root> <engine file> [--aot]");
+  throw new Error("usage: compile.ts <workspace root> <engine file>");
 }
-await compile(realpathSync(root), engine, mode === "--aot");
+await compile(realpathSync(root), engine);

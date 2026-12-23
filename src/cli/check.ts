@@ -39,10 +39,8 @@ export type RunCheckOptions = {
   readonly explicitOnly?: ReadonlyArray<CheckStep> | undefined;
   readonly allowAsyncSteps?: boolean | undefined;
   readonly checkLint?: boolean | undefined;
-  readonly checkOracle?: boolean | undefined;
   readonly checkSkills?: boolean | undefined;
   readonly bunVersion?: string | undefined;
-  readonly peerInstalled?: ((name: string) => boolean) | undefined;
 };
 
 type RunDagOptions = {
@@ -87,7 +85,6 @@ export type FastCheckResult = CliResult & {
   readonly config: StarshipConfig | undefined;
   readonly blocksAll: boolean;
   readonly blocksLint: boolean;
-  readonly blocksOracle: boolean;
 };
 
 export function runFastCheck(root: string, options: RunCheckOptions = {}): FastCheckResult {
@@ -101,7 +98,6 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: undefined,
       blocksAll: false,
       blocksLint: false,
-      blocksOracle: false,
     };
   }
   const wants = new Set<CheckStep>(["setup", ...requested]);
@@ -112,10 +108,8 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
     steps: wants,
     explicitOnly: options.explicitOnly,
     checkLint: options.checkLint ?? wants.has("lint"),
-    checkOracle: options.checkOracle ?? wants.has("oracle"),
     checkSkills: options.checkSkills,
     bunVersion: options.bunVersion,
-    peerInstalled: options.peerInstalled,
   });
 
   if (notEnabled !== undefined && !setup.blocksAll) {
@@ -126,7 +120,6 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: setup.config,
       blocksAll: false,
       blocksLint: setup.blocksLint,
-      blocksOracle: setup.blocksOracle,
     };
   }
 
@@ -145,13 +138,12 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: setup.config,
       blocksAll: true,
       blocksLint: true,
-      blocksOracle: true,
     };
   }
 
   const sections = [setupSection(setup), ...stepSections(steps)];
   const failures = sections.reduce((total, section) => total + section.failures, 0);
-  const exitCode = setup.blocksLint || setup.blocksOracle ? 2 : failures === 0 ? 0 : 1;
+  const exitCode = setup.blocksLint ? 2 : failures === 0 ? 0 : 1;
   return {
     exitCode,
     stdout: `${sections.flatMap((section) => section.lines).join("\n")}\n`,
@@ -159,7 +151,6 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
     config: setup.config,
     blocksAll: false,
     blocksLint: setup.blocksLint,
-    blocksOracle: setup.blocksOracle,
   };
 }
 

@@ -486,7 +486,7 @@ that cannot rename every file in one PR stages the rest with a sunset
      (`oracle/pure-model`) bans ambient time, randomness, and timers in it.
    - **Histories, driver, and check:** fast-check (`fc`) generates legal
      histories, including call sequences and data-driven schedules
-     (`scheduleFrom`) on a controlled clock (`useOracleClock`). Constructed
+     (`scheduleFrom`) on a controlled clock (`runOracleEffect`). Constructed
      histories enter every declared state on every run. The driver calls the
      real entry point (with Effect `Layer` fakes at external boundaries and
      isolated real Postgres where the host provides them) and records

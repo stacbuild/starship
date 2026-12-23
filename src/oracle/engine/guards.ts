@@ -1,10 +1,13 @@
-import { handOver } from "./hand-over.ts";
 import { countUntilSettled, countWithCallback } from "./outside-work.ts";
 import { PATH_MODULES } from "./package-directory.ts";
+import { refuseCall } from "./refused-calls.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
 
 type Refusal = { readonly what: string; readonly calls: ReadonlyArray<string> };
+
+const FIX =
+  "An oracle judges code in memory. Give the driver a fake, such as a Layer, and test the real call in a *.contract.test.ts file.";
 
 const PROCESS = "a child process";
 const THREAD = "a worker thread";
@@ -83,7 +86,7 @@ const refuse =
   (what: string, call: string): Wrap =>
   () =>
     function () {
-      return handOver(`an oracle starts ${what} (${call})`);
+      return refuseCall(`starts ${what} (${call})`, FIX);
     };
 
 const guardModule = (name: string): void => {

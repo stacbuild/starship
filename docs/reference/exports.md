@@ -101,26 +101,19 @@ extends, and with `Starship.effect()` it also requires the Effect plugin.
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/oracle` | The oracle runtime for `*.oracle.test.ts` files: the `@tanstack/oracles` API (`oracleProperty`, `differs`, `pass`, `scheduleFrom`, `useOracleClock`, and the rest), fast-check as `fc`, and `runOracleEffect`. |
+| `@stacbuild/starship/oracle` | The oracle runtime for `*.oracle.test.ts` files: the `@tanstack/oracles` API (`oracleProperty`, `differs`, `pass`, `scheduleFrom`, and the rest), fast-check as `fc`, and `runOracleEffect`. |
 | `@stacbuild/starship/oracle/route` | `oracleRoute`, `oracleRouteOf`, and `oracleFixedSeed` without Node built-ins, for modules that run in a browser or a native app. |
-| `@stacbuild/starship/oracle/vitest` | `createOracleVitestConfig` and `renderOracleVitestConfig`, for a custom `--config` that adds setup files. |
 | `@stacbuild/starship/oracle/runner` | `runOracle` and `parseOracleArgs`: the gap check behind `starship oracle`. |
 | `@stacbuild/starship/oracle/lock` | `checkOracleLock`, `writeOracleLock`, and `extractOracleLaws`: the law lock behind `starship check`, `starship oracle lock`, and `starship laws`. Each record `extractOracleLaws` returns carries the law's `file`, `line`, and static `owns` list. `wordDiff` and `wordHunks` mark changed words, and `ORACLE_LAWS_DIFF_COMMAND` names the review command a lock diff points at. |
 | `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. `starship lint` loads the plugin automatically when `Starship.oracle()` is in `packs`. |
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at, including `oracle/law-readability`, `oracle/no-redundant-callee-law`, and `oracle/no-sibling-law-sprawl`. |
 | `@stacbuild/starship/oracle/files` | The test-file grammar from `core` that the runner and the oracle lint rules share: the globs, `TEST_KINDS`, `testKindOf`, the classifiers, `isSourceFile`, `isDeclarationFile`, and `SOURCE_EXTENSIONS`. |
-| `@stacbuild/starship/oracle/node-path-hook` | The Node module resolution hook that lets `starship oracle` load the Vitest and fast-check installed beside Starship in a package that declares neither, and keeps the Linux kernel version out of the evidence key. It needs Node 22.15.0 or later. |
 | `@stacbuild/starship/oracle/engine/compile`, `/main`, `/package`, `/worker`, `/owners`, `/framework`, `/vitest` | The files `starship oracle` compiles [the Bun engine](cli.md#the-bun-engine) from. They are subpaths so that Starship finds its own files, and they have no types. Do not import them. |
 
-`@tanstack/oracles`, Vitest, fast-check, and esbuild are optional peer dependencies of
-`@stacbuild/starship`: a repository that turns on `Starship.oracle()` installs them beside
-Starship, and every other repository skips them. Only `@stacbuild/starship/oracle`,
-`@stacbuild/starship/oracle/route`, and `starship oracle` load them; `starship check`, `lint`,
-`dag`, `explain`, and `init` run without them. When one is missing and the config declares
-`Starship.oracle()` or a package holds an oracle file, `starship oracle` exits 2 and prints the
-`bun add` command that installs all four. `starship next` returns the same command, as a `Setup`
-objective or as the `install` line of the `oracle` rung. Oracle files import them only through
-`@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
+The package holds its own patched copy of `@tanstack/oracles`, so a repository installs neither that
+package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/oracle/route`, and
+`starship oracle` load it. Oracle files import it only through `@stacbuild/starship/oracle`
+(`oracle/no-direct-tanstack`).
 
 ## context
 

@@ -114,7 +114,7 @@ Do not accept or reject a behavioral claim from reading code alone.
 | Wrong product behavior | A failing oracle history or focused probe on the same path. |
 | A check that passes when it should fail | A wrong implementation or corrupted trace that the check accepts. |
 | Missing generator coverage | Reach counts or a sample showing that the regime never occurs. |
-| Async or lifecycle | Controlled promises, events, or a controlled clock (`useOracleClock`, `scheduleFrom`), not timing alone. |
+| Async or lifecycle | Controlled promises, events, or a controlled clock (`runOracleEffect`, `scheduleFrom`), not timing alone. |
 | Work or performance | Deterministic counts, not elapsed time. |
 | Docs or maintainability | Direct source evidence and a focused check. |
 

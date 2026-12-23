@@ -3,11 +3,11 @@ import { pathToFileURL } from "node:url";
 import type { InstrumentedSites } from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
 import { installedModules } from "starship-engine:installed-modules";
 import type { InstalledModule } from "starship-engine:installed-modules";
-import { HandOver } from "./hand-over.ts";
 import { createLeanSites } from "./lean-sites.ts";
 import type { Bundle } from "./messages.ts";
 import type { LeanSites } from "./sites.ts";
 import { SITES } from "./sites.ts";
+import { StaleEngine } from "./stale-engine.ts";
 
 type ImportMeta = {
   readonly url: string;
@@ -31,7 +31,7 @@ export type LoadedFile = {
 const installedModule = (key: string): Promise<InstalledModule> => {
   const load = installedModules.get(key);
   return load === undefined
-    ? Promise.reject(new HandOver(`${key} is not compiled into this engine`, true))
+    ? Promise.reject(new StaleEngine(`${key} is not compiled into this engine`))
     : load();
 };
 

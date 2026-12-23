@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { checksAsked } from "./engine/engine.testkit.ts";
 import {
   ADULT,
   E2E_TIMEOUT_MS,
   adultOracle,
   capture,
   clampOracle,
-  fakeNode,
   fixturePackage,
   lines,
   run,
@@ -193,17 +192,12 @@ function strictRun(
   strictPackages: ReadonlyMap<string, StrictOwnership>,
   strictOwnership = false,
 ) {
-  const report = join(root, "results.json");
-  writeFileSync(
-    report,
-    JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
-  );
   const output = capture();
+  const report = { baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results };
   return run(root, {
     cwd: pkg,
     io: output.io,
-    node: fakeNode(root),
-    env: { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report },
+    fake: { results: JSON.stringify(report) },
     strictPackages,
     strictOwnership,
   }).then((result) => ({
@@ -431,7 +425,7 @@ describe("starship oracle mutates production files only", () => {
     const result = await strictRun(root, pkg, killed, new Map());
     expect(result.exitCode).toBe(0);
     expect(result.report?.sources).toEqual(["src/adult.ts"]);
-    expect(readFileSync(join(root, "args.txt"), "utf8")).not.toContain("ages.testkit.ts");
+    expect(checksAsked(pkg)[0]?.args.join("\n")).not.toContain("ages.testkit.ts");
   });
 });
 

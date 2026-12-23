@@ -99,7 +99,7 @@ diff. This search is your main job.
   excluded file the change touches: a branch on a domain value, a calculation,
   or a policy constant there is unowned business logic. Name the pure module it
   belongs in and the law that should own it.
-- **Unchecked TypeScript in oracle files.** Vitest strips types without
+- **Unchecked TypeScript in oracle files.** Bun strips types without
   checking them. Check that the package's `tsconfig.json` covers the oracle
   files, and that its typecheck and `effect-tsgo` pass without `@ts-ignore` or
   `@ts-expect-error`.

@@ -9,12 +9,6 @@ import {
   run,
   scratchDirs,
 } from "./runner.testkit.ts";
-import {
-  GENERATED_CONFIG,
-  TOOLCHAIN_MODULES,
-  createReplayRewriter,
-  oracleGapsEnv,
-} from "./runner.ts";
 
 const scratch = scratchDirs();
 
@@ -45,7 +39,7 @@ function commandOf(line: string): string {
 
 describe("replay lines of a failing law", () => {
   test(
-    "each one starship oracle prints, and each oracle-replay line the law prints once rewritten, reruns the failing law without a host Vitest",
+    "the one starship oracle prints, and each one the failing law prints under `bun test`, run the failing law again",
     async () => {
       const root = scratch.make();
       const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
@@ -64,25 +58,16 @@ describe("replay lines of a failing law", () => {
       const printed = Bun.stripANSI(baseline.output)
         .split("\n")
         .map((line) => line.trim());
-      const rerunLine = printed.find((line) => /^Rerun: \S.* oracle-replay /.test(line));
-      const replayLine = printed.find((line) => /^Replay: .*_SEED=.* oracle-replay /.test(line));
+      const rerunLine = printed.find((line) => line.startsWith("Rerun: bun test "));
+      const replayLine = printed.find((line) => /^Replay: .*_SEED=.* bun test /.test(line));
       expect(rerunLine).toBeDefined();
       expect(replayLine).toBeDefined();
-
-      const rewrite = createReplayRewriter(
-        pkg,
-        GENERATED_CONFIG,
-        "node",
-        oracleGapsEnv({}, join(pkg, TOOLCHAIN_MODULES)),
-      );
-      const rerun = shell(commandOf(rewrite(rerunLine ?? "") ?? ""), root);
-      expect(rerun.output).toContain(
-        "oracle-replay: failed: 1 of 1 test in src/adult.oracle.test.ts",
-      );
-      expect(rerun.exitCode).toBe(1);
-      const replayed = shell(commandOf(rewrite(replayLine ?? "") ?? ""), root);
-      expect(replayed.output).toContain("oracle-replay: property failed: adult-at-eighteen");
-      expect(replayed.exitCode).toBe(1);
+      for (const line of [rerunLine, replayLine]) {
+        const again = shell(`cd ${pkg} && ${commandOf(line ?? "")}`, root);
+        expect(again.output).toContain("OracleViolation");
+        expect(again.output).toContain(" 1 fail");
+        expect(again.exitCode).toBe(1);
+      }
     },
     E2E_TIMEOUT_MS,
   );

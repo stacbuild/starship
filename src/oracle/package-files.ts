@@ -1,8 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { Option, Schema } from "effect";
-import { isOracleFile } from "./files.ts";
-import { SKIPPED_DIRS } from "./vitest.ts";
+import { SKIPPED_DIRS, isOracleFile } from "./files.ts";
 
 type PackageInfo = {
   readonly dir: string;

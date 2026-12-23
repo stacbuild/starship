@@ -21,12 +21,11 @@ import {
 } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 import { typescript } from "./syntax-nodes.ts";
 import { judgeAuthoredMutants } from "./authored.ts";
-import { bundleFile, bundleFiles } from "./bundling.ts";
+import { bundleFile, bundleFiles, failingBundle } from "./bundling.ts";
 import type { PackageCheck } from "./checks.ts";
 import { buildProblemOf } from "./error-text.ts";
 import type { Evidence } from "./evidence.ts";
 import { readEvidence } from "./evidence.ts";
-import { HandOver, isHandOver } from "./hand-over.ts";
 import type { InstrumentedPackage } from "./instrumenting.ts";
 import { instrumentPackage } from "./instrumenting.ts";
 import { createJudge } from "./judging.ts";
@@ -40,11 +39,11 @@ import {
   wholeFileOwners,
 } from "./ownership.ts";
 import type { PackageClient } from "./package-client.ts";
+import { isRefusal } from "./refusals.ts";
 import { writeReport } from "./report.ts";
 import type { Stream } from "./stream.ts";
 import { createStream, logNote } from "./stream.ts";
 import { createTally } from "./tally.ts";
-import { testFilesOf } from "./test-files.ts";
 import { createTrials } from "./trials.ts";
 import { findMistyped, isUnnoticedSchemaMistake, withTypeErrors } from "./type-rejections.ts";
 import { planTypecheck } from "./typecheck.ts";
@@ -54,6 +53,8 @@ import { openOracleFile } from "./unmutated.ts";
 export type CheckOutput = { readonly stdout: string; readonly stderr: string };
 
 const LISTED_NAMES = 10;
+const UNREAD =
+  "it has no oracleProperty call with an owns list that the engine can read, so none of its laws judges a mutant";
 const PROGRESS_EVERY = 25;
 
 const selectAuthored = (
@@ -107,33 +108,31 @@ const unmutatedLine = ({ first, second, baseline }: Evidence): string => {
 const byNumber = (a: JudgedMutant, b: JudgedMutant): number =>
   (a.number ?? 0) - (b.number ?? 0) || a.source.localeCompare(b.source);
 
-const bundleAll = async (
-  files: ReadonlyArray<string>,
-  pkg: string,
-  code: ReadonlyMap<string, string>,
-): Promise<ReadonlyArray<Bundle>> => {
+const unlessRefused = async <Value>(
+  building: Promise<Value>,
+  otherwise: (problem: string) => Value | Promise<Value>,
+): Promise<Value> => {
   try {
-    return await bundleFiles(files, pkg, code);
+    return await building;
   } catch (error) {
-    if (isHandOver(error)) {
+    if (isRefusal(error)) {
       throw error;
     }
-    return Promise.all(files.map((file) => bundleOrHandOver(file, code)));
+    return otherwise(buildProblemOf(error).message);
   }
 };
 
-const bundleOrHandOver = async (
-  file: string,
+const bundleOrFail = (file: string, code: ReadonlyMap<string, string>): Promise<Bundle> =>
+  unlessRefused(bundleFile({ file, replaced: code }), (problem) => failingBundle(file, problem));
+
+const bundleAll = (
+  files: ReadonlyArray<string>,
+  pkg: string,
   code: ReadonlyMap<string, string>,
-): Promise<Bundle> => {
-  try {
-    return await bundleFile({ file, replaced: code });
-  } catch (error) {
-    throw isHandOver(error)
-      ? error
-      : new HandOver(`${file} does not build: ${buildProblemOf(error).message}`);
-  }
-};
+): Promise<ReadonlyArray<Bundle>> =>
+  unlessRefused(bundleFiles(files, pkg, code), () =>
+    Promise.all(files.map((file) => bundleOrFail(file, code))),
+  );
 
 const chooseFirstFiles = (
   options: GapOptions,
@@ -147,7 +146,7 @@ const chooseFirstFiles = (
   const ownersAt = (source: string, position: number): ReadonlyArray<string> => [
     ...owners.at(source, position).owners,
   ];
-  const files = firstPassFiles({
+  return firstPassFiles({
     testFiles,
     oracleFiles,
     owners: firstPassOwners({
@@ -162,12 +161,8 @@ const chooseFirstFiles = (
         ),
       ]),
     }),
-    ordinary: options.ordinary,
+    ordinary: false,
   });
-  if (files.some((file) => !oracleFiles.has(file))) {
-    throw new HandOver("the engine does not judge ordinary test files");
-  }
-  return files;
 };
 
 const describeBaseline = (
@@ -192,14 +187,28 @@ const describeBaseline = (
   };
 };
 
+const whyUnread = (file: string, code: ReadonlyMap<string, string>): Promise<string> =>
+  unlessRefused(
+    bundleFile({ file, replaced: code }).then(() => UNREAD),
+    (problem) => problem,
+  );
+
+const describeUnread = (file: string, failure: string): BaselineFile => ({
+  file,
+  ordinary: true,
+  replays: false,
+  failure,
+  laws: undefined,
+  tests: [],
+});
+
 const logBaseline = (
   stream: Stream,
   baseline: ReadonlyArray<BaselineFile>,
   evidence: Evidence,
-  config: string | undefined,
 ): void => {
   for (const line of [
-    ...baselineLines(baseline, config),
+    ...baselineLines(baseline),
     verdictLine(baseline),
     ...blockedLines(baseline),
     unmutatedLine(evidence),
@@ -210,10 +219,10 @@ const logBaseline = (
 
 export const checkPackage = async (
   options: GapOptions,
-  { root, isExhaustive, confirmsRejections }: PackageCheck,
+  { root, oracleFiles: listed, isExhaustive, confirmsRejections }: PackageCheck,
   client: PackageClient,
 ): Promise<CheckOutput> => {
-  const { pkg, out, config, only } = options;
+  const { pkg, out, only } = options;
   const authored = options.mutants === undefined ? [] : loadAuthored(options.mutants);
   const relative = (file: string): string => relativeWithin(pkg, file) ?? file;
 
@@ -221,9 +230,8 @@ export const checkPackage = async (
   rmSync(join(out, "error.log"), { force: true });
   const stream = createStream();
   stream.log(logNote(out));
-  stream.log(streamLine("config", config ?? "none, Vitest's default discovery"));
 
-  const testFiles = testFilesOf(pkg, config);
+  const testFiles = listed.map((file) => join(pkg, file)).toSorted();
   const { sources, declarations } = declarationsIn(typescript, pkg, options.sources, testFiles);
   const oracleFiles = new Set(declarations.keys());
   const authoredSources = authored.map(({ source }) => source);
@@ -302,6 +310,13 @@ export const checkPackage = async (
     }
   }
 
+  const unread = Promise.all(
+    testFiles
+      .filter((file) => !oracleFiles.has(file))
+      .map(async (file) => describeUnread(relative(file), await whyUnread(file, code))),
+  );
+  unread.catch(failure.reject);
+
   const owners = needsProgram ? ownersIn(await orFailure(client.owners)) : ownersOfFiles(asked);
   nameMutants(pkg, sources, declarations, mutants, owners);
   const queued = keyAndSelect(mutants, { only, sample: options.sample, sources });
@@ -343,8 +358,11 @@ export const checkPackage = async (
     runs.flatMap((file) => file.runs()),
     firstFiles.length + evidence.judging.length,
   );
-  const baseline = firstFiles.map((file) => describeBaseline(file, evidence, owners, relative));
-  logBaseline(stream, baseline, evidence, config);
+  const baseline = [
+    ...firstFiles.map((file) => describeBaseline(file, evidence, owners, relative)),
+    ...(await unread),
+  ];
+  logBaseline(stream, baseline, evidence);
 
   const results: Array<JudgedMutant> = [];
   let gaps = 0;

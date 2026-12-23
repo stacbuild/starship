@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, relative } from "node:path";
+import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
 import type { BunPlugin } from "bun";
-import { HandOver } from "./hand-over.ts";
 import type { Bundle } from "./messages.ts";
 
 type BundleRequest = {
@@ -39,13 +39,14 @@ const resolveFrom = (specifier: string, importer: string): string => {
 
 const leaveInstalled = (
   onInstalled: BundleRequest["onInstalled"],
-  onUnsupported: (reason: string) => void,
+  onVitest: (importer: string) => void,
 ): BunPlugin => ({
   name: "leave-installed-packages",
   setup: (build) => {
     build.onResolve({ filter: /^[^./#]/ }, ({ path, importer }) => {
       if (VITEST.test(path)) {
-        onUnsupported(`${importer} imports ${path}`);
+        onVitest(importer);
+        return { path, external: true };
       }
       if (isBuiltin(path)) {
         return { path, external: true };
@@ -107,7 +108,7 @@ const build = async ({
   replaced,
   onInstalled,
 }: BuildRequest): Promise<ReadonlyArray<Bun.BuildArtifact>> => {
-  let unsupported: string | undefined;
+  let vitestUser: string | undefined;
   const { outputs } = await Bun.build({
     entrypoints: [...files],
     root,
@@ -115,8 +116,8 @@ const build = async ({
     format: "esm",
     target: "bun",
     plugins: [
-      leaveInstalled(onInstalled, (reason) => {
-        unsupported ??= reason;
+      leaveInstalled(onInstalled, (importer) => {
+        vitestUser ??= importer;
       }),
     ],
     files: Object.fromEntries(replaced),
@@ -127,8 +128,11 @@ const build = async ({
       "import.meta.glob": "__viteGlob",
     },
   });
-  if (unsupported !== undefined) {
-    throw new HandOver(unsupported);
+  if (vitestUser !== undefined) {
+    throw new Refusal(
+      `${vitestUser} imports Vitest, which the engine does not run`,
+      "Import oracleProperty and fc from @stacbuild/starship/oracle, and keep other tests out of the oracle file.",
+    );
   }
   return outputs;
 };
@@ -141,10 +145,20 @@ const bundleOf = async (
   const text = (await built?.text()) ?? "";
   const viteOnly = VITE_ONLY.exec(text)?.groups?.["name"]?.toLowerCase();
   if (viteOnly !== undefined) {
-    throw new HandOver(`${file} uses import.meta.${viteOnly}`);
+    throw new Refusal(
+      `${file} uses import.meta.${viteOnly}, which only Vite provides`,
+      "Read process.env, or pass the value in, so that the code runs without Vite.",
+    );
   }
   return { id, file, ...asFunction(text) };
 };
+
+export const failingBundle = (file: string, message: string): Bundle => ({
+  id: file,
+  file,
+  installed: [],
+  code: `(async function () { throw new Error(${JSON.stringify(message)}); })`,
+});
 
 export const bundleFile = async ({
   file,

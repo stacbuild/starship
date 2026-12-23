@@ -1,4 +1,4 @@
-import { handOver } from "./hand-over.ts";
+import { refuseCall } from "./refused-calls.ts";
 
 type SuiteFile = { readonly filepath: string };
 
@@ -68,6 +68,10 @@ export const expect = { getState: () => ({ testPath: registry.file.filepath }) }
 
 export const getCurrentSuite = () => ({ file: registry.file });
 
-const useTimers = (): never => handOver("an oracle uses fake timers (useOracleClock)");
+const useTimers = (): never =>
+  refuseCall(
+    "uses the fake timers of Vitest (useOracleClock)",
+    "Give the code a clock, or run it with runOracleEffect, whose TestClock moves only when the oracle moves it.",
+  );
 
 export const vi = { useFakeTimers: useTimers, useRealTimers: useTimers };

@@ -25,11 +25,6 @@ import {
 import { STARSHIP_CONFIG_FILE } from "../dag/index.ts";
 import type { LintReport } from "../lint/index.ts";
 import { decodeLintReport } from "../lint/index.ts";
-import {
-  missingOraclePeers,
-  oraclePeerInstallCommand,
-  oraclePeerInstalled,
-} from "../oracle/peers.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import type { CheckStep } from "./check-args.ts";
 import {
@@ -60,22 +55,19 @@ export type NextRun = { readonly exitCode: number; readonly report: string };
 export type NextCommandDeps = {
   readonly io?: OracleIo;
   readonly runLintReport?: (root: string) => Promise<NextRun>;
-  readonly runOracleReport?: (root: string, daemon: boolean) => Promise<NextRun>;
+  readonly runOracleReport?: (root: string) => Promise<NextRun>;
   readonly today?: string;
   readonly bunVersion?: string;
-  readonly peerInstalled?: (name: string) => boolean;
 };
 
-type NextFlags = { readonly json: boolean; readonly daemon: boolean; readonly help: boolean };
+type NextFlags = { readonly json: boolean; readonly help: boolean };
 
 type Session = {
   readonly root: string;
-  readonly daemon: boolean;
   readonly today: string;
   readonly bunVersion: string | undefined;
-  readonly peerInstalled: (name: string) => boolean;
   readonly runLintReport: (root: string) => Promise<NextRun>;
-  readonly runOracleReport: (root: string, daemon: boolean) => Promise<NextRun>;
+  readonly runOracleReport: (root: string) => Promise<NextRun>;
 };
 
 type Status = NextReport["status"];
@@ -84,17 +76,16 @@ type Remaining = NextReport["remaining"];
 
 const PACKAGE_NAME = "@stacbuild/starship";
 
-const NEXT_FLAGS: ReadonlySet<string> = new Set(["--json", "--daemon", "-h", "--help"]);
+const NEXT_FLAGS: ReadonlySet<string> = new Set(["--json", "-h", "--help"]);
 
 const NEXT_USAGE = [
-  "Usage: starship next [--json] [--daemon]",
+  "Usage: starship next [--json]",
   "",
   "Print the one objective that moves this repository toward Full Starship: a setup fix, a human",
   "gate, the top-ranked cluster of findings, or the next ladder rung. Exit 0 means Full Starship.",
   "",
   "Options:",
   "  --json      Print one JSON report (NextOutput) instead of text",
-  "  --daemon    Run the oracle step through the warm oracle daemon",
   "  -h, --help  Print this usage",
 ].join("\n");
 
@@ -130,10 +121,6 @@ const SETUP_COMMANDS: Partial<Record<SetupRuleId, (session: Session) => Readonly
             : [`bun add --dev --exact ${PACKAGE_NAME}@${starshipVersion()}`]),
           "bunx starship init",
         ],
-  "starship/oracle-peers": ({ peerInstalled }) => {
-    const command = oraclePeerInstallCommand(missingOraclePeers(peerInstalled));
-    return command === undefined ? [] : [command];
-  },
   "starship/bun-version": () => ["bun upgrade"],
   "starship/skills-links": () => ["bunx starship init"],
 };
@@ -143,7 +130,6 @@ function parseNextArgs(args: ReadonlyArray<string>): Result.Result<NextFlags, st
   return unknown === undefined
     ? Result.succeed({
         json: args.includes("--json"),
-        daemon: args.includes("--daemon"),
         help: args.includes("-h") || args.includes("--help"),
       })
     : Result.fail(`Unknown argument: ${unknown}`);
@@ -243,16 +229,12 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
   const { root } = session;
   const setup = checkSetup(root, {
     checkLint: true,
-    checkOracle: true,
     bunVersion: session.bunVersion,
-    peerInstalled: session.peerInstalled,
   });
   const config = setup.config;
   const ways = waysOf(config);
   const signalsOf = (budgets: boolean): RepoSignals | undefined =>
-    config === undefined
-      ? undefined
-      : repoSignals(root, config, { budgets, peerInstalled: session.peerInstalled });
+    config === undefined ? undefined : repoSignals(root, config, { budgets });
   if (config === undefined || setup.findings.length > 0) {
     return Result.succeed(
       reportOf({
@@ -361,7 +343,7 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
   }
 
   if (declaresOracle(config)) {
-    const oracleRun = await session.runOracleReport(root, session.daemon);
+    const oracleRun = await session.runOracleReport(root);
     const oracle =
       oracleRun.report.trim() === ""
         ? Result.succeed<OracleRunJson>({ exitCode: oracleRun.exitCode, packages: [] })
@@ -405,10 +387,10 @@ async function lintReportOf(root: string): Promise<NextRun> {
   }
 }
 
-function oracleReportOf(io: OracleIo): (root: string, daemon: boolean) => Promise<NextRun> {
-  return async (root, daemon) => {
+function oracleReportOf(io: OracleIo): (root: string) => Promise<NextRun> {
+  return async (root) => {
     const out: Array<string> = [];
-    const exitCode = await runOracleCommand(["--json", ...(daemon ? ["--daemon"] : [])], root, {
+    const exitCode = await runOracleCommand(["--json"], root, {
       stdout: (text) => {
         out.push(text);
       },
@@ -449,7 +431,7 @@ export async function runNextCommand(
   if (Result.isFailure(parsed)) {
     return fail(io, args.includes("--json"), parsed.failure, true);
   }
-  const { json, daemon, help } = parsed.success;
+  const { json, help } = parsed.success;
   if (help) {
     io.stdout(`${NEXT_USAGE}\n`);
     return 0;
@@ -457,10 +439,8 @@ export async function runNextCommand(
   try {
     const result = await evaluate({
       root: findRepoRoot(cwd),
-      daemon,
       today: deps.today ?? todayIsoDate(),
       bunVersion: deps.bunVersion,
-      peerInstalled: deps.peerInstalled ?? oraclePeerInstalled,
       runLintReport: deps.runLintReport ?? lintReportOf,
       runOracleReport: deps.runOracleReport ?? oracleReportOf(io),
     });

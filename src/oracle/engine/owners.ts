@@ -3,9 +3,7 @@ import { ownership } from "@tanstack/oracles/oracle-gaps/owners.mjs";
 import typescript from "starship-engine:typescript";
 import { stackOf } from "./error-text.ts";
 import type { FoundOwners, OwnersReply, OwnersRequest, PackageOwners } from "./ownership.ts";
-
-const isRefusal = (error: unknown): error is Error & { readonly fix: string } =>
-  Error.isError(error) && "fix" in error && typeof error.fix === "string";
+import { isRefusal } from "./refusals.ts";
 
 const programOf = (requests: ReadonlyArray<OwnersRequest>) => {
   const options = compilerOptions(typescript);

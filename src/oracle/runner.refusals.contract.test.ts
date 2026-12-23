@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { checksAsked } from "./engine/engine.testkit.ts";
 import {
   ADULT,
   E2E_TIMEOUT_MS,
@@ -12,8 +14,6 @@ import {
 } from "./runner.testkit.ts";
 
 const scratch = scratchDirs();
-
-const withoutEsbuild = (name: string): boolean => name !== "esbuild";
 
 afterEach(() => {
   scratch.dispose();
@@ -61,42 +61,85 @@ describe("runOracle refuses a package or fails its oracle before judging mutants
     E2E_TIMEOUT_MS,
   );
 
-  test("refuses a package with no source to mutate, before starting oracle-gaps", async () => {
+  test.each([
+    {
+      does: "starts a request",
+      body: adultOracle()
+        .replace(
+          '    observe("adult", isAdult(age));',
+          '    await fetch("http://localhost:9/age");\n    observe("adult", isAdult(age));',
+        )
+        .replace("driver: (age, observe)", "driver: async (age, observe)"),
+      says: "fetch",
+    },
+    {
+      does: "imports Vitest",
+      body: `import { vi } from "vitest";\nvoid vi;\n${adultOracle()}`,
+      says: "Vitest",
+    },
+    {
+      does: "reads import.meta.env",
+      body: `void import.meta.env.MODE;\n${adultOracle()}`,
+      says: "import.meta.env",
+    },
+  ])(
+    "refuses an oracle file that $does, naming the file and a way out",
+    async ({ body, says }) => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+        "src/adult.ts": ADULT,
+        "src/adult.oracle.test.ts": body,
+      });
+      const result = await run(root, { cwd: pkg, io: capture().io });
+      expect(result.exitCode).toBe(2);
+      expect(result.packages[0]?.status).toBe("refused");
+      const [refused = "", fix = ""] = result.packages[0]?.problems ?? [];
+      expect(refused).toStartWith("refused: ");
+      expect(refused).toContain("src/adult.oracle.test.ts");
+      expect(refused).toContain(says);
+      expect(fix).toStartWith("fix: ");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "refuses the fake clock of @tanstack/oracles, and names Effect's TestClock",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
+        "src/adult.ts": ADULT,
+        "src/adult.oracle.test.ts": lines(
+          'import { useOracleClock } from "@tanstack/oracles";',
+          adultOracle().replace(
+            '    observe("adult", isAdult(age));',
+            '    useOracleClock();\n    observe("adult", isAdult(age));',
+          ),
+        ),
+      });
+      mkdirSync(join(pkg, "node_modules/@tanstack"));
+      symlinkSync(
+        dirname(Bun.resolveSync("@tanstack/oracles/package.json", import.meta.dir)),
+        join(pkg, "node_modules/@tanstack/oracles"),
+      );
+      const result = await run(root, { cwd: pkg, io: capture().io });
+      expect(result.exitCode).toBe(2);
+      const [refused, fix] = result.packages[0]?.problems ?? [];
+      expect(refused).toContain("useOracleClock");
+      expect(fix).toContain("runOracleEffect");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test("refuses a package with no source to mutate, before asking the engine", async () => {
     const root = scratch.make();
     const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
       "lib/adult.oracle.test.ts": adultOracle({ owns: "lib/missing.ts#isAdult" }),
     });
-    const result = await run(root, {
-      cwd: pkg,
-      io: capture().io,
-      node: join(root, "no-such-node"),
-    });
+    const result = await run(root, { cwd: pkg, io: capture().io, fake: {} });
+    expect(checksAsked(pkg)).toEqual([]);
     expect(result.exitCode).toBe(2);
     expect(result.packages[0]?.status).toBe("refused");
     expect(result.packages[0]?.problems[0]).toContain("no source to mutate");
-  });
-
-  test("refuses to run oracle files without the oracle peers, naming the install command, and checks a package without oracle files anyway", async () => {
-    const root = scratch.make();
-    const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
-      "src/adult.ts": ADULT,
-      "src/adult.oracle.test.ts": adultOracle(),
-    });
-    const said: Array<string> = [];
-    const refused = await run(root, {
-      cwd: pkg,
-      io: capture((text) => said.push(text)).io,
-      peerInstalled: withoutEsbuild,
-    });
-    expect(refused).toEqual({ exitCode: 2, packages: [] });
-    expect(said.join("")).toContain("starship oracle: esbuild is not installed.");
-    expect(said.join("")).toContain("  bun add --dev --exact @tanstack/oracles@");
-
-    const plain = fixturePackage(join(root, "plain"), "@fixture/plain", { "src/adult.ts": ADULT });
-    const captured = capture();
-    const skipped = await run(root, { cwd: plain, io: captured.io, peerInstalled: () => false });
-    expect(skipped.exitCode).toBe(0);
-    expect(captured.stdout()).toContain("no *.oracle.test.ts files found, nothing to check");
   });
 
   test("refuses a target that is neither a package directory nor a workspace package name", async () => {

@@ -27,7 +27,6 @@ export {
   recordOracleFiniteReplay,
   recordOracleReplay,
   scheduleFrom,
-  useOracleClock,
   validateOraclePropertyRegistry,
   violation,
   withOracleFixedHistories,

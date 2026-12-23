@@ -18,3 +18,5 @@ export {
   testKindOf,
 } from "../core/index.ts";
 export type { TestKind } from "../core/index.ts";
+
+export const SKIPPED_DIRS: ReadonlyArray<string> = ["node_modules", "dist", "build", "coverage"];

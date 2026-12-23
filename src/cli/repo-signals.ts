@@ -13,15 +13,9 @@ import {
 } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, listRepoFiles, ownerDir } from "../dag/index.ts";
-import {
-  missingOraclePeers,
-  oraclePeerInstallCommand,
-  oraclePeerInstalled,
-} from "../oracle/peers.ts";
 
 type RepoSignalOptions = {
   readonly budgets: boolean;
-  readonly peerInstalled?: ((name: string) => boolean) | undefined;
 };
 
 const FILE_SIZE_PATHS = "**/src/**";
@@ -145,8 +139,6 @@ export function repoSignals(
     workspaces,
     rootDependencies: rootDependencies(root),
     maxCodeLines: options.budgets ? largest(root, files, FILE_SIZE_PATHS, codeLineCount) : 0,
-    oracleInstall: oraclePeerInstallCommand(
-      missingOraclePeers(options.peerInstalled ?? oraclePeerInstalled),
-    ),
+    oracleInstall: undefined,
   };
 }

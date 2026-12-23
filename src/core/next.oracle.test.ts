@@ -315,7 +315,7 @@ const RUNG_INPUTS: ReadonlyArray<RungObjectiveInput> = [
       target: "oracle",
       snippet: "lock: {},",
     },
-    install: "bun add --dev --exact vitest@4.1.12",
+    install: "bun add --dev --exact fast-check@4.11.0",
     skill: "oracles-review",
     verify: "starship check --only lock",
   },
@@ -1171,7 +1171,7 @@ const DB_DEPS: ReadonlySet<string> = new Set([
 
 const WORKSPACE_NAMES: ReadonlyArray<string> = ["@acme/w0", "@acme/w1", "@acme/w2", "@acme/w3"];
 
-const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 vitest@4.1.12";
+const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 fast-check@4.11.0";
 
 const E2E_WORKSPACE = "@acme/e2e";
 

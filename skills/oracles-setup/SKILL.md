@@ -38,10 +38,9 @@ Find out, and tell the developer:
 - Which test files exist and what each one proves. With `Starship.oracle()`,
   every test file names its kind (step 3), so a first session usually renames
   some.
-- The Node version on the machine and in CI. The gap check runs on Node, and
-  `starship oracle` needs Node 22.15 or later for its module resolution hook.
-  If CI runs an older Node, report it, and do not change CI without the
-  developer.
+- The Bun version on the machine and in CI. `starship oracle` needs Bun 1.5.0
+  or later. If CI runs an older Bun, report it, and do not change CI without
+  the developer.
 - The repository's TypeScript version. Do not change it.
 - Which coding agents the developer works with. Look for `.agents/skills/`,
   `.claude/skills/`, `AGENTS.md`, and `CLAUDE.md`.
@@ -53,28 +52,15 @@ that holds the oracle files, the way the repository declares Starship
 elsewhere (for example `bun add --dev --exact @stacbuild/starship`). Oracle
 files import its `@stacbuild/starship/oracle` subpath.
 
-`@stacbuild/starship` declares the oracle toolchain, `@tanstack/oracles`,
-`vitest`, `fast-check`, and `esbuild`, as optional peer dependencies, so a
-repository without oracles never installs it. Add the four as exact-pinned dev
-dependencies beside every `@stacbuild/starship` declaration, in the versions
-`peerDependencies` in `@stacbuild/starship`'s `package.json` allows:
-
-```sh
-bun add --dev --exact @tanstack/oracles@<version> vitest@<version> fast-check@<version> esbuild@<version>
-```
-
-Once `starship.config.ts` declares `Starship.oracle()` or a package holds an
-oracle file, `starship oracle` exits 2 while one is missing and prints this
-command with the versions Starship is tested with. Run the install, and tell
-the developer the versions you installed.
-
-Add nothing else for oracles:
+Add nothing else for oracles. Starship holds its own copy of
+`@tanstack/oracles` and runs the oracles on Bun. A repository that set up
+oracles before Starship 0.5.0 also declares `@tanstack/oracles`, `vitest`,
+`fast-check`, and `esbuild` for them: remove each one that nothing else in the
+repository uses.
 
 - Never import `@tanstack/oracles`, `fast-check`, `vitest`, or
   `@fast-check/vitest` directly, and never add `@fast-check/vitest`.
-  `@stacbuild/starship/oracle` re-exports what oracle files need, and
-  `starship oracle` loads Vitest for each package, so a package that holds
-  oracle files but does not declare Starship needs none of them. Lint reports
+  `@stacbuild/starship/oracle` re-exports what oracle files need. Lint reports
   a direct import of any of them, `vitest/config` included, in every file
   outside `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
 - Never install `eslint` or `@tanstack/eslint-plugin-oracles`. Starship lints
@@ -107,27 +93,17 @@ import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 A module that runs in a browser or a native app and only registers routes
 imports `@stacbuild/starship/oracle/route`, which loads no Node built-ins.
 
-**No Vitest config.** `starship oracle` generates one at
-`node_modules/.starship-oracle/vitest.config.mjs` in the package, from
-`createOracleVitestConfig()` in `@stacbuild/starship/oracle/vitest`. It includes
-exactly the oracle files `starship oracle` found in the package, never those
-of a nested package. A run rewrites the file only when its content changes,
-so an unchanged set of oracle files keeps the same config, and the gap
-check's SQLite evidence cache (`evidence.sqlite` in its state directory under
-the OS temporary directory) stays valid between cold runs. To keep
-that cache and the Bun engine between CI runs, add Starship's `oracle-cache` step: an action on
-GitHub Actions and Depot CI, and the `oracleCache()` module on TanStack Source, where the
+**No config file.** `starship oracle` finds the oracle files of a package
+itself, never those of a nested package. The first run in a repository builds
+the program that runs them, the Bun engine, in 3 to 20 s. To keep the engine
+between CI runs, add Starship's `oracle-cache` step: an action on GitHub Actions
+and Depot CI, and the `oracleCache()` module on TanStack Source, where the
 action does not work. The guide `docs/guides/cache-oracles.md` in the installed
-`@stacbuild/starship` package has a complete workflow for each. When the package needs a setup file (for
-`configureOracles`, below), write a config file that exports
-`createOracleVitestConfig({ setupFiles: [...] })` and pass it with
-`--config <file>` (relative to the package). Its include must cover every
-oracle file of the package: an oracle file the config leaves out fails the
-run.
+`@stacbuild/starship` package has a complete workflow for each.
 
-**Keep oracle files out of the ordinary test run.** An oracle file registers
-its tests through Vitest, and only the gap check runs it; E2E files run under
-the host's E2E runner. Exclude both globs from the package's ordinary test
+**Keep oracle files out of the ordinary test run.** Only the gap check tells
+whether an oracle is done, and it runs every oracle file itself; E2E files run
+under the host's E2E runner. Exclude both globs from the package's ordinary test
 command, so it runs contract tests only, and check the file list that command
 prints:
 
@@ -141,8 +117,7 @@ test command written in TypeScript.
 
 **Framework settings.** The defaults use the `ORACLE` environment prefix and
 accept every property id. Call `configureOracles` only to change that, in a
-Vitest setup file that runs before any oracle module loads. With another
-prefix, pass it to the lint rules and the gap check too:
+`*.testkit.ts` file that every oracle file imports first. With another prefix, pass it to the lint rules and the gap check too:
 `Starship.oxlint({ rules: { "oracle/replayable-seed": ["error", { envPrefix: "APP" }] } })` in
 `starship.config.ts`, and `starship oracle --env-prefix APP`.
 
@@ -305,7 +280,7 @@ true));` to an oracle file, run `starship lint <that file>`, see
 `oracle(oracle-property-only)`, and remove the line. Never disable a rule.
 `starship lint` ignores inline disable comments.
 
-**Typecheck.** Vitest strips types without checking them, so a passing gap
+**Typecheck.** Bun strips types without checking them, so a passing gap
 check does not prove that an oracle file typechecks. Keep oracle files inside
 the package's `tsconfig.json`, and run the package's typecheck and
 `effect-tsgo` after each edit. Do not hide an error with `@ts-ignore` or
@@ -327,8 +302,8 @@ belong to the maintainers: propose a law, never adopt or change one without
 their approval. The owned production code is yours to improve; every oracle
 passing is the review. Work oracle first: probe the real code, propose laws with their
 authority, make the oracle fail on a bug before fixing production, and never
-weaken or quarantine an oracle. Run oracles only through `starship oracle`
-(never Vitest alone); green is not done until it reports no gaps, and there
+weaken or quarantine an oracle. Run oracles through `starship oracle`, not
+`bun test` alone; green is not done until it reports no gaps, and there
 are no equivalent mutants. `oracles.lock` holds the approved laws: never edit
 it or run `starship oracle lock` without explicit user approval, and first print
 `bunx starship laws --diff` to the user verbatim. Skills: `oracles-explore`
@@ -387,7 +362,8 @@ rejects the recorded error.
 
 `starship oracle` runs every oracle file of a package through the gap check of
 `@tanstack/oracles`, then judges the run. It is also how you run the oracles:
-never run Vitest on its own.
+`bun test <file>` checks an oracle's laws and not the mutants, so use it only
+to replay a failure.
 
 ```sh
 starship oracle                 # the package that holds the working directory
@@ -417,13 +393,13 @@ It exits:
   passes, every calibration fails its wrong answer, every declared state is
   entered, and no gap is left; also when the package has no oracle files.
 - **1** when any of those fails (an oracle file that does not load, one whose
-  every test is skipped, one oracle-gaps reads as an ordinary test file, and
-  one a custom `--config` leaves out all fail), or any gap is left, or, under
+  every test is skipped, and one oracle-gaps reads as an ordinary test file all
+  fail), or any gap is left, or, under
   `--strict-ownership` or in a strict package, any mutant is unowned outside
   the package's exclusions. `--allow-gaps` reports gaps
   without failing, for exploration only. Never use it to call work done.
-- **2** when the run is refused, including an `--only` list that matches no
-  mutant. Do what the printed `fix:` line says.
+- **2** when the run is refused, such as an oracle that opens a network
+  connection or an `--only` list that matches no mutant. Do what the printed `fix:` line says.
 - **3** on an internal error of the gap check: report it with
   `<out>/error.log`, and do not change the oracle to get around it.
 - **130** or **143** when stopped.
@@ -436,37 +412,26 @@ Options:
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the
   [mutant gap search](#reference-docs) card describes.
-- `--engine node`: run the check on Node and Vitest. By default Starship's
-  compiled Bun engine runs it, and leaves to Node what it cannot run, such as
-  an oracle on `useOracleClock`; the log then says why.
 - `--recheck <on|off>`: repeat each rejection by a single history in modules
   loaded anew. It is on when `CI` is set and off elsewhere.
 - `--exhaustive`: judge every mutant by whole runs, a check of the Bun engine
   itself. Use it when you doubt a verdict; it takes 10 to 20 times as long.
-- `--daemon`: keep a warm per-package daemon while you iterate on gaps that
-  Node checks. CI and the final run stay cold, the default.
-- `--stop-daemon`: stop the warm daemon of each package, then exit.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
   checked. Strict packages (step 3) get this without the flag.
 - `--json`: one JSON report on stdout instead of the stream, with each
   package's `replays` lines.
-- `--test-timeout <ms>`: Vitest's per-test limit for the baseline and every
-  mutant (65000 by default). A Vitest config's `testTimeout` does not apply:
-  the gap check sets the limit.
+- `--test-timeout <ms>`: the time limit of each test, for the baseline and
+  every mutant (65000 by default).
 - `--env-prefix <name>`: the replay variables' prefix, when
   `configureOracles` changes it.
-- `--source <a,b>`, `--config <file>`, `--contexts <n>`, `--out <dir>`: the
-  files to mutate (by default every production file under `src/` and every
-  file the `owns` entries name), the Vitest config, the number of worker threads
-  (warm Vitest contexts on Node), and the report directory.
+- `--source <a,b>`, `--contexts <n>`, `--out <dir>`: the files to mutate (by
+  default every production file under `src/` and every file the `owns` entries
+  name), the number of worker threads, and the report directory.
 
-Each `replay:` line runs the Vitest installed beside Starship, and each
-`Replay:` and `Rerun:` line runs Starship's `oracle-replay`, with the run's
-config from the package directory, so each works in a package that declares
-no Vitest. Paste it into a shell as printed. `oracle-replay` exits 0 only when
-the law the line names ran and passed, and says `never ran` when the line
-selects nothing.
+Each `replay:`, `Replay:`, and `Rerun:` line is a `bun test` command that runs
+the one failing test from its package directory. Paste it into a shell as
+printed.
 
 **Act on results as they arrive.** A run can take minutes. Start it in the
 background with its output in a log at a path of its own, record its process

@@ -1,12 +1,12 @@
 import "./install-guards.ts";
 import "./framework.ts";
+import { relative } from "node:path";
 import fc from "fast-check";
 import type { CaseTable } from "./case-table.ts";
 import { watchCases } from "./case-watch.ts";
 import { installClocks } from "./clocks.ts";
 import { recordUnhandled, runCopy } from "./copy.ts";
 import { stackOf } from "./error-text.ts";
-import { enterOwner, handOverReason, isHandOver } from "./hand-over.ts";
 import { installHistories } from "./histories.ts";
 import { rememberGlobals } from "./isolation.ts";
 import { keepModules } from "./kept-modules.ts";
@@ -26,9 +26,11 @@ import { installObservers } from "./observing.ts";
 import { captureOutput, capturedOutput } from "./output.ts";
 import { enterPackage } from "./package-directory.ts";
 import { createRecording } from "./recording.ts";
+import { forgetRefusedCall, refusedCall } from "./refused-calls.ts";
 import type { SearchedFile } from "./search.ts";
 import { searchCases } from "./search.ts";
 import { claimTest } from "./shared-run.ts";
+import { isStale } from "./stale-engine.ts";
 
 type OpenPackage = PackageSetup & { readonly probeSites: ReadonlySet<number> };
 
@@ -56,7 +58,6 @@ const enter = (owner: OpenPackage): void => {
   }
   entered = owner;
   enterPackage(owner.directory);
-  enterOwner(owner.directory);
   if (owner.seed === undefined) {
     delete process.env[owner.seedVariable];
   } else {
@@ -87,7 +88,8 @@ const openBundle = async ({ task, bundle, ...request }: RunnerTask): Promise<Ope
 const runUnmutated = async (
   { file, owner, code }: OpenBundle,
   task: WholeRun | SharedRun,
-): Promise<FinishedCopy> => {
+): Promise<TaskReply> => {
+  forgetRefusedCall();
   const records = task.kind === "share" || task.records;
   const recording = records ? createRecording(owner.probeSites) : undefined;
   code.lean.reset(null, Infinity, owner.probeSites);
@@ -103,7 +105,14 @@ const runUnmutated = async (
     horizon: undefined,
     claim: task.kind === "share" ? (tests) => claimTest(task.counters, tests) : undefined,
   });
-  return { ...ran, output: capturedOutput() };
+  const refused = refusedCall();
+  return refused === undefined
+    ? { kind: "finished", copy: { ...ran, output: capturedOutput() } }
+    : {
+        kind: "refused",
+        cause: `${relative(owner.directory, file)} ${refused.call}`,
+        fix: refused.fix,
+      };
 };
 
 const runMutant = async (
@@ -164,7 +173,7 @@ const run = async (request: RunnerTask): Promise<TaskReply> => {
   switch (task.kind) {
     case "share":
     case "whole":
-      return { kind: "finished", copy: await runUnmutated(opened, task) };
+      return runUnmutated(opened, task);
     case "copy":
       return { kind: "finished", copy: await runMutant(opened, task) };
     case "search":
@@ -174,12 +183,10 @@ const run = async (request: RunnerTask): Promise<TaskReply> => {
 
 const answer = async (request: RunnerTask): Promise<TaskReply> => {
   try {
-    const reply = await run(request);
-    const reason = handOverReason();
-    return reason === undefined ? reply : { kind: "hand over", reason, stale: false };
+    return await run(request);
   } catch (error) {
-    return isHandOver(error)
-      ? { kind: "hand over", reason: error.message, stale: error.stale }
+    return isStale(error)
+      ? { kind: "stale", missing: error.message }
       : { kind: "failed", error: stackOf(error) };
   }
 };
