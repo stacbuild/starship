@@ -8,8 +8,8 @@ rule and ranked fixes. The host keeps its runtime: Starship runs no Postgres, br
 
 ## Requirements
 
-- Bun 1.5.0 or later: `starship lint` runs its built-in `bun lint`, and `starship oracle` runs your oracles on it.
-- `@effect/tsgo` when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
+- Bun 1.5.0 or later: Starship runs its built-in `bun check`, `bun fmt`, and `bun lint`, and runs your oracles on it.
+- `@effect/tsgo` 0.68.0 or later when `Starship.effect()` is in `packs`: it checks types and Effect diagnostics in one pass.
 - Starship is `0.x`: a minor release can change a rule, so pin the exact version and read [CHANGELOG.md](https://github.com/stacbuild/starship/blob/main/CHANGELOG.md).
 
 ## Install
@@ -39,8 +39,9 @@ export default Starship.define({
 ```
 
 ```sh
-bunx starship check        # setup, ledgers, DAG, tsconfig, context, prose, dead code, lock, lint, and oracles
-bunx starship check --fast # repo-wide checks only (when CI runs lint and oracle per workspace)
+bunx starship check        # everything: setup, ledgers, DAG, tsconfig, context, prose, dead code, lock, types, format, lint, oracles
+bunx starship check --fast # everything but the oracles
+bunx starship typecheck    # types, and Effect diagnostics with Starship.effect(), in every workspace
 bunx starship lint         # Oxlint compiled automatically from starship.config.ts
 bunx starship oracle       # every *.oracle.test.ts file through the gap check
 bunx starship next         # the one next objective toward Full Starship; exit 0 when none is left

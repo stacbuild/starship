@@ -1,14 +1,9 @@
 # Run Starship in CI
 
-Run `starship check` on every pull request and push to `main`, or split it into three parallel CI
-jobs using `--fast`:
-
-| Command | Fails on |
-| :--- | :--- |
-| `starship check` | Setup, ledgers, DAG, tsconfig, context, prose, dead code, oracle lock, lint, and oracles (all enabled steps) |
-| `starship check --fast` | Setup, ledgers, DAG, tsconfig, context, prose, dead code, and oracle lock (uncached repo-wide checks) |
-| `starship lint` | Lint errors, rules or files Oxlint cannot run, `bunfig.toml` `[lint]` overrides, and unlinted test files |
-| `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
+Run `starship check` on every pull request and push to `main`. It is the whole quality bar of the
+workspace in one command: types and Effect diagnostics, format, lint, boundaries, dead code, ledgers,
+the oracle lock, and every oracle. Your pipeline adds only the tasks your repository owns, such as
+`test` and `build`.
 
 The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5.0 or later.
 [Share oracle results](cache-oracles.md) also has a complete TanStack Source workflow.
@@ -16,15 +11,50 @@ The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5
 ## starship check
 
 ```yaml
-- uses: oven-sh/setup-bun@v2
-  with:
-    bun-version: 1.5.0
-- run: bun install --frozen-lockfile
-- run: bunx starship check
+check:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v7
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.5.0
+    - run: bun install --frozen-lockfile
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.5.0 # x-release-please-version
+    - run: bunx starship check
+    - run: bunx turbo run test build
 ```
 
-Never cache its result. A sunset falls due on a date or when a `command` or `semver` trigger turns
-true, with no change in the repository, so only an uncached run notices.
+### What a monorepo no longer declares
+
+`starship check` runs once, from the root, over every declared workspace. Delete what it replaces:
+
+| Delete | Replaced by |
+| :--- | :--- |
+| `typecheck` and `effect` scripts and Turbo tasks (`bun check`, `effect-tsgo tsc --noEmit`) | The `typecheck` step |
+| `format:check` (`bun fmt --check`) | The `format` step |
+| `lint` scripts and Turbo tasks (`starship lint`) | The `lint` step |
+| `oracle` scripts and Turbo tasks (`starship oracle`) | The `oracle` step |
+| `vitest`, `@tanstack/oracles`, `fast-check`, and `esbuild`, when only oracles used them, and `setup-node` | The Bun engine of `starship oracle` |
+
+Each workspace keeps its `tsconfig.json`, its `test` script, and a `build` script when it builds
+something. `turbo.json` keeps `test` and `build`. With `Starship.effect()`, keep `@effect/tsgo` in the
+root `devDependencies`.
+
+### Run the oracles in their own job
+
+When the oracles take longer than the rest, split them off:
+
+| Job | Fails on |
+| :--- | :--- |
+| `starship check --fast` | Every step but the oracles |
+| `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
+
+`starship check --fast` also fits a pre-push hook.
+
+### Never cache the result
+
+Do not make `starship check` a cached Turbo task. A sunset falls due on a date or when a `command`
+or `semver` trigger turns true, with no change in the repository, so only an uncached run notices.
 
 A due sunset fails the check. On a deploy from `main`, it warns instead, so a hotfix never waits on
 a sunset owner. `starship check` warns instead of failing when any of these hold:
@@ -37,15 +67,11 @@ Pull requests still fail, so the next change to the repository hands the decisio
 sunset's owner. Orphaned paths, schema errors, and failing trigger commands fail in every mode.
 Pass `--skip-commands` only where a `command` trigger cannot run.
 
-## starship lint
+## What the lint step guarantees
 
-```yaml
-- run: bunx starship lint
-```
-
-`starship lint` runs `bun lint --flavor=oxlint --type-aware --no-inline-config` with the JSON
-config compiled automatically from `starship.config.ts`. Two guards make a green run mean the
-whole config ran:
+The `lint` step runs `starship lint`, which is
+`bun lint --flavor=oxlint --type-aware --no-inline-config` with the JSON config compiled
+automatically from `starship.config.ts`. Two guards make a green run mean the whole config ran:
 
 - **Inline config is off.** `--no-inline-config` ignores every `oxlint-disable` comment, so a rule
   turns off only through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset
@@ -58,6 +84,8 @@ Type-aware rules need the repository's `tsconfig.json` and `@types/bun`, so inst
 before the lint step.
 
 ## starship oracle
+
+A job of its own looks like this:
 
 ```yaml
 oracle:

@@ -21,9 +21,9 @@ bun install
 bun run check
 ```
 
-`bun run check` runs the same nine steps as CI: typecheck, Effect diagnostics, lint, tests,
-oracles, build, format check, the rules reference check, and `starship check`. Run `bun fmt`
-before each commit.
+`bun run check` runs the same steps as CI: `starship check --fast` (types, Effect diagnostics,
+format, lint, and the repository checks), tests, oracles, build, the action bundle check, and the
+rules reference check. Run `bun fmt` before each commit.
 
 ## Add or change a rule
 

@@ -16,13 +16,13 @@ into zones, one per module under `src/`.
 | [`src/dag`](src/dag/) | `core` | config loader, workspace discovery, the shared tracked-file listing, manifest edge checks, cycle search, `starship dag` output |
 | [`src/lint`](src/lint/) | `core` | Oxlint layers (boundaries, bugs, style, testing, prose, packs), `toOxlintConfig`, the Starship JS plugin rules (I/O walls, test kinds, and E2E included), their refactoring steering (file anatomy, branch sites, cognitive complexity, kind-pair moves, guard notes), `evaluateAdapterLocks`, the `bun lint` runner and its JSON report decoder (`report.ts`) |
 | [`src/context`](src/context/) | `core` | context-plane file checks and the prose check over every text file |
-| [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution and the tsconfig floor check |
+| [`src/tsconfig`](src/tsconfig/) | `core`, `dag` | tsconfig `extends` resolution, the tsconfig floor check, and the list of projects `starship typecheck` checks (`projects.ts`) |
 | [`src/deadcode`](src/deadcode/) | `core`, `dag`, `tsconfig` | source scanning, specifier resolution, entries, the reachability graph, and the dead-code check |
 | [`src/effect`](src/effect/) | nothing | Effect Oxlint rules and their workspace scope |
 | [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, gap runner, the Bun engine that runs the gap check ([below](#oracle-engine)), law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts`), oracle Oxlint rules (test-kind placement, the plain-rule check of `readability.ts`, and the package-wide call graph and law index behind `oracle/no-redundant-callee-law` and `oracle/no-sibling-law-sprawl` included) |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
 | [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint and ownership waivers, quarantines |
-| [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), skill links, and command output |
+| [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`), the type check (`typecheck.ts`) and format check (`format.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), skill links, and command output |
 
 `effect` and `oracle` read the workspace table from plain JSON rule options.
 `effect` stays free of `core`; `oracle` imports it only for the test-file

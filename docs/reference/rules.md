@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 97 rules, grouped below by the export that reports them.
+Starship ships 100 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -16,7 +16,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 12 |
 | `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 8 |
+| `@stacbuild/starship/cli` | 11 |
 
 ## `@stacbuild/starship/core`
 
@@ -1475,7 +1475,7 @@ fixed:   law "tokens" owns src/tokens.ts and states the three promises as bullet
 
 ### `starship/bun-version`
 
-Starship lint uses bun lint built into Bun 1.5.0 and later.
+Starship runs the bun check, bun fmt, and bun lint built into Bun 1.5.0 and later.
 
 Fixes:
 
@@ -1485,7 +1485,7 @@ Fixes:
 Example:
 
 ```text
-finding: bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4
+finding: Starship needs Bun 1.5.0 or later, and this is Bun 1.4.4
 fixed:   Bun 1.5.0 active on PATH
 ```
 
@@ -1595,4 +1595,51 @@ Example:
 ```text
 finding: coverage.exempt lists admin.ticketFairyEvent, which an E2E test now covers
 fixed:   coverage.exempt no longer lists admin.ticketFairyEvent
+```
+
+### `starship/type-error`
+
+A type error or an Effect diagnostic is a mistake the compiler already found, and lint, oracles, and tests run without checking types.
+
+Fixes:
+
+- `[care]` Fix the code or its type at the line the error names. Narrow with a check or decode with an Effect Schema instead of adding `as`, `!`, or `@ts-expect-error`.
+
+Example:
+
+```text
+finding: packages/model/src/order.ts(4,14): error TS2322: Type 'string' is not assignable to type 'number'.
+fixed:   export const total: number = Number.parseInt(raw, 10);
+```
+
+### `starship/typecheck-run`
+
+A type checker that cannot start checks nothing, so its failure must not read as a clean typecheck.
+
+Fixes:
+
+- `[safe]` With `Starship.effect()`, install the checker at the workspace root: `bun add --dev --exact @effect/tsgo`.
+- `[care]` Run `starship typecheck` and fix the problem it prints.
+
+Example:
+
+```text
+finding: Starship.effect() is in packs, and @effect/tsgo is not installed
+fixed:   @effect/tsgo in the root devDependencies
+```
+
+### `starship/unformatted`
+
+One formatter with one config keeps layout out of every diff and review.
+
+Fixes:
+
+- `[safe]` Run `bun fmt --no-script` at the repository root and commit the result.
+- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`.
+
+Example:
+
+```text
+finding: packages/model/src/order.ts needs formatting
+fixed:   bun fmt --no-script rewrites packages/model/src/order.ts
 ```

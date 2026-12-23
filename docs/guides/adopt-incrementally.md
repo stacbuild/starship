@@ -2,8 +2,8 @@
 
 An existing repository can adopt Starship one rung at a time and keep its folder layout. The rungs
 below follow the order `starship next` walks, from the ledgers up through architecture, static
-checks, oracles, and context docs. Every step ends with `starship check` and `starship lint`
-passing, so it can merge on its own. A greenfield repository can take most rungs in its first
+checks, oracles, and context docs. Every step ends with `starship check` passing, so it can merge
+on its own. A greenfield repository can take most rungs in its first
 commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBugs`, `lintStyle`,
 `deadCode`, `testing`, and `prose` at their defaults.
 
@@ -66,7 +66,16 @@ its step below. `Starship.define` requires `Starship.boundaries()` or `Starship.
 A `tooling` workspace may depend on any kind, so the DAG check passes while it still proves that
 every workspace is declared, every declaration names a real workspace, and the graph has no cycle.
 With only the boundaries rung, `starship lint` runs the boundary rules alone and skips type
-information. Wire `starship check` into CI now, uncached (see [CI](ci.md)).
+information. `starship check` also checks types and format from the first day, so before you wire it
+into CI:
+
+1. Run `bunx starship typecheck` and fix what it reports. It checks every `tsconfig.json` in a
+   declared workspace.
+2. Run `bun fmt` and commit the result on its own. List generated files in `ignorePatterns` of the
+   `[fmt]` section in `bunfig.toml`.
+
+Then run `starship check` in CI, uncached (see [CI](ci.md)), and delete the `typecheck`, `lint`,
+`format:check`, and `oracle` scripts and Turbo tasks it replaces.
 
 ## 2. Ledgers: sunsets and papercuts
 
@@ -175,7 +184,8 @@ Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 ## 9. Effect
 
 Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
-the Effect plugin automatically. Name the packages that run Effects or own the runtime in `hosts`,
+the Effect plugin automatically, and `starship typecheck` moves from `bun check` to `effect-tsgo tsrs`,
+which also reports the Effect diagnostics. Install it with `bun add --dev --exact @effect/tsgo`. Name the packages that run Effects or own the runtime in `hosts`,
 and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
 
 Once a `vendor` workspace exists, set `Starship.effect({ banVendorTransport: true })`, so vendor

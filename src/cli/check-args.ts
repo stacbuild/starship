@@ -10,13 +10,15 @@ export const CHECK_STEPS = [
   "deadcode",
   "e2e",
   "lock",
+  "typecheck",
+  "format",
   "lint",
   "oracle",
 ] as const;
 
 export type CheckStep = (typeof CHECK_STEPS)[number];
 
-export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = [
+export const SYNC_CHECK_STEPS: ReadonlyArray<CheckStep> = [
   "setup",
   "ledgers",
   "dag",
@@ -27,6 +29,10 @@ export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = [
   "e2e",
   "lock",
 ];
+
+export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = CHECK_STEPS.filter(
+  (step) => step !== "oracle",
+);
 
 const CHECK_STEP_SET: ReadonlySet<string> = new Set(CHECK_STEPS);
 

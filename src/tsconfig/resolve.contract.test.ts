@@ -51,6 +51,7 @@ describe("resolveTsconfig", () => {
       },
       paths: undefined,
       isSolution: false,
+      references: [],
     });
   });
 

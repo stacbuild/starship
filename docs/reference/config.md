@@ -327,7 +327,9 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules and automatically loads the Effect Oxlint plugin.
+Turns on the `starship-effect/*` rules, automatically loads the Effect Oxlint plugin, and makes
+[`starship typecheck`](cli.md#typecheck) run `effect-tsgo tsrs` instead of `bun check`, so Effect
+diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |

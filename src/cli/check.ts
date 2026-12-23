@@ -6,7 +6,7 @@ import { checkPapercuts, DEFAULT_PAPERCUTS_FILE, triagePapercuts } from "../pape
 import { checkSunsets, DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
 import type { StarshipConfig } from "../core/index.ts";
 import type { CheckStep } from "./check-args.ts";
-import { FAST_CHECK_STEPS } from "./check-args.ts";
+import { SYNC_CHECK_STEPS } from "./check-args.ts";
 import type { StepReports } from "./check-reports.ts";
 import { collectCheckReports, judgeDagFindings, NO_SUNSETS } from "./check-reports.ts";
 import { e2eSection } from "./e2e.ts";
@@ -26,7 +26,13 @@ import {
   tsconfigSection,
 } from "./sections.ts";
 
-export { CHECK_STEPS, FAST_CHECK_STEPS, parseCheckArgs, shouldWarnDue } from "./check-args.ts";
+export {
+  CHECK_STEPS,
+  FAST_CHECK_STEPS,
+  parseCheckArgs,
+  shouldWarnDue,
+  SYNC_CHECK_STEPS,
+} from "./check-args.ts";
 export type { CheckStep, ParsedCheckArgs } from "./check-args.ts";
 export { enabledCheckSteps, judgeDagFindings, lockWorkspaces } from "./check-reports.ts";
 export type { DagVerdict } from "./sections.ts";
@@ -88,8 +94,8 @@ export type FastCheckResult = CliResult & {
 };
 
 export function runFastCheck(root: string, options: RunCheckOptions = {}): FastCheckResult {
-  const requested = options.steps ?? FAST_CHECK_STEPS;
-  const asyncRequested = requested.filter((step) => step === "lint" || step === "oracle");
+  const requested = options.steps ?? SYNC_CHECK_STEPS;
+  const asyncRequested = requested.filter((step) => !SYNC_CHECK_STEPS.includes(step));
   if (options.allowAsyncSteps !== true && asyncRequested.length > 0) {
     return {
       exitCode: 1,

@@ -6,9 +6,9 @@ only in how you declare workspaces.
 
 ## Requirements
 
-- Bun 1.5.0 or later. `starship lint` runs the `bun lint` built into Bun, and `starship oracle` runs
-  your oracles on Bun.
-- `@effect/tsgo`, only when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
+- Bun 1.5.0 or later. Starship runs the `bun check`, `bun fmt`, and `bun lint` built into Bun, and
+  `starship oracle` runs your oracles on Bun.
+- `@effect/tsgo` 0.68.0 or later in the root `devDependencies`, only with `Starship.effect()`.
 
 ## Install and scaffold
 
@@ -29,17 +29,21 @@ It also links the ten Starship skills into `.agents/skills/` and `.claude/skills
 into the installed package, so agents read the skills of the version you installed. Keep both
 directories out of `.gitignore` so every checkout has the links.
 
-Add the commands to `package.json`:
+Run `bun fmt` once: `starship check` fails on an unformatted file. To leave files out, list them in
+`ignorePatterns` of the `[fmt]` section in `bunfig.toml`.
+
+Add one script to the root `package.json`, next to the tasks only your repository has:
 
 ```json
 {
   "scripts": {
-    "lint": "starship lint",
-    "oracle": "starship oracle",
-    "starship:check": "starship check"
+    "check": "starship check && turbo run test build"
   }
 }
 ```
+
+`starship check` runs the types, format, lint, boundaries, and oracles of every workspace. A
+workspace needs no `typecheck`, `lint`, `format:check`, or `oracle` script of its own.
 
 ## starship.config.ts
 
@@ -180,6 +184,12 @@ A clean `starship check` verifies Starship setup and runs every enabled check en
 ✓ context: 3 file(s) valid
 ✓ prose: clean across 12 file(s) (3 markdown)
 ✓ deadcode: 6 file(s) reachable, 0 unused export(s)
+✓ typecheck: 2 project(s) pass bun check
+✓ format: every file is formatted
+
+$ starship lint
+
+✓ check: passed
 ```
 
 ## Fix a finding
@@ -236,13 +246,12 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
 | Layout and boundaries | The config schema and packs, the DAG check, `starship dag`, `starship explain`, per-kind lint rules, and zones | The directory layout and the kinds it declares |
 | Tests and oracles | The test-kind grammar and placement, test-integrity and anti-tautology lint rules, the I/O walls, the oracle runtime and `oracle/*` rules, `starship oracle`, and the oracle lock | Running `bun test`, test databases, and writing the oracle and contract tests |
 | E2E and post-deploy checks | The E2E lint rules and coverage check of `Starship.e2e()`, and the verification layers and bans in the [manifesto](manifesto.md) | E2E suites, PR previews, and post-deploy canaries |
-| TypeScript and dead code | The strict tsconfig presets, the tsconfig floor check, and the dead-code check | Its tsconfigs beyond the floor, entry points, and the code it deletes |
+| TypeScript, format, and dead code | The strict tsconfig presets, the tsconfig floor check, the type check, the format check, and the dead-code check | Its tsconfigs beyond the floor, its `[fmt]` settings, entry points, and the code it deletes |
 | Context, prose, and ledgers | Context checks, the prose check, ledger schemas, starter templates, and skills | Its docs, vocabulary, active sunsets, and papercuts |
 
 ## Troubleshooting
 
-- **Lint results differ from CI.** Run `starship lint` (or `bun run lint` with the script above),
-  never raw `bun lint` without a `lint` script. Raw `bun lint` runs without `--type-aware` and
+- **Lint results differ from CI.** Run `starship lint`, never raw `bun lint`. Raw `bun lint` runs without `--type-aware` and
   `--no-inline-config`, and skips the `--doctor` and unlinted test file checks.
 - **`starship check` reports `starship/stale-oxlint-config`.** Delete the standalone
   `oxlint.config.*` or `.oxlintrc.*` file after moving any `ignorePatterns`, `overrides`, or

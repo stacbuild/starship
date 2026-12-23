@@ -285,8 +285,8 @@ true));` to an oracle file, run `starship lint <that file>`, see
 
 **Typecheck.** Bun strips types without checking them, so a passing gap
 check does not prove that an oracle file typechecks. Keep oracle files inside
-the package's `tsconfig.json`, and run the package's typecheck and
-`effect-tsgo` after each edit. Do not hide an error with `@ts-ignore` or
+the package's `tsconfig.json`, and run `starship typecheck` after each edit:
+it covers Effect diagnostics too. Do not hide an error with `@ts-ignore` or
 `@ts-expect-error`.
 
 ## 4. Write the agent instructions

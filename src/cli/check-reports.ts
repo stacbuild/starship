@@ -140,6 +140,8 @@ export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep
     ["deadcode", plan.deadCode !== undefined],
     ["e2e", plan.e2e !== undefined],
     ["lock", oracleLockOf(config) !== undefined],
+    ["typecheck", true],
+    ["format", true],
     ["lint", true],
     ["oracle", declaresOracle(config)],
   ];

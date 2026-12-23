@@ -13,6 +13,9 @@ import { ruleIdOf } from "../lint/index.ts";
 import { owningWorkspace, repoRelative } from "../lint/rules/scope.ts";
 import type { OracleLockCheck } from "../oracle/lock.ts";
 import type { StepReports } from "./check-reports.ts";
+import type { FormatRun } from "./format.ts";
+import type { TypecheckRun } from "./typecheck.ts";
+import { distinctDiagnostics } from "./typecheck.ts";
 
 type Scope = NextFinding["scope"];
 
@@ -289,6 +292,63 @@ export function lintFindings(
     ];
   });
   return { findings, guards };
+}
+
+function typecheckRunFinding(message: string, file?: string): NextFinding {
+  return finding({
+    step: "typecheck",
+    rule: NEXT_RULES.typecheckRun,
+    group: ".",
+    file,
+    message,
+  });
+}
+
+export function typecheckFindings(
+  run: TypecheckRun,
+  policy: CompiledPolicy,
+): ReadonlyArray<NextFinding> {
+  if (run.status === "refused") {
+    return [typecheckRunFinding(run.problem)];
+  }
+  const failed = run.projects.filter(({ exitCode }) => exitCode !== 0);
+  return [
+    ...failed.flatMap(({ project, exitCode, output, diagnostics }) =>
+      diagnostics.length > 0
+        ? []
+        : [
+            typecheckRunFinding(
+              `${run.checker} exited ${exitCode} without a diagnostic: ${output}`,
+              project,
+            ),
+          ],
+    ),
+    ...distinctDiagnostics(failed).map(({ file, line, message }) => {
+      const scope = scopeOf(policy, file);
+      return finding({
+        step: "typecheck",
+        rule: NEXT_RULES.typeError,
+        group: scope.workspace ?? ".",
+        scope,
+        file,
+        line,
+        message,
+      });
+    }),
+  ];
+}
+
+function unformattedFinding(message: string, file?: string): NextFinding {
+  return finding({ step: "format", rule: NEXT_RULES.unformatted, group: ".", file, message });
+}
+
+export function formatFindings(run: FormatRun): ReadonlyArray<NextFinding> {
+  return run.exitCode === 0
+    ? []
+    : [
+        ...run.files.map((file) => unformattedFinding(`${file} needs formatting`, file)),
+        ...(run.problem === "" ? [] : [unformattedFinding(run.problem)]),
+      ];
 }
 
 export function lintRunFinding(exitCode: number): NextFinding {

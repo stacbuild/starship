@@ -169,8 +169,7 @@ editor.
 - **Give each oracle job its own `key`.** Two jobs or matrix legs with the same key replace each
   other's results. All jobs share the engine. On GitHub Actions, set
   `with: { key: oracle-${{ matrix.package }} }`. On TanStack Source, call `oracleCache({ key: "oracle-billing" })`.
-- **Put the step before `starship check` too** when you run it without `--fast`, because it then
-  runs the oracles.
+- **Put the step before `starship check`.** It runs the oracles unless you pass `--fast`.
 
 ### Another CI provider
 

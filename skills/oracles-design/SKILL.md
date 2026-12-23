@@ -507,8 +507,8 @@ option you have not used before.
 
 **Lint and typecheck as you go.** Run `starship lint` on each oracle file and
 each changed production file after you edit it, and again before you finish.
-Fix every report, and never disable a rule. Run the package's typecheck and
-`effect-tsgo` too: Bun strips types without checking them, so a passing run
+Fix every report, and never disable a rule. Run `starship typecheck` too,
+which covers Effect diagnostics: Bun strips types without checking them, so a passing run
 does not catch type errors. Do not hide errors with `@ts-ignore` or
 `@ts-expect-error`.
 

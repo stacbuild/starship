@@ -33,7 +33,7 @@ const INIT_KIND = "tooling";
 const EMPTY_PACKAGES = "    packages: {},\n";
 
 const FORMAT_NOTE =
-  "Starship wrote the created files in its own format; run your formatter (for example `bun fmt`) when the repository has a formatter config.";
+  "Starship wrote the created files in its own format; run `bun fmt` before `starship check`, which fails on an unformatted file.";
 
 function relativeSchemaUrl(fromFile: string, schemaPath: string): string {
   const rel = relative(dirname(fromFile), schemaPath).replaceAll("\\", "/");

@@ -213,7 +213,7 @@ describe("starship-lint runner", () => {
 describe("bunVersionProblem", () => {
   test("refuses a Bun without the built-in bun lint, the old canary included, and accepts 1.5.0 and later", () => {
     expect(bunVersionProblem("1.4.4")).toBe(
-      "bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4; run `bun upgrade`",
+      "Starship needs Bun 1.5.0 or later, and this is Bun 1.4.4; run `bun upgrade`",
     );
     expect(bunVersionProblem("1.4.6")).toBeDefined();
     expect(bunVersionProblem("1.5.0")).toBeUndefined();

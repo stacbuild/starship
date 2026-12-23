@@ -39,8 +39,10 @@ import {
   runFastCheck,
   runPapercutTriage,
   shouldWarnDue,
+  SYNC_CHECK_STEPS,
 } from "./check.ts";
 import { E2E_RULE_META } from "./e2e.ts";
+import { FORMAT_RULE_META, runFormatCheck } from "./format.ts";
 import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
@@ -49,6 +51,7 @@ import { oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
+import { runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
 
 const SCHEMA_TARGETS: ReadonlyArray<{
   readonly name: string;
@@ -138,7 +141,12 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
     { title: "@stacbuild/starship/oracle", rules: Object.values(ORACLE_RULE_META) },
     {
       title: "@stacbuild/starship/cli",
-      rules: [...Object.values(SETUP_RULE_META), ...Object.values(E2E_RULE_META)],
+      rules: [
+        ...Object.values(SETUP_RULE_META),
+        ...Object.values(E2E_RULE_META),
+        ...Object.values(TYPECHECK_RULE_META),
+        ...Object.values(FORMAT_RULE_META),
+      ],
     },
     { title: "starship.config.ts", rules: customRules(config).map(customRuleMeta) },
   ];
@@ -297,13 +305,14 @@ const USAGE = [
   "",
   "Commands:",
   "  check [--only <steps> | --fast] [--skip-commands] [--warn-due]",
-  "                                        Verify Starship setup and run every enabled check end to end (`--fast` skips lint and oracle for parallel CI)",
-  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, lint, oracle",
+  "                                        Verify Starship setup and run every enabled check end to end (`--fast` runs all but oracle)",
+  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, typecheck, format, lint, oracle",
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
   "  laws [--diff] [--brief | --full | --json] [--package <name>]",
   "                                        Print every oracle law by layer, package, and oracle file with its lock status (`--diff` prints only pending changes)",
   "  next [--json]                         Print the one next objective toward Full Starship (exit 0 when there is none)",
+  "  typecheck                             Type check every workspace: `effect-tsgo tsrs` with Starship.effect(), `bun check` without",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
@@ -318,6 +327,8 @@ const USAGE = [
 
 export type CheckCommandDeps = {
   readonly io?: OracleIo;
+  readonly runTypecheckStep?: (root: string) => Promise<number>;
+  readonly runFormatStep?: (root: string) => Promise<number>;
   readonly runLintStep?: (root: string) => Promise<number>;
   readonly runOracleStep?: (root: string) => Promise<number>;
   readonly checkSkills?: boolean;
@@ -347,8 +358,9 @@ export async function runCheckCommand(
   const selected: ReadonlyArray<CheckStep> =
     only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
   const explicitSetup = only !== undefined && only.includes("setup");
-  const wantsLint = selected.includes("lint");
-  const wantsOracle = selected.includes("oracle");
+  const wantsBunTools = ["typecheck", "format", "lint"].some((step) =>
+    selected.some((candidate) => candidate === step),
+  );
 
   const fastResult = runFastCheck(root, {
     today: deps.today,
@@ -357,7 +369,7 @@ export async function runCheckCommand(
     steps: selected,
     explicitOnly: only,
     allowAsyncSteps: true,
-    checkLint: wantsLint || explicitSetup,
+    checkLint: wantsBunTools || explicitSetup,
     checkSkills: deps.checkSkills,
     bunVersion: deps.bunVersion,
   });
@@ -372,13 +384,24 @@ export async function runCheckCommand(
   }
 
   const enabled = enabledCheckSteps(fastResult.config);
+  const runs = (step: CheckStep): boolean => selected.includes(step) && enabled.has(step);
+  const runTypecheckStep = deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io));
+  const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io));
   const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
   const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
 
   let maxExit = fastResult.exitCode;
   let streamed = false;
 
-  if (wantsLint && enabled.has("lint")) {
+  if (runs("typecheck")) {
+    streamed = true;
+    maxExit = Math.max(maxExit, await runTypecheckStep(root));
+  }
+  if (runs("format")) {
+    streamed = true;
+    maxExit = Math.max(maxExit, await runFormatStep(root));
+  }
+  if (runs("lint")) {
     if (fastResult.blocksLint) {
       io.stdout("- skipped lint (setup failed)\n");
     } else {
@@ -387,7 +410,7 @@ export async function runCheckCommand(
       maxExit = Math.max(maxExit, await runLintStep(root));
     }
   }
-  if (wantsOracle && enabled.has("oracle")) {
+  if (runs("oracle")) {
     streamed = true;
     io.stdout("\n$ starship oracle\n");
     maxExit = Math.max(maxExit, await runOracleStep(root));
@@ -433,7 +456,7 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     return runCheck(findRepoRoot(cwd), {
       runCommands: !skipCommands,
       warnDue: shouldWarnDue(warnFlag),
-      steps: only ?? FAST_CHECK_STEPS,
+      steps: only ?? SYNC_CHECK_STEPS,
       explicitOnly: only,
     });
   }

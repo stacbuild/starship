@@ -7,8 +7,14 @@ import type { NextReport, StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, NextOutput } from "../core/index.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
 import { lockWorkspaces } from "./check-reports.ts";
-import type { NextCommandDeps, NextRun } from "./index.ts";
-import { runCheckCommand, runInit, runNextCommand, starshipVersion } from "./index.ts";
+import type { FormatRun, NextCommandDeps, NextRun, TypecheckRun } from "./index.ts";
+import {
+  runCheckCommand,
+  runInit,
+  runNextCommand,
+  starshipVersion,
+  TYPECHECK_RULE_META,
+} from "./index.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 const TODAY = "2026-06-01";
@@ -21,6 +27,16 @@ const CLEAN_ORACLE: NextRun = {
   exitCode: 0,
   report: JSON.stringify({ exitCode: 0, packages: [] }),
 };
+
+const CLEAN_TYPES: TypecheckRun = { status: "checked", checker: "bun check", projects: [] };
+
+const CLEAN_FORMAT: FormatRun = { exitCode: 0, files: [], problem: "" };
+
+const unformattedIndex = async (): Promise<FormatRun> => ({
+  exitCode: 1,
+  files: ["src/index.ts"],
+  problem: "",
+});
 
 const BASE_PACKS: StarshipConfigInput["packs"] = [
   { pack: "core" },
@@ -136,6 +152,14 @@ async function runNext(
     },
     today: TODAY,
     bunVersion: "1.5.0",
+    checkTypes: async () => {
+      calls.push("typecheck");
+      return CLEAN_TYPES;
+    },
+    checkFormat: async () => {
+      calls.push("format");
+      return CLEAN_FORMAT;
+    },
     runLintReport: async () => {
       calls.push("lint");
       return CLEAN_LINT;
@@ -533,7 +557,7 @@ describe("starship next", () => {
     writeOracleLock(dir, lockWorkspaces(dir), {});
     const result = await runNext(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.calls).toEqual(["lint", "oracle"]);
+    expect(result.calls).toEqual(["typecheck", "format", "lint", "oracle"]);
     const report = reportOf(result.stdout);
     expect(report.status).toBe("done");
     expect(report.objective).toEqual({ _tag: "Done" });
@@ -627,6 +651,71 @@ describe("starship next", () => {
       rule: "starship/lint-run",
       findings: 1,
       verify: "starship lint",
+    });
+  });
+
+  test("a type error outranks an unformatted file and a lint finding, and a checker that cannot start is its own cluster", async () => {
+    const dir = makeRepo();
+    const typeError: TypecheckRun = {
+      status: "checked",
+      checker: "bun check",
+      projects: [
+        {
+          project: "tsconfig.json",
+          exitCode: 1,
+          output: "",
+          diagnostics: [
+            { file: "src/index.ts", line: 3, message: "src/index.ts(3,1): error TS2322: Wrong." },
+          ],
+        },
+      ],
+    };
+    const deps: NextCommandDeps = {
+      checkTypes: async () => typeError,
+      checkFormat: unformattedIndex,
+      runLintReport: lintOnce(
+        lintRun(1, [
+          { code: "eslint(no-debugger)", filename: "src/index.ts", line: 1, message: "`debugger`" },
+        ]),
+      ),
+    };
+    const report = reportOf((await runNext(dir, ["--json"], deps)).stdout);
+    expect(report.remaining).toEqual({ clusters: 3, findings: 3 });
+    expect(report.evaluated).toContain("typecheck");
+    expect(report.evaluated).toContain("format");
+    expect(report.objective).toMatchObject({
+      _tag: "Cluster",
+      step: "typecheck",
+      layer: "static",
+      fixClass: "blocking",
+      rule: "starship/type-error",
+      scope: { workspace: APP, kind: "tooling" },
+      files: [{ file: "src/index.ts", findings: 1 }],
+      fix: TYPECHECK_RULE_META["starship/type-error"].ways[0],
+      verify: "starship check --only typecheck",
+    });
+
+    const unformatted = reportOf(
+      (await runNext(dir, ["--json"], { checkFormat: unformattedIndex })).stdout,
+    );
+    expect(unformatted.objective).toMatchObject({
+      step: "format",
+      fixClass: "cosmetic",
+      rule: "starship/unformatted",
+      verify: "starship check --only format",
+    });
+
+    const refused = reportOf(
+      (
+        await runNext(dir, ["--json"], {
+          checkTypes: async () => ({ status: "refused", problem: "@effect/tsgo is not installed" }),
+        })
+      ).stdout,
+    );
+    expect(refused.objective).toMatchObject({
+      step: "typecheck",
+      rule: "starship/typecheck-run",
+      samples: [{ message: "@effect/tsgo is not installed" }],
     });
   });
 
