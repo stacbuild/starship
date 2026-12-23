@@ -42,7 +42,9 @@ already gets these variables, Starship needs nothing else:
 | `TURBO_TEAM` or `TURBO_TEAMID` | Your team or organization there |
 
 Any server with [Turborepo's Remote Cache API](https://turborepo.dev/docs/core-concepts/remote-caching)
-works. Starship was tested with [Depot Cache](https://depot.dev/docs/cache/integrations/turbo).
+works. Starship was tested with [Depot Cache](https://depot.dev/docs/cache/integrations/turbo),
+which answers 404 to a client whose `User-Agent` does not name `turbo`, so Starship sends
+`starship (turbo-compatible)`.
 
 - **CI:** Depot CI sets the three variables itself. In another CI, set them for the step that runs
   `starship oracle`.
