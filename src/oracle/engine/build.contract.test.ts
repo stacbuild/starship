@@ -5,7 +5,7 @@ import { Result } from "effect";
 import { oracleCache } from "../oracle-cache.ts";
 import { remoteEnv, startRemoteCache } from "../remote-cache.testkit.ts";
 import { scratchDirs, writeFiles } from "../runner.testkit.ts";
-import { enginePath, oracleEngine } from "./build.ts";
+import { builtAt, enginePath, oracleEngine } from "./build.ts";
 import {
   BUILT,
   buildIn,
@@ -95,15 +95,17 @@ describe("building the engine", () => {
     }
     const engine = writeOldEngine(await enginePath(root, cache), DAY_MS);
     writeFileSync(`${engine}.lock`, String(ENDED_PROCESS));
+    const staleSince = builtAt(engine);
 
     const one = buildIn(root, { cache });
     const other = buildIn(worktree(), { cache });
     const built = await Promise.all([
-      oracleEngine(one.build, true),
-      oracleEngine(other.build, true),
+      oracleEngine(one.build, staleSince),
+      oracleEngine(other.build, staleSince),
     ]);
 
     expect(built).toEqual([Result.succeed(engine), Result.succeed(engine)]);
+    expect(await oracleEngine(other.build, staleSince)).toEqual(Result.succeed(engine));
     expect([...one.told, ...other.told]).toEqual([BUILDING]);
     expect(readdirSync(dirname(engine))).toEqual(["oracle.aot"]);
     expect(readdirSync(engines).toSorted()).toEqual(

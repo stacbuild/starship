@@ -1,7 +1,7 @@
 import { Option, Result, Schema } from "effect";
 import { describeError, pumpLines } from "../streams.ts";
 import type { EngineBuild } from "./build.ts";
-import { oracleEngine } from "./build.ts";
+import { builtAt, oracleEngine } from "./build.ts";
 import type { PackageCheck } from "./checks.ts";
 import { checksText } from "./checks.ts";
 import { STALE_ENGINE } from "./stale-engine.ts";
@@ -116,12 +116,14 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
   };
 
   const ask = async (): Promise<void> => {
+    let staleSince = 0;
     for (const isRebuilt of [false, true]) {
       if (open.size > 0 && build.signals.received() === undefined) {
-        const engine = await oracleEngine(build, isRebuilt);
+        const engine = await oracleEngine(build, staleSince);
         if (Result.isFailure(engine)) {
           throw new Error(`the Bun engine did not build: ${engine.failure}`);
         }
+        staleSince = builtAt(engine.success);
         await askOnce(engine.success, isRebuilt);
       }
     }

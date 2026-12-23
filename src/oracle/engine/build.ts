@@ -142,6 +142,9 @@ const isAbandoned = (lock: string): boolean => {
   );
 };
 
+export const builtAt = (engine: string): number =>
+  statSync(engine, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+
 const place = (engine: string, bytes: Uint8Array): void => {
   const writing = `${engine}.${process.pid}`;
   writeFileSync(writing, bytes);
@@ -186,12 +189,11 @@ const obtain = async (build: EngineBuild, key: string, isStale: boolean): Promis
   removeUnused({ directory: join(cache.folder, ENGINES), most: KEPT_ENGINES });
 };
 
-const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> => {
+const buildOnce = async (build: EngineBuild, staleSince: number): Promise<string> => {
   const key = await engineKey(realpathSync(build.root));
   const engine = engineAt(build.cache, key);
   const lock = `${engine}.lock`;
-  const staleSince = isStale && existsSync(engine) ? statSync(engine).mtimeMs : 0;
-  const isReady = (): boolean => existsSync(engine) && statSync(engine).mtimeMs > staleSince;
+  const isReady = (): boolean => builtAt(engine) > staleSince;
   mkdirSync(dirname(engine), { recursive: true });
   while (!isReady()) {
     if (build.signals.received() !== undefined) {
@@ -203,7 +205,7 @@ const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> 
     if (takeLock(lock)) {
       try {
         if (!isReady()) {
-          await obtain(build, key, isStale);
+          await obtain(build, key, staleSince > 0);
         }
       } finally {
         rmSync(lock, { force: true });
@@ -219,10 +221,10 @@ const buildOnce = async (build: EngineBuild, isStale: boolean): Promise<string> 
 
 export const oracleEngine = async (
   build: EngineBuild,
-  isStale = false,
+  staleSince = 0,
 ): Promise<Result.Result<string, string>> => {
   try {
-    return Result.succeed(await buildOnce(build, isStale));
+    return Result.succeed(await buildOnce(build, staleSince));
   } catch (error) {
     return Result.fail(error instanceof Error ? error.message : String(error));
   }
