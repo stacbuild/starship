@@ -59,7 +59,7 @@ export type CaseSearch = OnBundle & {
 
 export type Task = SharedRun | WholeRun | MutantCopy | CaseSearch;
 
-export type RecordedHistories = {
+type RecordedHistories = {
   readonly changed: Int32Array;
   readonly calls: Int32Array;
   readonly observed: ReadonlyArray<string>;

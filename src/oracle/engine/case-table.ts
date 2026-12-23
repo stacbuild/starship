@@ -2,7 +2,7 @@ import { reproducibleRoutes } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { RecordedTest } from "./messages.ts";
 
-export type WorkBound = {
+type WorkBound = {
   readonly ratio: number;
   readonly calls: number;
   readonly outside: ReadonlySet<number>;

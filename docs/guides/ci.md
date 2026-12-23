@@ -84,6 +84,25 @@ oracle:
 for the engine: it judges every mutant on each run. [Cache oracle runs in CI](cache-oracles.md#cache-the-engine)
 says how.
 
+**One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
+checks every package in one program that shares the CPU cores. One run per package starts an engine
+for each and takes longer in total. With Turborepo, declare a root task, so that Turborepo skips the
+run when no file of the workspace changed:
+
+```json
+{
+  "tasks": {
+    "//#oracle": {}
+  }
+}
+```
+
+The task runs the `oracle` script of the root `package.json`, such as `"oracle": "starship oracle"`,
+with `turbo run oracle`. The engine keeps no results of its own between runs.
+
+**The second look.** When `CI` is set, the engine repeats each rejection by a single history in
+modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.
+
 **The evidence cache.** On Node, the gap check stores the evidence of each run in `evidence.sqlite`,
 in a state directory under the OS temporary directory, keyed by the package's real path. A later cold
 run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never

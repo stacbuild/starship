@@ -46,7 +46,7 @@ type JudgeInput = {
   readonly onResult: (result: JudgedMutant) => void;
 };
 
-export type Judge = {
+type Judge = {
   readonly judge: (mutant: Mutant, found: FoundRejection | undefined) => Promise<void>;
   readonly unconfirmed: () => ReadonlyArray<string>;
 };

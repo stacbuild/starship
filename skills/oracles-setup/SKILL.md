@@ -439,6 +439,10 @@ Options:
 - `--engine node`: run the check on Node and Vitest. By default Starship's
   compiled Bun engine runs it, and leaves to Node what it cannot run, such as
   an oracle on `useOracleClock`; the log then says why.
+- `--recheck <on|off>`: repeat each rejection by a single history in modules
+  loaded anew. It is on when `CI` is set and off elsewhere.
+- `--exhaustive`: judge every mutant by whole runs, a check of the Bun engine
+  itself. Use it when you doubt a verdict; it takes 10 to 20 times as long.
 - `--daemon`: keep a warm per-package daemon while you iterate on gaps that
   Node checks. CI and the final run stay cold, the default.
 - `--stop-daemon`: stop the warm daemon of each package, then exit.

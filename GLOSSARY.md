@@ -86,6 +86,8 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   would, such as one with a fake clock; Node then runs that check.
 - **Copy:** one run of an oracle file with one mutant switched on, or with
   none.
+- **Single history:** one history of one test, which the engine runs with a
+  mutant switched on before it runs a whole copy.
 - **Oracle lock:** `oracles.lock`, the reviewed copy of every law that
   `starship check` compares against the oracle files.
 

@@ -21,7 +21,7 @@ type Choice =
   | { readonly kind: "wait"; readonly ms: number }
   | { readonly kind: "nothing" };
 
-export type Scheduler = {
+type Scheduler = {
   readonly add: (queued: QueuedTask) => void;
   readonly remove: (isRemoved: (queued: QueuedTask) => boolean) => ReadonlyArray<QueuedTask>;
   readonly removeNeedlessShares: () => ReadonlyArray<QueuedTask>;

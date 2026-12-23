@@ -44,7 +44,7 @@ export type KeptModules = {
   readonly run: (place: CasePlace, mutant: number | null) => Promise<CaseRun>;
 };
 
-export type KeepRequest = {
+type KeepRequest = {
   readonly file: string;
   readonly code: LoadedFile;
   readonly mutant: number | null;

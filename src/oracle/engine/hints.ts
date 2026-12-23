@@ -6,7 +6,7 @@ const DECLARATION = /^(?:export )?(?:const|let|var|class|function) (?<name>[\w$]
 const NAME = /[A-Za-z_$][\w$]*/g;
 const MOST_HINTS = 12;
 
-export type Hints = (mutant: Mutant, file: string, table: CaseTable) => ReadonlyArray<number>;
+type Hints = (mutant: Mutant, file: string, table: CaseTable) => ReadonlyArray<number>;
 
 export const declaredBy = ({ anchor = "" }: Mutant): string | undefined =>
   DECLARATION.exec(anchor)?.groups?.["name"];

@@ -17,7 +17,7 @@ import type { PackageAnswer, PackageMessage } from "./package-messages.ts";
 import type { TimeLimit } from "./scheduler.ts";
 import type { TypeErrors, TypeProject } from "./type-errors.ts";
 
-export type Running<Result> = {
+type Running<Result> = {
   readonly done: Promise<Result | undefined>;
   readonly cancel: () => void;
 };

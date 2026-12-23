@@ -37,23 +37,32 @@ user's repository. [docs/reference/cli.md](docs/reference/cli.md#the-bun-engine)
 
 | Part | Files |
 | :--- | :--- |
-| Choose, find, or build the engine | `run.ts` runs a check on the engine or returns nothing, so that `runner.ts` starts Node; `build.ts` finds the engine by its key or builds it under a lock |
+| Choose, find, or build the engine | `run.ts` asks one engine for the checks of all packages (`checks.ts`) and gives each its answer, or leaves it to Node, which `runner.ts` then starts; `build.ts` finds the engine by its key or builds it under a lock |
 | Compile it | `compile.ts` runs as its own process; `installed-modules.ts` lists the installed modules that oracle files load; `typescript-subset.ts` cuts the TypeScript of `@tanstack/oracles` down to its parser |
-| Main thread | `main.ts` takes the arguments of `oracle-gaps` and ends with its exit codes; `check-package.ts` runs the phases; `pool.ts` and `queue.ts` hand copies to workers; `judging.ts` and `authored.ts` judge mutants; `report.ts` writes the report |
-| Worker thread | `worker.ts` answers requests; `copy.ts` runs one copy of an oracle file; `lean-sites.ts` and `recording.ts` are the mutant switch; `guards.ts`, `clocks.ts`, and `isolation.ts` keep a copy from reaching out of its thread or into the next copy |
-| Owners thread | `owners.ts` finds the owner of each function with the full TypeScript |
+| Main thread | `main.ts` reads the list of checks and starts a thread for each package; `scheduler.ts` and `runners.ts` hand the tasks of all packages to one set of workers; `analyses.ts` starts one owners thread and one type check for all packages |
+| Package thread | `package.ts` ends one check with the exit codes of `oracle-gaps`; `check-package.ts` runs its phases; `package-client.ts` talks to the main thread; `unmutated.ts` runs a file without a mutant and `case-table.ts` lists the histories that reach each mutant; `trials.ts` tries mutants on single histories; `judging.ts` and `authored.ts` judge mutants; `report.ts` writes the report |
+| Worker thread | `worker.ts` answers tasks; `copy.ts` runs one copy of an oracle file; `search.ts` and `kept-modules.ts` run single histories in modules that stay loaded; `lean-sites.ts` and `recording.ts` are the mutant switch; `package-directory.ts` gives each package its own working directory; `guards.ts`, `clocks.ts`, and `isolation.ts` keep a copy from reaching out of its thread or into the next copy |
+| Owners thread | `owners.ts` finds the owner of each function of all packages with the full TypeScript |
 
-- **Hand-over:** the engine exits 78 when a check is not for it, and Node runs the check. It exits
-  79 when an installed module is not compiled in, and `run.ts` builds it again, once
+- **Hand-over:** a check ends with 78 when it is not for the engine, and Node runs it. It ends with
+  79 when an installed module is not compiled in, and `run.ts` builds the engine again, once
   (`hand-over.ts`).
+- **The reference run:** the evidence of a report comes from a whole, in-order run of each file in
+  modules loaded anew. A second run, split between workers, only finds histories to try and must
+  agree with the first; when it does not, the file runs in order once more (`unmutated.ts`).
+- **A rejection by a single history** must hold against the same history without the mutant
+  (`search.ts`). Anything else goes to whole copies, judged by the functions of
+  `@tanstack/oracles` (`judging.ts`). `starship oracle --exhaustive` sends every mutant there, so a
+  verdict that differs between the two is a bug in the search.
 - **One boundary for `@tanstack/oracles`:** `tanstack-oracles.d.ts` and `tanstack-judging.d.ts`
   declare the types of its untyped modules. [patches/](patches/) exports those modules, splits
   `analyze()` for the engine's threads, and adds the hooks the engine records with.
 - **Two settings:** the engine compiles from `src/` in this repository and from
   `dist/oracle/engine/` in a user's. [scripts/build-engine.ts](scripts/build-engine.ts) bundles the
   patched modules into `dist/`, because users install `@tanstack/oracles` unpatched.
-- **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, and `plain-data.ts` run for every
-  mutant and every generated case. Validate before them, not in them.
+- **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, `histories.ts`, `kept-modules.ts`,
+  `search.ts`, and `plain-data.ts` run for every mutant and every history. Validate before them,
+  not in them.
 
 ## Package assets
 

@@ -27,7 +27,7 @@ type TrialsInput = {
 
 type OwnersOf = (mutant: Mutant) => ReadonlySet<string>;
 
-export type Trials = {
+type Trials = {
   readonly open: (file: OracleFile) => void;
   readonly readFile: (file: OracleFile) => void;
   readonly search: (mutants: ReadonlyArray<Mutant>, ownersOf: OwnersOf) => void;
