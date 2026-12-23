@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/stacbuild/starship/compare/starship-v0.5.0...starship-v0.6.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **check:** check types and format in starship check ([#80](https://github.com/stacbuild/starship/issues/80))
+
+### Features
+
+* **check:** check types and format in starship check ([#80](https://github.com/stacbuild/starship/issues/80)) ([7e064fb](https://github.com/stacbuild/starship/commit/7e064fb3ed173fc1bf8687f77b6fcbbf56975e21))
+* **oracle:** share oracle results between worktrees, CI, and laptops ([#79](https://github.com/stacbuild/starship/issues/79)) ([ae697b5](https://github.com/stacbuild/starship/commit/ae697b52d408080621ddfd2af9e77c02257464e2))
+
+
+### Bug Fixes
+
+* **oracle:** build a stale engine again only once ([#83](https://github.com/stacbuild/starship/issues/83)) ([765181d](https://github.com/stacbuild/starship/commit/765181dfc170568d15dc06bbbaa44979fc12fac0))
+
 ## [0.5.0](https://github.com/stacbuild/starship/compare/starship-v0.4.0...starship-v0.5.0) (2026-12-23)
 
 
