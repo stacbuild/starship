@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/stacbuild/starship/compare/starship-v0.4.0...starship-v0.5.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oracle:** run every check on Bun, without Node or Vitest ([#77](https://github.com/stacbuild/starship/issues/77))
+
+### Features
+
+* **oracle:** run every check on Bun, without Node or Vitest ([#77](https://github.com/stacbuild/starship/issues/77)) ([e5ad06d](https://github.com/stacbuild/starship/commit/e5ad06d190c348ae815aa5fcb5f3a5e1f0febcc4))
+
 ## [0.4.0](https://github.com/stacbuild/starship/compare/starship-v0.3.5...starship-v0.4.0) (2026-12-23)
 
 
