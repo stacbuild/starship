@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { Option, Result, Schema } from "effect";
@@ -176,14 +176,10 @@ function checkerOf(
       });
 }
 
-async function checkProject(
-  root: string,
-  checker: Checker,
-  project: string,
-): Promise<ProjectTypes> {
+async function checkProject(cwd: string, checker: Checker, project: string): Promise<ProjectTypes> {
   const child = Bun.spawn([process.execPath, ...checker.args, "-p", project], {
-    cwd: root,
-    env: { ...process.env, BUN_BE_BUN: "1" },
+    cwd,
+    env: { ...process.env, BUN_BE_BUN: "1", PWD: cwd },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -210,11 +206,12 @@ export async function checkTypes(root: string, config: StarshipConfig): Promise<
   if (Result.isFailure(checker)) {
     return { status: "refused", problem: checker.failure };
   }
+  const cwd = realpathSync(root);
   const pending = [...projects];
   const checked: Array<ProjectTypes> = [];
   const work = async (): Promise<void> => {
     for (let project = pending.shift(); project !== undefined; project = pending.shift()) {
-      checked.push(await checkProject(root, checker.success, project));
+      checked.push(await checkProject(cwd, checker.success, project));
     }
   };
   const width = Math.min(MAX_CHECKERS, Math.ceil(availableParallelism() / 2));

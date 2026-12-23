@@ -12,6 +12,8 @@ import { PACKAGE_ROOT } from "./package-root.ts";
 
 const TSGO_ROOT = dirname(fileURLToPath(import.meta.resolve("@effect/tsgo/package.json")));
 
+const CLI = join(PACKAGE_ROOT, "src/cli/cli.ts");
+
 const EFFECT_ROOT = dirname(fileURLToPath(import.meta.resolve("effect/package.json")));
 
 const dirs: Array<string> = [];
@@ -154,12 +156,12 @@ describe("starship typecheck", () => {
     const app = {
       "package.json": json({ name: "@x/app" }),
       "tsconfig.json": tsconfig("tsconfig.json"),
-      "src/index.ts": 'export { order } from "../../model/src/index.ts";\n',
+      "src/index.ts": 'export { order } from "@x/model";\n',
     };
     const dir = makeRepo({
       files: {
-        "starship.config.ts": `export default ${json(configOf([]))};\n`,
-        "packages/model/package.json": json({ name: "@x/model" }),
+        "starship.config.ts": `export default ${json(configOf([Starship.effect()]))};\n`,
+        "packages/model/package.json": json({ name: "@x/model", exports: "./src/index.ts" }),
         "packages/model/tsconfig.json": tsconfig("tsconfig.json"),
         "packages/model/src/index.ts":
           'export const order: { total: { cents: number } } = Object.assign({}, { total: { cents: "1" } });\n',
@@ -167,12 +169,23 @@ describe("starship typecheck", () => {
           Object.entries(app).map(([file, text]) => [`packages/app/${file}`, text]),
         ),
       },
+      links: { "@x/model": "../../packages/model", "@effect/tsgo": TSGO_ROOT },
     });
-    const { io, text } = captureIo();
-    expect(await runTypecheck([], dir, io)).toBe(1);
-    expect(text().match(/error TS2322:/g)).toHaveLength(1);
-    expect(text()).toMatch(/error TS2322:.*\n\s+\S.*\n/);
-    expect(text()).toContain("✗ typecheck: 2 of 2 project(s) fail bun check:");
+    const alias = `${dir}-alias`;
+    symlinkSync(dir, alias, "dir");
+    dirs.push(alias);
+    const cli = Bun.spawn([process.execPath, CLI, "typecheck"], {
+      cwd: alias,
+      env: { ...process.env, PWD: alias },
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const text = await new Response(cli.stdout).text();
+    expect(await cli.exited).toBe(1);
+    expect(text).toStartWith("packages/model/src/index.ts(1,");
+    expect(text.match(/error TS2322:/g)).toHaveLength(1);
+    expect(text).toMatch(/error TS2322:.*\n\s+\S.*\n/);
+    expect(text).toContain("✗ typecheck: 2 of 2 project(s) fail effect-tsgo tsrs:");
   });
 
   test("passes without a tsconfig.json, and rejects an argument", async () => {
