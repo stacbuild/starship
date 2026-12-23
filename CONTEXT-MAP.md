@@ -58,11 +58,14 @@ user's repository. [docs/reference/cli.md](docs/reference/cli.md#the-bun-engine)
   declare the types of its untyped modules. [patches/](patches/) exports those modules, splits
   `analyze()` for the engine's threads, and adds the hooks the engine records with.
 - **Two settings:** the engine compiles from `src/` in this repository and from
-  `dist/oracle/engine/` in a user's. [scripts/build-engine.ts](scripts/build-engine.ts) bundles the
-  patched modules into `dist/`, because users install `@tanstack/oracles` unpatched.
+  `dist/oracle/engine/` in a user's. Users install `@tanstack/oracles` unpatched, so
+  [scripts/build-engine.ts](scripts/build-engine.ts) puts the patched modules into `dist/`, and
+  `node-path-hook.mjs` gives them to Node.
+- **Mistakes in schemas:** the runner lists them per source (`schema-mistakes.ts`,
+  `schema-rewrites.ts`) in a file that the patched `schemata.mjs` reads on both engines.
+  `type-rejections.ts` type checks those that no oracle notices.
 - **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, `histories.ts`, `kept-modules.ts`,
-  `search.ts`, and `plain-data.ts` run for every mutant and every history. Validate before them,
-  not in them.
+  `search.ts`, and `plain-data.ts` run for every mutant and history. Validate before them.
 
 ## Package assets
 

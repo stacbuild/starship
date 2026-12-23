@@ -401,15 +401,15 @@ law, its counterexample, and a replay line, then a decisive `baseline all <n>
 oracle files pass` or `baseline <k> of <n> oracle files failed (provisional)`,
 then one `gap` line per mutant no law noticed, and one `done` line. Then it
 prints its own verdict per package, with each failure classed as `law`,
-`calibration`, `reach`, or `load`, and each gap. A mutant of a declarative
-Effect binding (a module-level `Schema.*` or `effect/http-api` contract
-definition with no function in it, a tagged error carrying only
-`[ErrorReporter.ignore]`, or an arrow function whose whole body is one such
-`Schema.*` expression over its parameters, called from the same file or
-through a relative import) only fails the module's load, so oracle-gaps lists it
-as a `setup-error` gap and Starship does not count it. The verdict prints how
-many it set aside beside the gap count, such as `0 gap(s) (15 schema setup
-error(s) filtered)`, and `--json` reports it as `schemaSetupErrors`.
+`calibration`, `reach`, or `load`, and each gap.
+
+A mutant of an Effect schema is a schema that is slightly wrong: a check, a
+wrapper, or the last member is gone, a limit moved by one, or a pattern lost its
+`^` or `$`. A gap on one needs a history with a value that the two schemas judge
+differently, such as `12a4` or `12345` for `/^\d{4}$/`, with every other field
+valid. A mutant that survives but does not pass the package's type check is no
+gap: the verdict counts it as `15 rejected by TypeScript`, and `--json` as
+`typeErrors`.
 
 It exits:
 

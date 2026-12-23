@@ -277,6 +277,38 @@ rejects its wrong answer, every declared state is entered, and no gap is left (o
 no oracle files); 1 on any failure or gap; 2 when the run is refused; 3 on an internal error of the
 gap check; 130 or 143 when stopped by `SIGINT` or `SIGTERM`.
 
+### Mistakes in schemas
+
+In a schema of `effect`, a mutant is a schema that is slightly wrong. `@tanstack/oracles` alone
+replaces each call with `undefined`, which only stops the module from loading.
+
+| Schema | Mutants |
+| :--- | :--- |
+| `Schema.isPattern(/^\d{4}$/)` | The pattern without its `^`, and without its `$` |
+| `Schema.isGreaterThan(0)`, `Schema.isMinLength(2)` | The limit moved by one: `isGreaterThanOrEqualTo(0)`, `isMinLength(1)` |
+| Another check, such as `Schema.isUUID()` | The check gone |
+| `Schema.optionalKey(X)`, `Schema.NullOr(X)` | `X` |
+| `Schema.Literals(["a", "b"])`, `Schema.Union([A, B])` | The last member gone |
+| `Schema.Literal("a")` | `Schema.String` |
+| `Schema.Array(X)`, `Schema.Record(K, X)`, `Schema.Tuple([K, X])` | `Schema.Unknown` in place of `X` |
+| `Schema.NonEmptyArray(X)`, `Schema.UniqueArray(X)` | `Schema.Array(X)` |
+| `X.pipe(A, B)` | The last step that changes a value gone |
+| `Schema.Struct({ a: A, b: B })` | Each field gone |
+
+A call that runs a schema, such as `Schema.decodeUnknownSync(X)`, still becomes `undefined`.
+
+When no oracle notices such a mutant, `bun check` runs on a copy of the workspace that holds it. A
+mutant with a type error that the workspace does not have is no gap, because the type check stops
+that mistake. The verdict counts these beside the kills, and `--json` counts them as `typeErrors`:
+
+```text
+✓ starship oracle @acme/cards: passed, 3 oracle file(s), 412 mutant(s), 390 killed, 22 rejected by TypeScript, 0 gap(s), 0 unowned
+```
+
+The check uses the package's `tsconfig.json`. Without one, or for a name that the mutant leaves
+unused, nothing is rejected. On Node, the `oracle-gaps` stream and `summary.md` still list the
+rejected mutants as gaps; the verdict does not.
+
 ### The Bun engine
 
 `starship oracle` checks all packages at once in one compiled Bun program, the engine. It reads,

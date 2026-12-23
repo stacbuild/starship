@@ -14,7 +14,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { TypeProblem } from "./type-errors.ts";
 import { findTypeErrors } from "./type-errors.ts";
 
-export type TypedPackage = {
+type TypedPackage = {
   readonly root: string;
   readonly directory: string;
   readonly tsconfig: string | undefined;

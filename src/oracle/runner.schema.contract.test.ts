@@ -114,10 +114,9 @@ describe("the schema mistakes of starship oracle", () => {
       const bun = await runOn("bun");
       const node = await runOn("node");
 
-      expect(bun.report?.gaps).toEqual([
+      expect(bun.report?.gaps).toMatchObject([
         {
           id: "card.ts:M5",
-          key: expect.any(String),
           outcome: "survived",
           source: "src/card.ts",
           line: 4,

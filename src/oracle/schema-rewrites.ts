@@ -178,11 +178,14 @@ const withoutAnchors: Rewrite = ({ namespace, name, args: [pattern, ...rest] }, 
   const text = parts?.["source"];
   return text === undefined
     ? []
-    : ANCHORS.filter(({ at }) => at.test(text)).map(({ at, operator }) => {
+    : ANCHORS.flatMap(({ at, operator }) => {
+        if (!at.test(text)) {
+          return [];
+        }
         const loose = text.replace(at, "");
         const loosened = `/${loose === "" ? "(?:)" : loose}/${parts?.["flags"] ?? ""}`;
         const args = [loosened, ...rest.map(source.textOf)].join(", ");
-        return mistake(operator, `${namespace}.${name}(${args})`);
+        return [mistake(operator, `${namespace}.${name}(${args})`)];
       });
 };
 

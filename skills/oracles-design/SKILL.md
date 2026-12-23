@@ -418,11 +418,11 @@ Techniques: `guide.md`, "Histories", in the reference docs.
   - When something else needs the model (a probe, a second oracle, a
     reconstruction), keep the model in a test-free companion module, such as
     `parse-model.ts`. An oracle file registers tests when it is imported.
-  - It loads an owned module that declares a module-level `Schema` with a
-    caught `await import(...)` at the top of the oracle file, and the driver
-    observes a failed load. A static import crashes the file when a mutant
-    changes that `Schema`, and the gap check reports a `setup-error` instead
-    of a kill. An `await import(...)` inside the driver hides the module's
+  - It loads an owned module that calls a function on load, such as a
+    module-level `Schema.decodeSync(Kind)("api")`, with a caught
+    `await import(...)` at the top of the oracle file, and the driver observes
+    a failed load. A static import crashes the file when a mutant breaks that
+    call, and the gap check reports a `setup-error` instead of a kill. An `await import(...)` inside the driver hides the module's
     constants from every test but the first to import it, so their mutants
     survive.
   - It releases what it created.

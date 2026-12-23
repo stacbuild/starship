@@ -15,13 +15,13 @@ import {
   stepGone,
 } from "./schema-rewrites.ts";
 
-export type SchemaSite = {
+type SchemaSite = {
   readonly start: number;
   readonly end: number;
   readonly mistakes: ReadonlyArray<SchemaMistake>;
 };
 
-export type SchemaMistakes = Readonly<
+type SchemaMistakes = Readonly<
   Record<string, { readonly hash: string; readonly sites: ReadonlyArray<SchemaSite> }>
 >;
 

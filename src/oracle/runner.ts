@@ -255,7 +255,7 @@ const PASSED_ENV = new Set([
 const PASSED_ENV_PREFIXES = ["ASDF", "LC", "MISE", "NVM", "PROTO", "VITE", "VITEST", "VOLTA"];
 
 export const SETUP_ERROR_HINT =
-  "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module-level Schema at its top crashes on load when the mutant changes that Schema: load the module at the top with a caught `await import(...)` and observe a failed load in the driver instead.";
+  "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module at its top crashes on load when the mutant breaks a call that the module makes on load: load the module at the top with a caught `await import(...)` and observe a failed load in the driver instead.";
 
 const VALUE_FLAGS = new Set([
   "--authored",
