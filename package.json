@@ -62,6 +62,12 @@
     "./oracle/plugin": "./src/oracle/plugin.ts",
     "./oracle/files": "./src/oracle/files.ts",
     "./oracle/node-path-hook": "./src/oracle/node-path-hook.mjs",
+    "./oracle/engine/compile": "./src/oracle/engine/compile.ts",
+    "./oracle/engine/main": "./src/oracle/engine/main.ts",
+    "./oracle/engine/worker": "./src/oracle/engine/worker.ts",
+    "./oracle/engine/owners": "./src/oracle/engine/owners.ts",
+    "./oracle/engine/framework": "./src/oracle/engine/framework.ts",
+    "./oracle/engine/vitest": "./src/oracle/engine/vitest-stand-in.ts",
     "./tsconfig": "./src/tsconfig/index.ts",
     "./deadcode": "./src/deadcode/index.ts",
     "./context": "./src/context/index.ts",
@@ -100,5 +106,8 @@
     "@actions/core": "3.0.1",
     "@effect/tsgo": "0.73.4",
     "@types/bun": "1.4.4"
+  },
+  "patchedDependencies": {
+    "@tanstack/oracles@0.0.8": "patches/@tanstack%2Foracles@0.0.8.patch"
   }
 }

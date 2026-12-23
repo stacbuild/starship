@@ -13,6 +13,8 @@ import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Option, Result, Schema } from "effect";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
+import type { EngineKind } from "./engine/build.ts";
+import { runOnEngine } from "./engine/run.ts";
 import { isProductionFile } from "./files.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
@@ -59,6 +61,7 @@ export type RunOracleOptions = {
   readonly config?: string;
   readonly out?: string;
   readonly node?: string;
+  readonly engine?: EngineKind;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly io?: OracleIo;
   readonly signals?: OracleSignals;
@@ -135,6 +138,7 @@ export type OracleCliOptions = {
   sources?: Array<string>;
   config?: string;
   out?: string;
+  engine?: EngineKind;
 };
 
 export type OracleGapsEnv = {
@@ -158,10 +162,10 @@ export type ParsedOracleArgs =
 export const ORACLE_USAGE = [
   "Usage: starship oracle [package...] [options]",
   "",
-  "Runs every *.oracle.test.ts file of each package through oracle-gaps (the gap check of",
-  "@tanstack/oracles) and fails on a failing, skipped, or unloaded baseline oracle file,",
-  "calibration, or declared state, and on any gap. Without a package it checks the package",
-  "that holds the working directory, or every workspace package from the workspace root.",
+  "Runs every *.oracle.test.ts file of each package through the gap check of @tanstack/oracles,",
+  "on Starship's Bun engine or on Node, and fails on a failing, skipped, or unloaded baseline",
+  "oracle file, calibration, or declared state, and on any gap. Without a package it checks the",
+  "package that holds the working directory, or every workspace package from the workspace root.",
   "",
   "`starship oracle lock` writes every law into the Starship.oracle({ lock }) file, which",
   "`starship check` compares with the oracle files. Run it only with explicit user approval.",
@@ -170,19 +174,21 @@ export const ORACLE_USAGE = [
   "  --allow-gaps          Report gaps without failing (exploration only)",
   "  --strict-ownership    Also fail on any mutant in a function no oracle owns, in every",
   "                        package (Starship.oracle({ strict }) turns it on per package)",
-  "  --daemon              Reuse a warm oracle-gaps daemon (local loops; CI runs cold)",
+  "  --daemon              Reuse a warm oracle-gaps daemon on Node (local loops; CI runs cold)",
   "  --stop-daemon         Stop each package's warm oracle-gaps daemon, then exit",
   "  --json                Print one JSON report instead of the oracle-gaps stream",
   "  --authored <dir>      Authored mutants (oracle-gaps --mutants)",
   "  --only <id,id>        Run only these mutants (a partial run)",
   "  --seed <n>            Campaign seed (default 1)",
-  "  --contexts <n>        Warm Vitest contexts per check",
+  "  --contexts <n>        Worker threads per check (warm Vitest contexts on Node)",
   "  --test-timeout <ms>   Vitest's per-test limit for the baseline and every mutant",
   "  --env-prefix <name>   Prefix of the replay variables, as configureOracles sets it (default ORACLE)",
   "  --source <a,b>        Sources to mutate, relative to the package (default: every production",
   "                        file under src/ and every file an owns entry names)",
   "  --config <file>       Vitest config, relative to the package (default: generated)",
   "  --out <dir>           Directory for the oracle-gaps reports",
+  "  --engine <bun|node>   What runs the check (default bun, which leaves to Node what it cannot",
+  "                        run; node runs every check on Node and Vitest)",
   "  --docs                Print the directory of the @tanstack/oracles reference docs",
 ].join("\n");
 
@@ -253,6 +259,7 @@ const VALUE_FLAGS = new Set([
   "--source",
   "--config",
   "--out",
+  "--engine",
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -1079,7 +1086,7 @@ type Spawned = {
   readonly error: string | undefined;
 };
 
-async function spawnGaps(
+async function runGaps(
   options: RunOracleOptions,
   target: PackageTarget,
   args: ReadonlyArray<string>,
@@ -1087,9 +1094,37 @@ async function spawnGaps(
   relay: SignalRelay,
   onLine: (write: (text: string) => void) => (line: string) => void,
 ): Promise<Spawned> {
+  const spawn = (command: ReadonlyArray<string>, runEnv: OracleGapsEnv): Promise<Spawned> =>
+    spawnGaps(options, target, command, runEnv, relay, onLine);
+  const [, ...checkArgs] = args;
+  const io = options.io ?? processIo;
+  const onEngine =
+    options.engine === "node" || options.node !== undefined
+      ? undefined
+      : await runOnEngine(
+          {
+            root: workspaceRootOf(target.dir) ?? target.dir,
+            signals: relay,
+            tell: (line) => {
+              io.stderr(`starship oracle: ${line}\n`);
+            },
+          },
+          (engine) => spawn([engine, ...checkArgs], { ...env, BUN: process.execPath }),
+        );
+  return onEngine ?? spawn([options.node ?? "node", ...args], env);
+}
+
+async function spawnGaps(
+  options: RunOracleOptions,
+  target: PackageTarget,
+  command: ReadonlyArray<string>,
+  env: OracleGapsEnv,
+  relay: SignalRelay,
+  onLine: (write: (text: string) => void) => (line: string) => void,
+): Promise<Spawned> {
   const io = options.io ?? processIo;
   try {
-    const child = Bun.spawn([options.node ?? "node", ...args], {
+    const child = Bun.spawn([...command], {
       cwd: target.dir,
       env,
       stdin: "ignore",
@@ -1109,7 +1144,7 @@ async function spawnGaps(
   } catch (error) {
     return {
       code: undefined,
-      error: `could not start oracle-gaps under ${options.node ?? "node"}: ${describeError(error)}`,
+      error: `could not start oracle-gaps under ${command[0] ?? "node"}: ${describeError(error)}`,
     };
   }
 }
@@ -1232,7 +1267,7 @@ async function stopPackageDaemon(
   const spawned = await spawnGaps(
     options,
     target,
-    [gapsBinary(), "--stop-daemon", "--package", target.dir],
+    [options.node ?? "node", gapsBinary(), "--stop-daemon", "--package", target.dir],
     oracleGapsEnv({ ...process.env, ...options.env }),
     relay,
     (write) => (line) => {
@@ -1347,32 +1382,32 @@ async function checkPackage(
   const replays: Array<string> = [];
   const echo = options.json !== true;
   const rewrite = createReplayRewriter(target.dir, config, options.node ?? "node", env);
-  const spawned = await spawnGaps(
+  const args = gapsArgs(
     options,
     target,
-    gapsArgs(options, target, byOracleLoads(target.dir, sources, oracleFiles), config, out),
-    env,
-    relay,
-    (write) => {
-      const keep = createWarningFilter();
-      return (raw) => {
-        if (!keep(raw)) {
-          return;
-        }
-        const plain = stripAnsi(raw);
-        if (/^(?:refused|fix): /.test(plain) || plain.startsWith("oracle-gaps: error ")) {
-          problems.push(plain);
-        }
-        const replay = rewrite(plain);
-        if (replay !== undefined) {
-          replays.push(replay.trim());
-        }
-        if (echo) {
-          write(`${replay ?? raw}\n`);
-        }
-      };
-    },
+    byOracleLoads(target.dir, sources, oracleFiles),
+    config,
+    out,
   );
+  const spawned = await runGaps(options, target, args, env, relay, (write) => {
+    const keep = createWarningFilter();
+    return (raw) => {
+      if (!keep(raw)) {
+        return;
+      }
+      const plain = stripAnsi(raw);
+      if (/^(?:refused|fix): /.test(plain) || plain.startsWith("oracle-gaps: error ")) {
+        problems.push(plain);
+      }
+      const replay = rewrite(plain);
+      if (replay !== undefined) {
+        replays.push(replay.trim());
+      }
+      if (echo) {
+        write(`${replay ?? raw}\n`);
+      }
+    };
+  });
   if (spawned.code === undefined) {
     return emptyReport(target, "error", 3, {
       oracleFiles,
@@ -1778,6 +1813,13 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   const out = values.get("--out");
   if (out !== undefined) {
     options.out = out;
+  }
+  const engine = values.get("--engine");
+  if (engine !== undefined) {
+    if (engine !== "bun" && engine !== "node") {
+      return { kind: "invalid", error: `--engine must be bun or node, not ${engine}` };
+    }
+    options.engine = engine;
   }
   return { kind: "run", options };
 }
