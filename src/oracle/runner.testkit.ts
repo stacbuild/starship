@@ -150,6 +150,12 @@ export const shareEngine = async (root: string, cwd: string): Promise<void> => {
   }
 };
 
+export const testEnv = (root: string) => ({
+  ...NO_REMOTE_ENV,
+  CI: "",
+  STARSHIP_CACHE_DIR: join(root, "cache"),
+});
+
 export async function run(
   root: string,
   { fake, ...options }: RunOptions & { readonly fake?: FakeStart },
@@ -162,13 +168,7 @@ export async function run(
     ...options,
     bun: fake === undefined ? process.execPath : fakeBun(root, fake),
     out: join(root, "out"),
-    env: {
-      ...NO_REMOTE_ENV,
-      CI: "",
-      STARSHIP_CACHE_DIR: join(root, "cache"),
-      TMPDIR: join(root, "tmp"),
-      ...options.env,
-    },
+    env: { ...testEnv(root), TMPDIR: join(root, "tmp"), ...options.env },
   });
 }
 
