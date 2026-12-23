@@ -74,8 +74,8 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
-      - uses: ./actions/oracle-cache
       - run: bun install --frozen-lockfile
+      - uses: ./actions/oracle-cache
       - run: bun run oracle --contexts 4
 
   check:

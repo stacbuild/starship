@@ -42,7 +42,7 @@ code, and the `oracles-*` skills for oracle work.
   fails when it drifts.
 - `bun run build:action`: bundles
   [actions/oracle-cache/github.ts](actions/oracle-cache/github.ts) into its committed `bundle/`
-  after a change to it or to an `@actions/*` version; `bun run build:action:check` fails when it
+  after a change to it, to `caches.ts`, or to an `@actions/*` version; `bun run build:action:check` fails when it
   drifts.
 - `bun fmt`: formats the code (`bunfig.toml` `[fmt]`). Run it before every commit.
 - `bun run starship schemas`: regenerates `schemas/*.schema.json` after a

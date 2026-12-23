@@ -1,6 +1,17 @@
 declare module "@tanstack-source/ci" {
+  export type AfterJobOptions = {
+    readonly name?: string;
+    readonly always?: boolean;
+  };
+
+  export type AfterJob = (
+    run: (ctx: StepContext) => Promise<void> | void,
+    options?: AfterJobOptions,
+  ) => void;
+
   export type StepContext = {
     readonly workspace: string;
+    readonly afterJob: AfterJob;
   };
 
   export type Step = {
