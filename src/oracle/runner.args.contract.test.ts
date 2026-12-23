@@ -27,6 +27,7 @@ describe("starship oracle arguments", () => {
         "--json",
         "--allow-gaps",
         "--strict-ownership",
+        "--exhaustive",
         "--authored",
         "mutants",
         "--only=src/a.ts:M1,src/a.ts:M2",
@@ -52,6 +53,7 @@ describe("starship oracle arguments", () => {
         json: true,
         allowGaps: true,
         strictOwnership: true,
+        exhaustive: true,
         authored: "mutants",
         only: "src/a.ts:M1,src/a.ts:M2",
         seed: "-4",
@@ -72,11 +74,40 @@ describe("starship oracle arguments", () => {
         json: false,
         allowGaps: false,
         strictOwnership: false,
+        exhaustive: false,
       },
     });
     expect(parseOracleArgs(["--stop-daemon"])).toMatchObject({
       kind: "run",
       options: { stopDaemon: true },
+    });
+  });
+
+  test("takes the engine that runs the check, and only one of the two", () => {
+    expect(parseOracleArgs(["--engine", "node"])).toMatchObject({
+      kind: "run",
+      options: { engine: "node" },
+    });
+    expect(parseOracleArgs(["--engine=bun"])).toMatchObject({
+      kind: "run",
+      options: { engine: "bun" },
+    });
+    expect(parseOracleArgs(["--engine", "deno"])).toEqual({
+      kind: "invalid",
+      error: "--engine must be bun or node, not deno",
+    });
+    expect(parseOracleArgs(["--engine"])).toEqual({
+      kind: "invalid",
+      error: "--engine needs a value",
+    });
+  });
+
+  test("turns the second look at each rejection on or off, and leaves it to the run otherwise", () => {
+    expect(parseOracleArgs(["--recheck", "on"])).toMatchObject({ options: { recheck: true } });
+    expect(parseOracleArgs(["--recheck=off"])).toMatchObject({ options: { recheck: false } });
+    expect(parseOracleArgs(["--recheck", "always"])).toEqual({
+      kind: "invalid",
+      error: "--recheck must be on or off, not always",
     });
   });
 

@@ -115,7 +115,7 @@ of a nested package. A run rewrites the file only when its content changes,
 so an unchanged set of oracle files keeps the same config, and the gap
 check's SQLite evidence cache (`evidence.sqlite` in its state directory under
 the OS temporary directory) stays valid between cold runs. To keep
-that cache between CI runs, add Starship's `oracle-cache` step: an action on
+that cache and the Bun engine between CI runs, add Starship's `oracle-cache` step: an action on
 GitHub Actions and Depot CI, and the `oracleCache()` module on TanStack Source, where the
 action does not work. The guide `docs/guides/cache-oracles.md` in the installed
 `@stacbuild/starship` package has a complete workflow for each. When the package needs a setup file (for
@@ -436,8 +436,15 @@ Options:
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the
   [mutant gap search](#reference-docs) card describes.
-- `--daemon`: keep a warm per-package daemon while you iterate on gaps. CI and
-  the final run stay cold, the default.
+- `--engine node`: run the check on Node and Vitest. By default Starship's
+  compiled Bun engine runs it, and leaves to Node what it cannot run, such as
+  an oracle on `useOracleClock`; the log then says why.
+- `--recheck <on|off>`: repeat each rejection by a single history in modules
+  loaded anew. It is on when `CI` is set and off elsewhere.
+- `--exhaustive`: judge every mutant by whole runs, a check of the Bun engine
+  itself. Use it when you doubt a verdict; it takes 10 to 20 times as long.
+- `--daemon`: keep a warm per-package daemon while you iterate on gaps that
+  Node checks. CI and the final run stay cold, the default.
 - `--stop-daemon`: stop the warm daemon of each package, then exit.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
@@ -451,8 +458,8 @@ Options:
   `configureOracles` changes it.
 - `--source <a,b>`, `--config <file>`, `--contexts <n>`, `--out <dir>`: the
   files to mutate (by default every production file under `src/` and every
-  file the `owns` entries name), the Vitest config, the number of warm Vitest
-  contexts, and the report directory.
+  file the `owns` entries name), the Vitest config, the number of worker threads
+  (warm Vitest contexts on Node), and the report directory.
 
 Each `replay:` line runs the Vitest installed beside Starship, and each
 `Replay:` and `Rerun:` line runs Starship's `oracle-replay`, with the run's

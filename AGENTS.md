@@ -42,7 +42,7 @@ code, and the `oracles-*` skills for oracle work.
   fails when it drifts.
 - `bun run build:action`: bundles
   [actions/oracle-cache/github.ts](actions/oracle-cache/github.ts) into its committed `bundle/`
-  after a change to it or to an `@actions/*` version; `bun run build:action:check` fails when it
+  after a change to it, to `caches.ts`, or to an `@actions/*` version; `bun run build:action:check` fails when it
   drifts.
 - `bun fmt`: formats the code (`bunfig.toml` `[fmt]`). Run it before every commit.
 - `bun run starship schemas`: regenerates `schemas/*.schema.json` after a
@@ -68,6 +68,10 @@ code, and the `oracles-*` skills for oracle work.
 - **Single-package repositories:** a root `package.json` without
   `"workspaces"` is one workspace at directory `.`. Keep that path working in
   workspace discovery, lint scopes, the oracle runner, and the lock.
+- **Oracle engine:** `starship oracle` compiles `src/oracle/engine/` into a
+  Bun program and checks every package in it; [CONTEXT-MAP.md](CONTEXT-MAP.md#oracle-engine)
+  maps its files. A result that differs from `starship oracle --engine node`
+  is a bug in the engine.
 - **Core stays Bun-free:** `src/core/tsconfig.json` typechecks it without Bun
   types, and its oracles own every function under strict ownership.
 
@@ -97,6 +101,9 @@ code, and the `oracles-*` skills for oracle work.
 ## Dependencies and releases
 
 - Pin exact versions. `bunfig.toml` requires versions at least 7 days old.
+- [patches/](patches/) holds one Bun patch, of `@tanstack/oracles`. To upgrade
+  that package, make the patch again with `bun patch`, then compare
+  `bun run oracle` with `bun run oracle --engine node`.
 - PR titles follow Conventional Commits (`feat:`, `fix:`, `chore:`); the
   squash-merge title drives Release Please, which opens the release PR and
   publishes to npm with provenance on merge.

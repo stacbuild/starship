@@ -1,19 +1,26 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { restoreCache, saveCache } from "@actions/cache";
 import { getInput, getState, info, saveState, warning } from "@actions/core";
+import type { OracleCache } from "./caches.ts";
+import { hasNews, oracleCaches, versionsOf } from "./caches.ts";
 
 const KEY_STATE = "key";
-const PATH_STATE = "path";
+const VERSIONS_STATE = "versions";
+const NEW_LINE = "\n";
 
-async function restore(): Promise<void> {
-  const { GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID, RUNNER_ARCH, RUNNER_OS } = process.env;
-  const prefix = `starship-${getInput("key")}-${RUNNER_OS}-${RUNNER_ARCH}-`;
+const {
+  GITHUB_RUN_ATTEMPT,
+  GITHUB_RUN_ID,
+  GITHUB_WORKSPACE = process.cwd(),
+  RUNNER_ARCH,
+  RUNNER_OS,
+} = process.env;
+
+async function restore(cache: OracleCache): Promise<void> {
+  const { name, path, prefix } = cache;
   const key = `${prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}`;
-  const path = join(tmpdir(), "oracle-gaps-*");
-  saveState(KEY_STATE, key);
-  saveState(PATH_STATE, path);
+  saveState(`${name}-${KEY_STATE}`, key);
   const restored = await restoreCache([path], key, [prefix]);
+  saveState(`${name}-${VERSIONS_STATE}`, versionsOf(cache).join(NEW_LINE));
   info(
     restored === undefined
       ? `No cache found for: ${prefix}`
@@ -21,20 +28,31 @@ async function restore(): Promise<void> {
   );
 }
 
-async function save(path: string, key: string): Promise<void> {
+async function save(cache: OracleCache): Promise<void> {
+  const { name, path } = cache;
+  const key = getState(`${name}-${KEY_STATE}`);
+  if (!hasNews(cache, getState(`${name}-${VERSIONS_STATE}`).split(NEW_LINE))) {
+    info(`Nothing new to save for: ${key}`);
+    return;
+  }
   const id = await saveCache([path], key);
   if (id !== -1) {
     info(`Cache saved with key: ${key}`);
   }
 }
 
-const key = getState(KEY_STATE);
-try {
-  if (key === "") {
-    await restore();
-  } else {
-    await save(getState(PATH_STATE), key);
-  }
-} catch (error) {
-  warning(`Starship oracle cache: ${String(error)}`);
-}
+const caches = oracleCaches({
+  key: getInput("key"),
+  machine: `${RUNNER_OS}-${RUNNER_ARCH}`,
+  workspace: GITHUB_WORKSPACE,
+});
+const isPostStep = caches.some(({ name }) => getState(`${name}-${KEY_STATE}`) !== "");
+await Promise.all(
+  caches.map(async (cache) => {
+    try {
+      await (isPostStep ? save(cache) : restore(cache));
+    } catch (error) {
+      warning(`Starship oracle cache (${cache.name}): ${String(error)}`);
+    }
+  }),
+);

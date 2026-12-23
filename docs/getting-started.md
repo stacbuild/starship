@@ -7,7 +7,8 @@ only in how you declare workspaces.
 ## Requirements
 
 - Bun 1.5.0 or later. `starship lint` runs the `bun lint` built into Bun.
-- Node 22.15.0 or later, only for `starship oracle`.
+- Node 22.15.0 or later, only for the oracle checks and replays that `starship oracle` runs
+  [on Node](reference/cli.md#the-bun-engine).
 - `@tanstack/oracles`, `vitest`, `fast-check`, and `esbuild`, only for `Starship.oracle()`
   (see [Oracles](#oracles)).
 - `@effect/tsgo`, only when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
@@ -232,7 +233,9 @@ bunx starship oracle
 
 While a peer is missing, it exits 2 and prints the `bun add --dev --exact` command that installs
 all four in the versions Starship is tested with. Run that command in each `package.json` that
-declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest of the setup.
+declares `@stacbuild/starship`. The first run then builds [the Bun engine](reference/cli.md#the-bun-engine)
+that runs the oracles, once for your lockfile. The `oracles-setup` skill walks through the rest of
+the setup.
 
 ## Starship and the host repository
 

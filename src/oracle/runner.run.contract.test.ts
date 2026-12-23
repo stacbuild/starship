@@ -132,12 +132,22 @@ describe("runOracle end to end", () => {
         "src/adult.oracle.test.ts": adultOracle(),
       });
 
-      const first = await run(root, { cwd: pkg, io: capture().io, env: ciRun("1") });
+      const first = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        engine: "node",
+        env: ciRun("1"),
+      });
       expect(first.exitCode).toBe(0);
       const generated = join(pkg, GENERATED_CONFIG);
       const before = statSync(generated).mtimeMs;
 
-      const second = await run(root, { cwd: pkg, io: capture().io, env: ciRun("2") });
+      const second = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        engine: "node",
+        env: ciRun("2"),
+      });
       expect(second.exitCode).toBe(0);
       expect(statSync(generated).mtimeMs).toBe(before);
       const reportPath = second.packages[0]?.report;
@@ -162,10 +172,10 @@ describe("runOracle end to end", () => {
         "src/adult.ts": ADULT,
         "src/adult.oracle.test.ts": adultOracle(),
       });
-      const first = await run(root, { cwd: pkg, io: capture().io });
+      const first = await run(root, { cwd: pkg, io: capture().io, engine: "node" });
       expect(first.exitCode).toBe(0);
       writeFileSync(join(pkg, "src/aaa.ts"), `${CLAMP}${ADULT}`);
-      const second = await run(root, { cwd: pkg, io: capture().io });
+      const second = await run(root, { cwd: pkg, io: capture().io, engine: "node" });
       expect(second.packages[0]?.unowned).toBeGreaterThan(first.packages[0]?.unowned ?? 0);
       const results: unknown = JSON.parse(
         readFileSync(join(second.packages[0]?.report ?? "", "..", "results.json"), "utf8"),

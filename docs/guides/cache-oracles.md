@@ -1,20 +1,29 @@
 # Cache oracle runs in CI
 
-Add one step before `starship oracle`, and CI recomputes only the results your change affects.
-Starship ships that step for GitHub Actions, Depot CI, and TanStack Source. In Starship's own GitHub CI,
-the oracle step takes 8 min 40 s with an empty cache and 15 s when every result is reused.
+Add Starship's cache step to the job that runs `starship oracle`. It ships for GitHub Actions, Depot
+CI, and TanStack Source, and keeps two things between runs:
 
-A local machine needs no setup: `starship oracle` keeps its cache in the OS temporary directory.
+| What | Used when | What it saves |
+| :--- | :--- | :--- |
+| The engine, `node_modules/.starship-oracle/engine/` at the workspace root | [The Bun engine](../reference/cli.md#the-bun-engine) runs the check, the default | The engine's build. The engine still judges every mutant on each run. |
+| The evidence, `oracle-gaps-*` in the OS temporary directory | Node runs the check: `--engine node`, and each check that the engine leaves to Node | The results your change does not affect |
+
+After the job passes, the step saves only what the job changed. A run that reuses its engine uploads
+nothing.
+
+In Starship's own GitHub CI, building the engine takes 13 to 20 s. Restoring both takes 2 s.
+
+A local machine needs no setup: both stay where `starship oracle` writes them.
 
 Before you start, `bunx starship oracle` must pass on your machine. The `oracles-setup` skill
 covers that part.
 
 ## GitHub Actions
 
-Add the `oracle-cache` action before the oracle step:
+Add the `oracle-cache` action between the install step and the oracle step:
 
 ```yaml
-- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
 ```
 
 A complete `.github/workflows/oracles.yml`:
@@ -41,8 +50,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
       - run: bun install --frozen-lockfile
+      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
       - run: bunx starship oracle --contexts 4
 ```
 
@@ -51,18 +60,19 @@ jobs:
 Use the same step in `.depot/workflows/`:
 
 ```yaml
-- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
+- uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
 ```
 
-- **Version:** use Starship 0.3.4 or later, for the package and the tag. Before 0.3.3, Depot CI never
-  saves the cache. With 0.3.3, the first run on each kernel build recomputes every result.
+- **Version:** use Starship 0.3.5 or later, for the package and the tag. Earlier versions of the step
+  do not keep the engine.
 - **`depot ci run`:** it can restore a cache but not save one. To test the cache, start the workflow
   from a push, a pull request, or `depot ci dispatch`.
 
 ## TanStack Source
 
 The GitHub action does not work here, because TanStack Source runs actions without GitHub's cache
-service. Import the `oracleCache` step instead and put it before the oracle step:
+service. Import the `oracleCache` step instead and put it between the install step and the
+oracle step:
 
 ```ts
 oracleCache(),
@@ -72,7 +82,7 @@ oracleCache(),
 
    ```ts
    import { defineWorkflow, pullRequest, push, setup } from "@tanstack-source/ci";
-   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.4/actions/oracle-cache/source.ts";
+   import { oracleCache } from "src:stacbuild/starship@starship-v0.3.5/actions/oracle-cache/source.ts";
 
    export default defineWorkflow("oracles", {
      on: [pullRequest({ branches: ["main"] }), push({ branches: ["main"] })],
@@ -80,8 +90,8 @@ oracleCache(),
      egress: ["registry.npmjs.org", "github.com", "release-assets.githubusercontent.com"],
      steps: [
        setup.bun({ version: "1.5.0" }),
-       oracleCache(),
        { name: "Install", run: "bun install --frozen-lockfile" },
+       oracleCache(),
        { name: "Oracles", run: "bunx starship oracle" },
      ],
    });
@@ -109,10 +119,12 @@ Run CI twice on one branch and read the log of the second run:
 
 | CI | The cache step prints |
 | :--- | :--- |
-| GitHub Actions, Depot CI | `Cache restored from key: starship-oracle-` and the run id |
-| TanStack Source | `Restored the cache starship-oracle-` and a unique id |
+| GitHub Actions, Depot CI | `Cache restored from key: oracle-engine-` |
+| TanStack Source | `Restored the cache oracle-engine-` |
 
-The oracle step of the second run then takes seconds. A cache is saved only when the job passes.
+The oracle step of the second run then no longer prints `building the Bun engine`. When Node runs a
+check, the step also restores a cache whose key starts with `starship-oracle-`, and `No cache found`
+for that key is normal until then. A cache is saved only when the job passes.
 
 ## Rules for every CI
 
@@ -120,8 +132,10 @@ The oracle step of the second run then takes seconds. A cache is saved only when
   run on `main`, the first run of every pull request starts empty.
 - **Use the tag of the version you install.** When you upgrade `@stacbuild/starship`, change the
   tag too. On TanStack Source, run `src ci update --pin` again.
+- **Install first.** `npm ci` deletes `node_modules`, and a restored engine with it.
+- **Keep the workspace root at the root of the repository.** The step looks for the engine there.
 - **Give each oracle job its own `key`.** Two jobs or matrix legs with the same key replace each
-  other's cache. On GitHub Actions and Depot CI, set
+  other's evidence. All jobs share the engine. On GitHub Actions and Depot CI, set
   `with: { key: oracle-${{ matrix.package }} }`. On TanStack Source, call `oracleCache({ key: "oracle-billing" })`.
 - **Pass `TMPDIR` through Turborepo.** When the job sets `TMPDIR` and `turbo` runs the oracles, add
   `"passThroughEnv": ["TMPDIR"]` to the task in `turbo.json`. Otherwise `starship oracle` writes its
@@ -131,7 +145,10 @@ The oracle step of the second run then takes seconds. A cache is saved only when
 
 ## When a run is still slow
 
-These runs recompute every result, and the next run is fast again:
+The engine is built again in the first run after the lockfile, Bun, or Starship changes, and after an
+oracle imports a file of an installed package for the first time. The step then saves the new engine.
+
+On Node, these runs recompute every result, and the next run is fast again:
 
 - the first run after `package.json` changes, which includes a version bump;
 - the first run on each Linux kernel build with Starship 0.3.3 or earlier. Depot CI machines run
@@ -143,6 +160,11 @@ cache](ci.md#starship-oracle) explains what each result depends on.
 
 ## Another CI provider
 
-Restore the `oracle-gaps-*` directories of the OS temporary directory before `starship oracle`, and
-save them after it passes. Check the repository out to the same path on every run, because the
-directory name comes from the package's real path.
+Restore two paths after the install step, and save them after `starship oracle` passes:
+
+- **The engine:** `node_modules/.starship-oracle/engine/`. Look it up by operating system, CPU
+  architecture, and lockfile, and save it under a new key whenever `starship oracle` builds one. With a
+  key made only of those three, an engine that was built again is never saved, and every run builds it.
+- **The evidence:** the `oracle-gaps-*` directories of the OS temporary directory, when Node runs a
+  check. Check the repository out to the same path on every run, because the directory name comes from
+  the package's real path.

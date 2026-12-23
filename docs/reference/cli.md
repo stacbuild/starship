@@ -233,11 +233,11 @@ The `starship-lint` binary runs the same command.
 starship oracle [package...] [options]
 ```
 
-Runs every `*.oracle.test.ts` file of each package through `oracle-gaps`, the gap check of
-`@tanstack/oracles`. A package is a directory or a package name. Without one, it checks the package
-that holds the working directory, or every workspace package from the workspace root. It needs
-Node 22.15.0 or later, and the optional peer dependencies `@tanstack/oracles`, `vitest`,
-`fast-check`, and `esbuild`. Once `starship.config.ts` declares `Starship.oracle()` or a package
+Runs every `*.oracle.test.ts` file of each package through the gap check of `@tanstack/oracles`, on
+[the Bun engine](#the-bun-engine) or on Node. A package is a directory or a package name. Without
+one, it checks the package that holds the working directory, or every workspace package from the
+workspace root. It needs the optional peer dependencies `@tanstack/oracles`, `vitest`, `fast-check`,
+and `esbuild`, and Node 22.15.0 or later for the checks and replays that run on Node. Once `starship.config.ts` declares `Starship.oracle()` or a package
 holds an oracle file, a missing peer refuses the run with the `bun add` command that installs all
 four.
 
@@ -245,18 +245,21 @@ four.
 | :--- | :--- |
 | `--allow-gaps` | Report gaps without failing. For exploration only. |
 | `--strict-ownership` | Also fail on any mutant in a function no oracle owns, in every package. Without it, only strict packages fail on unowned code (see below). |
-| `--daemon` | Reuse a warm per-package `oracle-gaps` daemon for local loops. CI runs cold. |
+| `--daemon` | On Node, reuse a warm per-package `oracle-gaps` daemon for local loops. The Bun engine ignores it. CI runs cold. |
 | `--stop-daemon` | Stop each package's warm daemon, then exit. |
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
 | `--only <id,id>` | Run only these mutants: a partial run. |
 | `--seed <n>` | The campaign seed (default 1). |
-| `--contexts <n>` | Warm Vitest contexts per check. |
+| `--contexts <n>` | Worker threads of the Bun engine, shared by all packages (default: one per CPU core, from 2 to 16), or warm Vitest contexts on Node. |
 | `--test-timeout <ms>` | Vitest's per-test limit for the baseline and every mutant. |
 | `--env-prefix <name>` | The replay variables' prefix, as `configureOracles` sets it (default `ORACLE`). |
 | `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). |
-| `--config <file>` | A Vitest config, relative to the package (default: generated). |
+| `--config <file>` | A Vitest config, relative to the package (default: generated). Node runs a check with a config of your own. |
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
+| `--engine <bun\|node>` | What runs the check (default `bun`). `node` runs every check on Node. |
+| `--exhaustive` | On the Bun engine, judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
+| `--recheck <on\|off>` | On the Bun engine, repeat each rejection by a single history in modules loaded anew (default: on when `CI` is set, off elsewhere). |
 | `--docs` | Print the directory of the `@tanstack/oracles` reference docs. |
 | `-h`, `--help` | Print the oracle usage. |
 
@@ -273,6 +276,70 @@ Exit codes: 0 when every oracle file loads and runs a law, every law passes, eve
 rejects its wrong answer, every declared state is entered, and no gap is left (or the package has
 no oracle files); 1 on any failure or gap; 2 when the run is refused; 3 on an internal error of the
 gap check; 130 or 143 when stopped by `SIGINT` or `SIGTERM`.
+
+### The Bun engine
+
+`starship oracle` checks all packages at once in one compiled Bun program, the engine. It reads,
+plans, judges, and reports with the modules of `@tanstack/oracles`, and runs the tests itself,
+without Node, Vite, or Vitest. The packages share its worker threads, and one type check covers the
+oracle files of all of them. The engine prints a package's lines when that package is done.
+
+The installed packages that your oracles load are compiled into the engine, so `starship oracle`
+builds it in your repository, in `node_modules/.starship-oracle/engine/` at the workspace root. It
+builds again when the lockfile, a patch in `patchedDependencies`, Bun, or Starship changes, and when
+an oracle starts to load another installed package. A build takes 3 to 20 s. The newest three
+engines stay, about 175 MB each.
+
+Node runs the check, with `oracle-gaps` and Vitest, in these cases:
+
+- You pass `--engine node`.
+- The engine does not build. A line that starts with
+  `starship oracle: the Bun engine did not build` gives the reason.
+- The engine stops before it answers, for example when the machine runs out of memory. A line that
+  starts with `starship oracle: the Bun engine stopped` gives its exit code.
+- The check needs something that the engine does not do. Only that package runs on Node. A line that
+  starts with `oracle-gaps: note not for this engine` gives the reason:
+  - an oracle uses fake timers (`useOracleClock`);
+  - an oracle starts a child process, a worker thread, a server, or a network connection, opens a
+    file stream or a file watcher, or lists files with a glob of `node:fs`;
+  - an oracle file, or a module it loads, imports `vitest` or `vite`, or reads `import.meta.env` or
+    `import.meta.glob`;
+  - an oracle file does not build;
+  - `--config` names a config of your own.
+
+Both give each mutant the same outcome, and each survivor the same class, changed tests, and
+operands. Three details of the report differ:
+
+- A killed mutant can name another law and test that reject it, because the engine tries histories
+  in another order. Each named test does reject the mutant.
+- A gap's `detail` words a crash as the JavaScript engine that ran it does.
+- The run counts under `evidence` in `results.json` differ.
+
+Only Node reuses evidence between runs (see
+[the evidence cache](../guides/ci.md#starship-oracle)); the engine judges every mutant on each run.
+
+The replay lines of a failing law always run on Node and Vitest.
+
+#### Single histories first
+
+A mutant needs one history that rejects it. The engine records which histories of the unmutated
+tests a mutant changes a value in, and tries those one at a time, in modules that stay loaded. It
+counts a rejection only when the same history passes without the mutant right before or right after.
+Every other mutant is judged as `@tanstack/oracles` judges it, by whole runs of the test files that
+reach it:
+
+- a mutant that no single history rejects, which includes every survivor;
+- a mutant whose tries end unclear, such as one that loops without end.
+
+A mutant that changes no value in any test passes every test as the unmutated code does, so it
+survives without a run. `@tanstack/oracles` does the same.
+
+No law, history, seed, or mutant is left out, and no limit is shorter. Two options check this:
+
+- `--recheck on` runs the test that a rejection names again in modules loaded anew, with the mutant
+  and without it. When the rejection does not repeat, whole runs judge the mutant and a note names it.
+- `--exhaustive` uses none of the above: whole runs judge every mutant, also after a first rejection
+  and also when it changes no value.
 
 ## oracle lock
 

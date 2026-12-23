@@ -70,19 +70,45 @@ oracle:
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.4
     - run: bun install --frozen-lockfile
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.5
     - run: bunx starship oracle --contexts 4
 ```
 
-`starship oracle` runs the gap check on Node 22.15.0 or later. It runs cold by default; never pass
+`starship oracle` runs the gap check on its Bun engine, and on Node 22.15.0 or later when a check is
+[not for the engine](../reference/cli.md#the-bun-engine). It runs cold by default; never pass
 `--daemon` in CI.
 
-**The evidence cache.** The gap check stores the evidence of each run in `evidence.sqlite`, in a
-state directory under the OS temporary directory, keyed by the package's real path. A later cold
+**The engine.** A CI machine without an engine builds one first, in 3 to 20 s, into
+`node_modules/.starship-oracle/engine/` at the workspace root. The `oracle-cache` step keeps it between
+runs. It keeps no results: the engine judges every mutant on each run.
+
+**One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
+checks every package in one program that shares the CPU cores. One run per package starts an engine
+for each and takes longer in total. With Turborepo, declare a root task, so that Turborepo skips the
+run when no file of the workspace changed:
+
+```json
+{
+  "tasks": {
+    "//#oracle": {}
+  }
+}
+```
+
+The task runs the `oracle` script of the root `package.json`, such as `"oracle": "starship oracle"`,
+with `turbo run oracle`. The engine keeps no results of its own between runs.
+
+**The second look.** When `CI` is set, the engine repeats each rejection by a single history in
+modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.
+
+**The evidence cache.** On Node, the gap check stores the evidence of each run in `evidence.sqlite`,
+in a state directory under the OS temporary directory, keyed by the package's real path. A later cold
 run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never
 hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
 config stays one of the unchanged inputs.
+
+The rest of this section is about checks that run on Node.
 
 A CI machine starts empty, so the `oracle-cache` step restores the cache before the run and saves it
 after. [Cache oracle runs in CI](cache-oracles.md) sets it up on GitHub Actions, Depot CI,
