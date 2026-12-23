@@ -8,6 +8,7 @@ import {
   capture,
   fakeNode,
   fixturePackage,
+  lines,
   run,
   scratchDirs,
   writeFiles,
@@ -19,6 +20,13 @@ const scratch = scratchDirs();
 afterEach(() => {
   scratch.dispose();
 });
+
+const ADULT_FROM_FILE = lines(
+  'import { readFileSync } from "node:fs";',
+  "export function isAdult(age: number): boolean {",
+  '  return age >= Number(readFileSync("limit.txt", "utf8"));',
+  "}",
+);
 
 const manifest = (name: string): string => JSON.stringify({ name, private: true });
 
@@ -157,6 +165,33 @@ describe("starship oracle across packages", () => {
     const alone = await run(root, { cwd: unnamed, io: capture().io, node: fakeNode(root), env });
     expect(alone.packages[0]?.out).toBe(join(root, "out", "package"));
   });
+
+  test(
+    "runs each package of a workspace in its own directory",
+    async () => {
+      const root = scratch.make();
+      const workspace = join(root, "repo");
+      writeFiles(workspace, {
+        "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+      });
+      for (const [name, limit] of [
+        ["right", "18"],
+        ["wrong", "17"],
+      ] as const) {
+        fixturePackage(join(workspace, "packages", name), `@fixture/${name}`, {
+          "limit.txt": limit,
+          "src/adult.ts": ADULT_FROM_FILE,
+          "src/adult.oracle.test.ts": adultOracle(),
+        });
+      }
+      const result = await run(root, { cwd: workspace, io: capture().io });
+      expect(result.packages.map(({ name, status }) => [name, status])).toEqual([
+        ["@fixture/right", "passed"],
+        ["@fixture/wrong", "failed"],
+      ]);
+    },
+    E2E_TIMEOUT_MS,
+  );
 
   test(
     "resolves multi-entry workspace dependencies imported by single-entry workspace bundles",

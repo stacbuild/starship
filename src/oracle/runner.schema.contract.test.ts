@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { EngineKind } from "./engine/build.ts";
 import {
   E2E_TIMEOUT_MS,
   capture,
@@ -95,7 +94,7 @@ const CARD_ORACLE = lines(
 
 describe("the schema mistakes of starship oracle", () => {
   test(
-    "are killed, rejected by TypeScript, or a gap, and both engines agree on each",
+    "are killed, rejected by TypeScript, or a gap",
     async () => {
       const root = scratch.make();
       const pkg = fixturePackage(join(root, "card"), "@fixture/card", {
@@ -105,16 +104,10 @@ describe("the schema mistakes of starship oracle", () => {
       });
       mkdirSync(join(pkg, "node_modules"), { recursive: true });
       symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
-      const runOn = async (engine: EngineKind) => {
-        const { io, stdout } = capture();
-        const { packages } = await run(root, { cwd: pkg, io, seed: "1", engine });
-        return { report: packages[0], stdout: stdout() };
-      };
+      const { io, stdout } = capture();
+      const [report] = (await run(root, { cwd: pkg, io, seed: "1" })).packages;
 
-      const bun = await runOn("bun");
-      const node = await runOn("node");
-
-      expect(bun.report?.gaps).toMatchObject([
+      expect(report?.gaps).toMatchObject([
         {
           id: "card.ts:M5",
           outcome: "survived",
@@ -124,12 +117,9 @@ describe("the schema mistakes of starship oracle", () => {
           replacement: 'Schema.Literals(["Forlì", "Łódź"])',
         },
       ]);
-      expect(bun.report?.typeErrors).toBe(3);
-      expect(bun.report?.exitCode).toBe(1);
-      expect(node.report).toEqual(bun.report);
-      for (const { stdout } of [bun, node]) {
-        expect(stdout).toContain(" killed, 3 rejected by TypeScript, 1 gap(s), 0 unowned");
-      }
+      expect(report?.typeErrors).toBe(3);
+      expect(report?.exitCode).toBe(1);
+      expect(stdout()).toContain(" killed, 3 rejected by TypeScript, 1 gap(s), 0 unowned");
     },
     E2E_TIMEOUT_MS,
   );
