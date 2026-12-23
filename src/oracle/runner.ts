@@ -16,6 +16,7 @@ import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import type { EngineKind } from "./engine/build.ts";
 import type { EngineReply } from "./engine/run.ts";
 import { runOnEngine } from "./engine/run.ts";
+import { TYPE_ERROR, withTypeErrors } from "./engine/type-rejections.ts";
 import { isProductionFile } from "./files.ts";
 import type { LineHandler, OracleIo, OracleSignals, SignalRelay, Spawned } from "./gaps-process.ts";
 import {
@@ -28,6 +29,7 @@ import {
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { missingOraclePeers, oraclePeersProblem } from "./peers.ts";
+import { writeSchemaMistakes } from "./schema-mistakes.ts";
 import { byOracleLoads } from "./source-order.ts";
 import type { BundleOrigins } from "./vitest.ts";
 import { createOracleVitestConfig, exactIncludes, renderOracleVitestConfig } from "./vitest.ts";
@@ -105,7 +107,7 @@ export type OraclePackageReport = {
   readonly provisional: boolean;
   readonly mutants: number;
   readonly killed: number;
-  readonly schemaSetupErrors: number;
+  readonly typeErrors: number;
   readonly strictOwnership: boolean;
   readonly strictExclude: ReadonlyArray<string>;
   readonly unowned: number;
@@ -208,7 +210,7 @@ const HOOK = fileURLToPath(import.meta.resolve("@stacbuild/starship/oracle/node-
 
 const SOURCE_ROOT = "src";
 
-const NON_GAP_OUTCOMES = new Set(["killed", "unowned"]);
+const NON_GAP_OUTCOMES = new Set(["killed", "unowned", TYPE_ERROR]);
 
 const DEFAULT_ENV_PREFIX = "ORACLE";
 
@@ -308,6 +310,8 @@ const MutantResult = Schema.Struct({
   key: Schema.optionalKey(Schema.String),
   source: Schema.optionalKey(Schema.String),
   function: Schema.optionalKey(Schema.String),
+  schema: Schema.optionalKey(Schema.Boolean),
+  position: Schema.optionalKey(Schema.Finite),
   line: Schema.optionalKey(Schema.Finite),
   original: Schema.optionalKey(Schema.String),
   replacement: Schema.optionalKey(Schema.String),
@@ -807,36 +811,16 @@ function inDeclarativeBinding(result: MutantResult, declarative: ReadonlySet<str
   return result.authored !== true && declarative.has(functionKey(result));
 }
 
-function isSchemaSetupError(result: MutantResult, declarative: ReadonlySet<string>): boolean {
-  return (
-    result.probeGuard !== true &&
-    result.outcome === "setup-error" &&
-    inDeclarativeBinding(result, declarative)
-  );
-}
-
-function schemaSetupErrors(
-  results: GapResults,
-  declarative: ReadonlySet<string> = new Set(),
-): number {
-  return results.results.filter((result) => isSchemaSetupError(result, declarative)).length;
-}
-
-export function resultGaps(
-  results: GapResults,
-  declarative: ReadonlySet<string> = new Set(),
-): ReadonlyArray<OracleGap> {
-  return results.results
-    .filter((result) => isGap(result) && !isSchemaSetupError(result, declarative))
-    .map((result) => ({
-      id: result.id,
-      key: result.key ?? result.id,
-      outcome: result.outcome,
-      source: result.source ?? "",
-      line: result.line ?? null,
-      original: result.original ?? null,
-      replacement: result.replacement ?? null,
-    }));
+export function resultGaps(results: GapResults): ReadonlyArray<OracleGap> {
+  return results.results.filter(isGap).map((result) => ({
+    id: result.id,
+    key: result.key ?? result.id,
+    outcome: result.outcome,
+    source: result.source ?? "",
+    line: result.line ?? null,
+    original: result.original ?? null,
+    replacement: result.replacement ?? null,
+  }));
 }
 
 export type OracleOwnership = {
@@ -967,7 +951,7 @@ function emptyReport(
     provisional: false,
     mutants: 0,
     killed: 0,
-    schemaSetupErrors: 0,
+    typeErrors: 0,
     strictOwnership: false,
     strictExclude: [],
     unowned: 0,
@@ -1274,6 +1258,7 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
       emptyReport(target, "error", 3, { oracleFiles, sources, problems: [toolchain.failure] }),
     );
   }
+  writeSchemaMistakes(target.dir, sources);
   const loaded = byOracleLoads(target.dir, sources, oracleFiles);
   return {
     kind: "check",
@@ -1316,6 +1301,7 @@ function startEngines(
         },
       },
       checks: checks.map(({ target, args }) => ({
+        root,
         directory: target.dir,
         args,
         isExhaustive: options.exhaustive === true,
@@ -1373,7 +1359,7 @@ async function checkPackage(
   reply: EngineReply | undefined,
   relay: SignalRelay,
 ): Promise<OraclePackageReport> {
-  const { target, out, oracleFiles, sources, config, env } = check;
+  const { target, root, out, oracleFiles, sources, config, env } = check;
   const problems: Array<string> = [];
   const replays: Array<string> = [];
   const echo = options.json !== true;
@@ -1421,7 +1407,12 @@ async function checkPackage(
   if (Result.isFailure(read)) {
     return emptyReport(target, "error", 3, { ...shared, problems: [...problems, read.failure] });
   }
-  return judge(options, target, shared, read.success);
+  if (reply?.kind === "ended") {
+    return judge(options, target, shared, read.success);
+  }
+  const typed = { root, directory: target.dir, tsconfig: undefined };
+  const results = await withTypeErrors(typed, read.success.results);
+  return judge(options, target, shared, { ...read.success, results });
 }
 
 function judgedFiles(
@@ -1454,10 +1445,7 @@ function judge(
   const counted = results.results.filter(
     (result) =>
       result.probeGuard !== true &&
-      !(
-        (result.outcome === "unowned" || result.outcome === "setup-error") &&
-        inDeclarativeBinding(result, declarative)
-      ),
+      !(result.outcome === "unowned" && inDeclarativeBinding(result, declarative)),
   );
   const strictness = strictnessOf(options, target);
   const ownership = unownedMutants(results, declarative, strictness.exclude);
@@ -1467,7 +1455,7 @@ function judge(
     provisional: results.provisional === true,
     mutants: counted.length,
     killed: counted.filter((result) => result.outcome === "killed").length,
-    schemaSetupErrors: schemaSetupErrors(results, declarative),
+    typeErrors: counted.filter((result) => result.outcome === TYPE_ERROR).length,
     strictOwnership: strictness.strict,
     strictExclude: strictness.exclude,
     unowned: ownership.unowned,
@@ -1485,7 +1473,7 @@ function judge(
     });
   }
   const failures = baselineFailures(results, judgedFiles(options, target, oracleFiles), !partial);
-  const gaps = resultGaps(results, declarative);
+  const gaps = resultGaps(results);
   const problems = [...shared.problems];
   if (gaps.some((gap) => gap.outcome === "setup-error")) {
     problems.push(SETUP_ERROR_HINT);
@@ -1525,16 +1513,13 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   }
   const lines: Array<string> = [];
   const mark = report.exitCode === 0 ? "✓" : "✗";
-  const filtered =
-    report.schemaSetupErrors > 0
-      ? ` (${report.schemaSetupErrors} schema setup error(s) filtered)`
-      : "";
+  const rejected = report.typeErrors > 0 ? `, ${report.typeErrors} rejected by TypeScript` : "";
   const excluded =
     report.excludedUnowned > 0 ? ` (${report.excludedUnowned} more in excluded files)` : "";
   const totals =
     report.oracleFiles.length === 0
       ? `no *.oracle.test.ts files, ${report.sources.length} production file(s) no oracle owns`
-      : `${report.oracleFiles.length} oracle file(s), ${report.mutants} mutant(s), ${report.killed} killed, ${report.gaps.length} gap(s)${filtered}, ${report.unowned} unowned${excluded}`;
+      : `${report.oracleFiles.length} oracle file(s), ${report.mutants} mutant(s), ${report.killed} killed${rejected}, ${report.gaps.length} gap(s), ${report.unowned} unowned${excluded}`;
   if (report.status === "passed" || report.status === "failed") {
     const notes = [
       ...(report.strictOwnership ? ["strict ownership"] : []),

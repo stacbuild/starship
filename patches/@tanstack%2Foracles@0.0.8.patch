@@ -69,6 +69,131 @@ index 3782f7dd0c80a4e9aec35763d20d911797581cfb..0a3477029f8c156b6d315c8260b0ac26
 -    owned,
 -  }
  }
+diff --git a/oracle-gaps/classify.mjs b/oracle-gaps/classify.mjs
+index 4e3c3faa93ca2b7c281a8b2dd9b1bd56090e383f..a079c1f825da407d0b784946b689babf027be4a2 100644
+--- a/oracle-gaps/classify.mjs
++++ b/oracle-gaps/classify.mjs
+@@ -413,6 +413,7 @@ const isComparison = (mutant) =>
+   mutant.operator === `binary-swap` && comparisonOps.has(mutant.original)
+ const isUnmeasured = (mutant) =>
+   unmeasuredOps.has(mutant.operator) ||
++  mutant.operator.startsWith(`schema-`) ||
+   (mutant.operator === `binary-swap` && !isComparison(mutant))
+ 
+ // Whether a deterministic owner test, or the loaded code of an owner file,
+diff --git a/oracle-gaps/report.mjs b/oracle-gaps/report.mjs
+index 3417f5e066e7e831089f9455a25e7c95bd148e46..499ebfb96cee2b12af50b4f26685eb2e437917e7 100644
+--- a/oracle-gaps/report.mjs
++++ b/oracle-gaps/report.mjs
+@@ -190,6 +190,8 @@ function distinguishingDirective(g) {
+     return `Add an owner history that enters the loop on line ${line}, so that forcing its condition to false changes an asserted result, and assert on the result.`
+   if (g.operator === `value-undefined`)
+     return `Add an owner history where the call on line ${line} returns a value that changes an asserted result when it is \`undefined\`, and assert on the result.`
++  if (g.operator.startsWith(`schema-`))
++    return `Add an owner history with a value that this schema and the one in its place judge differently, with every other field valid, and assert on the result.`
+   if (g.operator === `field-drop`)
+     return `Add an owner history that reads the property dropped on line ${line}, so that its absence changes an asserted result, and assert on the result.`
+   if (g.operator === `delete-call`)
+diff --git a/oracle-gaps/schemata.mjs b/oracle-gaps/schemata.mjs
+index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c20096057 100644
+--- a/oracle-gaps/schemata.mjs
++++ b/oracle-gaps/schemata.mjs
+@@ -1,3 +1,5 @@
++import { createHash } from 'node:crypto'
++import { existsSync, readFileSync } from 'node:fs'
+ import { nativeSourceOf } from './native-source.mjs'
+ // Mutant switching: compile every mutant of a source file into one copy.
+ //
+@@ -25,6 +27,10 @@ import { nativeSourceOf } from './native-source.mjs'
+ //   call does not run. Not a call statement (`delete-call`), and not a
+ //   callee or the object of a property or element access, where
+ //   `undefined` would only throw.
++// - `schema-...`: a call that builds a schema → a schema that is slightly
++//   wrong, in place of `undefined`, which only stops the module's load. The
++//   host lists them, by the call's place, in a file of the package
++//   (`listedMistakes`). A listed call with no mistake is no site.
+ // - `if-true` / `if-false`: force an `if` condition.
+ // - `loop-false`: force the condition of a `for`, `while`, or `do` loop to
+ //   `false` (a `for` with no condition, `for...of`, and `for...in` have none).
+@@ -123,6 +129,19 @@ function anchorOf(ts, file, node) {
+ // keys and ownership read one source.
+ import { posix } from './paths.mjs'
+ 
++const MISTAKES = `node_modules/.starship-oracle/schema-mistakes.json`
++
++/** The listed calls of a source; none when its text is not the listed one. */
++function listedMistakes(path, text, source) {
++  const name = posix(path)
++  const file = name.slice(0, name.length - source.length) + MISTAKES
++  if (!name.endsWith(`/${source}`) || !existsSync(file)) return []
++  const listed = JSON.parse(readFileSync(file, `utf8`))[source]
++  return listed?.hash === createHash(`sha1`).update(text).digest(`hex`)
++    ? listed.sites
++    : []
++}
++
+ const placedRune =
+   /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
+ 
+@@ -172,6 +191,14 @@ export function instrument(ts, path, text, source, offset = 0) {
+     )
+   }
+   const mutants = []
++  const listed = listedMistakes(path, text, source)
++  const mistakesAt = new Map(
++    listed.map((site) => [`${site.start}:${site.end}`, site.mistakes]),
++  )
++  const isInSchema = (node) =>
++    listed.some(
++      ({ start, end }) => start <= node.getStart(file) && node.end <= end,
++    )
+   // Whether a node is a `super(...)` call.
+   const isSuperCall = (node) =>
+     ts.isCallExpression(node) &&
+@@ -234,6 +261,10 @@ export function instrument(ts, path, text, source, offset = 0) {
+       replacement,
+       anchor: anchorOf(ts, file, at),
+       ...(probeGuard ? { probeGuard: true } : {}),
++      ...((operator === `field-drop` || operator.startsWith(`schema-`)) &&
++      isInSchema(at)
++        ? { schema: true }
++        : {}),
+       ...(evidence ? { evidence } : {}),
+       ...(outside ? { outside } : {}),
+     })
+@@ -1126,8 +1157,21 @@ export function instrument(ts, path, text, source, offset = 0) {
+       !isSuperCall(node) &&
+       node.expression.kind !== ts.SyntaxKind.ImportKeyword &&
+       !isRune(node)
+-    )
+-      ids.value = add(node, `value-undefined`, node.getText(file), `undefined`)
++    ) {
++      const mistakes = mistakesAt.get(`${node.getStart(file)}:${node.end}`)
++      if (mistakes === undefined)
++        ids.value = add(
++          node,
++          `value-undefined`,
++          node.getText(file),
++          `undefined`,
++        )
++      else
++        ids.mistakes = mistakes.flatMap(({ operator, replacement }) => {
++          const id = add(node, operator, node.getText(file), replacement)
++          return id === undefined ? [] : [{ id, replacement }]
++        })
++    }
+     // The loop's condition: a `for`'s may be absent.
+     const loopCondition = ts.isForStatement(node)
+       ? node.condition
+@@ -1245,6 +1289,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+       return `${G}.b(${ids.bool}, ${node.getText(file)})`
+     if (ids.value !== undefined)
+       return `${G}.v(${G}.m(${ids.value}) ? void 0 : ${out})`
++    if (ids.mistakes?.length > 0)
++      return `${G}.v(${ids.mistakes.map(({ id, replacement }) => `${G}.m(${id}) ? ${replacement} : `).join(``)}${out})`
+     if (ids.loop !== undefined) {
+       const { text: condition, at } = emitted.get(loopCondition)
+       return `${out.slice(0, at)}${G}.v(${G}.m(${ids.loop}) ? false : ${condition})${out.slice(at + condition.length)}`
 diff --git a/package.json b/package.json
 index 3c63028b49ef90b0b2513f45878d1d5bca6ceab9..553f741fdea1b86c0a04b329df40f78b7e249c07 100644
 --- a/package.json

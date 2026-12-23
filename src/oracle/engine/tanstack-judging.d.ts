@@ -88,7 +88,11 @@ declare module "@tanstack/oracles/oracle-gaps/classify.mjs" {
     readonly oracleTargets: ReadonlyArray<string>;
     readonly testTargets: ReadonlyArray<string>;
   };
-  export type Judgement = { readonly outcome: string; readonly class?: string };
+  export type Judgement = {
+    readonly outcome: string;
+    readonly class?: string;
+    readonly detectedOutcome?: string;
+  };
   export const reproducibleRoutes: ReadonlySet<string>;
   export function outcomeOf(
     units: ReadonlyArray<Unit>,
@@ -208,6 +212,10 @@ declare module "@tanstack/oracles/oracle-gaps/report.mjs" {
     readonly key?: string;
     readonly source: string;
     readonly number?: number;
+    readonly schema?: boolean;
+    readonly position?: number;
+    readonly original?: string;
+    readonly replacement?: string;
     readonly function?: string;
     readonly cut?: MutantCut | undefined;
   };

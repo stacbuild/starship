@@ -47,6 +47,7 @@ const readErrors = (directory: string, output: string): ReadonlyArray<TypeProble
 const checkTogether = async (
   projects: ReadonlyArray<TypeProject>,
 ): Promise<ReadonlyArray<TypeProblem>> => {
+  const files = projects.flatMap((project) => project.files);
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "starship-oracle-types-")));
   const config = join(directory, "tsconfig.json");
   const references = projects.map((project) => ({ path: project.config }));
@@ -54,7 +55,7 @@ const checkTogether = async (
   try {
     const child = Bun.spawn(
       [
-        process.env["BUN"] ?? "bun",
+        process.env["BUN"] ?? process.execPath,
         "check",
         "-p",
         config,
@@ -62,8 +63,7 @@ const checkTogether = async (
         "--all",
         "--no-script",
         "--skipLibCheck",
-        "--no-follow-imports",
-        ...projects.flatMap(({ files }) => files),
+        ...(files.length === 0 ? [] : ["--no-follow-imports", ...files]),
       ],
       {
         cwd: directory,

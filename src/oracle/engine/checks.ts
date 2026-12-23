@@ -1,4 +1,5 @@
 export type PackageCheck = {
+  readonly root: string;
   readonly directory: string;
   readonly args: ReadonlyArray<string>;
   readonly isExhaustive: boolean;
@@ -15,6 +16,8 @@ export type EndedCheck = {
 const isPackageCheck = (value: unknown): value is PackageCheck =>
   typeof value === "object" &&
   value !== null &&
+  "root" in value &&
+  typeof value.root === "string" &&
   "directory" in value &&
   typeof value.directory === "string" &&
   "args" in value &&

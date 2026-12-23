@@ -1,4 +1,4 @@
-import fs, { realpathSync } from "node:fs";
+import fs, { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import nodeModule from "node:module";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +16,10 @@ const BUNDLE = /[\\/]oracle-gaps-[^\\/]+[\\/]bundles[\\/](.+)-[0-9a-f]{16}\.mjs$
 const GAP_SESSION = /[\\/]oracle-gaps[\\/](?:index|daemon)\.mjs$/;
 
 const KERNEL_VERSION = "/proc/version";
+
+const PATCHED = join(import.meta.dirname, "engine", "oracle-gaps");
+
+const INSTALLED_GAPS = /[\\/]@tanstack[\\/]oracles[\\/]oracle-gaps[\\/]([^\\/]+)$/;
 
 function canonical(path) {
   try {
@@ -120,6 +124,23 @@ function keepKernelVersionUnrecorded() {
 
 if (isMainThread && GAP_SESSION.test(process.argv[1] ?? "")) {
   keepKernelVersionUnrecorded();
+}
+
+const patched = new Set(existsSync(PATCHED) ? readdirSync(PATCHED) : []);
+
+if (typeof nodeModule.registerHooks === "function" && patched.size > 0) {
+  nodeModule.registerHooks({
+    load(url, context, nextLoad) {
+      const name = INSTALLED_GAPS.exec(pathOf(url) ?? "")?.[1];
+      return name === undefined || !patched.has(name)
+        ? nextLoad(url, context)
+        : {
+            format: "module",
+            shortCircuit: true,
+            source: readFileSync(join(PATCHED, name), "utf8"),
+          };
+    },
+  });
 }
 
 if (

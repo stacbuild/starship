@@ -46,6 +46,7 @@ import { createStream, logNote } from "./stream.ts";
 import { createTally } from "./tally.ts";
 import { testFilesOf } from "./test-files.ts";
 import { createTrials } from "./trials.ts";
+import { isUnnoticedSchemaMistake, withTypeErrors } from "./type-rejections.ts";
 import { planTypecheck } from "./typecheck.ts";
 import type { OracleFile } from "./unmutated.ts";
 import { openOracleFile } from "./unmutated.ts";
@@ -209,7 +210,7 @@ const logBaseline = (
 
 export const checkPackage = async (
   options: GapOptions,
-  { isExhaustive, confirmsRejections }: PackageCheck,
+  { root, isExhaustive, confirmsRejections }: PackageCheck,
   client: PackageClient,
 ): Promise<CheckOutput> => {
   const { pkg, out, config, only } = options;
@@ -348,7 +349,7 @@ export const checkPackage = async (
     confirmsRejections,
     onResult: (result) => {
       results.push(result);
-      if (gapsOf([result]).length > 0) {
+      if (gapsOf([result]).length > 0 && !isUnnoticedSchemaMistake(result)) {
         gaps += 1;
         stream.log(gapLine(result));
       }
@@ -385,8 +386,11 @@ export const checkPackage = async (
   await orFailure(trials.finished);
   await orFailure(Promise.all(judging));
   results.sort(byNumber);
-  results.push(...(await orFailure(byHand)));
-  for (const result of gapsOf(await byHand)) {
+  const typed = await orFailure(
+    withTypeErrors({ root, directory: pkg, tsconfig: options.tsconfig }, results),
+  );
+  const patched = await orFailure(byHand);
+  for (const result of gapsOf([...typed.filter(isUnnoticedSchemaMistake), ...patched])) {
     stream.log(gapLine(result));
   }
   if (unconfirmed().length > 0) {
@@ -413,7 +417,7 @@ export const checkPackage = async (
       baseline,
       typecheck: typecheckReport,
       tally,
-      results,
+      results: [...typed, ...patched],
       mutantSeconds,
     },
     stream,
