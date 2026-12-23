@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4](https://github.com/stacbuild/starship/compare/starship-v0.3.3...starship-v0.3.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **oracle:** reuse the evidence cache on every Linux kernel build ([#64](https://github.com/stacbuild/starship/issues/64)) ([fc5adc0](https://github.com/stacbuild/starship/commit/fc5adc0de7d3169ad9904f397d83ea08297a1d71))
+
 ## [0.3.3](https://github.com/stacbuild/starship/compare/starship-v0.3.2...starship-v0.3.3) (2026-12-22)
 
 
