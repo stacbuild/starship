@@ -1295,6 +1295,7 @@ function startEngines(
     const answers = runOnEngine({
       build: {
         root,
+        aot: true,
         signals: relay,
         tell: (line) => {
           io.stderr(`starship oracle: ${line}\n`);

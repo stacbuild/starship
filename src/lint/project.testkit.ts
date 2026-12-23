@@ -1,72 +1,106 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Schema } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
+import { Starship } from "../core/index.ts";
+import type { StarshipOxlintOptions, ToOxlintOptions } from "./config.ts";
+import { createStarshipOxlintConfig, toOxlintConfig } from "./config.ts";
+import type { OxlintConfig } from "./oxlint-types.ts";
 import { LINT_FLAGS } from "./runner.ts";
 
-const CONFIG_MODULE = join(import.meta.dir, "config.ts");
-const CORE_MODULE = join(import.meta.dir, "../core/index.ts");
 const dirs: Array<string> = [];
 
-export type DiagnosticSummary = {
-  readonly code: string;
-  readonly filename: string;
-  readonly message: string;
+const Diagnostic = Schema.Struct({
+  code: Schema.String,
+  filename: Schema.String,
+  message: Schema.String,
+});
+
+const Report = Schema.fromJsonString(Schema.Struct({ diagnostics: Schema.Array(Diagnostic) }));
+
+export type DiagnosticSummary = typeof Diagnostic.Type;
+
+type Files = Readonly<Record<string, string>>;
+
+export type LintProject = {
+  readonly config: (root: string) => OxlintConfig;
+  readonly files: Files;
 };
 
-export function scratchProject(files: Readonly<Record<string, string>>): string {
-  const dir = mkdtempSync(join(tmpdir(), "starship-lint-plugin-"));
-  dirs.push(dir);
+const writeFiles = (dir: string, files: Files): void => {
   for (const [name, content] of Object.entries(files)) {
     const target = join(dir, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
+};
+
+const scratch = (): string => realpathSync(mkdtempSync(join(tmpdir(), "starship-lint-plugin-")));
+
+export function scratchProject(files: Files): string {
+  const dir = scratch();
+  dirs.push(dir);
+  writeFiles(dir, files);
   return dir;
 }
 
-function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
-  return Array.isArray(value);
-}
+const ROOT_CONFIG: OxlintConfig = {
+  options: { reportUnusedDisableDirectives: "error", typeAware: true },
+};
 
-export function lintJson(dir: string, target = "."): Array<DiagnosticSummary> {
-  const proc = Bun.spawnSync(
-    [process.execPath, "lint", ...LINT_FLAGS, "--format=json", "--all", target],
-    {
-      cwd: dir,
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+const lintAll = (
+  root: string,
+  projects: ReadonlyArray<LintProject>,
+): ReadonlyArray<ReadonlyArray<DiagnosticSummary>> => {
+  writeFiles(root, { ".oxlintrc.json": JSON.stringify(ROOT_CONFIG) });
+  for (const [index, { config, files }] of projects.entries()) {
+    const dir = join(root, String(index));
+    writeFiles(dir, files);
+    writeFiles(dir, {
+      ".oxlintrc.json": JSON.stringify({ ...config(dir), options: undefined }),
+    });
+  }
+  const { stdout, stderr } = Bun.spawnSync(
+    [process.execPath, "lint", ...LINT_FLAGS, "--format=json", "--all", "."],
+    { cwd: root, stdout: "pipe", stderr: "pipe" },
   );
-  const parsed: unknown = JSON.parse(proc.stdout.toString());
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return [];
+  const report = stdout.toString();
+  if (!report.startsWith("{")) {
+    throw new Error(`bun lint gave no report: ${report}${stderr.toString()}`);
   }
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key === "diagnostics" && isUnknownArray(value)) {
-      const results: Array<DiagnosticSummary> = [];
-      for (const item of value) {
-        if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-          let code = "";
-          let filename = "";
-          let message = "";
-          for (const [field, val] of Object.entries(item)) {
-            if (field === "code" && typeof val === "string") {
-              code = val;
-            } else if (field === "filename" && typeof val === "string") {
-              filename = val;
-            } else if (field === "message" && typeof val === "string") {
-              message = val;
-            }
-          }
-          results.push({ code, filename, message });
-        }
-      }
-      return results;
+  const { diagnostics } = Schema.decodeSync(Report)(report);
+  return projects.map((_, index) =>
+    diagnostics
+      .filter(({ filename }) => filename.startsWith(`${index}/`))
+      .map((found) => ({ ...found, filename: found.filename.slice(`${index}/`.length) })),
+  );
+};
+
+type Linted = (
+  project: LintProject,
+  check: (diags: ReadonlyArray<DiagnosticSummary>) => void,
+) => () => void;
+
+export const lintTogether = (): Linted => {
+  const projects: Array<LintProject> = [];
+  let results: ReadonlyArray<ReadonlyArray<DiagnosticSummary>> | undefined;
+  const lintOnce = (): ReadonlyArray<ReadonlyArray<DiagnosticSummary>> => {
+    const root = scratch();
+    try {
+      return lintAll(root, projects);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-  }
-  return [];
-}
+  };
+  return (project, check) => {
+    const index = projects.push(project) - 1;
+    return () => {
+      results ??= lintOnce();
+      check(results[index] ?? []);
+    };
+  };
+};
 
 export function ruleHits(
   diags: ReadonlyArray<DiagnosticSummary>,
@@ -81,42 +115,15 @@ export function ruleHits(
   return hits;
 }
 
-type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | ReadonlyArray<JsonValue>
-  | { readonly [key: string]: JsonValue };
+export const baseConfig =
+  (options: StarshipOxlintOptions = {}) =>
+  (): OxlintConfig =>
+    createStarshipOxlintConfig(options);
 
-type BaseSourceOptions = {
-  readonly noProseComments?: boolean;
-  readonly overrides?: JsonValue;
-};
-
-export function baseConfigSource(options: BaseSourceOptions = {}): string {
-  return [
-    `import { createStarshipOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
-    `export default createStarshipOxlintConfig(${JSON.stringify({
-      noProseComments: options.noProseComments === true,
-      overrides: options.overrides,
-    })});`,
-    "",
-  ].join("\n");
-}
-
-export function starshipConfigSource(
-  config: StarshipConfigInput,
-  options: { readonly [key: string]: JsonValue } = {},
-): string {
-  return [
-    `import { Starship } from ${JSON.stringify(CORE_MODULE)};`,
-    `import { toOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
-    `const config = Starship.define(${JSON.stringify(config)});`,
-    `export default toOxlintConfig(config, { root: import.meta.dir, ...${JSON.stringify(options)} });`,
-    "",
-  ].join("\n");
-}
+export const starshipConfig =
+  (config: StarshipConfigInput, options: Omit<ToOxlintOptions, "root"> = {}) =>
+  (root: string): OxlintConfig =>
+    toOxlintConfig(Starship.define(config), { root, ...options });
 
 export const TSCONFIG = JSON.stringify({
   compilerOptions: {

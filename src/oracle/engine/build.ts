@@ -21,6 +21,7 @@ type Signals = {
 
 export type EngineBuild = {
   readonly root: string;
+  readonly aot: boolean;
   readonly signals: Signals;
   readonly tell: (line: string) => void;
 };
@@ -117,15 +118,19 @@ const removeOldEngines = (root: string): void => {
   }
 };
 
-const compile = async ({ root, signals, tell }: EngineBuild, engine: string): Promise<void> => {
+const compile = async (build: EngineBuild, engine: string): Promise<void> => {
+  const { root, aot, signals, tell } = build;
   tell("building the Bun engine, once for this lockfile");
-  const child = Bun.spawn([process.execPath, ENGINE_FILES.compile, root, engine], {
-    cwd: root,
-    env: { ...process.env, BUN_BE_BUN: "1" },
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
+  const child = Bun.spawn(
+    [process.execPath, ENGINE_FILES.compile, root, engine, ...(aot ? ["--aot"] : [])],
+    {
+      cwd: root,
+      env: { ...process.env, BUN_BE_BUN: "1" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  );
   const untrack = signals.track(child);
   const problem = (await new Response(child.stderr).text()).trim();
   const exitCode = await child.exited;

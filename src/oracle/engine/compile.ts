@@ -80,16 +80,11 @@ const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
   };
 };
 
-const compile = async (root: string, engine: string): Promise<void> => {
+const compile = async (root: string, engine: string, aot: boolean): Promise<void> => {
   const building = `${engine}.${process.pid}`;
   mkdirSync(dirname(engine), { recursive: true });
-  const options = {
-    outfile: building,
-    aot: true,
-    aotAllowCodeFromDisk: true,
-    autoloadPackageJson: true,
-    autoloadTsconfig: true,
-  };
+  const quick = { outfile: building, autoloadPackageJson: true, autoloadTsconfig: true };
+  const native = { ...quick, aot: true, aotAllowCodeFromDisk: true };
   try {
     await Bun.build({
       entrypoints: [
@@ -104,7 +99,7 @@ const compile = async (root: string, engine: string): Promise<void> => {
       plugins: [engineModules(await findInstalledModules(root))],
       define: READ_NODE_ENV,
       minify: { syntax: true, whitespace: true, identifiers: false },
-      compile: options,
+      compile: aot ? native : quick,
     });
     renameSync(building, engine);
   } finally {
@@ -112,8 +107,8 @@ const compile = async (root: string, engine: string): Promise<void> => {
   }
 };
 
-const [root, engine] = process.argv.slice(2);
+const [root, engine, mode] = process.argv.slice(2);
 if (root === undefined || engine === undefined) {
-  throw new Error("usage: compile.ts <workspace root> <engine file>");
+  throw new Error("usage: compile.ts <workspace root> <engine file> [--aot]");
 }
-await compile(realpathSync(root), engine);
+await compile(realpathSync(root), engine, mode === "--aot");

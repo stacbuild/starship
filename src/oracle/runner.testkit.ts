@@ -105,6 +105,7 @@ const buildEngine = async (): Promise<string | undefined> => {
       "src/adult.ts": ADULT,
       "src/adult.oracle.test.ts": adultOracle(),
     }),
+    aot: false,
     signals: { received: () => undefined, track: () => () => undefined },
     tell: () => undefined,
   });
