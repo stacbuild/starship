@@ -7,7 +7,8 @@
       "changelog-path": "CHANGELOG.md",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": true,
-      "initial-version": "0.1.0"
+      "initial-version": "0.1.0",
+      "extra-files": ["docs/guides/cache-oracles.md", "docs/guides/ci.md"]
     }
   }
 }
