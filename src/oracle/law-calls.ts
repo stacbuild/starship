@@ -44,7 +44,7 @@ export function lineOf(text: string, node: AstNode): number {
   return line;
 }
 
-function topLevelConsts(program: AstNode): ReadonlyMap<string, AstNode> {
+export function topLevelConsts(program: AstNode): ReadonlyMap<string, AstNode> {
   const consts = new Map<string, AstNode>();
   for (const raw of programStatements(program)) {
     const statement =

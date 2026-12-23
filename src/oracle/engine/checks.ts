@@ -1,0 +1,45 @@
+export type PackageCheck = {
+  readonly root: string;
+  readonly directory: string;
+  readonly args: ReadonlyArray<string>;
+  readonly oracleFiles: ReadonlyArray<string>;
+  readonly isExhaustive: boolean;
+  readonly confirmsRejections: boolean;
+};
+
+export type EndedCheck = {
+  readonly check: number;
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly inputs?: ReadonlyArray<string>;
+};
+
+const isTextList = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isPackageCheck = (value: unknown): value is PackageCheck =>
+  typeof value === "object" &&
+  value !== null &&
+  "root" in value &&
+  typeof value.root === "string" &&
+  "directory" in value &&
+  typeof value.directory === "string" &&
+  "args" in value &&
+  isTextList(value.args) &&
+  "oracleFiles" in value &&
+  isTextList(value.oracleFiles) &&
+  "isExhaustive" in value &&
+  typeof value.isExhaustive === "boolean" &&
+  "confirmsRejections" in value &&
+  typeof value.confirmsRejections === "boolean";
+
+export const readChecks = (text: string): ReadonlyArray<PackageCheck> => {
+  const checks: unknown = JSON.parse(text);
+  if (!Array.isArray(checks) || !checks.every(isPackageCheck)) {
+    throw new Error("the engine reads a JSON list of package checks from its standard input");
+  }
+  return checks;
+};
+
+export const checksText = (checks: ReadonlyArray<PackageCheck>): string => JSON.stringify(checks);

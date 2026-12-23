@@ -18,7 +18,7 @@ afterEach(() => {
 
 describe("runOracle reports each failing oracle", () => {
   test(
-    "fails when production violates the law, and prints a replay line that runs Starship's Vitest",
+    "fails when production violates the law, and prints a replay line for `bun test`",
     async () => {
       const root = scratch.make();
       const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
@@ -36,8 +36,7 @@ describe("runOracle reports each failing oracle", () => {
       const replay = report?.replays.find((line) => line.startsWith("replay: "));
       expect(replay).toBeDefined();
       expect(output.stdout()).toContain(replay ?? "");
-      expect(replay).not.toMatch(/(?:^|\s)vitest run(?:\s|$)/);
-      expect(replay).toContain("vitest.mjs run");
+      expect(replay).toStartWith(`replay: cd ${pkg} && bun test ./src/adult.oracle.test.ts -t `);
     },
     E2E_TIMEOUT_MS,
   );

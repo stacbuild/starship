@@ -40,6 +40,10 @@ code, and the `oracles-*` skills for oracle work.
 - `bun run docs:rules`: regenerates [docs/reference/rules.md](docs/reference/rules.md)
   from every rule's `RuleMeta` after a rule change; `bun run docs:rules:check`
   fails when it drifts.
+- `bun run build:action`: bundles
+  [actions/oracle-cache/github.ts](actions/oracle-cache/github.ts) into its committed `bundle/`
+  after a change to it, to `caches.ts`, or to an `@actions/*` version; `bun run build:action:check` fails when it
+  drifts.
 - `bun fmt`: formats the code (`bunfig.toml` `[fmt]`). Run it before every commit.
 - `bun run starship schemas`: regenerates `schemas/*.schema.json` after a
   change to the `sunsets.yaml` or `papercuts.yaml` Effect Schemas.
@@ -56,7 +60,7 @@ code, and the `oracles-*` skills for oracle work.
   `@stacbuild/starship/<subpath>`. Oracle files import
   `@stacbuild/starship/oracle`, so the lock and the oracle lint rules see them.
 - **Own files by export:** code that needs a file of this package (a lint
-  plugin, the default Oxlint config, the oracle Node hook, `package.json` for
+  plugin, the default Oxlint config, the oracle engine, `package.json` for
   skills, templates, and schemas) resolves it with
   `import.meta.resolve("@stacbuild/starship/<subpath>")`, never
   `import.meta.dir`. Bundling moves code into shared chunks, so only the
@@ -64,6 +68,11 @@ code, and the `oracles-*` skills for oracle work.
 - **Single-package repositories:** a root `package.json` without
   `"workspaces"` is one workspace at directory `.`. Keep that path working in
   workspace discovery, lint scopes, the oracle runner, and the lock.
+- **Oracle engine:** `starship oracle` compiles `src/oracle/engine/` into a
+  Bun program and checks every package in it; [CONTEXT-MAP.md](CONTEXT-MAP.md#oracle-engine)
+  maps its files. A gap that differs from `starship oracle --exhaustive`
+  is a bug in the engine, and so is another result, except `killed` or `type-error` for a
+  [mistake in a schema](docs/reference/cli.md#mistakes-in-schemas).
 - **Core stays Bun-free:** `src/core/tsconfig.json` typechecks it without Bun
   types, and its oracles own every function under strict ownership.
 
@@ -93,6 +102,10 @@ code, and the `oracles-*` skills for oracle work.
 ## Dependencies and releases
 
 - Pin exact versions. `bunfig.toml` requires versions at least 7 days old.
+- [patches/](patches/) holds one Bun patch, of `@tanstack/oracles`, which
+  `bun run build` copies into `dist/`. To upgrade that package, make the patch
+  again with `bun patch`, then compare `bun run oracle` with
+  `bun run oracle --exhaustive`.
 - PR titles follow Conventional Commits (`feat:`, `fix:`, `chore:`); the
   squash-merge title drives Release Please, which opens the release PR and
   publishes to npm with provenance on merge.

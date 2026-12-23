@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.5.0](https://github.com/stacbuild/starship/compare/starship-v0.4.0...starship-v0.5.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oracle:** run every check on Bun, without Node or Vitest ([#77](https://github.com/stacbuild/starship/issues/77))
+
+### Features
+
+* **oracle:** run every check on Bun, without Node or Vitest ([#77](https://github.com/stacbuild/starship/issues/77)) ([e5ad06d](https://github.com/stacbuild/starship/commit/e5ad06d190c348ae815aa5fcb5f3a5e1f0febcc4))
+
+## [0.4.0](https://github.com/stacbuild/starship/compare/starship-v0.3.5...starship-v0.4.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oracle:** judge realistic mistakes in Effect schemas ([#72](https://github.com/stacbuild/starship/issues/72))
+
+### Features
+
+* **oracle:** judge realistic mistakes in Effect schemas ([#72](https://github.com/stacbuild/starship/issues/72)) ([aa9da01](https://github.com/stacbuild/starship/commit/aa9da010758c352010ee9273db8ebe313ade1776))
+
+## [0.3.5](https://github.com/stacbuild/starship/compare/starship-v0.3.4...starship-v0.3.5) (2026-12-23)
+
+
+### Features
+
+* **oracle:** run starship oracle on a cached single-workspace Bun engine ([#69](https://github.com/stacbuild/starship/issues/69)) ([b7a993c](https://github.com/stacbuild/starship/commit/b7a993c5191f80b96cc4bc0921d4be87af52ec80))
+
+## [0.3.4](https://github.com/stacbuild/starship/compare/starship-v0.3.3...starship-v0.3.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **oracle:** reuse the evidence cache on every Linux kernel build ([#64](https://github.com/stacbuild/starship/issues/64)) ([fc5adc0](https://github.com/stacbuild/starship/commit/fc5adc0de7d3169ad9904f397d83ea08297a1d71))
+
+## [0.3.3](https://github.com/stacbuild/starship/compare/starship-v0.3.2...starship-v0.3.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **oracle:** save the oracle cache on Depot CI ([#62](https://github.com/stacbuild/starship/issues/62)) ([308bb50](https://github.com/stacbuild/starship/commit/308bb505c214ba624d1b23b8f9654de1b774e603))
+
+## [0.3.2](https://github.com/stacbuild/starship/compare/starship-v0.3.1...starship-v0.3.2) (2026-12-22)
+
+
+### Features
+
+* **oracle:** add the oracle cache step for TanStack Source ([#61](https://github.com/stacbuild/starship/issues/61)) ([c282b30](https://github.com/stacbuild/starship/commit/c282b300e04af6022761f3d964301cd32ff9a883))
+
+
+### Bug Fixes
+
+* **oracle:** reuse the evidence cache in CI with an oracle-cache action and @tanstack/oracles 0.0.8 ([#56](https://github.com/stacbuild/starship/issues/56)) ([27eba58](https://github.com/stacbuild/starship/commit/27eba5890801a647f45b75176f4f25daffc12c65))
+
 ## [0.3.1](https://github.com/stacbuild/starship/compare/starship-v0.3.0...starship-v0.3.1) (2026-12-22)
 
 

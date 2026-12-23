@@ -14,9 +14,11 @@ function mismatched(
 }
 
 describe("@stacbuild/starship/oracle runtime facade", () => {
-  test("re-exports every runtime export of @tanstack/oracles under the same name, plus fast-check as fc", async () => {
+  test("re-exports every runtime export of @tanstack/oracles under the same name, except its fake clock, plus fast-check as fc", async () => {
     const facade = entries(await import("./index.ts"));
-    expect(mismatched(entries(await import("@tanstack/oracles")), facade)).toEqual([]);
+    expect(mismatched(entries(await import("@tanstack/oracles")), facade)).toEqual([
+      "useOracleClock",
+    ]);
     expect(mismatched(entries(await import("fast-check")), entries(facade.get("fc")))).toEqual([]);
   });
 

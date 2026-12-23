@@ -1,6 +1,19 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Result } from "effect";
+import { enginePath, oracleEngine } from "./engine/build.ts";
+import type { FakeStart } from "./engine/engine.testkit.ts";
+import { cacheIn, fakeBun } from "./engine/engine.testkit.ts";
+import { NO_REMOTE_ENV } from "./remote-cache.testkit.ts";
 import type { OracleIo, OracleRunResult, RunOracleOptions } from "./runner.ts";
 import { runOracle } from "./runner.ts";
 
@@ -78,47 +91,85 @@ export function capture(onLine: (text: string) => void = () => undefined): Captu
   };
 }
 
-export function run(
+type RunOptions = Omit<RunOracleOptions, "out" | "contexts" | "bun"> & {
+  readonly contexts?: number;
+};
+
+const SHARED_ENGINE = join(STARSHIP_PACKAGE, "node_modules/.starship-oracle/test");
+const ENGINE_SOURCES = new Bun.Glob("{src/{core,oracle}/**/*.ts,patches/*,bun.lock}");
+
+let sharedEngine: Promise<Result.Result<string, string>> | undefined;
+
+const engineSourcesHash = (): string => {
+  const hash = new Bun.CryptoHasher("sha256");
+  for (const file of [...ENGINE_SOURCES.scanSync(STARSHIP_PACKAGE)].toSorted()) {
+    if (!file.includes(".test")) {
+      hash.update(readFileSync(join(STARSHIP_PACKAGE, file)));
+    }
+  }
+  return hash.digest("hex");
+};
+
+const buildSharedEngine = (): Promise<Result.Result<string, string>> => {
+  const starship = join(SHARED_ENGINE, "node_modules", "@stacbuild", "starship");
+  if (!existsSync(starship)) {
+    mkdirSync(dirname(starship), { recursive: true });
+    symlinkSync(STARSHIP_PACKAGE, starship, "dir");
+  }
+  writeFiles(SHARED_ENGINE, {
+    "package.json": JSON.stringify({ name: "@fixture/engine", private: true }),
+    "bun.lock": engineSourcesHash(),
+    "src/adult.ts": ADULT,
+    "src/adult.oracle.test.ts": `import { Schema } from "effect";\nvoid Schema;\n${adultOracle()}`,
+  });
+  return oracleEngine({
+    root: SHARED_ENGINE,
+    cache: cacheIn(SHARED_ENGINE),
+    bun: process.execPath,
+    signals: { received: () => undefined, track: () => () => undefined },
+    tell: () => undefined,
+  });
+};
+
+const directoriesBetween = (root: string, dir: string): ReadonlyArray<string> =>
+  dir === root || dir === dirname(dir) ? [dir] : [dir, ...directoriesBetween(root, dirname(dir))];
+
+export const shareEngine = async (root: string, cwd: string): Promise<void> => {
+  sharedEngine ??= buildSharedEngine();
+  const built = Result.getOrThrow(await sharedEngine);
+  const cache = cacheIn(root);
+  for (const dir of directoriesBetween(root, cwd)) {
+    if (!existsSync(join(dir, "package.json"))) {
+      continue;
+    }
+    const engine = await enginePath(dir, cache);
+    if (!existsSync(engine)) {
+      mkdirSync(dirname(engine), { recursive: true });
+      symlinkSync(built, engine);
+    }
+  }
+};
+
+export const testEnv = (root: string) => ({
+  ...NO_REMOTE_ENV,
+  CI: "",
+  STARSHIP_CACHE_DIR: join(root, "cache"),
+});
+
+export async function run(
   root: string,
-  options: Omit<RunOracleOptions, "out" | "contexts"> & {
-    readonly contexts?: number;
-  },
+  { fake, ...options }: RunOptions & { readonly fake?: FakeStart },
 ): Promise<OracleRunResult> {
+  if (fake === undefined) {
+    await shareEngine(root, options.cwd);
+  }
   return runOracle({
     contexts: 2,
     ...options,
+    bun: fake === undefined ? process.execPath : fakeBun(root, fake),
     out: join(root, "out"),
-    env: { TMPDIR: join(root, "tmp"), ...options.env },
+    env: { ...testEnv(root), TMPDIR: join(root, "tmp"), ...options.env },
   });
-}
-
-const FAKE_NODE = [
-  "#!/bin/sh",
-  String.raw`printf "%s\n" "$@" > "$ORACLE_FAKE_ARGS"`,
-  'out=""',
-  'previous=""',
-  'for arg in "$@"; do',
-  '  if [ "$previous" = "--out" ]; then out="$arg"; fi',
-  '  previous="$arg"',
-  "done",
-  'if [ -n "$ORACLE_FAKE_RESULTS" ] && [ -n "$out" ]; then cp "$ORACLE_FAKE_RESULTS" "$out/results.json"; fi',
-  String.raw`if [ -n "$ORACLE_FAKE_LINE" ]; then printf "%s\n" "$ORACLE_FAKE_LINE"; fi`,
-  'if [ -n "$ORACLE_FAKE_WAIT" ]; then',
-  '  pid=""',
-  "  trap 'kill $pid 2>/dev/null; exit 130' INT",
-  "  trap 'kill $pid 2>/dev/null; exit 143' TERM",
-  String.raw`  printf "ready\n"`,
-  "  while :; do sleep 1 & pid=$!; wait $pid; done",
-  "fi",
-  'exit "${ORACLE_FAKE_EXIT:-0}"',
-  "",
-].join("\n");
-
-export function fakeNode(dir: string): string {
-  const path = join(dir, "fake-node.sh");
-  writeFileSync(path, FAKE_NODE);
-  chmodSync(path, 0o755);
-  return path;
 }
 
 export const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
@@ -184,14 +235,16 @@ export function adultOracle(options: AdultOracleOptions = {}): string {
   );
 }
 
-export function skippedOracle(): string {
-  const body = adultOracle({ id: "skipped-law" }).split("\n");
+export function neverCalledOracle(): string {
+  const body = adultOracle({ id: "never-called" }).split("\n");
   return lines(
     ...body.filter((line) => line.startsWith("import")),
-    'import { describe } from "vitest";',
-    'describe.skip("skipped", () => {',
+    "const declare = () => {",
     ...body.filter((line) => !line.startsWith("import")),
-    "});",
+    "};",
+    "if (Date.now() < 0) {",
+    "  declare();",
+    "}",
   );
 }
 

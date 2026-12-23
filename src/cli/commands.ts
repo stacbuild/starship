@@ -22,7 +22,6 @@ import { hasExplicitConfig, LINT_RULE_META, PRESET_RULE_META } from "../lint/ind
 import { runStarshipLint } from "../lint/runner.ts";
 import { ORACLE_RULE_META } from "../oracle/lint.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
-import { oraclePeerInstalled, oraclePeersProblem } from "../oracle/peers.ts";
 import type { OracleIo, StrictOwnership } from "../oracle/runner.ts";
 import { ORACLE_USAGE, oracleDocsDir, parseOracleArgs, runOracle } from "../oracle/runner.ts";
 import { DEFAULT_PAPERCUTS_FILE, papercutsJsonSchema } from "../papercut/index.ts";
@@ -46,7 +45,7 @@ import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
-import { declaresOracle, oracleLockOf } from "./packs.ts";
+import { oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
@@ -262,7 +261,7 @@ export async function runOracleCommand(
   args: ReadonlyArray<string>,
   cwd: string,
   io: OracleIo = processIo,
-  peerInstalled: (name: string) => boolean = oraclePeerInstalled,
+  env: Readonly<Record<string, string | undefined>> = {},
 ): Promise<number> {
   const parsed = parseOracleArgs(args);
   if (parsed.kind === "help") {
@@ -270,10 +269,6 @@ export async function runOracleCommand(
     return 0;
   }
   if (parsed.kind === "docs") {
-    if (!peerInstalled("@tanstack/oracles")) {
-      io.stderr(`${oraclePeersProblem(["@tanstack/oracles"])}\n`);
-      return 2;
-    }
     io.stdout(`${oracleDocsDir()}\n`);
     return 0;
   }
@@ -291,11 +286,8 @@ export async function runOracleCommand(
     ...parsed.options,
     cwd,
     io,
+    env,
     strictPackages: strictPackages.success,
-    peerInstalled,
-    requirePeers:
-      existsSync(join(root, STARSHIP_CONFIG_FILE)) &&
-      declaresOracle(Result.getOrUndefined(loadStarshipConfig(root))),
   });
   return result.exitCode;
 }
@@ -311,7 +303,7 @@ const USAGE = [
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
   "  laws [--diff] [--brief | --full | --json] [--package <name>]",
   "                                        Print every oracle law by layer, package, and oracle file with its lock status (`--diff` prints only pending changes)",
-  "  next [--json] [--daemon]              Print the one next objective toward Full Starship (exit 0 when there is none)",
+  "  next [--json]                         Print the one next objective toward Full Starship (exit 0 when there is none)",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
   "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
@@ -330,7 +322,6 @@ export type CheckCommandDeps = {
   readonly runOracleStep?: (root: string) => Promise<number>;
   readonly checkSkills?: boolean;
   readonly bunVersion?: string;
-  readonly peerInstalled?: (name: string) => boolean;
   readonly today?: string;
 };
 
@@ -367,10 +358,8 @@ export async function runCheckCommand(
     explicitOnly: only,
     allowAsyncSteps: true,
     checkLint: wantsLint || explicitSetup,
-    checkOracle: wantsOracle || explicitSetup,
     checkSkills: deps.checkSkills,
     bunVersion: deps.bunVersion,
-    peerInstalled: deps.peerInstalled,
   });
   if (fastResult.stdout.length > 0) {
     io.stdout(fastResult.stdout);
@@ -399,13 +388,9 @@ export async function runCheckCommand(
     }
   }
   if (wantsOracle && enabled.has("oracle")) {
-    if (fastResult.blocksOracle) {
-      io.stdout("- skipped oracle (setup failed)\n");
-    } else {
-      streamed = true;
-      io.stdout("\n$ starship oracle\n");
-      maxExit = Math.max(maxExit, await runOracleStep(root));
-    }
+    streamed = true;
+    io.stdout("\n$ starship oracle\n");
+    maxExit = Math.max(maxExit, await runOracleStep(root));
   }
   if (streamed) {
     io.stdout(maxExit === 0 ? "\n✓ check: passed\n" : `\n✗ check: failed (exit ${maxExit})\n`);

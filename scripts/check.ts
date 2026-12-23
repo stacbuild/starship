@@ -5,6 +5,7 @@ const STEPS: ReadonlyArray<string> = [
   "test",
   "oracle",
   "build",
+  "build:action:check",
   "format:check",
   "docs:rules:check",
   "starship:check",

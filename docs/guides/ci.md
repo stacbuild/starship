@@ -11,6 +11,7 @@ jobs using `--fast`:
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 
 The examples use GitHub Actions; the commands work on any CI runner with Bun 1.5.0 or later.
+[Share oracle results](cache-oracles.md) also has a complete TanStack Source workflow.
 
 ## starship check
 
@@ -66,64 +67,31 @@ oracle:
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version: 1.5.0
-    - uses: actions/setup-node@v7
-      with:
-        node-version: 22
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.3.2
     - run: bun install --frozen-lockfile
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.5.0 # x-release-please-version
     - run: bunx starship oracle --contexts 4
 ```
 
-`starship oracle` runs the gap check on Node 22.15.0 or later. It runs cold by default; never pass
-`--daemon` in CI.
+`starship oracle` runs the gap check on [its Bun engine](../reference/cli.md#the-bun-engine). The job
+needs no Node.
 
-**The evidence cache.** The gap check stores the evidence of each run in `evidence.sqlite`, in a
-state directory under the OS temporary directory, keyed by the package's real path. A later cold
-run reuses every unit whose recorded inputs are unchanged and recomputes the rest, so a hit never
-hides a change. Starship rewrites its generated Vitest config only when its content changes, so the
-config stays one of the unchanged inputs.
+**What CI does not repeat.** A package that passed is not judged again until something that its result
+depends on changes ([what counts](../reference/cli.md#results-kept-between-runs)). CI and local
+machines share these results, and CI jobs share the engine, through a remote cache such as Depot Cache.
+Without one, the `oracle-cache` step keeps both between CI runs.
+[Share oracle results](cache-oracles.md) sets up either.
 
-A local machine keeps the cache between runs with no setup. A GitHub-hosted runner starts empty, so
-add the `oracle-cache` action before the oracle step. It restores the newest cache of the branch, or
-of the default branch when the branch has none, and saves the cache after the job passes. Run the
-oracles on pushes to `main` too, so a new pull request starts from a full cache.
+**One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
+checks every package in one program that shares the CPU cores. One run per package starts an engine
+for each and takes longer in total. With Turborepo, make it
+[a root task without a cache](cache-oracles.md#with-turborepo).
 
-- **Version:** use the release tag of the `@stacbuild/starship` version you install.
-- **Several oracle jobs:** give each job or matrix leg its own `key`, such as
-  `with: { key: oracle-${{ matrix.package }} }`. Jobs with the same `key` save over one name, and
-  only the first save counts.
-- **`starship check`:** without `--fast` it also runs the oracles, so the action speeds it up too.
-- **Other CI providers:** restore and save the `oracle-gaps-*` directories in the OS temporary
-  directory, and check out to the same path on every run.
+**A nightly run.** Kept results trust that Starship knows everything a result depends on. To check
+that, run `starship oracle --no-cache` on `main` every night: it judges every package again.
+`TURBO_FORCE=true` does the same.
 
-Reuse needs `node:sqlite` (Node 22.13 or later), which Node 22.15 has.
-
-Every environment variable is a recorded input, because Vitest reads the whole environment when it
-starts, and a CI provider sets different ones on each run and each machine. `starship oracle`
-therefore passes the gap check only these:
-
-- `CI`, `GITHUB_ACTIONS`, `DEBUG`, `TZ`, and the variables for the path, home, shell, locale,
-  terminal colors, and temporary directory;
-- `NODE_ENV`, `NODE_OPTIONS`, `NODE_PATH`, and `NODE_PRESERVE_SYMLINKS`;
-- names that start with `ORACLE_`, the `--env-prefix`, `VITE_`, or `VITEST_`;
-- the settings of the `asdf`, `mise`, `nvm`, `proto`, and `volta` version managers.
-
-An oracle or its Vitest config cannot read any other variable.
-
-Vite also reads the Linux kernel version when it starts. GitHub runs jobs on machines with
-different kernels, so the first run on each kernel is a full run. The cache holds the evidence of
-every kernel it has run on.
-
-The gap check numbers mutants across files in order, and a changed number is a changed input.
-`starship oracle` therefore passes the files that most oracle files load first and the files no
-oracle loads last. An edit to a file no oracle loads reuses everything. An edit to an owned file
-recomputes the oracles that load it, or that load a file after it.
-
-A change to `package.json` recomputes every unit, so the first run after a version bump is a full
-run.
-
-`--contexts` sets how many mutants run at once. The default is the number of cores minus 2, which
-is 2 on a 4-core GitHub-hosted runner.
+**The second look.** When `CI` is set, the engine repeats each rejection by a single history in
+modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.
 
 ## The oracle lock
 

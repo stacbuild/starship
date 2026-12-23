@@ -6,10 +6,8 @@ only in how you declare workspaces.
 
 ## Requirements
 
-- Bun 1.5.0 or later. `starship lint` runs the `bun lint` built into Bun.
-- Node 22.15.0 or later, only for `starship oracle`.
-- `@tanstack/oracles`, `vitest`, `fast-check`, and `esbuild`, only for `Starship.oracle()`
-  (see [Oracles](#oracles)).
+- Bun 1.5.0 or later. `starship lint` runs the `bun lint` built into Bun, and `starship oracle` runs
+  your oracles on Bun.
 - `@effect/tsgo`, only when a tsconfig extends `@stacbuild/starship/effect/tsconfig.json`.
 
 ## Install and scaffold
@@ -221,18 +219,15 @@ its kind (`*.oracle.test.ts`, `*.contract.test.ts`, or `*.e2e.test.ts`, with sha
 `vendor` package becomes strict-owned. Rename the test files in the same PR, and stage the rest
 with a sunset (see the [config reference](reference/config.md#test-kinds)). Keep oracle and E2E
 files out of the ordinary test run with
-`bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*'`. The oracle toolchain, `@tanstack/oracles`, `vitest`, `fast-check`,
-and `esbuild`, is an optional peer dependency of `@stacbuild/starship`: a repository without
-oracles never installs it, and `starship check`, `lint`, `dag`, `explain`, and `init` run without
-it. After you add `Starship.oracle()` to `packs`, run `starship oracle`:
+`bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*'`.
+Oracles need no other package. After you add `Starship.oracle()` to `packs`, run `starship oracle`:
 
 ```sh
 bunx starship oracle
 ```
 
-While a peer is missing, it exits 2 and prints the `bun add --dev --exact` command that installs
-all four in the versions Starship is tested with. Run that command in each `package.json` that
-declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest of the setup.
+The first run builds [the Bun engine](reference/cli.md#the-bun-engine) that runs the oracles, once
+for your lockfile. The `oracles-setup` skill walks through the rest of the setup.
 
 ## Starship and the host repository
 
@@ -263,4 +258,5 @@ declares `@stacbuild/starship`. The `oracles-setup` skill walks through the rest
 - **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
   to `Starship.deadCode({ entry })`.
 
-Next: [adopt modules one at a time](guides/adopt-incrementally.md) and [set up CI](guides/ci.md).
+Next: [adopt modules one at a time](guides/adopt-incrementally.md), [set up CI](guides/ci.md), and
+[share oracle results](guides/cache-oracles.md).

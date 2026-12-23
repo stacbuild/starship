@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { checksAsked } from "./engine/engine.testkit.ts";
 import {
   ADULT,
   adultOracle,
   capture,
-  fakeNode,
   fixturePackage,
   run,
   scratchDirs,
@@ -29,19 +28,6 @@ function adultPackage(dir: string, name = "@fixture/adult"): string {
     "src/adult.ts": ADULT,
     "src/adult.oracle.test.ts": adultOracle(),
   });
-}
-
-function fakeEnv(root: string, extra: Readonly<Record<string, string>> = {}) {
-  writeFileSync(join(root, "results.json"), PASSING);
-  return {
-    ORACLE_FAKE_ARGS: join(root, "args.txt"),
-    ORACLE_FAKE_RESULTS: join(root, "results.json"),
-    ...extra,
-  };
-}
-
-function recordedArgs(root: string): ReadonlyArray<string> {
-  return readFileSync(join(root, "args.txt"), "utf8").trimEnd().split("\n");
 }
 
 type FakeSignals = {
@@ -72,44 +58,28 @@ function fakeSignals(): FakeSignals {
   };
 }
 
-describe("starship oracle forwards options to oracle-gaps", () => {
-  test("passes --env-prefix and --test-timeout through", async () => {
+describe("starship oracle asks the engine", () => {
+  test("passes --env-prefix and --test-timeout through, with the package's oracle files", async () => {
     const root = scratch.make();
     const pkg = adultPackage(join(root, "adult"));
     const result = await run(root, {
       cwd: pkg,
       io: capture().io,
-      node: fakeNode(root),
-      env: fakeEnv(root),
+      fake: { results: PASSING },
       envPrefix: "APP",
       testTimeout: 9000,
     });
     expect(result.exitCode).toBe(0);
-    const args = recordedArgs(root);
+    const [check] = checksAsked(pkg);
+    const args = check?.args ?? [];
     expect(args[args.indexOf("--env-prefix") + 1]).toBe("APP");
     expect(args[args.indexOf("--test-timeout") + 1]).toBe("9000");
-  });
-
-  test("--stop-daemon asks oracle-gaps to stop the package's daemon, and runs no check", async () => {
-    const root = scratch.make();
-    const pkg = adultPackage(join(root, "adult"));
-    const output = capture();
-    const result = await run(root, {
-      cwd: pkg,
-      io: output.io,
-      node: fakeNode(root),
-      env: fakeEnv(root),
-      stopDaemon: true,
-    });
-    expect(result.exitCode).toBe(0);
-    expect(result.packages[0]?.status).toBe("daemon-stopped");
-    expect(recordedArgs(root).slice(1)).toEqual(["--stop-daemon", "--package", pkg]);
-    expect(output.stdout()).toContain("✓ starship oracle @fixture/adult: daemon stopped");
+    expect(check?.oracleFiles).toEqual(["src/adult.oracle.test.ts"]);
   });
 });
 
 describe("starship oracle and stop signals", () => {
-  test("forwards SIGINT to the running oracle-gaps, waits for it, checks no further package, and removes its handlers", async () => {
+  test("stops the running engine on SIGINT, checks no further package, and removes its handlers", async () => {
     const root = scratch.make();
     const workspace = join(root, "repo");
     writeFiles(workspace, {
@@ -118,16 +88,17 @@ describe("starship oracle and stop signals", () => {
     adultPackage(join(workspace, "packages", "a"), "@fixture/a");
     adultPackage(join(workspace, "packages", "b"), "@fixture/b");
     const relay = fakeSignals();
-    const output = capture((text) => {
-      if (text === "ready\n") {
+    using started = Bun.serve({
+      port: 0,
+      fetch: () => {
         relay.emit("SIGINT");
-      }
+        return Promise.withResolvers<Response>().promise;
+      },
     });
     const result = await run(root, {
       cwd: workspace,
-      io: output.io,
-      node: fakeNode(root),
-      env: fakeEnv(root, { ORACLE_FAKE_WAIT: "1" }),
+      io: capture().io,
+      fake: { waitsFor: started.url.href },
       signals: relay.signals,
     });
     expect(result.exitCode).toBe(130);
@@ -153,8 +124,7 @@ describe("starship oracle and stop signals", () => {
     const result = await run(root, {
       cwd: pkg,
       io: capture().io,
-      node: fakeNode(root),
-      env: fakeEnv(root),
+      fake: { results: PASSING },
       signals,
     });
     expect(result.exitCode).toBe(143);

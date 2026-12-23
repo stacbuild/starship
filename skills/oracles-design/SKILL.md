@@ -411,18 +411,18 @@ Techniques: `guide.md`, "Histories", in the reference docs.
   - It awaits the work it starts.
   - It bounds its own run time and work, and throws a structured error when a
     bound is passed.
-  - It waits on events, never on the wall clock. Control time with
-    `useOracleClock`, a virtual clock, or deferred promises, so load on the
-    machine cannot change a result. Order promises with `scheduleFrom`, whose
+  - It waits on events, never on the wall clock. Control time with the
+    `TestClock` of `runOracleEffect`, a virtual clock, or deferred promises, so
+    load on the machine cannot change a result. Order promises with `scheduleFrom`, whose
     schedule is plain data in the history.
   - When something else needs the model (a probe, a second oracle, a
     reconstruction), keep the model in a test-free companion module, such as
     `parse-model.ts`. An oracle file registers tests when it is imported.
-  - It loads an owned module that declares a module-level `Schema` with a
-    caught `await import(...)` at the top of the oracle file, and the driver
-    observes a failed load. A static import crashes the file when a mutant
-    changes that `Schema`, and the gap check reports a `setup-error` instead
-    of a kill. An `await import(...)` inside the driver hides the module's
+  - It loads an owned module that calls a function on load, such as a
+    module-level `Schema.decodeSync(Kind)("api")`, with a caught
+    `await import(...)` at the top of the oracle file, and the driver observes
+    a failed load. A static import crashes the file when a mutant breaks that
+    call, and the gap check reports a `setup-error` instead of a kill. An `await import(...)` inside the driver hides the module's
     constants from every test but the first to import it, so their mutants
     survive.
   - It releases what it created.
@@ -508,7 +508,7 @@ option you have not used before.
 **Lint and typecheck as you go.** Run `starship lint` on each oracle file and
 each changed production file after you edit it, and again before you finish.
 Fix every report, and never disable a rule. Run the package's typecheck and
-`effect-tsgo` too: Vitest strips types without checking them, so a passing run
+`effect-tsgo` too: Bun strips types without checking them, so a passing run
 does not catch type errors. Do not hide errors with `@ts-ignore` or
 `@ts-expect-error`.
 
@@ -620,9 +620,8 @@ says, within the rules below.
   1). Stop, read the card, and write its parts list for that function before
   you add a history.
 
-For repeated gap-closing runs on one package, add `--daemon` to keep Vitest
-warm. To verify a fix for a few mutants, pass `--only <id,id>`: a partial run,
-so finish with a full cold `starship oracle` before calling gaps closed.
+To verify a fix for a few mutants, pass `--only <id,id>`: a partial run, so
+finish with a full `starship oracle` before calling gaps closed.
 
 ## 9. Report the evidence
 

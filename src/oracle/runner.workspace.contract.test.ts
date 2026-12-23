@@ -6,8 +6,8 @@ import {
   E2E_TIMEOUT_MS,
   adultOracle,
   capture,
-  fakeNode,
   fixturePackage,
+  lines,
   run,
   scratchDirs,
   writeFiles,
@@ -20,7 +20,21 @@ afterEach(() => {
   scratch.dispose();
 });
 
+const ADULT_FROM_FILE = lines(
+  'import { readFileSync } from "node:fs";',
+  "export function isAdult(age: number): boolean {",
+  '  return age >= Number(readFileSync("limit.txt", "utf8"));',
+  "}",
+);
+
 const manifest = (name: string): string => JSON.stringify({ name, private: true });
+
+const PASSING = {
+  results: JSON.stringify({
+    baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
+    results: [{ id: "adult.ts:M1", outcome: "killed" }],
+  }),
+};
 
 describe("workspacePackageDirs", () => {
   test("reads { packages }, trims patterns, drops negated directories with their subtrees, and names a symlinked member once", () => {
@@ -96,22 +110,11 @@ describe("starship oracle across packages", () => {
       "src/adult.ts": ADULT,
       "src/adult.oracle.test.ts": adultOracle(),
     });
-    writeFileSync(
-      join(root, "results.json"),
-      JSON.stringify({
-        baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
-        results: [{ id: "adult.ts:M1", outcome: "killed" }],
-      }),
-    );
     const result = await run(root, {
       cwd: join(solo, "src"),
       targets: ["@x/solo"],
       io: capture().io,
-      node: fakeNode(root),
-      env: {
-        ORACLE_FAKE_ARGS: join(root, "args.txt"),
-        ORACLE_FAKE_RESULTS: join(root, "results.json"),
-      },
+      fake: PASSING,
     });
     expect(result.exitCode).toBe(0);
     expect(result.packages.map((report) => [report.name, report.package])).toEqual([
@@ -128,22 +131,10 @@ describe("starship oracle across packages", () => {
     const files = { "src/adult.ts": ADULT, "src/adult.oracle.test.ts": adultOracle() };
     fixturePackage(join(workspace, "packages", "one"), "@x/same", files);
     fixturePackage(join(workspace, "packages", "two"), "x+same", files);
-    writeFileSync(
-      join(root, "results.json"),
-      JSON.stringify({
-        baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
-        results: [{ id: "adult.ts:M1", outcome: "killed" }],
-      }),
-    );
-    const env = {
-      ORACLE_FAKE_ARGS: join(root, "args.txt"),
-      ORACLE_FAKE_RESULTS: join(root, "results.json"),
-    };
     const result = await run(root, {
       cwd: workspace,
       io: capture().io,
-      node: fakeNode(root),
-      env,
+      fake: PASSING,
     });
     expect(result.exitCode).toBe(0);
     expect(result.packages.map((report) => report.out)).toEqual([
@@ -154,9 +145,36 @@ describe("starship oracle across packages", () => {
     const unnamed = join(root, "unnamed");
     fixturePackage(unnamed, "placeholder", files);
     writeFileSync(join(unnamed, "package.json"), JSON.stringify({ private: true }));
-    const alone = await run(root, { cwd: unnamed, io: capture().io, node: fakeNode(root), env });
+    const alone = await run(root, { cwd: unnamed, io: capture().io, fake: PASSING });
     expect(alone.packages[0]?.out).toBe(join(root, "out", "package"));
   });
+
+  test(
+    "runs each package of a workspace in its own directory",
+    async () => {
+      const root = scratch.make();
+      const workspace = join(root, "repo");
+      writeFiles(workspace, {
+        "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+      });
+      for (const [name, limit] of [
+        ["right", "18"],
+        ["wrong", "17"],
+      ] as const) {
+        fixturePackage(join(workspace, "packages", name), `@fixture/${name}`, {
+          "limit.txt": limit,
+          "src/adult.ts": ADULT_FROM_FILE,
+          "src/adult.oracle.test.ts": adultOracle(),
+        });
+      }
+      const result = await run(root, { cwd: workspace, io: capture().io });
+      expect(result.packages.map(({ name, status }) => [name, status])).toEqual([
+        ["@fixture/right", "passed"],
+        ["@fixture/wrong", "failed"],
+      ]);
+    },
+    E2E_TIMEOUT_MS,
+  );
 
   test(
     "resolves multi-entry workspace dependencies imported by single-entry workspace bundles",

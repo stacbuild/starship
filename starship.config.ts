@@ -19,7 +19,7 @@ export default Starship.define({
     packages: {
       "@stacbuild/starship": {
         kind: "tooling",
-        allowedPaths: ["src", "templates", "scripts", "*.config.ts"],
+        allowedPaths: ["src", "actions", "templates", "scripts", "*.config.ts"],
         zones: [
           { name: "core", paths: ["src/core"], allowZones: [], allowExternal: false },
           { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
@@ -53,7 +53,12 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
-    Starship.deadCode({ ignore: ["templates/**"] }),
+    Starship.deadCode({
+      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts"],
+      ignore: ["actions/oracle-cache/bundle/**", "templates/**"],
+    }),
+    Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**"] }),
+    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**"] }),
     Starship.effect(),
     Starship.oracle({
       lock: { file: "oracles.lock" },
@@ -75,7 +80,7 @@ export default Starship.define({
         { max: 700, paths: ["src/cli/commands.ts", "src/oracle/lock.ts"] },
         { max: 900, paths: ["src/effect/plugin.ts"] },
         { max: 1500, paths: ["src/oracle/plugin.ts"] },
-        { max: 1850, paths: ["src/oracle/runner.ts"] },
+        { max: 1400, paths: ["src/oracle/runner.ts"] },
       ],
     }),
   ],

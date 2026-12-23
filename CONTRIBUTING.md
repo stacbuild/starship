@@ -13,9 +13,8 @@ same rules: `bun run check` must pass, and the repository checks itself with its
 
 ## Set up
 
-You need Bun 1.5.0 (the version `packageManager` pins) and Node 22.15.0 or later for the oracle
-step. Read [AGENTS.md](AGENTS.md) for the commands and conventions, and
-[CONTEXT-MAP.md](CONTEXT-MAP.md) for the module graph.
+You need Bun 1.5.0, the version `packageManager` pins. Read [AGENTS.md](AGENTS.md) for the commands
+and conventions, and [CONTEXT-MAP.md](CONTEXT-MAP.md) for the module graph.
 
 ```sh
 bun install

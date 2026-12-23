@@ -183,7 +183,6 @@ describe("setup self-check and unified check command", () => {
     const oldBun = checkSetup(dir, { checkLint: true, bunVersion: "1.4.4" });
     expect(oldBun.blocksAll).toBe(false);
     expect(oldBun.blocksLint).toBe(true);
-    expect(oldBun.blocksOracle).toBe(false);
     expect(oldBun.findings[0]?.rule).toBe("starship/bun-version");
 
     const badOxlintDir = makeRepo();
@@ -192,20 +191,6 @@ describe("setup self-check and unified check command", () => {
       'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oxlint({ overrides: [{ files: ["src/a.ts"], rules: { "no-console": "loud" } }] })] });\n',
     );
     expect(checkSetup(badOxlintDir)).toMatchObject({ blocksAll: true });
-
-    const oracleDir = makeRepo();
-    writeFileSync(
-      join(oracleDir, "starship.config.ts"),
-      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle()] });\n',
-    );
-    const missingPeers = checkSetup(oracleDir, {
-      checkOracle: true,
-      peerInstalled: () => false,
-    });
-    expect(missingPeers.blocksAll).toBe(false);
-    expect(missingPeers.blocksLint).toBe(false);
-    expect(missingPeers.blocksOracle).toBe(true);
-    expect(missingPeers.findings[0]?.rule).toBe("starship/oracle-peers");
   });
 
   test("flags the retired starship/no-em-dash rule in Starship.oxlint rules and overrides and in sunset waiveLint, and blocks lint only", () => {
@@ -240,7 +225,7 @@ describe("setup self-check and unified check command", () => {
     );
 
     const report = checkSetup(dir);
-    expect(report).toMatchObject({ blocksAll: false, blocksLint: true, blocksOracle: false });
+    expect(report).toMatchObject({ blocksAll: false, blocksLint: true });
     expect(
       report.findings.map(({ rule, file, detail }) => ({
         rule,
@@ -330,7 +315,6 @@ describe("setup self-check and unified check command", () => {
       io: io1.io,
       today: "2026-06-01",
       bunVersion: "1.5.0",
-      peerInstalled: () => true,
       runLintStep: async () => {
         calls.push("lint");
         return 0;
@@ -365,26 +349,6 @@ describe("setup self-check and unified check command", () => {
     expect(fast).toBe(0);
     expect(calls).toEqual([]);
 
-    const ioMissingPeers = captureIo();
-    const peersBlocked = await runCheckCommand([], dir, {
-      io: ioMissingPeers.io,
-      today: "2026-06-01",
-      bunVersion: "1.5.0",
-      peerInstalled: () => false,
-      runLintStep: async () => {
-        calls.push("lint");
-        return 0;
-      },
-      runOracleStep: async () => {
-        calls.push("oracle");
-        return 0;
-      },
-    });
-    expect(peersBlocked).toBe(2);
-    expect(calls).toEqual(["lint"]);
-    expect(ioMissingPeers.stdout()).toContain("✓ dag:");
-    expect(ioMissingPeers.stdout()).toContain("- skipped oracle (setup failed)");
-
     calls.length = 0;
     writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
     const ioNonBlocking = captureIo();
@@ -392,7 +356,6 @@ describe("setup self-check and unified check command", () => {
       io: ioNonBlocking.io,
       today: "2026-06-01",
       bunVersion: "1.5.0",
-      peerInstalled: () => true,
       runLintStep: async () => {
         calls.push("lint");
         return 2;

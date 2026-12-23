@@ -36,12 +36,12 @@ const ORDER_LAW = {
     "Every rule has a layer and a fix class.",
     "A cluster groups findings by rule and group.",
     "It keeps 10 samples and 5 files, most findings then path, and counts the rest.",
-    "The output survives a JSON round trip.",
+    "Only valid output survives a JSON round trip.",
   ].join("\n"),
   authority:
     "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules; starship#48, items 3 to 5 (service and ui kinds and the thin-shell rules).",
   limits:
-    "Findings come from a fourteen-rule pool that spans every layer and fix class, five groups, three workspaces, and eight files; classifyRule is judged on every listed id plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from small fixed shapes.",
+    "Findings come from a fourteen-rule pool that spans every layer and fix class, five groups, three workspaces, and eight files; classifyRule is judged on every listed id plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from small fixed shapes; a malformed output has one wrong version, config file, rung, step, or law id.",
 } satisfies OracleLaw;
 
 const THREW = "threw";
@@ -315,7 +315,7 @@ const RUNG_INPUTS: ReadonlyArray<RungObjectiveInput> = [
       target: "oracle",
       snippet: "lock: {},",
     },
-    install: "bun add --dev --exact vitest@4.1.12",
+    install: "bun add --dev --exact fast-check@4.11.0",
     skill: "oracles-review",
     verify: "starship check --only lock",
   },
@@ -593,6 +593,35 @@ const roundTrip = ({ NextOutput }: Objectives, output: NextReport | NextError): 
   return Schema.decodeSync(json)(Schema.encodeSync(json)(output));
 };
 
+const RUNG_REPORT = reportOf({ _tag: "Rung", ...pick(RUNG_INPUTS, 0) });
+
+const LOCK_REPORT = reportOf(
+  lockChoice({ file: "oracles.lock", laws: { added: ["a"], changed: ["b"], removed: ["c"] } })
+    .objective,
+);
+
+const MALFORMED: ReadonlyArray<
+  readonly [part: string, output: NextReport | NextError, valid: string, wrong: string]
+> = [
+  ["report version", RUNG_REPORT, '"version":1', '"version":2'],
+  ["error version", ERROR_OUTPUT, '"version":1', '"version":2'],
+  ["config file", RUNG_REPORT, '"starship.config.ts"', '"package.json"'],
+  ["rung that is on", RUNG_REPORT, '"on":["sunsets"]', '"on":["sunset"]'],
+  ["missing rung", RUNG_REPORT, '"missing":["kinds"]', '"missing":["kind"]'],
+  ["evaluated step", RUNG_REPORT, '"evaluated":["setup"', '"evaluated":["set"'],
+  ["skipped step", RUNG_REPORT, '"skippedSteps":[', '"skippedSteps":["oracle",'],
+  ["added law", LOCK_REPORT, '"added":["a"]', '"added":[1]'],
+  ["changed law", LOCK_REPORT, '"changed":["b"]', '"changed":[1]'],
+  ["removed law", LOCK_REPORT, '"removed":["c"]', '"removed":[1]'],
+];
+
+const acceptedMalformed = ({ NextOutput }: Objectives): ReadonlyArray<string> => {
+  const decode = Schema.decodeSync(Schema.fromJsonString(NextOutput));
+  return MALFORMED.flatMap(([part, output, valid, wrong]) =>
+    attempt(() => decode(JSON.stringify(output).replace(valid, wrong))) === THREW ? [] : [part],
+  );
+};
+
 type OrderExpected = {
   readonly classes: ReadonlyArray<readonly [string, RuleClassView]>;
   readonly clusters: ReadonlyArray<FindingCluster>;
@@ -838,6 +867,10 @@ const observeOrder = (
     "error-round-trip",
     attempt(() => roundTrip(next, ERROR_OUTPUT)),
   );
+  observe(
+    "malformed",
+    attempt(() => acceptedMalformed(next)),
+  );
 };
 
 oracleProperty({
@@ -973,6 +1006,7 @@ oracleProperty({
       observed(observations, "error-round-trip")?.value,
       ERROR_OUTPUT,
     ) ??
+    differs("malformed", "malformed output", observed(observations, "malformed")?.value, []) ??
     pass,
   reached: (plan, _trace, expected) => orderStates(plan, expected),
   calibrations: [
@@ -984,6 +1018,17 @@ oracleProperty({
         observations.map((observation) =>
           observation.checkpoint === "objective"
             ? { ...observation, value: { _tag: "Done" } }
+            : observation,
+        ),
+    },
+    {
+      name: "accepting a report of another version fails",
+      law: "malformed output",
+      history: { constructed: "nothing left is done" },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === "malformed"
+            ? { ...observation, value: ["report version"] }
             : observation,
         ),
     },
@@ -1126,7 +1171,7 @@ const DB_DEPS: ReadonlySet<string> = new Set([
 
 const WORKSPACE_NAMES: ReadonlyArray<string> = ["@acme/w0", "@acme/w1", "@acme/w2", "@acme/w3"];
 
-const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 vitest@4.1.12";
+const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 fast-check@4.11.0";
 
 const E2E_WORKSPACE = "@acme/e2e";
 

@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ADULT,
   adultOracle,
   capture,
-  fakeNode,
   fixturePackage,
   lines,
   run,
@@ -472,72 +471,42 @@ const KILLED = {
   function: "isAdult",
 };
 
-function setupError(id: string, fn: string, authored = false) {
-  return { id, outcome: "setup-error", source: "src/schemas.ts", function: fn, authored };
-}
+const setupError = (id: string, fn: string) => ({
+  id,
+  outcome: "setup-error",
+  source: "src/schemas.ts",
+  function: fn,
+});
 
-function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>, json = false) {
-  const report = join(root, "results.json");
-  writeFileSync(
-    report,
-    JSON.stringify({ baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results }),
-  );
+async function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>) {
   const output = capture();
-  const env = { ORACLE_FAKE_ARGS: join(root, "args.txt"), ORACLE_FAKE_RESULTS: report };
-  return run(root, { cwd: pkg, io: output.io, node: fakeNode(root), env, json }).then((result) => ({
-    result,
-    stdout: output.stdout(),
-  }));
+  const report = { baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results };
+  const fake = { results: JSON.stringify(report) };
+  const result = await run(root, { cwd: pkg, io: output.io, fake });
+  return { result, stdout: output.stdout() };
 }
 
-describe("schema setup errors starship oracle classifies", () => {
-  test("print beside the final gap count and in --json, and never hide a setup error outside a declarative binding", async () => {
+describe("a setup error starship oracle reports", () => {
+  test("is a gap inside a schema and outside one, with a hint on how to observe a failed load", async () => {
     const root = scratch.make();
     const pkg = schemaPackage(root);
-    const declarative = [
-      KILLED,
-      setupError("schemas.ts:M1", "Told"),
-      setupError("schemas.ts:M2", "Told"),
-    ];
+    const broken = [setupError("schemas.ts:M1", "Told"), setupError("schemas.ts:M2", "isTold")];
 
-    const clean = await fakeRun(root, pkg, declarative);
-    expect(clean.result.exitCode).toBe(0);
-    expect(clean.result.packages[0]?.schemaSetupErrors).toBe(2);
-    expect(clean.result.packages[0]?.gaps).toEqual([]);
-    expect(clean.stdout).toContain(
-      "passed, 1 oracle file(s), 1 mutant(s), 1 killed, 0 gap(s) (2 schema setup error(s) filtered), 0 unowned",
-    );
-
-    const json = await fakeRun(root, pkg, declarative, true);
-    expect(JSON.parse(json.stdout)).toMatchObject({
-      exitCode: 0,
-      packages: [{ schemaSetupErrors: 2, gaps: [] }],
-    });
-
-    const mixed = await fakeRun(root, pkg, [
-      ...declarative,
-      setupError("schemas.ts:M3", "isTold"),
-      setupError("authored:told", "Told", true),
+    const failed = await fakeRun(root, pkg, [KILLED, ...broken]);
+    expect(failed.result.exitCode).toBe(1);
+    expect(failed.result.packages[0]?.gaps.map((gap) => gap.id)).toEqual([
+      "schemas.ts:M1",
+      "schemas.ts:M2",
     ]);
-    expect(mixed.result.exitCode).toBe(1);
-    expect(mixed.result.packages[0]?.schemaSetupErrors).toBe(2);
-    expect(mixed.result.packages[0]?.gaps.map((gap) => gap.id)).toEqual([
-      "schemas.ts:M3",
-      "authored:told",
-    ]);
-    expect(mixed.stdout).toContain("2 gap(s) (2 schema setup error(s) filtered)");
-
-    expect(mixed.stdout).toContain(
+    expect(failed.result.packages[0]?.problems).toContain(SETUP_ERROR_HINT);
+    expect(failed.stdout).toContain("3 mutant(s), 1 killed, 2 gap(s), 0 unowned");
+    expect(failed.stdout).toContain(
       "hint: a setup-error gap means an oracle file failed to load with the mutant in place.",
     );
-    expect(mixed.stdout).toContain("caught `await import(...)`");
-    expect(mixed.result.packages[0]?.problems).toContain(SETUP_ERROR_HINT);
+    expect(failed.stdout).toContain("caught `await import(...)`");
 
-    const none = await fakeRun(root, pkg, [KILLED]);
-    expect(none.result.packages[0]?.schemaSetupErrors).toBe(0);
-    expect(none.stdout).toContain(" 0 gap(s), 0 unowned");
-    expect(none.stdout).not.toContain("filtered");
-    expect(none.stdout).not.toContain("hint: a setup-error gap");
-    expect(clean.stdout).not.toContain("hint: a setup-error gap");
+    const passed = await fakeRun(root, pkg, [KILLED]);
+    expect(passed.stdout).toContain("1 mutant(s), 1 killed, 0 gap(s), 0 unowned");
+    expect(passed.stdout).not.toContain("hint: a setup-error gap");
   });
 });

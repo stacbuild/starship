@@ -21,9 +21,8 @@ import {
   decodeOxlintRules,
   LEGACY_OXLINT_CONFIGS,
 } from "../lint/index.ts";
-import { missingOraclePeers, oraclePeerInstalled, oraclePeersProblem } from "../oracle/peers.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
-import { checkPlan, declaresOracle } from "./packs.ts";
+import { checkPlan } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
 import {
   AGENTS_SKILLS_DIR,
@@ -48,24 +47,6 @@ export const SETUP_RULE_META = {
     example: {
       finding: "bun lint is built into Bun 1.5.0 and later, and this is Bun 1.4.4",
       fixed: "Bun 1.5.0 active on PATH",
-    },
-  },
-  "starship/oracle-peers": {
-    id: "starship/oracle-peers",
-    why: "Starship.oracle() requires its optional peer dependencies to run mutation gap checks.",
-    ways: [
-      {
-        safety: "safe",
-        text: "Install the missing oracle peer dependencies reported in the finding.",
-      },
-      {
-        safety: "person",
-        text: "Remove Starship.oracle() from starship.config.ts if this repository does not run oracles.",
-      },
-    ],
-    example: {
-      finding: "Starship.oracle() needs missing peer dependency @tanstack/oracles",
-      fixed: "bun add -d @tanstack/oracles vitest fast-check esbuild",
     },
   },
   "starship/stale-oxlint-config": {
@@ -154,7 +135,7 @@ export const SETUP_RULE_META = {
 
 export type SetupRuleId = keyof typeof SETUP_RULE_META | "starship/config";
 
-export type SetupBlockScope = "all" | "lint" | "oracle" | "none";
+export type SetupBlockScope = "all" | "lint" | "none";
 
 export type SetupFinding = {
   readonly rule: SetupRuleId;
@@ -169,15 +150,12 @@ export type SetupReport = {
   readonly findings: ReadonlyArray<SetupFinding>;
   readonly blocksAll: boolean;
   readonly blocksLint: boolean;
-  readonly blocksOracle: boolean;
 };
 
 export type CheckSetupOptions = {
   readonly checkLint?: boolean | undefined;
-  readonly checkOracle?: boolean | undefined;
   readonly checkSkills?: boolean | undefined;
   readonly bunVersion?: string | undefined;
-  readonly peerInstalled?: ((name: string) => boolean) | undefined;
 };
 
 function isSelfRepo(root: string): boolean {
@@ -417,7 +395,6 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
       findings,
       blocksAll: true,
       blocksLint: true,
-      blocksOracle: true,
     };
   }
 
@@ -429,7 +406,6 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
       findings: oxlintInvalid,
       blocksAll: true,
       blocksLint: true,
-      blocksOracle: true,
     };
   }
 
@@ -442,19 +418,6 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
         detail: bunProblem,
         blocks: "lint",
         meta: SETUP_RULE_META["starship/bun-version"],
-      });
-    }
-  }
-
-  if (options.checkOracle === true && declaresOracle(config)) {
-    const missing = missingOraclePeers(options.peerInstalled ?? oraclePeerInstalled);
-    if (missing.length > 0) {
-      findings.push({
-        rule: "starship/oracle-peers",
-        file: "package.json",
-        detail: oraclePeersProblem(missing),
-        blocks: "oracle",
-        meta: SETUP_RULE_META["starship/oracle-peers"],
       });
     }
   }
@@ -481,8 +444,5 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
     findings,
     blocksAll: findings.some((finding) => finding.blocks === "all"),
     blocksLint: findings.some((finding) => finding.blocks === "all" || finding.blocks === "lint"),
-    blocksOracle: findings.some(
-      (finding) => finding.blocks === "all" || finding.blocks === "oracle",
-    ),
   };
 }

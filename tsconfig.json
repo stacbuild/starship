@@ -7,5 +7,5 @@
       "oxlint": ["./src/lint/oxlint-types.ts"]
     }
   },
-  "include": ["src", "templates", "scripts", "*.ts"]
+  "include": ["src", "actions", "templates", "scripts", "*.ts"]
 }
