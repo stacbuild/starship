@@ -330,7 +330,7 @@ describe("oracle/no-redundant-callee-law", () => {
     expect(flaggedLaws(dir, "nested/src/laws.oracle.test.ts")).toEqual([]);
   });
 
-  test("ignores names a caller shadows, reads only as a type or a property, or reaches through a wrapping call", () => {
+  test("ignores names a caller shadows, reads only as a type or a property, or keeps inside object-literal methods", () => {
     const dir = pkg({
       "src/fees.ts": lines(
         "export const rate = (amount: number): number => amount / 10;",
@@ -339,8 +339,11 @@ describe("oracle/no-redundant-callee-law", () => {
         "export const label = (o: { rate: number }) => ({ rate: o.rate }).rate;",
         "export const later = (amount: number) => { const rate = (n: number) => n; return rate(amount); };",
         "export const defaulted = (x = rate(1)): number => x;",
-        "export const run = wrap(function () { return rate(1); });",
-        "function wrap<A>(body: () => A): () => A { return body; }",
+        "export const TABLE = {",
+        "  a: () => rate(1),",
+        "  b() { return rate(2); },",
+        "  get c() { return rate(3); },",
+        "};",
       ),
       "src/fees.oracle.test.ts": lines(
         IMPORT,
@@ -349,12 +352,67 @@ describe("oracle/no-redundant-callee-law", () => {
         law("label", ["src/fees.ts#label"]),
         law("later", ["src/fees.ts#later"]),
         law("defaulted", ["src/fees.ts#defaulted"]),
-        law("run", ["src/fees.ts#run"]),
+        law("table", ["src/fees.ts#TABLE"]),
         law("rate", ["src/fees.ts#rate"]),
       ),
     });
 
     expect(flaggedLaws(dir, "src/fees.oracle.test.ts")).toEqual([]);
+  });
+
+  test("follows calls inside Effect.fn, Effect.fnUntraced, Effect.gen, and other HOF wrappers while keeping object-literal methods isolated", () => {
+    const dir = pkg({
+      "src/helpers.ts": lines(
+        "export const prepareCapture = (raw: string) => raw.trim();",
+        "export const decodeBase64 = (text: string) => text;",
+        "export const checkUntraced = (text: string) => text.length > 0;",
+        "export const buildService = (text: string) => text.toUpperCase();",
+        "export const wrappedHelper = (n: number) => n * 2;",
+        "export const tableOnly = (n: number) => n + 1;",
+      ),
+      "src/inbox.ts": lines(
+        'import { buildService, checkUntraced, decodeBase64, prepareCapture, tableOnly, wrappedHelper } from "./helpers.ts";',
+        "declare const Effect: { fn: (name: string) => <A>(f: A) => A; fnUntraced: <A>(f: A) => A; gen: <A>(f: A) => A };",
+        "function wrap<A>(body: () => A): () => A { return body; }",
+        'export const capture = Effect.fn("library.capture")(function* (input: string) {',
+        "  const prepared = prepareCapture(input);",
+        "  return decodeBase64(prepared);",
+        "});",
+        "export const fast = Effect.fnUntraced(function* (input: string) {",
+        "  return checkUntraced(input);",
+        "});",
+        "export const service = Effect.gen(function* () {",
+        "  return { run: (input: string) => buildService(input) };",
+        "});",
+        "export const wrapped = wrap(function () { return wrappedHelper(1); });",
+        "export const TABLE = {",
+        "  a: () => tableOnly(1),",
+        "  b() { return tableOnly(2); },",
+        "};",
+      ),
+      "src/inbox.oracle.test.ts": lines(
+        IMPORT,
+        law("capture", ["src/inbox.ts#capture"]),
+        law("fast", ["src/inbox.ts#fast"]),
+        law("service", ["src/inbox.ts#service"]),
+        law("wrapped", ["src/inbox.ts#wrapped"]),
+        law("table", ["src/inbox.ts#TABLE"]),
+        law("prepare", ["src/helpers.ts#prepareCapture"]),
+        law("decode", ["src/helpers.ts#decodeBase64"]),
+        law("untraced", ["src/helpers.ts#checkUntraced"]),
+        law("build", ["src/helpers.ts#buildService"]),
+        law("wrapped-helper", ["src/helpers.ts#wrappedHelper"]),
+        law("table-only", ["src/helpers.ts#tableOnly"]),
+      ),
+    });
+
+    expect(flaggedLaws(dir, "src/inbox.oracle.test.ts")).toEqual([
+      "prepare",
+      "decode",
+      "untraced",
+      "build",
+      "wrapped-helper",
+    ]);
   });
 
   test("leaves files that are not oracle files, or sit outside a package, alone", () => {

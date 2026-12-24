@@ -276,6 +276,7 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
     expect(
       [...oracleCodes(diagnostics, "packages/orders/src/orders.oracle.test.ts")].toSorted(),
     ).toEqual([
+      "oracle(law-readability)",
       "oracle(no-direct-tanstack)",
       "oracle(no-unit-test)",
       "oracle(oracle-property-only)",
@@ -385,6 +386,40 @@ describe("starship lint with the opt-in oracle law rules", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  test("fails closed once per call when an oracle file imports law from a testkit", () => {
+    const project = scratchProject({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { target: "es2024", lib: ["es2024"], module: "preserve", strict: true },
+      }),
+      "oxlint.config.ts": lines(
+        `import { createStarshipOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
+        "export default createStarshipOxlintConfig({",
+        `  jsPlugins: [${JSON.stringify(createOracleJsPlugin())}],`,
+        `  rules: ${JSON.stringify(oracleRules({ maxStatementChars: 40, banFakeAttribution: true }))},`,
+        "});",
+      ),
+      "src/refund.testkit.ts": lines(
+        "export const REFUND_LAW = {",
+        '  statement: "A refund pays once.",',
+        '  authority: "CONTEXT.md",',
+        "};",
+      ),
+      "src/refund.oracle.test.ts": lines(
+        'import { oracleProperty } from "@stacbuild/starship/oracle";',
+        'import { REFUND_LAW } from "./refund.testkit.ts";',
+        'oracleProperty({ id: "refund", law: REFUND_LAW });',
+      ),
+    });
+    linkModules(project);
+    const diagnostics = lintJson(project).filter(
+      (diagnostic) => diagnostic.filename === "src/refund.oracle.test.ts",
+    );
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["oracle(law-readability)"]);
+    expect(diagnostics[0]?.message).toContain(
+      'oracleProperty "refund" has no statically resolvable `law`.',
+    );
   });
 });
 

@@ -144,7 +144,17 @@ export function lawOwnsOf(call: AstNode, lookup: StaticLookup): ReadonlyArray<st
   return owns.kind === "found" ? (staticStrings(owns.value, lookup) ?? []) : [];
 }
 
-export function lawStatementOf(
+type StaticLawStatement =
+  | { readonly kind: "ok"; readonly node: AstNode; readonly text: string }
+  | { readonly kind: "error"; readonly node: AstNode; readonly message: string };
+
+const STATIC_LAW_FIX =
+  "Write `law` inline in this oracle file or as a top-level `const` here, not imported or computed at runtime.";
+
+const STATIC_TEXT_FIX =
+  "Write it in this oracle file as a string, a template, a + concatenation, an array .join(), or a top-level `const` of those.";
+
+function lawStatementOf(
   call: AstNode,
   lookup: StaticLookup,
 ): { readonly node: AstNode; readonly text: string } | undefined {
@@ -153,6 +163,56 @@ export function lawStatementOf(
     law.kind === "found" ? findStaticProperty(law.value, "statement", lookup) : undefined;
   const text = found?.kind === "found" ? staticText(found.value, lookup) : undefined;
   return found?.kind === "found" && text !== undefined ? { node: found.value, text } : undefined;
+}
+
+export function resolveLawStatement(call: AstNode, lookup: StaticLookup): StaticLawStatement {
+  const options = call.arguments?.[0];
+  const id = lawIdOf(options, lookup);
+  const subject = id === undefined ? "oracleProperty" : `oracleProperty "${id}"`;
+  const law = findStaticProperty(options, "law", lookup);
+  if (law.kind !== "found") {
+    return {
+      kind: "error",
+      node: options ?? call,
+      message: `${subject} has no statically resolvable \`law\`. ${STATIC_LAW_FIX}`,
+    };
+  }
+  const statementProperty = findStaticProperty(law.value, "statement", lookup);
+  if (statementProperty.kind === "unknown") {
+    return {
+      kind: "error",
+      node: law.value,
+      message: `${subject} has no statically resolvable \`law\`. ${STATIC_LAW_FIX}`,
+    };
+  }
+  if (statementProperty.kind !== "found") {
+    return {
+      kind: "error",
+      node: law.value,
+      message: `${subject} has no statically resolvable \`law.statement\`. ${STATIC_TEXT_FIX}`,
+    };
+  }
+  const statement = staticText(statementProperty.value, lookup);
+  if (statement === undefined) {
+    return {
+      kind: "error",
+      node: statementProperty.value,
+      message: `${subject} has no statically resolvable \`law.statement\`. ${STATIC_TEXT_FIX}`,
+    };
+  }
+  const limitsProperty = findStaticProperty(law.value, "limits", lookup);
+  if (limitsProperty.kind !== "absent") {
+    const limits =
+      limitsProperty.kind === "found" ? staticText(limitsProperty.value, lookup) : undefined;
+    if (limits === undefined) {
+      return {
+        kind: "error",
+        node: limitsProperty.kind === "found" ? limitsProperty.value : law.value,
+        message: `${subject} has a \`law.limits\` that is not statically resolvable. ${STATIC_TEXT_FIX}`,
+      };
+    }
+  }
+  return { kind: "ok", node: statementProperty.value, text: statement };
 }
 
 export function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> {

@@ -107,6 +107,128 @@ index 4e3c3faa93ca2b7c281a8b2dd9b1bd56090e383f..a079c1f825da407d0b784946b689babf
    (mutant.operator === `binary-swap` && !isComparison(mutant))
  
  // Whether a deterministic owner test, or the loaded code of an owner file,
+diff --git a/oracle-gaps/owners.mjs b/oracle-gaps/owners.mjs
+index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157c5840843 100644
+--- a/oracle-gaps/owners.mjs
++++ b/oracle-gaps/owners.mjs
+@@ -213,6 +213,46 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+     }
+     return indexed.get(source)
+   }
++  const unitNodes = new Map()
++  const unitNodesOf = (source) => {
++    if (!unitNodes.has(source))
++      unitNodes.set(
++        source,
++        new Set(functionsOf(source).map((fn) => fn.node)),
++      )
++    return unitNodes.get(source)
++  }
++  // Whether a unit inside a module-data declaration lives inside an anonymous
++  // callback (such as `Effect.fn(...)` or `Effect.gen(...)`) rather than as an
++  // independent member of an object literal or class (`const TABLE = { a() {} }`).
++  const isInsideAnonymousFunction = (inner, dataDecl, nodes) => {
++    let inAnonymous = false
++    for (let p = inner.parent; p && p !== dataDecl; p = p.parent) {
++      if (ts.isFunctionLike(p)) {
++        if (nodes.has(p)) return false
++        inAnonymous = true
++      }
++    }
++    return inAnonymous
++  }
++  const ownedChildrenOf = (fn) => {
++    const source = posix(relative(pkg, fn.node.getSourceFile().fileName))
++    const functions = functionsOf(source)
++    const isData = ts.isVariableDeclaration(fn.node)
++    const nodes = isData ? unitNodesOf(source) : undefined
++    const children = []
++    for (
++      let at = functions.indexOf(fn) + 1;
++      at < functions.length && functions[at].start < fn.end;
++      at += 1
++    )
++      if (
++        !isData ||
++        isInsideAnonymousFunction(functions[at].node, fn.node, nodes)
++      )
++        children.push(functions[at])
++    return children
++  }
+   // The package functions a declaration names: itself, or, for a class used
+   // as a value, all its members. `new C()` names only C's constructor; C's
+   // members are owned where the tree refers to them. For a data declaration
+@@ -320,6 +360,11 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+   // Every package function, method, or class an owned body refers to.
+   const referencesOf = (node) => {
+     const found = []
++    // A function's body, or module data's initializer.
++    const data = node.body === undefined
++    const nodes = data
++      ? unitNodesOf(posix(relative(pkg, node.getSourceFile().fileName)))
++      : undefined
+     const visit = (child) => {
+       // A property name in an object literal (`{ a: expr }`) declares the
+       // property rather than referring to it; a shorthand property (`{ a }`)
+@@ -342,12 +387,13 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+           symbol = checker.getAliasedSymbol(symbol)
+         found.push(...resolveUsage(symbol, referenceExpression(child)))
+       }
+-      // A function in module data's initializer is a unit of its own,
+-      // reached only when something refers to it.
+-      if (!(data && ts.isFunctionLike(child))) ts.forEachChild(child, visit)
++      // A function in module data's initializer that is registered as its own
++      // unit (such as an object-literal property or method) is reached only
++      // when something refers to it; anonymous callbacks passed to wrappers
++      // like `Effect.fn(...)` belong to the declaration itself.
++      if (!(data && ts.isFunctionLike(child) && nodes.has(child)))
++        ts.forEachChild(child, visit)
+     }
+-    // A function's body, or module data's initializer.
+-    const data = node.body === undefined
+     const text = node.body ?? node.initializer
+     if (text) visit(text)
+     return found
+@@ -393,18 +439,9 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+           add(fn, oracle)
+           progress()
+           // The functions in a function's text follow it in document order.
+-          // Module data owns only its own sites, not the functions it holds.
+-          const functions = ts.isVariableDeclaration(fn.node)
+-            ? []
+-            : functionsOf(
+-                posix(relative(pkg, fn.node.getSourceFile().fileName)),
+-              )
+-          for (
+-            let at = functions.indexOf(fn) + 1;
+-            at < functions.length && functions[at].start < fn.end;
+-            at += 1
+-          )
+-            walk(functions[at])
++          // Module data owns its own sites and functions inside anonymous
++          // callbacks, not independent units it holds.
++          for (const child of ownedChildrenOf(fn)) walk(child)
+           for (const next of referencesFrom(fn)) walk(next)
+         }
+         // Listing a function lists every function defined in its text, called
+@@ -414,16 +451,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+           if (listed.has(fn)) return
+           listed.add(fn)
+           list(fn, oracle)
+-          if (ts.isVariableDeclaration(fn.node)) return
+-          const functions = functionsOf(
+-            posix(relative(pkg, fn.node.getSourceFile().fileName)),
+-          )
+-          for (
+-            let at = functions.indexOf(fn) + 1;
+-            at < functions.length && functions[at].start < fn.end;
+-            at += 1
+-          )
+-            listText(functions[at])
++          for (const child of ownedChildrenOf(fn)) listText(child)
+         }
+         for (const fn of functionsOf(source))
+           if (fn.name === entryFunction) {
 diff --git a/oracle-gaps/report.mjs b/oracle-gaps/report.mjs
 index 3417f5e066e7e831089f9455a25e7c95bd148e46..40c0f9c5123402d2993d3691de632c9bcbdcaf33 100644
 --- a/oracle-gaps/report.mjs
@@ -134,7 +256,7 @@ index 3417f5e066e7e831089f9455a25e7c95bd148e46..40c0f9c5123402d2993d3691de632c9b
                  escapeControls(replayPattern(gap.cut.names)),
                ],
 diff --git a/oracle-gaps/schemata.mjs b/oracle-gaps/schemata.mjs
-index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c20096057 100644
+index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf616c6a1a 100644
 --- a/oracle-gaps/schemata.mjs
 +++ b/oracle-gaps/schemata.mjs
 @@ -1,3 +1,5 @@
@@ -200,7 +322,23 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c
        ...(evidence ? { evidence } : {}),
        ...(outside ? { outside } : {}),
      })
-@@ -1126,8 +1157,21 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -970,6 +1001,15 @@ export function instrument(ts, path, text, source, offset = 0) {
+   }
+   scan(file)
+   const staticScopes = () => !dynamicScope.eval && !dynamicScope.with
++  const isYieldReturn = (expression) => {
++    const inner = unwrapped(expression)
++    return (
++      ts.isYieldExpression(inner) ||
++      (ts.isConditionalExpression(inner) &&
++        isYieldReturn(inner.whenTrue) &&
++        isYieldReturn(inner.whenFalse))
++    )
++  }
+   const undefinedAlready = (expression) => {
+     const inner = bare(expression)
+     if (ts.isVoidExpression(inner)) return true
+@@ -1126,8 +1166,21 @@ export function instrument(ts, path, text, source, offset = 0) {
        !isSuperCall(node) &&
        node.expression.kind !== ts.SyntaxKind.ImportKeyword &&
        !isRune(node)
@@ -224,7 +362,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c
      // The loop's condition: a `for`'s may be absent.
      const loopCondition = ts.isForStatement(node)
        ? node.condition
-@@ -1245,6 +1289,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1245,6 +1298,8 @@ export function instrument(ts, path, text, source, offset = 0) {
        return `${G}.b(${ids.bool}, ${node.getText(file)})`
      if (ids.value !== undefined)
        return `${G}.v(${G}.m(${ids.value}) ? void 0 : ${out})`
@@ -233,6 +371,21 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..45c9111072d33277dfc18ec293a53e2c
      if (ids.loop !== undefined) {
        const { text: condition, at } = emitted.get(loopCondition)
        return `${out.slice(0, at)}${G}.v(${G}.m(${ids.loop}) ? false : ${condition})${out.slice(at + condition.length)}`
+@@ -1261,9 +1316,11 @@ export function instrument(ts, path, text, source, offset = 0) {
+       const { text: value, at } = emitted.get(node.expression)
+       const replaced =
+         ids.returned !== undefined
+-          ? // The value is evaluated, and then dropped when the mutant is
+-            // active: element 1 of a one-element array is `undefined`.
+-            `${G}.v([(${value})][${G}.m(${ids.returned}) ? 1 : 0])`
++          ? isYieldReturn(node.expression)
++            ? `${G}.v(${G}.m(${ids.returned}) ? void 0 : (${value}))`
++            : // The value is evaluated, and then dropped when the mutant is
++              // active: element 1 of a one-element array is `undefined`.
++              `${G}.v([(${value})][${G}.m(${ids.returned}) ? 1 : 0])`
+           : chainText(ids.chain, value, innerLink(node.expression))
+       return `${out.slice(0, at)}${replaced}${out.slice(at + value.length)}`
+     }
 diff --git a/oracle-gaps/stream.mjs b/oracle-gaps/stream.mjs
 index 014347f4e61612ead5d944b0cc8ea07b6f27f0f9..a42da842cc142526f61edbe8f1caf87cab562067 100644
 --- a/oracle-gaps/stream.mjs

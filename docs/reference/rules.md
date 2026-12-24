@@ -1421,10 +1421,11 @@ fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
 
 ### `oracle/law-readability`
 
-A person approves every law in oracles.lock, often without the code open. Short active sentences and bullets in domain terms let them check each promise at a glance; formulas, proof preambles, passive verbs, and internal names make them read the implementation first.
+A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs, and internal names hide the promise or make them read the implementation first.
 
 Fixes:
 
+- `[safe]` Write `law`, `law.statement`, and any `law.limits` inline in the oracle file or as top-level `const` literals there instead of importing or computing them, so lint and `starship oracle lock` can read them.
 - `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`
 - `[care]` Say formulas in words and replace internal names with the GLOSSARY.md term.
 - `[person]` Ask the owner to add a public protocol or product name to Starship.oracle({ allowTerms }).

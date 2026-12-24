@@ -166,26 +166,54 @@ function bindingsOf(node: AstNode, bound: Set<string>): void {
 type NameScan = {
   readonly unit: AstNode;
   readonly text: AstNode | undefined;
-  readonly intoFunctions: boolean;
+  readonly inData: boolean;
 };
 
-function freeNames({ unit, text, intoFunctions }: NameScan): ReadonlySet<string> {
+function isDataUnitMember(node: AstNode): boolean {
+  if (node.type === "MethodDefinition") {
+    return true;
+  }
+  if (node.type === "PropertyDefinition" || node.type === "AccessorProperty") {
+    const value = single(node.value);
+    return value !== undefined && FUNCTION_VALUES.has(value.type);
+  }
+  if (node.type !== "Property") {
+    return false;
+  }
+  if (node.method === true || node.kind === "get" || node.kind === "set") {
+    return true;
+  }
+  const value = single(node.value);
+  return (
+    node.kind === "init" &&
+    node.computed !== true &&
+    (node.key?.type === "Identifier" || node.key?.type === "PrivateIdentifier") &&
+    value !== undefined &&
+    FUNCTION_VALUES.has(value.type)
+  );
+}
+
+function freeNames({ unit, text, inData }: NameScan): ReadonlySet<string> {
   const referenced = new Set<string>();
   const bound = new Set<string>();
-  const visit = (node: AstNode | null | undefined): void => {
+  const visit = (node: AstNode | null | undefined, dataScope: boolean): void => {
     if (node === null || node === undefined) {
       return;
     }
     if (isValueWrapper(node)) {
-      visit(node.expression);
+      visit(node.expression, dataScope);
       return;
     }
     if (node.type.startsWith("TS") && node.type !== "TSParameterProperty") {
       return;
     }
-    if (!intoFunctions && FUNCTION_VALUES.has(node.type)) {
+    if (dataScope && isDataUnitMember(node)) {
+      if (node.computed === true) {
+        visit(node.key, true);
+      }
       return;
     }
+    const nextDataScope = dataScope && !FUNCTION_VALUES.has(node.type);
     bindingsOf(node, bound);
     switch (node.type) {
       case "Identifier":
@@ -196,19 +224,19 @@ function freeNames({ unit, text, intoFunctions }: NameScan): ReadonlySet<string>
         if (node.object?.type === "Identifier" && node.computed !== true) {
           referenced.add(`${node.object.name ?? ""}.${node.property?.name ?? ""}`);
         }
-        visit(node.object);
+        visit(node.object, nextDataScope);
         if (node.computed === true) {
-          visit(node.property);
+          visit(node.property, nextDataScope);
         }
         return;
       case "JSXAttribute":
-        visit(single(node.value));
+        visit(single(node.value), nextDataScope);
         return;
       case "JSXMemberExpression":
-        visit(node.object);
+        visit(node.object, nextDataScope);
         return;
       case "LabeledStatement":
-        visit(single(node.body));
+        visit(single(node.body), nextDataScope);
         return;
       case "BreakStatement":
       case "ContinueStatement":
@@ -222,15 +250,15 @@ function freeNames({ unit, text, intoFunctions }: NameScan): ReadonlySet<string>
         continue;
       }
       for (const child of childrenOf(value)) {
-        visit(child);
+        visit(child, nextDataScope);
       }
     }
     if (KEYED.has(node.type) && node.computed === true) {
-      visit(node.key);
+      visit(node.key, nextDataScope);
     }
   };
   bindingsOf(unit, bound);
-  visit(text);
+  visit(text, inData);
   return new Set([...referenced].filter((name) => !bound.has(name.split(".")[0] ?? "")));
 }
 
@@ -247,11 +275,11 @@ export function codeKey({ file, name }: OwnedCode): string {
 }
 
 function functionNames(node: AstNode): ReadonlySet<string> {
-  return freeNames({ unit: node, text: single(node.body), intoFunctions: true });
+  return freeNames({ unit: node, text: single(node.body), inData: false });
 }
 
 function wholeNames(node: AstNode): ReadonlySet<string> {
-  return freeNames({ unit: node, text: node, intoFunctions: true });
+  return freeNames({ unit: node, text: node, inData: false });
 }
 
 export function packageGraph(packageDir: string, load: LoadProgram): PackageGraph {
@@ -305,7 +333,7 @@ export function packageGraph(packageDir: string, load: LoadProgram): PackageGrap
     const declared = units.classes.get(name);
     return [
       ...functions.flatMap((node) => [...functionNames(node)]),
-      ...(data === undefined ? [] : freeNames({ unit: data, text: data, intoFunctions: false })),
+      ...(data === undefined ? [] : freeNames({ unit: data, text: data, inData: true })),
       ...(declared === undefined ? [] : wholeNames(declared)),
     ];
   };
