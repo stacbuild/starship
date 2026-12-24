@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { Option, Schema } from "effect";
 import { isOracleFile } from "./files.ts";
-import { constLookupOf, lawStatementOf, oraclePropertyCalls } from "./law-calls.ts";
+import { constLookupOf, oraclePropertyCalls, resolveLawStatement } from "./law-calls.ts";
 import { oracleMessage } from "./meta.ts";
 import type { RuleDefinition } from "./rule.ts";
 import { normalizeLawText } from "./static-text.ts";
@@ -142,7 +142,7 @@ export const lawReadability: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Keep each oracleProperty law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice, and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
+        "Keep each oracleProperty law statically declared in the oracle file and its law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice, and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
     },
     schema: [
       {
@@ -168,14 +168,18 @@ export const lawReadability: RuleDefinition = {
       Program(program) {
         const lookup = constLookupOf(program);
         for (const call of oraclePropertyCalls(program)) {
-          const statement = lawStatementOf(call, lookup);
-          if (statement === undefined) {
+          const resolved = resolveLawStatement(call, lookup);
+          if (resolved.kind === "error") {
+            context.report({
+              node: resolved.node,
+              message: oracleMessage(resolved.message, "oracle/law-readability"),
+            });
             continue;
           }
-          for (const sentence of sentencesOf(statement.text)) {
+          for (const sentence of sentencesOf(resolved.text)) {
             for (const problem of sentenceProblems(sentence, limits)) {
               context.report({
-                node: statement.node,
+                node: resolved.node,
                 message: oracleMessage(
                   `The law sentence "${excerpt(sentence)}" ${problem}.`,
                   "oracle/law-readability",

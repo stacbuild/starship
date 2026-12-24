@@ -1169,7 +1169,7 @@ describe("oracle Oxlint plugin", () => {
       expect(named[0]).toEndWith("(run `starship explain oracle/law-readability`)");
     });
 
-    test("adds allowTerms to the built-in terms, and ignores opaque statements and other files", () => {
+    test("adds allowTerms to the built-in terms, ignores other files, and fails closed when law, law.statement, or law.limits is imported or non-static", () => {
       const options = [{ allowTerms: ["priceMinor"] }];
       expect(readability("The offer copies priceMinor in base64url.", options)).toEqual([]);
       expect(readability("The offer copies feeMinor.", options)).toHaveLength(1);
@@ -1180,13 +1180,38 @@ describe("oracle Oxlint plugin", () => {
           ORACLE_FILE,
           lines(
             'import { oracleProperty } from "@stacbuild/starship/oracle";',
+            'import { IMPORTED_LAW, IMPORTED_LIMITS, IMPORTED_SPEC, IMPORTED_STATEMENT } from "./shared.testkit.ts";',
             String.raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
             "oracleProperty({ id: 'const', law: { statement: RULES } });",
+            "oracleProperty({ id: 'imported-law', law: IMPORTED_LAW });",
+            "oracleProperty({ id: 'imported-statement', law: { statement: IMPORTED_STATEMENT } });",
+            "oracleProperty({ id: 'imported-limits', law: { statement: 'Orders ship once.', limits: IMPORTED_LIMITS } });",
             "oracleProperty({ id: 'opaque', law: { statement: make('a = b;') } });",
+            "oracleProperty({ id: 'lawless' });",
+            "oracleProperty(IMPORTED_SPEC);",
+            "function register() { const LOCAL = { statement: 'Orders ship once.' }; oracleProperty({ id: 'local', law: LOCAL }); }",
+            "void register;",
             "notOracle({ law: { statement: 'a = b;' } });",
           ),
         ),
-      ).toEqual([expect.stringContaining('"Fees are paid" uses the passive voice (`are paid`)')]);
+      ).toEqual([
+        expect.stringContaining('"Fees are paid" uses the passive voice (`are paid`)'),
+        expect.stringContaining(
+          'oracleProperty "imported-law" has no statically resolvable `law`.',
+        ),
+        expect.stringContaining(
+          'oracleProperty "imported-statement" has no statically resolvable `law.statement`.',
+        ),
+        expect.stringContaining(
+          'oracleProperty "imported-limits" has a `law.limits` that is not statically resolvable.',
+        ),
+        expect.stringContaining(
+          'oracleProperty "opaque" has no statically resolvable `law.statement`.',
+        ),
+        expect.stringContaining('oracleProperty "lawless" has no statically resolvable `law`.'),
+        expect.stringContaining("oracleProperty has no statically resolvable `law`."),
+        expect.stringContaining('oracleProperty "local" has no statically resolvable `law`.'),
+      ]);
     });
   });
 

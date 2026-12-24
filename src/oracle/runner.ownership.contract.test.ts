@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { checksAsked } from "./engine/engine.testkit.ts";
 import {
   ADULT,
@@ -16,6 +18,8 @@ import {
 import { ownedSources, ownsDeclared } from "./owns.ts";
 import type { StrictOwnership } from "./runner.ts";
 import { defaultSources } from "./runner.ts";
+
+const EFFECT = dirname(fileURLToPath(import.meta.resolve("effect/package.json")));
 
 const scratch = scratchDirs();
 
@@ -77,6 +81,153 @@ describe("starship oracle mutates the owned call tree across files", () => {
         report?.gaps.map((gap) => [gap.source, gap.outcome, gap.original, gap.replacement]),
       ).toContainEqual(["src/bounds.ts", "survived", "<", "<="]);
       expect(report?.unowned).toBe(0);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "follows helpers called inside Effect.fn(...) while preserving object-literal method isolation",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "effect-fn"), "@fixture/effect-fn", {
+        "src/helpers.ts": lines(
+          "export function prepareCapture(raw: string): string {",
+          '  return raw.startsWith("!") ? raw.slice(1) : raw;',
+          "}",
+        ),
+        "src/inbox.ts": lines(
+          'import { Effect } from "effect";',
+          'import { prepareCapture } from "./helpers.ts";',
+          "",
+          "function formatTag(value: string): string {",
+          "  return `[${value}]`;",
+          "}",
+          "",
+          'export const capture = Effect.fn("library.capture")(function* (input: string) {',
+          "  const prepared = prepareCapture(input);",
+          "  return yield* Effect.succeed(formatTag(prepared));",
+          "});",
+        ),
+        "src/inbox.oracle.test.ts": lines(
+          'import { Effect, Exit } from "effect";',
+          'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+          'import { capture } from "./inbox.ts";',
+          "",
+          "oracleProperty({",
+          '  id: "capture-format",',
+          "  law: {",
+          '    statement: "Capture strips one leading bang and wraps the text in brackets.",',
+          '    authority: "Fixture contract.",',
+          '    limits: "Short ASCII strings.",',
+          "  },",
+          '  owns: ["src/inbox.ts#capture"],',
+          '  model: (input: string) => `[${input.startsWith("!") ? input.slice(1) : input}]`,',
+          '  reached: (input: string) => [input.startsWith("!") ? "prefixed" : "plain"],',
+          "  histories: {",
+          '    arbitrary: fc.constantFrom("hi", "!hi", "!!"),',
+          "    runs: 15,",
+          "    fixedSeeds: [1],",
+          '    states: ["prefixed", "plain"],',
+          "    constructed: [",
+          '      { name: "prefixed", enters: ["prefixed"], build: () => "!hi" },',
+          '      { name: "plain", enters: ["plain"], build: () => "hi" },',
+          "    ],",
+          "  },",
+          "  driver: (input, observe) => {",
+          "    const exit = Effect.runSyncExit(",
+          "      Effect.gen(function* () {",
+          "        return yield* capture(input);",
+          "      }),",
+          "    );",
+          '    observe("formatted", Exit.isSuccess(exit) ? exit.value : "failed");',
+          "  },",
+          "  check: (_input, observations, expected) =>",
+          '    differs("formatted", "capture-format", observations[0]?.value, expected) ?? pass,',
+          "  calibrations: [",
+          "    {",
+          '      name: "dropped brackets",',
+          '      law: "capture-format",',
+          '      history: { constructed: "plain" },',
+          '      corrupt: (trace) => trace.map((o) => ({ ...o, value: "hi" })),',
+          "    },",
+          "  ],",
+          "});",
+        ),
+      });
+      mkdirSync(join(pkg, "node_modules"), { recursive: true });
+      symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
+
+      const strict = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        strictOwnership: true,
+        seed: "1",
+      });
+      const [inboxReport] = strict.packages;
+      expect(strict.exitCode).toBe(0);
+      expect(inboxReport?.sources).toEqual(["src/helpers.ts", "src/inbox.ts"]);
+      expect(inboxReport?.gaps).toEqual([]);
+      expect(inboxReport?.unowned).toBe(0);
+      expect(inboxReport?.unownedFunctions).toEqual([]);
+
+      const tableRoot = scratch.make();
+      const tablePkg = fixturePackage(join(tableRoot, "table"), "@fixture/table", {
+        "src/table.ts": lines(
+          "function helperA(n: number): number { return n + 1; }",
+          "function helperB(n: number): number { return n + 2; }",
+          "export const TABLE = {",
+          "  a: (n: number): number => helperA(n),",
+          "  b(n: number): number { return helperB(n); },",
+          "};",
+          "export function useA(n: number): number { return TABLE.a(n); }",
+        ),
+        "src/table.oracle.test.ts": lines(
+          'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+          'import { useA } from "./table.ts";',
+          "",
+          "oracleProperty({",
+          '  id: "use-a",',
+          "  law: {",
+          '    statement: "Calling useA adds one to the input.",',
+          '    authority: "Fixture contract.",',
+          '    limits: "Small integers.",',
+          "  },",
+          '  owns: ["src/table.ts#useA"],',
+          "  model: (n: number) => n + 1,",
+          '  reached: () => ["ran"],',
+          "  histories: {",
+          "    arbitrary: fc.integer({ min: 0, max: 10 }),",
+          "    runs: 10,",
+          "    fixedSeeds: [1],",
+          '    states: ["ran"],',
+          '    constructed: [{ name: "zero", enters: ["ran"], build: () => 0 }],',
+          "  },",
+          "  driver: (n, observe) => {",
+          "    try {",
+          '      observe("out", useA(n));',
+          "    } catch {",
+          '      observe("out", "threw");',
+          "    }",
+          "  },",
+          "  check: (_n, observations, expected) =>",
+          '    differs("out", "use-a", observations[0]?.value, expected) ?? pass,',
+          "  calibrations: [",
+          "    {",
+          '      name: "wrong sum",',
+          '      law: "use-a",',
+          '      history: { constructed: "zero" },',
+          "      corrupt: (trace) => trace.map((o) => ({ ...o, value: 99 })),",
+          "    },",
+          "  ],",
+          "});",
+        ),
+      });
+
+      const tableResult = await run(tableRoot, { cwd: tablePkg, io: capture().io, seed: "1" });
+      const [tableReport] = tableResult.packages;
+      expect(tableResult.exitCode).toBe(0);
+      expect(tableReport?.gaps).toEqual([]);
+      expect(tableReport?.unownedFunctions).toEqual(["src/table.ts#b", "src/table.ts#helperB"]);
     },
     E2E_TIMEOUT_MS,
   );
