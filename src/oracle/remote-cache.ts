@@ -24,6 +24,7 @@ type Transfer = {
 type RemoteMode = { readonly reads: boolean; readonly writes: boolean };
 
 const REMOTE_MODE = /(?:^|,)remote:(?<mode>[rw]*)/;
+const USER_AGENT = "starship (turbo-compatible)";
 const SEAL_BYTES = 32;
 const NOT_FOUND = 404;
 const DOWNLOAD_MS = 10_000;
@@ -80,7 +81,11 @@ export const remoteCache = (settings: RemoteSettings): RemoteCache => {
   const transfer = async (key: string, { timeout, ...request }: Transfer): Promise<Response> => {
     const response = await fetch(address(key), {
       ...request,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/octet-stream",
+        "User-Agent": USER_AGENT,
+      },
       signal: AbortSignal.timeout(timeout),
     });
     if (!response.ok && (request.method === "PUT" || response.status !== NOT_FOUND)) {

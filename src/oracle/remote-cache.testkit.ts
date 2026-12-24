@@ -18,6 +18,9 @@ export const startRemoteCache = (failure?: number): Stored => {
         const { key } = request.params;
         const team = new URL(request.url).searchParams.get("slug");
         requests.push(`${request.method} ${team}`);
+        if (request.headers.get("User-Agent")?.includes("turbo") !== true) {
+          return new Response("Not Found", { status: 404 });
+        }
         if (
           failure !== undefined ||
           request.headers.get("Authorization") !== `Bearer ${REMOTE_TOKEN}`
