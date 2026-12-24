@@ -118,7 +118,7 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.6.1 # x-release-please-version
+      - uses: stacbuild/starship/actions/oracle-cache@starship-v0.6.2 # x-release-please-version
       - run: bunx starship oracle --contexts 4
 ```
 
@@ -131,7 +131,7 @@ service. Import the `oracleCache` step instead:
 
    ```ts
    import { defineWorkflow, pullRequest, push, setup } from "@tanstack-source/ci";
-   import { oracleCache } from "src:stacbuild/starship@starship-v0.6.1/actions/oracle-cache/source.ts"; // x-release-please-version
+   import { oracleCache } from "src:stacbuild/starship@starship-v0.6.2/actions/oracle-cache/source.ts"; // x-release-please-version
 
    export default defineWorkflow("oracles", {
      on: [pullRequest({ branches: ["main"] }), push({ branches: ["main"] })],

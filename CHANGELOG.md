@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/stacbuild/starship/compare/starship-v0.6.1...starship-v0.6.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **oracle:** support return yield* refusals, Effect.fn ownership, and static law lint ([#103](https://github.com/stacbuild/starship/issues/103)) ([15d8e87](https://github.com/stacbuild/starship/commit/15d8e87dbbd6827618bc2b3badcc68206cb201ec))
+
 ## [0.6.1](https://github.com/stacbuild/starship/compare/starship-v0.6.0...starship-v0.6.1) (2026-12-24)
 
 
