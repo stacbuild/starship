@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/stacbuild/starship/compare/starship-v0.6.0...starship-v0.6.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **oracle:** find CI's results in Depot Cache from a local machine ([#84](https://github.com/stacbuild/starship/issues/84)) ([ffa1167](https://github.com/stacbuild/starship/commit/ffa116794f337e936284575bd1c5e08e06769c9a))
+
 ## [0.6.0](https://github.com/stacbuild/starship/compare/starship-v0.5.0...starship-v0.6.0) (2026-12-23)
 
 
