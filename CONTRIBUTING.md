@@ -47,7 +47,8 @@ run `bun run starship oracle lock` and commit the lock with the oracle change.
   `ci:`, with `!` after the type for a breaking change. The squash-merge title becomes the commit
   on `main`.
 - Release Please reads those titles, opens the release pull request, and writes `CHANGELOG.md`
-  and the version. Never edit either by hand.
+  and the version. Never edit either by hand. It works as a GitHub App, so the checks on its pull
+  request start without a maintainer's approval.
 - Keep each pull request to one change, and say in the description how you verified it.
 - Follow the `writing` skill in docs and descriptions: lead with the answer, plain verbs, exact
   names, and no em-dashes. `starship check` enforces the mechanical prose rules.
