@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/stacbuild/starship/compare/starship-v0.6.2...starship-v0.7.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **e2e:** Playwright support is removed from `Starship.e2e()` in favor of `e2e` (`@e2e-dev/web`), the `e2e` ladder rung now activates for repositories with `service` or `ui` workspaces unless explicitly disabled via `Starship.e2e({ disabled: true, why })`, and `thinShell.checkUiBrowserPureModules` now defaults to `true`.
+
+### Features
+
+* **e2e:** standardize on e2e, enforce Effect stdlib and crypto, and ship [#87](https://github.com/stacbuild/starship/issues/87)-[#99](https://github.com/stacbuild/starship/issues/99) ([#106](https://github.com/stacbuild/starship/issues/106)) ([af03693](https://github.com/stacbuild/starship/commit/af03693335ceb81e182b1df2ede5d794640696b4))
+
 ## [0.6.2](https://github.com/stacbuild/starship/compare/starship-v0.6.1...starship-v0.6.2) (2026-12-24)
 
 
