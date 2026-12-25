@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { E2eDisabledPack, E2eEnabledPack, StarshipConfigInput } from "../core/index.ts";
 import { compilePolicy, Starship } from "../core/index.ts";
 import { discoverWorkspaces, listRepoFiles } from "../dag/index.ts";
+import { apiTargets, unionTargets } from "./e2e-targets.ts";
 import { checkE2e, e2eSection } from "./e2e.ts";
 import { enabledCheckSteps, runCli } from "./index.ts";
 import { linkStarshipSkills } from "./skills.ts";
@@ -133,6 +134,9 @@ function checked(
 const findingsOf = (report: ReturnType<typeof checkE2e>): ReadonlyArray<string> =>
   report.findings.map((finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`);
 
+const targetIds = (...source: ReadonlyArray<string>): ReadonlyArray<string> =>
+  apiTargets([{ file: "api.ts", source: lines(...source) }]).map(({ id, path }) => `${id} ${path}`);
+
 describe("starship check e2e", () => {
   test("e2e-scripts rejects --retry, --retries, --rerun-each, and --repeat-each in an E2E workspace's scripts unless they run each test once", () => {
     const report = checked(
@@ -141,8 +145,8 @@ describe("starship check e2e", () => {
         "packages/e2e/package.json": manifest("@x/e2e", {
           test: "bun test --retry 3 src",
           flaky: "bun test --rerun-each=5",
-          pw: "playwright test --retries=2 --repeat-each 4",
-          once: "bun test --retry=0 && playwright test --retries 0 --repeat-each 1",
+          journeys: "e2e run --retries=2 --repeat-each 4",
+          once: "bun test --retry=0 && e2e run --retries 0 --repeat-each 1",
           bare: "bun test --retry",
           other: "bun test --retryable --rerun-eachx=2",
         }),
@@ -152,8 +156,8 @@ describe("starship check e2e", () => {
     expect(findingsOf(report)).toEqual([
       'starship/e2e-no-retries packages/e2e/package.json: script "test" of E2E workspace @x/e2e passes --retry; E2E tests run once, so drop the flag or set it to 0.',
       'starship/e2e-no-retries packages/e2e/package.json: script "flaky" of E2E workspace @x/e2e passes --rerun-each; E2E tests run once, so drop the flag or set it to 0.',
-      'starship/e2e-no-retries packages/e2e/package.json: script "pw" of E2E workspace @x/e2e passes --retries; E2E tests run once, so drop the flag or set it to 0.',
-      'starship/e2e-no-retries packages/e2e/package.json: script "pw" of E2E workspace @x/e2e passes --repeat-each; E2E tests run once, so drop the flag or set it to 1.',
+      'starship/e2e-no-retries packages/e2e/package.json: script "journeys" of E2E workspace @x/e2e passes --retries; E2E tests run once, so drop the flag or set it to 0.',
+      'starship/e2e-no-retries packages/e2e/package.json: script "journeys" of E2E workspace @x/e2e passes --repeat-each; E2E tests run once, so drop the flag or set it to 1.',
       'starship/e2e-no-retries packages/e2e/package.json: script "bare" of E2E workspace @x/e2e passes --retry; E2E tests run once, so drop the flag or set it to 0.',
     ]);
     expect(report.targets).toBeUndefined();
@@ -269,6 +273,210 @@ describe("starship check e2e", () => {
       "starship/e2e-uncovered packages/wire/src/system.ts: system.status (/status) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
     ]);
     expect(report).toMatchObject({ targets: 4, covered: 3, exempt: 0 });
+  });
+
+  test("a disabled pack passes without discovering targets and prints its reason", () => {
+    const { pack: _pack, ...disabled } = Starship.e2e({
+      disabled: true,
+      why: "The CLI has no deployed surface.",
+    });
+    const report = checked(COVERAGE_FILES, disabled);
+    expect(report).toMatchObject({ workspaces: 0, targets: undefined, findings: [] });
+    expect(e2eSection(report)).toEqual({
+      lines: ["✓ e2e: disabled (The CLI has no deployed surface.)"],
+      failures: 0,
+    });
+  });
+
+  test("resolves HttpApiEndpoint and HttpApiGroup through named aliases, namespaces, and subpath imports", () => {
+    const sources = {
+      named: lines(
+        'import { HttpApiEndpoint as Route, HttpApiGroup as Group } from "effect/http-api";',
+        'export const Api = Group.make("api").add(Route.get("list", "/list"), Route.make("POST")("send", "/send"));',
+      ),
+      unstable: lines(
+        'import { HttpApiEndpoint as Route, HttpApiGroup as Group } from "effect/unstable/httpapi";',
+        'export const Api = Group.make("api").add(Route.get("list", "/list"), Route.post("send", "/send"));',
+      ),
+      platform: lines(
+        'import { HttpApiEndpoint as Route, HttpApiGroup as Group } from "@effect/platform";',
+        'export const Api = Group.make("api").add(Route.get("list", "/list"), Route.del("send", "/send"));',
+      ),
+      barrelNamespace: lines(
+        'import * as Http from "effect/http-api";',
+        'export const Api = Http.HttpApiGroup.make("api")',
+        '  .add(Http.HttpApiEndpoint.get("list", "/list"))',
+        '  .add(Http.HttpApiEndpoint.make("POST")("send", "/send"));',
+      ),
+      subpathNamespace: lines(
+        'import * as Route from "effect/http-api/HttpApiEndpoint";',
+        'import * as Group from "effect/unstable/httpapi/HttpApiGroup";',
+        'export const Api = Group.make("api").add(Route.get("list", "/list"), Route.make("POST")("send", "/send"));',
+      ),
+      subpathNamed: lines(
+        'import { get as getEp, make as makeEp } from "effect/http-api/HttpApiEndpoint";',
+        'import { make as makeGroup } from "effect/http-api/HttpApiGroup";',
+        'export const Api = makeGroup("api").add(getEp("list", "/list"), makeEp("POST")("send", "/send"));',
+      ),
+      bare: 'export const Api = HttpApiGroup.make("api").add(HttpApiEndpoint.get("list", "/list"), HttpApiEndpoint.post("send", "/send"));',
+    };
+    for (const [file, source] of Object.entries(sources)) {
+      expect({ file, targets: apiTargets([{ file, source }]) }).toEqual({
+        file,
+        targets: [
+          { id: "api.list", member: "api.list", call: undefined, path: "/list", file },
+          { id: "api.send", member: "api.send", call: undefined, path: "/send", file },
+        ],
+      });
+    }
+  });
+
+  test("ignores a name that an import binds to another module, and an alias that only a type import declares", () => {
+    expect(
+      targetIds(
+        'import { HttpApiEndpoint, HttpApiGroup } from "./local.ts";',
+        'export const Api = HttpApiGroup.make("api").add(HttpApiEndpoint.get("list", "/list"));',
+      ),
+    ).toEqual([]);
+    expect(
+      targetIds(
+        'import type { HttpApiEndpoint as Route } from "effect/http-api";',
+        'import { type HttpApiGroup as Group } from "effect/http-api";',
+        'export const Api = Group.make("api").add(Route.get("list", "/list"));',
+      ),
+    ).toEqual([]);
+  });
+
+  test("resolves Schema.TaggedStruct through named aliases, namespaces, and subpath imports", () => {
+    const calls = {
+      'import { Schema as S } from "effect";': "S.TaggedStruct",
+      'import * as S from "effect/Schema";': "S.TaggedStruct",
+      'import { TaggedStruct as TS } from "effect/Schema";': "TS",
+      'import * as Fx from "effect";': "Fx.Schema.TaggedStruct",
+      "": "Schema.TaggedStruct",
+    };
+    for (const [header, call] of Object.entries(calls)) {
+      const source = lines(
+        header,
+        `const Run = ${call}("run", {});`,
+        `export const Job = [Run, ${call}("stop", { Other: 1 })];`,
+        `const Other = ${call}("other", {});`,
+      );
+      expect({ header, found: unionTargets([{ file: "jobs.ts", source }], "Job") }).toEqual({
+        header,
+        found: { tags: ["run", "stop"], file: "jobs.ts" },
+      });
+    }
+  });
+
+  test("attributes every endpoint to the group chain that adds it when one file declares several groups", () => {
+    expect(
+      targetIds(
+        'import { HttpApiEndpoint as Route, HttpApiGroup as Group } from "effect/http-api";',
+        'const listUsers = Route.get("list", "/users");',
+        'const get = Route.get("get", "/users/:id");',
+        'const health = Route.get("health", "/health");',
+        'const orderRoutes = [Route.post("create", "/orders"), Route.delete("remove", "/orders/:id")];',
+        'export class Users extends Group.make("users")',
+        "  .add(listUsers.annotate(Title, 1), get)",
+        "  .middleware(Auth)",
+        "  .add(health) {}",
+        'const orders = Group.make("orders").prefix("/v1").add(Route.get("list", "/orders"));',
+        "export const Orders = orders",
+        "  .annotate(Title, 2)",
+        "  .add(...orderRoutes)",
+        '  .pipe((group) => group.add(Route.get("search", "/orders/search")))',
+        "  .add(health);",
+        'export const orphan = Route.get("orphan", "/orphan");',
+      ),
+    ).toEqual([
+      "users.list /users",
+      "users.get /users/:id",
+      "users.health /health",
+      "orders.health /health",
+      "orders.create /orders",
+      "orders.remove /orders/:id",
+      "orders.list /orders",
+      "orders.search /orders/search",
+      "orphan /orphan",
+    ]);
+  });
+
+  test("attributes an endpoint outside every chain to the file's only group, and to none without one", () => {
+    const endpoint = 'const list = HttpApiEndpoint.get("list", "/users");';
+    expect(
+      targetIds(endpoint, 'export const Users = register(HttpApiGroup.make("users"), list);'),
+    ).toEqual(["users.list /users"]);
+    expect(targetIds(endpoint)).toEqual(["list /users"]);
+  });
+
+  test("keeps same-named endpoints of two groups in one file apart, so covering one leaves the other uncovered", () => {
+    const report = checked(
+      {
+        ...BASE_FILES,
+        "packages/e2e/package.json": manifest("@x/e2e"),
+        "packages/e2e/src/users.e2e.test.ts": "export {};\nawait client.users.list();\n",
+        "packages/wire/src/api.ts": lines(
+          'import { HttpApiEndpoint, HttpApiGroup } from "effect/http-api";',
+          'const listUsers = HttpApiEndpoint.get("list", "/users");',
+          'export const Users = HttpApiGroup.make("users").add(listUsers);',
+          'export const Orders = HttpApiGroup.make("orders").add(HttpApiEndpoint.get("list", "/orders"));',
+        ),
+      },
+      { workspaces: ["@x/e2e"], coverage: { api: { package: "@x/wire" } } },
+    );
+    expect(findingsOf(report)).toEqual([
+      "starship/e2e-uncovered packages/wire/src/api.ts: orders.list (/orders) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+    ]);
+    expect(report).toMatchObject({ targets: 2, covered: 1 });
+  });
+
+  test("keeps same-named endpoints without a group apart by path, and an exemption one of them still needs is not stale", () => {
+    const files = {
+      ...BASE_FILES,
+      "packages/e2e/package.json": manifest("@x/e2e"),
+      "packages/e2e/src/orders.e2e.test.ts": 'await fetch("/users");\n',
+      "packages/wire/src/a-orders.ts": 'export const a = HttpApiEndpoint.get("list", "/orders");\n',
+      "packages/wire/src/b-users.ts": 'export const b = HttpApiEndpoint.get("list", "/users");\n',
+    };
+    const api = { package: "@x/wire" };
+    const open = checked(files, { workspaces: ["@x/e2e"], coverage: { api } });
+    expect(findingsOf(open)).toEqual([
+      "starship/e2e-uncovered packages/wire/src/a-orders.ts: list (/orders) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+    ]);
+    const exempt = [{ target: "list", why: "Orders need a paid fixture." }];
+    const waived = checked(files, { workspaces: ["@x/e2e"], coverage: { api, exempt } });
+    expect(waived.findings).toEqual([]);
+  });
+
+  test("fails when coverage.api, coverage.routes, or a coverage.unions export discovers no target", () => {
+    const report = checked(
+      {
+        ...BASE_FILES,
+        "packages/e2e/package.json": manifest("@x/e2e"),
+        "packages/wire/src/index.ts": lines(
+          'import { Schema } from "effect";',
+          "export const Job = Schema.Union([Schema.String]);",
+        ),
+        "packages/web/src/routes/__root.tsx": route("__root"),
+        "packages/web/src/pages/about.tsx": route("/about"),
+      },
+      {
+        workspaces: ["@x/e2e"],
+        coverage: {
+          api: { package: "@x/wire" },
+          routes: { package: "@x/web" },
+          unions: [{ package: "@x/wire", export: "Job" }],
+        },
+      },
+    );
+    expect(findingsOf(report)).toEqual([
+      "starship/config starship.config.ts: Starship.e2e coverage.api discovered 0 HttpApiEndpoint targets in @x/wire, so the step would check nothing",
+      "starship/config starship.config.ts: Starship.e2e coverage.routes discovered 0 route targets in @x/web under src/routes, so the step would check nothing",
+      "starship/config starship.config.ts: Starship.e2e coverage.unions discovered 0 Schema.TaggedStruct tags in Job of @x/wire, so the step would check nothing",
+    ]);
+    expect(report).toMatchObject({ targets: 0, covered: 0 });
+    expect(e2eSection(report).failures).toBe(3);
   });
 
   test("starship check runs the e2e step only when Starship.e2e() is declared", () => {

@@ -1,6 +1,11 @@
 import { parseSync } from "oxc-parser";
 import type { AstNode } from "../lint/rules/ast.ts";
-import { memberAccess, memberName, propertyName, stringLiteralValue } from "../lint/rules/ast.ts";
+import {
+  memberName,
+  propertyName,
+  stringLiteralValue,
+  unwrapTypeWrappers,
+} from "../lint/rules/ast.ts";
 import { childNodes, isAstNode, walkAst } from "../lint/rules/branches.ts";
 
 const PATH_PARAM = "\u0000";
@@ -36,6 +41,7 @@ const ENDPOINT_METHODS: ReadonlySet<string> = new Set([
   "put",
   "patch",
   "delete",
+  "del",
   "head",
   "options",
 ]);
@@ -47,6 +53,9 @@ const ROUTE_FACTORIES: ReadonlySet<string> = new Set([
 ]);
 
 const ROOT_ROUTES: ReadonlySet<string> = new Set(["__root", "/__root"]);
+
+const EFFECT_MODULE =
+  /^(?:effect|effect\/http-api|effect\/unstable\/httpapi|@effect\/platform)(?:\/(HttpApiEndpoint|HttpApiGroup|Schema))?$/;
 
 const ORIGIN = /^[a-z][\d+.a-z-]*:\/\/[^/]*/i;
 
@@ -113,8 +122,39 @@ function topLevelDeclarators(program: AstNode): ReadonlyArray<AstNode> {
   });
 }
 
+type ImportPaths = ReadonlyMap<string, ReadonlyArray<string>>;
+
+function modulePath(specifier: string): ReadonlyArray<string> {
+  const effect = EFFECT_MODULE.exec(specifier);
+  return effect === null ? [specifier] : effect[1] === undefined ? [] : [effect[1]];
+}
+
+function importPaths(program: AstNode): ImportPaths {
+  const paths = new Map<string, ReadonlyArray<string>>();
+  for (const statement of childNodes(program)) {
+    const source =
+      statement.type === "ImportDeclaration" && statement.importKind !== "type"
+        ? stringLiteralValue(statement.source)
+        : undefined;
+    for (const specifier of source === undefined ? [] : (statement.specifiers ?? [])) {
+      const local = specifier?.importKind === "type" ? undefined : specifier?.local?.name;
+      if (source !== undefined && local !== undefined) {
+        const imported =
+          specifier?.type === "ImportSpecifier"
+            ? [propertyName(specifier.imported) ?? local]
+            : specifier?.type === "ImportNamespaceSpecifier"
+              ? []
+              : ["default"];
+        paths.set(local, [...modulePath(source), ...imported]);
+      }
+    }
+  }
+  return paths;
+}
+
 type ModuleScope = {
   readonly program: AstNode;
+  readonly imports: ImportPaths;
   readonly strings: ReadonlyMap<string, string>;
   readonly inits: ReadonlyMap<string, AstNode>;
 };
@@ -137,7 +177,7 @@ function scopeOf(file: SourceFile): ModuleScope | undefined {
       }
     }
   }
-  return { program, strings, inits };
+  return { program, imports: importPaths(program), strings, inits };
 }
 
 function stringOf(scope: ModuleScope, node: AstNode | null | undefined): string | undefined {
@@ -153,9 +193,58 @@ function callArguments(node: AstNode): ReadonlyArray<AstNode | null> {
   return node.type === "CallExpression" ? (node.arguments ?? []) : [];
 }
 
-function isCallOf(node: AstNode, obj: string, props: ReadonlySet<string>): boolean {
-  const access = node.type === "CallExpression" ? memberAccess(node.callee) : undefined;
-  return access !== undefined && access.obj === obj && props.has(access.prop);
+function calleePath(
+  scope: ModuleScope,
+  node: AstNode | null | undefined,
+): ReadonlyArray<string> | undefined {
+  const target = unwrapTypeWrappers(node);
+  if (target?.type === "Identifier" && target.name !== undefined) {
+    return scope.imports.get(target.name) ?? [target.name];
+  }
+  const member = target?.type === "MemberExpression" ? memberName(target) : undefined;
+  const owner = member === undefined ? undefined : calleePath(scope, target?.object);
+  return member === undefined || owner === undefined ? undefined : [...owner, member];
+}
+
+function isCallOf(
+  scope: ModuleScope,
+  node: AstNode,
+  module: string,
+  members: ReadonlySet<string>,
+): boolean {
+  const path = node.type === "CallExpression" ? calleePath(scope, node.callee) : undefined;
+  return path?.length === 2 && path[0] === module && members.has(path[1] ?? "");
+}
+
+function isNameOnly(node: AstNode, parent: AstNode | undefined): boolean {
+  return (
+    parent !== undefined &&
+    parent.computed !== true &&
+    ((parent.type === "MemberExpression" && parent.property === node) ||
+      (parent.type === "Property" && parent.key === node))
+  );
+}
+
+function walkReferences(
+  scope: ModuleScope,
+  root: AstNode,
+  seen: Set<AstNode>,
+  enter: (node: AstNode) => void,
+): void {
+  if (seen.has(root)) {
+    return;
+  }
+  seen.add(root);
+  walkAst(root, (node, ancestors) => {
+    enter(node);
+    const referenced =
+      node.type === "Identifier" && node.name !== undefined && !isNameOnly(node, ancestors.at(-1))
+        ? scope.inits.get(node.name)
+        : undefined;
+    if (referenced !== undefined) {
+      walkReferences(scope, referenced, seen, enter);
+    }
+  });
 }
 
 const MAKE: ReadonlySet<string> = new Set(["make"]);
@@ -177,15 +266,76 @@ function isTopLevel(options: AstNode | null | undefined): boolean {
   );
 }
 
-function endpointArguments(node: AstNode): ReadonlyArray<AstNode | null> | undefined {
-  if (isCallOf(node, "HttpApiEndpoint", ENDPOINT_METHODS)) {
+function endpointArguments(
+  scope: ModuleScope,
+  node: AstNode,
+): ReadonlyArray<AstNode | null> | undefined {
+  if (isCallOf(scope, node, "HttpApiEndpoint", ENDPOINT_METHODS)) {
     return callArguments(node);
   }
-  const inner = node.type === "CallExpression" ? node.callee : undefined;
-  return inner !== null && inner !== undefined && isCallOf(inner, "HttpApiEndpoint", MAKE)
+  const inner = node.type === "CallExpression" ? unwrapTypeWrappers(node.callee) : undefined;
+  return inner !== undefined && isCallOf(scope, inner, "HttpApiEndpoint", MAKE)
     ? callArguments(node)
     : undefined;
 }
+
+function chainedGroup(scope: ModuleScope, call: AstNode): AstNode | undefined {
+  const seen = new Set<AstNode>();
+  let current: AstNode | undefined = call;
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current);
+    if (isCallOf(scope, current, "HttpApiGroup", MAKE)) {
+      return current;
+    }
+    const next: AstNode | null | undefined =
+      current.type === "CallExpression"
+        ? current.callee
+        : current.type === "MemberExpression"
+          ? current.object
+          : current.type === "Identifier"
+            ? scope.inits.get(current.name ?? "")
+            : undefined;
+    current = unwrapTypeWrappers(next);
+  }
+  return undefined;
+}
+
+type ApiGroup = {
+  readonly name: string | undefined;
+  readonly topLevel: boolean;
+  readonly members: Set<AstNode>;
+};
+
+function apiGroups(scope: ModuleScope): ReadonlyArray<ApiGroup> {
+  const groups = new Map<AstNode, ApiGroup>();
+  const groupOf = (make: AstNode): ApiGroup => {
+    const [name, options] = callArguments(make);
+    const group = groups.get(make) ?? {
+      name: stringOf(scope, name),
+      topLevel: isTopLevel(options),
+      members: new Set<AstNode>(),
+    };
+    groups.set(make, group);
+    return group;
+  };
+  walkAst(scope.program, (node) => {
+    const make = node.type === "CallExpression" ? chainedGroup(scope, node) : undefined;
+    if (make === undefined) {
+      return;
+    }
+    const { members } = groupOf(make);
+    for (const argument of make === node ? [] : callArguments(node)) {
+      if (argument !== null) {
+        walkReferences(scope, argument, new Set(), (member) => {
+          members.add(member);
+        });
+      }
+    }
+  });
+  return [...groups.values()];
+}
+
+const NO_GROUP: ApiGroup = { name: undefined, topLevel: false, members: new Set() };
 
 export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiTarget> {
   return files.flatMap((file) => {
@@ -193,29 +343,29 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
     if (scope === undefined) {
       return [];
     }
-    let group: string | undefined;
-    let topLevel = false;
-    const endpoints: Array<{ readonly name: string; readonly path: string }> = [];
+    const groups = apiGroups(scope);
+    const [first = NO_GROUP] = groups;
+    const fallback = groups.length === 1 ? first : NO_GROUP;
+    const targets: Array<ApiTarget> = [];
     walkAst(scope.program, (node) => {
-      if (group === undefined && isCallOf(node, "HttpApiGroup", MAKE)) {
-        const [name, options] = callArguments(node);
-        group = stringOf(scope, name);
-        topLevel = isTopLevel(options);
-      }
-      const args = endpointArguments(node);
+      const args = endpointArguments(scope, node);
       const name = args === undefined ? undefined : stringOf(scope, args[0]);
       const path = args === undefined ? undefined : stringOf(scope, args[1]);
-      if (name !== undefined && path !== undefined) {
-        endpoints.push({ name, path });
+      if (name === undefined || path === undefined) {
+        return;
+      }
+      const owners = groups.filter(({ members }) => members.has(node));
+      for (const { name: group, topLevel } of owners.length === 0 ? [fallback] : owners) {
+        targets.push({
+          id: group === undefined ? name : `${group}.${name}`,
+          member: group === undefined || topLevel ? undefined : `${group}.${name}`,
+          call: topLevel ? name : undefined,
+          path,
+          file: file.file,
+        });
       }
     });
-    return endpoints.map(({ name, path }) => ({
-      id: group === undefined ? name : `${group}.${name}`,
-      member: group === undefined || topLevel ? undefined : `${group}.${name}`,
-      call: topLevel ? name : undefined,
-      path,
-      file: file.file,
-    }));
+    return targets;
   });
 }
 
@@ -244,31 +394,16 @@ export function routeTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<Ro
 const TAGGED_STRUCT: ReadonlySet<string> = new Set(["TaggedStruct"]);
 
 function unionTags(scope: ModuleScope, root: AstNode): ReadonlyArray<string> {
-  const tags: Array<string> = [];
-  const seen = new Set<AstNode>();
-  const visit = (start: AstNode): void => {
-    if (seen.has(start)) {
-      return;
+  const tags = new Set<string>();
+  walkReferences(scope, root, new Set(), (node) => {
+    const tag = isCallOf(scope, node, "Schema", TAGGED_STRUCT)
+      ? stringOf(scope, callArguments(node)[0])
+      : undefined;
+    if (tag !== undefined) {
+      tags.add(tag);
     }
-    seen.add(start);
-    walkAst(start, (node) => {
-      if (isCallOf(node, "Schema", TAGGED_STRUCT)) {
-        const tag = stringOf(scope, callArguments(node)[0]);
-        if (tag !== undefined) {
-          tags.push(tag);
-        }
-      }
-      const referenced =
-        node.type === "Identifier" && node.name !== undefined
-          ? scope.inits.get(node.name)
-          : undefined;
-      if (referenced !== undefined) {
-        visit(referenced);
-      }
-    });
-  };
-  visit(root);
-  return [...new Set(tags)];
+  });
+  return [...tags];
 }
 
 export function unionTargets(

@@ -29,7 +29,7 @@ commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBug
 | 18 | `oracle-strict` | `strict` is non-empty, or a `shared`, `domain`, or `vendor` workspace exists | never |
 | 19 | `oracle-lock` | `Starship.oracle({ lock })` is set | never |
 | 20 | `oracle-law-hygiene` | `maxStatementChars` is set and `banFakeAttribution` is `true` | never |
-| 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `@playwright/test` dependency |
+| 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `service` or `ui` workspace |
 | 22 | `prose` | `Starship.prose()` or `Starship.core()` | never |
 | 23 | `context` | `Starship.context()` is in `packs` | never |
 

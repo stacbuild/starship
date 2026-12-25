@@ -536,7 +536,7 @@ that cannot rename every file in one PR stages the rest with a sunset
      or the toolchain itself.
 3. **Real-runtime E2E (`*.e2e.test.*` in a `tooling` workspace that
    `Starship.e2e({ workspaces })` lists, e.g. `tooling/e2e`):**
-   - Runs a real browser or device (`e2e`, Playwright, `agent-device`) against a
+   - Runs a real browser or device (`e2e`, `agent-device`) against a
      **real deployed PR preview** (or a single-command local stack during
      development) to prove real user journeys across UI, HTTP API, background
      workers, and migrated DB branches.
