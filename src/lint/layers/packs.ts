@@ -339,12 +339,15 @@ function e2eOverrides(
   policy: CompiledPolicy,
   scope: RuleScope,
 ): ReadonlyArray<OxlintOverride> {
+  if (e2e === undefined || "disabled" in e2e) {
+    return [];
+  }
   const dirs = policy.workspaces.flatMap((workspace) =>
-    e2e?.workspaces.includes(workspace.name) === true
+    e2e.workspaces.includes(workspace.name)
       ? [workspace.dir === "." ? "**" : `${workspace.dir}/**`]
       : [],
   );
-  return e2e === undefined || dirs.length === 0
+  return dirs.length === 0
     ? []
     : [
         {
@@ -407,7 +410,9 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     ioWallsRules(config, policy, scope, options.guards),
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
-    oracle === undefined ? none : oracleRules(oracle, scope, e2e?.workspaces ?? []),
+    oracle === undefined
+      ? none
+      : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
   ];
   return {
     rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),

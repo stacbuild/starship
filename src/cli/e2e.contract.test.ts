@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { E2ePack, StarshipConfigInput } from "../core/index.ts";
+import type { E2eDisabledPack, E2eEnabledPack, StarshipConfigInput } from "../core/index.ts";
 import { compilePolicy, Starship } from "../core/index.ts";
 import { discoverWorkspaces, listRepoFiles } from "../dag/index.ts";
 import { checkE2e, e2eSection } from "./e2e.ts";
@@ -117,7 +117,10 @@ const COVERAGE_FILES = {
   "packages/web/src/lib/settings.tsx": route("/settings"),
 };
 
-function checked(files: Readonly<Record<string, string>>, pack: Omit<E2ePack, "pack">) {
+function checked(
+  files: Readonly<Record<string, string>>,
+  pack: Omit<E2eEnabledPack, "pack"> | Omit<E2eDisabledPack, "pack">,
+) {
   const root = scratchRepo(files);
   const config = Starship.define({ workspaces: WORKSPACES, packs: [Starship.core()] });
   const policy = compilePolicy(
@@ -159,7 +162,7 @@ describe("starship check e2e", () => {
   });
 
   test("coverage false or absent skips target discovery and still checks the scripts", () => {
-    const packs: ReadonlyArray<Omit<E2ePack, "pack">> = [
+    const packs: ReadonlyArray<Omit<E2eEnabledPack, "pack">> = [
       { workspaces: ["@x/e2e"], coverage: false },
       { workspaces: ["@x/e2e"] },
     ];

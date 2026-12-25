@@ -59,6 +59,7 @@ export const E2E_RULE_META = {
 
 export type E2eReport = {
   readonly workspaces: number;
+  readonly disabled?: string | undefined;
   readonly targets: number | undefined;
   readonly covered: number;
   readonly exempt: number;
@@ -288,6 +289,16 @@ export function checkE2e(
   policy: CompiledPolicy,
   files: ReadonlyArray<string>,
 ): E2eReport {
+  if ("disabled" in pack) {
+    return {
+      workspaces: 0,
+      disabled: pack.why,
+      targets: undefined,
+      covered: 0,
+      exempt: 0,
+      findings: [],
+    };
+  }
   const sources: Sources = {
     root,
     files,
@@ -338,6 +349,12 @@ function indent(text: string): string {
 }
 
 export function e2eSection(report: E2eReport): Section {
+  if (report.disabled !== undefined) {
+    return {
+      lines: [`✓ e2e: disabled (${report.disabled})`],
+      failures: 0,
+    };
+  }
   if (report.findings.length === 0) {
     const coverage =
       report.targets === undefined
