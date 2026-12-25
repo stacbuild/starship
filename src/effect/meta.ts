@@ -12,12 +12,36 @@ export type EffectRuleMeta = {
   readonly example?: { readonly finding: string; readonly fixed: string };
 };
 
+export type AmbientRead = "time" | "parse" | "random" | "crypto-random";
+
+export const AMBIENT_WAYS = {
+  time: { safety: "safe", text: "Read time from Clock or DateTime.now." },
+  parse: {
+    safety: "safe",
+    text: "Parse dates with DateTime.make, or decode date strings at the boundary with Schema.DateTimeUtcFromString.",
+  },
+  random: {
+    safety: "safe",
+    text: "Draw the non-cryptographic randomness Math.random() gave from Random, which tests seed with Random.withSeed.",
+  },
+  "crypto-random": {
+    safety: "safe",
+    text: "Take SecureRandom from effect/crypto: `yield* SecureRandom.SecureRandom`, then `uuidV4()`, `randomBytes(n)`, or `ulid`, provided by SecureRandom.layerWebCrypto or, in tests, a Layer over a seeded SecureRandom.make. Random from effect is not cryptographically secure, so never use it for tokens, keys, or unguessable ids.",
+  },
+} satisfies Readonly<Record<AmbientRead, EffectFixWay>>;
+
+export const SCHEMA_ERROR_TAG_WAY: EffectFixWay = {
+  safety: "safe",
+  text: 'Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the _tag field.',
+};
+
 export const EFFECT_RULE_META = {
   "starship-effect/no-manual-effect-error-tag": {
     id: "starship-effect/no-manual-effect-error-tag",
-    why: "Schema.TaggedError and Data.TaggedError own the _tag, so a hand-written one can only drift from the class name.",
+    why: "Schema.TaggedError and Data.TaggedError own the _tag, so a hand-written one can only drift from the class name. Schema.Error defines no _tag, so a Schema.Error that declares one is a Schema.TaggedError written by hand.",
     ways: [
       { safety: "safe", text: "Delete the _tag field and let the tagged base class define it." },
+      SCHEMA_ERROR_TAG_WAY,
       { safety: "care", text: "Turn the `extends Error` class into a Schema.TaggedError." },
     ],
     example: {
@@ -127,19 +151,19 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-ambient-time-or-random": {
     id: "starship-effect/no-ambient-time-or-random",
-    why: "Domain, shared, vendor, and non-host platform packages read time and randomness from Effect services, so TestClock and seeded tests control them. The rule bans new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators (randomBytes, randomUUID, randomInt, randomFill, generateKey, generateKeyPair, generatePrime), in tests too. Outside tests it also bans Date.parse and new Date(string), whose lenient parser accepts engine-specific formats. Deterministic crypto stays allowed: createHash, createHmac, timingSafeEqual, scrypt, pbkdf2, createCipheriv, createDecipheriv, and crypto.subtle digest, importKey, sign, verify, encrypt, and decrypt.",
+    why: "Domain, shared, vendor, and non-host platform packages read time and randomness from Effect services, so TestClock and seeded tests control them. The rule bans new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators (randomBytes, randomUUID, randomInt, randomFill, generateKey, generateKeyPair, generatePrime), in tests too. Outside tests it also bans Date.parse and new Date(string), whose lenient parser accepts engine-specific formats. Random from effect replaces only Math.random(): it is not cryptographically secure, so tokens, keys, IVs, and unguessable ids come from SecureRandom in effect/crypto. starship-effect/no-raw-crypto bans the rest of node:crypto and crypto.subtle in production files.",
     ways: [
+      AMBIENT_WAYS.time,
+      AMBIENT_WAYS.parse,
+      AMBIENT_WAYS.random,
+      AMBIENT_WAYS["crypto-random"],
       {
-        safety: "safe",
-        text: "Read time from Clock or DateTime.now, parse dates with DateTime.make, and draw randomness from Random.",
-      },
-      {
-        safety: "safe",
-        text: "Decode date strings at the boundary with Schema.DateTimeUtcFromString, and build fixed dates from epoch milliseconds with new Date(ms).",
+        safety: "care",
+        text: "Generate keys with generateKey on Mac, Aead, Cipher, or KeyWrap, and key pairs with generateKeyPair on Signature, KeyAgreement, or KeyWrap, all from effect/crypto.",
       },
       {
         safety: "care",
-        text: "Take secret bytes, IVs, and UUIDs from an Effect service the composition root provides as a Layer, so tests swap in a seeded fake.",
+        text: "Build fixed dates from epoch milliseconds with new Date(ms).",
       },
       {
         safety: "person",
@@ -147,8 +171,9 @@ export const EFFECT_RULE_META = {
       },
     ],
     example: {
-      finding: "const now = Date.now()",
-      fixed: "const now = yield* Clock.currentTimeMillis",
+      finding: "const token = crypto.randomUUID()",
+      fixed:
+        "const random = yield* SecureRandom.SecureRandom; const token = yield* random.uuidV4()",
     },
   },
   "starship-effect/prefer-inferred-service": {
@@ -192,7 +217,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/http-api-error-reporter-ignore": {
     id: "starship-effect/http-api-error-reporter-ignore",
-    why: "A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.",
+    why: "A Schema.TaggedError or Schema.Error with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.",
     ways: [
       {
         safety: "safe",
@@ -210,15 +235,97 @@ export const EFFECT_RULE_META = {
         'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
     },
   },
+  "starship-effect/no-raw-crypto": {
+    id: "starship-effect/no-raw-crypto",
+    why: "effect/crypto wraps WebCrypto in services with typed errors and Layers, so tests inject a double and one composition root picks the implementation. The rule bans loading node:crypto and any use of crypto.subtle in production files outside tooling packages and the effect pack's hosts. Tests and testkits keep both, so an oracle can check a service against an independent reference. Type-only imports pass.",
+    ways: [
+      {
+        safety: "care",
+        text: "Use the effect/crypto service for the job (Digest, Mac, Aead, Cipher, Kdf, Password, Signature, KeyWrap, KeyAgreement, or SecureRandom), and provide its layerWebCrypto at the composition root (Password.layer for Password) and an injected Layer in tests.",
+      },
+      {
+        safety: "care",
+        text: "Replace timingSafeEqual with Mac.timingSafeEqual, or check a tag with the Mac service's verify.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to list a runtime package under the effect pack's hosts.",
+      },
+    ],
+    example: {
+      finding: 'createHash("sha256").update(bytes).digest("hex")',
+      fixed:
+        "const digest = yield* Digest.Digest; const hex = yield* digest.digestHex(Digest.sha256, bytes)",
+    },
+  },
+  "starship-effect/no-raw-fetch": {
+    id: "starship-effect/no-raw-fetch",
+    why: "HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call it only while the file imports no value from effect, such as a service worker. Local bindings named fetch and methods such as worker.fetch(request) pass.",
+    ways: [
+      {
+        safety: "care",
+        text: "Call HttpClient.HttpClient from effect/http, and provide FetchHttpClient.layer at the composition root.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to list a runtime package under the effect pack's hosts.",
+      },
+    ],
+    example: {
+      finding: "Effect.tryPromise(() => fetch(url))",
+      fixed: "const client = yield* HttpClient.HttpClient; const response = yield* client.get(url)",
+    },
+  },
+  "starship-effect/prefer-effect-stdlib": {
+    id: "starship-effect/prefer-effect-stdlib",
+    why: "Effect 4 ships schemas, an HTTP client, logging, dates, secure ids, retries, concurrency limits, caches, password hashing, and a CLI parser. A second library for the same job adds a dependency whose errors, time, and randomness no Layer controls. The rule bans value imports of those packages in production files outside tooling packages and the effect pack's hosts, and each finding names the replacement. Type-only imports pass.",
+    ways: [
+      {
+        safety: "care",
+        text: "Replace the package with the Effect module the finding names, then remove the dependency.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner before you replace bcrypt: Password verifies Argon2id and PBKDF2 hashes only, so stored bcrypt hashes need a migration.",
+      },
+    ],
+    example: {
+      finding: 'import { z } from "zod"',
+      fixed: 'import { Schema } from "effect"',
+    },
+  },
+  "starship-effect/no-http-api-below-shell": {
+    id: "starship-effect/no-http-api-below-shell",
+    why: "Domain, vendor, and platform packages stay transport-neutral, so the same logic serves a queue, a CLI, or another API. The rule bans HttpApi declarations and httpApiStatus error annotations there, outside the effect pack's hosts. Once any workspace declares `wire: true`, it also covers shared packages without it, so the wire contract lives in one place. Services, ui packages, tooling, wire packages, tests, and testkits may declare them.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move the HTTP API declaration or the httpApiStatus error to the shared wire package or the service, and map the domain error to it in the handler.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to declare `wire: true` on the shared package that holds the HTTP contract.",
+      },
+    ],
+    example: {
+      finding:
+        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders',
+      fixed:
+        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
+    },
+  },
 } satisfies { readonly [id: string]: EffectRuleMeta };
 
 export type EffectRuleId = keyof typeof EFFECT_RULE_META;
 
-export function formatEffectMessage(detail: string, meta: EffectRuleMeta): string {
-  const [way] = meta.ways;
+export function formatEffectMessage(
+  detail: string,
+  meta: EffectRuleMeta,
+  way: EffectFixWay = meta.ways[0],
+): string {
   return `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`;
 }
 
-export function effectMessage(detail: string, id: EffectRuleId): string {
-  return formatEffectMessage(detail, EFFECT_RULE_META[id]);
+export function effectMessage(detail: string, id: EffectRuleId, way?: EffectFixWay): string {
+  return formatEffectMessage(detail, EFFECT_RULE_META[id], way);
 }

@@ -1,12 +1,16 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Option, Predicate, Schema } from "effect";
+import type { AstNode, RuleListener } from "./rule.ts";
+import { propertyName, TEST_FILE_PATTERN, unwrapTypes } from "./rule.ts";
 
 const EffectWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
   kind: Schema.String,
   db: Schema.optionalKey(Schema.String),
+  wire: Schema.optionalKey(Schema.Boolean),
+  uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export type EffectWorkspace = typeof EffectWorkspace.Type;
@@ -30,6 +34,12 @@ export const SCOPE_OPTION_SCHEMA = {
   },
   additionalProperties: false,
 };
+
+const TESTKIT_FILE_PATTERN = /\.testkit\.(?:[cm]?[jt]s|[jt]sx)$/i;
+
+export function isTestOrTestkit(filename: string): boolean {
+  return TEST_FILE_PATTERN.test(filename) || TESTKIT_FILE_PATTERN.test(filename);
+}
 
 export const DEFAULT_DETERMINISTIC_KINDS: ReadonlyArray<string> = ["domain", "shared"];
 
@@ -68,7 +78,7 @@ export function scopeOptions(
   return decoded.get(first);
 }
 
-export function workspaceOf(scope: ScopeOptions, filename: string): EffectWorkspace | undefined {
+function rootRelative(scope: ScopeOptions, filename: string): string | undefined {
   if (filename.length === 0 || filename === "<input>") {
     return undefined;
   }
@@ -77,7 +87,12 @@ export function workspaceOf(scope: ScopeOptions, filename: string): EffectWorksp
     canonicalDir(resolve(scope.root)),
     join(canonicalDir(dirname(absolute)), basename(absolute)),
   ).replaceAll("\\", "/");
-  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
+}
+
+export function workspaceOf(scope: ScopeOptions, filename: string): EffectWorkspace | undefined {
+  const rel = rootRelative(scope, filename);
+  if (rel === undefined) {
     return undefined;
   }
   let best: EffectWorkspace | undefined;
@@ -95,6 +110,75 @@ function depth(dir: string): number {
   return dir === "." ? 0 : dir.length;
 }
 
+export type ScopedFile = {
+  readonly scope: ScopeOptions;
+  readonly workspace: EffectWorkspace;
+};
+
+export function scopedWorkspace(
+  options: ReadonlyArray<unknown> | undefined,
+  filename: string,
+): ScopedFile | undefined {
+  const scope = scopeOptions(options);
+  const workspace = scope === undefined ? undefined : workspaceOf(scope, filename);
+  return scope === undefined || workspace === undefined ? undefined : { scope, workspace };
+}
+
+function isHost({ scope, workspace }: ScopedFile): boolean {
+  return (scope.hosts ?? []).includes(workspace.name);
+}
+
+export function describeWorkspace({ workspace }: ScopedFile): string {
+  return `${workspace.name} (${workspace.kind})`;
+}
+
+export function scopedProductionFile(
+  options: ReadonlyArray<unknown> | undefined,
+  filename: string,
+): ScopedFile | undefined {
+  const file = isTestOrTestkit(filename) ? undefined : scopedWorkspace(options, filename);
+  return file === undefined || file.workspace.kind === "tooling" || isHost(file) ? undefined : file;
+}
+
+function pathSegments(path: string): ReadonlyArray<string> {
+  return path
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((segment) => segment !== "" && segment !== ".");
+}
+
+function matchesSegment(pattern: string, segment: string): boolean {
+  const source = pattern.replaceAll(/[.+^${}()|[\]\\*?]/g, (char) =>
+    char === "*" ? "[^/]*" : char === "?" ? "[^/]" : `\\${char}`,
+  );
+  return new RegExp(`^${source}$`).test(segment);
+}
+
+function startsWithSegments(pattern: ReadonlyArray<string>, path: ReadonlyArray<string>): boolean {
+  const [head, ...rest] = pattern;
+  if (head === undefined) {
+    return true;
+  }
+  const [first, ...tail] = path;
+  if (head === "**") {
+    return (
+      startsWithSegments(rest, path) || (first !== undefined && startsWithSegments(pattern, tail))
+    );
+  }
+  return first !== undefined && matchesSegment(head, first) && startsWithSegments(rest, tail);
+}
+
+export function isUiServerFile({ scope, workspace }: ScopedFile, filename: string): boolean {
+  const rel = rootRelative(scope, filename);
+  if (rel === undefined || workspace.kind !== "ui") {
+    return false;
+  }
+  const segments = pathSegments(rel).slice(pathSegments(workspace.dir).length);
+  return (workspace.uiServerPaths ?? []).some((path) =>
+    startsWithSegments(pathSegments(path), segments),
+  );
+}
+
 export function forbidsAmbient(scope: ScopeOptions, workspace: EffectWorkspace): boolean {
   return (
     (scope.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS).includes(workspace.kind) ||
@@ -105,4 +189,170 @@ export function forbidsAmbient(scope: ScopeOptions, workspace: EffectWorkspace):
 
 export function clearScopeCache(): void {
   canonicalDirs.clear();
+}
+
+type LoadedName = {
+  readonly node: AstNode;
+  readonly name: string | undefined;
+  readonly local: string | undefined;
+};
+
+type ModuleLoad = {
+  readonly node: AstNode;
+  readonly source: string;
+  readonly names: ReadonlyArray<LoadedName> | undefined;
+};
+
+export function isAstNode(value: unknown): value is AstNode {
+  return Predicate.isObject(value) && "type" in value && typeof value.type === "string";
+}
+
+export type SyntaxNode = AstNode & {
+  readonly argument?: AstNode | null;
+  readonly param?: AstNode | null;
+  readonly declaration?: AstNode | null;
+  readonly moduleReference?: AstNode | null;
+  readonly declare?: boolean;
+};
+
+export function unwrapExpression(node: AstNode | null | undefined): AstNode | undefined {
+  let current = unwrapTypes(node);
+  while (
+    current?.type === "ChainExpression" ||
+    current?.type === "TSTypeAssertion" ||
+    current?.type === "TSInstantiationExpression"
+  ) {
+    current = unwrapTypes(current.expression);
+  }
+  return current;
+}
+
+function requiredModule(node: AstNode): string | undefined {
+  const [source] = node.arguments ?? [];
+  return node.callee?.type === "Identifier" &&
+    node.callee.name === "require" &&
+    source?.type === "Literal"
+    ? propertyName(source)
+    : undefined;
+}
+
+function dynamicSource(node: AstNode | undefined): string | undefined {
+  if (node?.type === "ImportExpression") {
+    return node.source?.type === "Literal" ? propertyName(node.source) : undefined;
+  }
+  return node?.type === "CallExpression" ? requiredModule(node) : undefined;
+}
+
+function awaited(node: AstNode | null | undefined): AstNode | undefined {
+  const inner: SyntaxNode | undefined = unwrapExpression(node);
+  return inner?.type === "AwaitExpression" ? unwrapExpression(inner.argument) : inner;
+}
+
+function loadedNames(node: AstNode, exported: boolean): ReadonlyArray<LoadedName> {
+  return (node.specifiers ?? []).flatMap((specifier) => {
+    if (specifier === null || specifier.importKind === "type" || specifier.exportKind === "type") {
+      return [];
+    }
+    const local = specifier.local?.name;
+    if (specifier.type === "ImportNamespaceSpecifier") {
+      return [{ node: specifier, name: undefined, local }];
+    }
+    if (specifier.type === "ImportDefaultSpecifier") {
+      return [{ node: specifier, name: "default", local }];
+    }
+    return [
+      {
+        node: specifier,
+        name: propertyName(exported ? specifier.local : specifier.imported),
+        local: exported ? undefined : local,
+      },
+    ];
+  });
+}
+
+function destructuredNames(pattern: AstNode): ReadonlyArray<LoadedName> | undefined {
+  const properties = (pattern.properties ?? []).flatMap((property) =>
+    property === null
+      ? []
+      : [
+          {
+            node: property,
+            name:
+              property.type === "Property" && property.computed !== true
+                ? propertyName(property.key)
+                : undefined,
+            local: undefined,
+          },
+        ],
+  );
+  return pattern.type === "ObjectPattern" && properties.every(({ name }) => name !== undefined)
+    ? properties
+    : undefined;
+}
+
+type ModuleLoadListeners = {
+  readonly ImportDeclaration: RuleListener;
+  readonly ExportNamedDeclaration: RuleListener;
+  readonly ExportAllDeclaration: RuleListener;
+  readonly TSImportEqualsDeclaration: RuleListener;
+  readonly VariableDeclarator: RuleListener;
+  readonly ImportExpression: RuleListener;
+  readonly CallExpression: RuleListener;
+};
+
+export function moduleLoadListeners(check: (load: ModuleLoad) => void): ModuleLoadListeners {
+  const destructured = new Set<AstNode>();
+  const checkStatic = (node: AstNode, exported: boolean): void => {
+    const source = propertyName(node.source);
+    const names = loadedNames(node, exported);
+    const typeOnly =
+      node.importKind === "type" ||
+      node.exportKind === "type" ||
+      (names.length === 0 && (node.specifiers ?? []).length > 0);
+    if (source !== undefined && !typeOnly) {
+      check({ node, source, names });
+    }
+  };
+  const checkDynamic = (node: AstNode): void => {
+    const source = destructured.has(node) ? undefined : dynamicSource(node);
+    if (source !== undefined) {
+      check({ node, source, names: undefined });
+    }
+  };
+  return {
+    ImportDeclaration(node) {
+      checkStatic(node, false);
+    },
+    ExportNamedDeclaration(node) {
+      checkStatic(node, true);
+    },
+    ExportAllDeclaration(node) {
+      const source = propertyName(node.source);
+      if (source !== undefined && node.exportKind !== "type") {
+        check({ node, source, names: undefined });
+      }
+    },
+    TSImportEqualsDeclaration(node: SyntaxNode) {
+      const reference = node.moduleReference;
+      const source =
+        reference?.type === "TSExternalModuleReference"
+          ? propertyName(reference.expression)
+          : undefined;
+      if (source !== undefined && node.importKind !== "type") {
+        check({ node, source, names: undefined });
+      }
+    },
+    VariableDeclarator(node) {
+      const load = awaited(node.init);
+      const source = dynamicSource(load);
+      const names =
+        node.id === undefined || node.id === null ? undefined : destructuredNames(node.id);
+      if (load !== undefined && source !== undefined && names !== undefined) {
+        destructured.add(load);
+        check({ node: load, source, names });
+      }
+    },
+    ImportExpression: checkDynamic,
+    CallExpression: checkDynamic,
+  };
 }
