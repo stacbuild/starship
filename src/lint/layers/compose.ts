@@ -15,6 +15,7 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/node_modules/**",
   "**/dist/**",
   "**/.turbo/**",
+  "**/.source/**",
 ];
 
 export const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([

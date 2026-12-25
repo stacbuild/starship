@@ -1,17 +1,27 @@
-import { httpApiErrorReporterIgnore } from "./http-api-errors.ts";
+import { noRawCrypto } from "./crypto.ts";
+import { noHttpApiBelowShell } from "./http-api-boundary.ts";
+import type { EffectNames } from "./http-api-errors.ts";
+import {
+  collectImports,
+  effectNames,
+  httpApiErrorReporterIgnore,
+  memberOf,
+} from "./http-api-errors.ts";
 import { oneHttpApiGroup } from "./http-api.ts";
-import { effectMessage } from "./meta.ts";
+import type { AmbientRead, EffectFixWay } from "./meta.ts";
+import { AMBIENT_WAYS, effectMessage, SCHEMA_ERROR_TAG_WAY } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
-import { isAstNodeArray, memberAccess, propertyName, TEST_FILE_PATTERN } from "./rule.ts";
-import type { EffectWorkspace, ScopeOptions } from "./scope.ts";
+import { classMembers, memberAccess, propertyName, TEST_FILE_PATTERN } from "./rule.ts";
 import {
   DEFAULT_DETERMINISTIC_KINDS,
   forbidsAmbient,
   SCOPE_OPTION_SCHEMA,
+  scopedWorkspace,
   scopeOptions,
   workspaceOf,
 } from "./scope.ts";
 import { preferInferredService } from "./service.ts";
+import { noRawFetch, preferEffectStdlib } from "./stdlib.ts";
 
 export type { AstNode, RuleContext, RuleDefinition, RuleListener, RuleReport } from "./rule.ts";
 
@@ -28,8 +38,6 @@ const TAGGED_BASE_CONSTRUCTORS = new Set([
   "TaggedStruct",
   "TaggedRequest",
 ]);
-
-const TAGGED_BASE_MODULES = new Set(["Schema", "Data"]);
 
 const EFFECT_RUN_METHOD = /^run(?:Sync|Promise|Fork|Callback)(?:Exit)?(?:With)?$/;
 
@@ -96,30 +104,27 @@ const NODE_CRYPTO_ALIASES: ReadonlyMap<string, string> = new Map([
   ["subtle", "crypto.subtle"],
 ]);
 
-type AmbientRead = "time" | "randomness" | "parse";
-
 const AMBIENT_READS: ReadonlyMap<string, AmbientRead> = new Map<string, AmbientRead>([
   ["Date.now", "time"],
   ["Date.parse", "parse"],
-  ["Math.random", "randomness"],
-  ["crypto.randomUUID", "randomness"],
-  ["crypto.getRandomValues", "randomness"],
-  ["crypto.subtle.generateKey", "randomness"],
+  ["Math.random", "random"],
+  ["crypto.randomUUID", "crypto-random"],
+  ["crypto.getRandomValues", "crypto-random"],
+  ["crypto.subtle.generateKey", "crypto-random"],
   ...[...NODE_CRYPTO_RANDOM].map((name): [string, AmbientRead] => [
     `node:crypto.${name}`,
-    "randomness",
+    "crypto-random",
   ]),
 ]);
 
 const AMBIENT_VERBS: Readonly<Record<AmbientRead, string>> = {
   time: "read ambient time with",
-  randomness: "read ambient randomness with",
+  random: "read ambient randomness with",
+  "crypto-random": "read ambient randomness with",
   parse: "parse dates with",
 };
 
 const SCHEMA_CLASS_CONSTRUCTORS: ReadonlySet<string> = new Set(["Class", "TaggedClass"]);
-
-const SCHEMA_MODULE = "effect/Schema";
 
 function isTagMemberAccess(node: AstNode | null | undefined): boolean {
   return (
@@ -132,37 +137,40 @@ function isTagMemberAccess(node: AstNode | null | undefined): boolean {
   );
 }
 
-function unwrapCallExpression(node: AstNode | null | undefined): AstNode | undefined {
-  let current = node ?? undefined;
-  while (current !== undefined && current.type === "CallExpression") {
-    if (
-      current.callee?.type === "MemberExpression" &&
-      current.callee.object?.type === "Identifier" &&
-      TAGGED_BASE_MODULES.has(current.callee.object.name ?? "") &&
-      current.callee.property?.type === "Identifier" &&
-      TAGGED_BASE_CONSTRUCTORS.has(current.callee.property.name ?? "")
-    ) {
-      return current;
+type TaggedSuper = "tagged" | "Schema.Error";
+
+function taggedSuper(
+  superClass: AstNode | null | undefined,
+  schema: EffectNames,
+  data: EffectNames,
+): TaggedSuper | undefined {
+  let current = superClass ?? undefined;
+  while (current?.type === "CallExpression") {
+    const fromSchema = memberOf(current.callee, schema);
+    if (TAGGED_BASE_CONSTRUCTORS.has(fromSchema ?? memberOf(current.callee, data) ?? "")) {
+      return "tagged";
+    }
+    if (fromSchema === "Error") {
+      return "Schema.Error";
     }
     current = current.callee ?? undefined;
   }
   return undefined;
 }
 
-function findTaggedFieldsArg(superClass: AstNode | null | undefined): AstNode | undefined {
-  if (superClass === undefined || superClass === null || superClass.type !== "CallExpression") {
-    return undefined;
-  }
-  if (unwrapCallExpression(superClass) === undefined) {
-    return undefined;
-  }
-  const args = superClass.arguments ?? [];
-  for (const arg of args) {
-    if (arg !== null && arg.type === "ObjectExpression") {
-      return arg;
-    }
-  }
-  return undefined;
+function fieldTag(superClass: AstNode | null | undefined): AstNode | undefined {
+  const fields = (superClass?.arguments ?? []).find((arg) => arg?.type === "ObjectExpression");
+  return (
+    (fields?.properties ?? []).find(
+      (prop) => prop?.type === "Property" && propertyName(prop.key) === "_tag",
+    ) ?? undefined
+  );
+}
+
+function memberTag(node: AstNode): AstNode | undefined {
+  return classMembers(node).find(
+    (member) => member.type === "PropertyDefinition" && propertyName(member.key) === "_tag",
+  );
 }
 
 function isConstAssertion(node: AstNode | null | undefined): boolean {
@@ -220,62 +228,46 @@ const noManualEffectErrorTag: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow manual _tag fields on Error or Effect tagged classes; let Schema.TaggedError or Data.TaggedError own the tag.",
+        "Disallow manual _tag fields on Error, Schema.Error, or Effect tagged classes; let Schema.TaggedError or Data.TaggedError own the tag.",
     },
     schema: [],
   },
   create(context) {
+    const schema = effectNames("Schema", ["Schema"]);
+    const data = effectNames("Data", ["Data"]);
+    const report = (node: AstNode | undefined, detail: string, way?: EffectFixWay): void => {
+      if (node !== undefined) {
+        context.report({
+          node,
+          message: effectMessage(detail, "starship-effect/no-manual-effect-error-tag", way),
+        });
+      }
+    };
     return {
+      ImportDeclaration(node) {
+        collectImports(node, schema);
+        collectImports(node, data);
+      },
       ClassDeclaration(node) {
-        const superClass = node.superClass;
-        const body = node.body;
-        const members: ReadonlyArray<AstNode> =
-          body !== undefined && body !== null && !isAstNodeArray(body) && isAstNodeArray(body.body)
-            ? body.body
-            : [];
-
-        const isTaggedSubclass = unwrapCallExpression(superClass) !== undefined;
-        if (isTaggedSubclass) {
-          const fieldsObject = findTaggedFieldsArg(superClass);
-          if (fieldsObject !== undefined && fieldsObject.properties !== undefined) {
-            for (const prop of fieldsObject.properties) {
-              if (prop !== null && prop.type === "Property" && propertyName(prop.key) === "_tag") {
-                context.report({
-                  node: prop,
-                  message: effectMessage(
-                    "Do not declare `_tag` inside Schema.TaggedError or Data.TaggedError fields.",
-                    "starship-effect/no-manual-effect-error-tag",
-                  ),
-                });
-              }
-            }
-          }
-          for (const member of members) {
-            if (member.type === "PropertyDefinition" && propertyName(member.key) === "_tag") {
-              context.report({
-                node: member,
-                message: effectMessage(
-                  "Do not redeclare `_tag` on a Schema.TaggedError or Data.TaggedError class.",
-                  "starship-effect/no-manual-effect-error-tag",
-                ),
-              });
-            }
-          }
-          return;
-        }
-
-        if (superClass?.type === "Identifier" && superClass.name === "Error") {
-          for (const member of members) {
-            if (member.type === "PropertyDefinition" && propertyName(member.key) === "_tag") {
-              context.report({
-                node: member,
-                message: effectMessage(
-                  "Do not add a manual `_tag` field to `extends Error`.",
-                  "starship-effect/no-manual-effect-error-tag",
-                ),
-              });
-            }
-          }
+        const { superClass } = node;
+        const base = taggedSuper(superClass, schema, data);
+        if (base === "tagged") {
+          report(
+            fieldTag(superClass),
+            "Do not declare `_tag` inside Schema.TaggedError or Data.TaggedError fields.",
+          );
+          report(
+            memberTag(node),
+            "Do not redeclare `_tag` on a Schema.TaggedError or Data.TaggedError class.",
+          );
+        } else if (base === "Schema.Error") {
+          report(
+            fieldTag(superClass) ?? memberTag(node),
+            "Do not declare a manual `_tag` on a Schema.Error class.",
+            SCHEMA_ERROR_TAG_WAY,
+          );
+        } else if (superClass?.type === "Identifier" && superClass.name === "Error") {
+          report(memberTag(node), "Do not add a manual `_tag` field to `extends Error`.");
         }
       },
     };
@@ -508,15 +500,6 @@ const preferEffectMatch: RuleDefinition = {
   },
 };
 
-function scopedWorkspace(
-  options: ReadonlyArray<unknown> | undefined,
-  filename: string,
-): { readonly scope: ScopeOptions; readonly workspace: EffectWorkspace } | undefined {
-  const scope = scopeOptions(options);
-  const workspace = scope === undefined ? undefined : workspaceOf(scope, filename);
-  return scope === undefined || workspace === undefined ? undefined : { scope, workspace };
-}
-
 function calledMember(node: AstNode): { readonly obj: string; readonly prop: string } | undefined {
   return memberAccess(node.callee);
 }
@@ -720,7 +703,7 @@ const noAmbientTimeOrRandom: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, and Random. Deterministic crypto (createHash, createHmac, timingSafeEqual, ciphers, and crypto.subtle digest, importKey, sign, and verify) stays allowed.",
+        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, Random for Math.random, and SecureRandom from effect/crypto for cryptographic randomness. no-raw-crypto covers the rest of node:crypto and crypto.subtle.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -741,6 +724,7 @@ const noAmbientTimeOrRandom: RuleDefinition = {
         message: effectMessage(
           `${where} must not ${AMBIENT_VERBS[read]} ${api}.`,
           "starship-effect/no-ambient-time-or-random",
+          AMBIENT_WAYS[read],
         ),
       });
     };
@@ -782,7 +766,7 @@ const noAmbientTimeOrRandom: RuleDefinition = {
         const name = propertyName(exported ? specifier.local : specifier.imported);
         const alias = name === undefined ? undefined : NODE_CRYPTO_ALIASES.get(name);
         if (name !== undefined && NODE_CRYPTO_RANDOM.has(name)) {
-          report(specifier, "randomness", `\`${name}\` from "${source}"`);
+          report(specifier, "crypto-random", `\`${name}\` from "${source}"`);
         } else if (!exported && alias !== undefined && local !== undefined) {
           aliases.set(local, alias);
         }
@@ -832,47 +816,14 @@ const noSchemaClass: RuleDefinition = {
     schema: [],
   },
   create(context) {
-    const namespaces = new Set<string>();
-    const constructors = new Map<string, string>();
-    const schemaClassOf = (callee: AstNode | null | undefined): string | undefined => {
-      if (callee?.type === "Identifier") {
-        return constructors.get(callee.name ?? "");
-      }
-      const member = memberAccess(callee);
-      return member !== undefined &&
-        namespaces.has(member.obj) &&
-        SCHEMA_CLASS_CONSTRUCTORS.has(member.prop)
-        ? member.prop
-        : undefined;
-    };
+    const schema = effectNames("Schema");
     return {
       ImportDeclaration(node) {
-        const source = propertyName(node.source);
-        if (node.importKind === "type" || (source !== "effect" && source !== SCHEMA_MODULE)) {
-          return;
-        }
-        for (const specifier of node.specifiers ?? []) {
-          const local = specifier?.local?.name;
-          if (specifier === null || local === undefined || specifier.importKind === "type") {
-            continue;
-          }
-          const imported = propertyName(specifier.imported);
-          if (source === SCHEMA_MODULE && specifier.type === "ImportNamespaceSpecifier") {
-            namespaces.add(local);
-          } else if (source === "effect" && imported === "Schema") {
-            namespaces.add(local);
-          } else if (
-            source === SCHEMA_MODULE &&
-            imported !== undefined &&
-            SCHEMA_CLASS_CONSTRUCTORS.has(imported)
-          ) {
-            constructors.set(local, imported);
-          }
-        }
+        collectImports(node, schema);
       },
       CallExpression(node) {
-        const constructor = schemaClassOf(node.callee);
-        if (constructor !== undefined) {
+        const constructor = memberOf(node.callee, schema);
+        if (constructor !== undefined && SCHEMA_CLASS_CONSTRUCTORS.has(constructor)) {
           context.report({
             node,
             message: effectMessage(
@@ -903,6 +854,10 @@ export const effectPlugin: EffectLintPlugin = {
     "prefer-inferred-service": preferInferredService,
     "one-http-api-group": oneHttpApiGroup,
     "http-api-error-reporter-ignore": httpApiErrorReporterIgnore,
+    "no-raw-crypto": noRawCrypto,
+    "no-raw-fetch": noRawFetch,
+    "prefer-effect-stdlib": preferEffectStdlib,
+    "no-http-api-below-shell": noHttpApiBelowShell,
   },
 };
 

@@ -376,9 +376,6 @@ function adapterTarget(
   adapter: "repo" | "http",
   guard: WorkspaceGuard | undefined,
 ): string | undefined {
-  if (guard !== undefined && !ADAPTER_KINDS.has(guard.kind)) {
-    return undefined;
-  }
   const dir = adapterDir(rel, adapter);
   const candidate = `${dir}${basename(rel, extname(rel))}.ts`;
   return rel.startsWith(dir) || !isAllowedWorkspacePath(guard, candidate) ? undefined : candidate;
@@ -409,6 +406,9 @@ function mixedIoDiagnosis(
   rel: string,
   guard: WorkspaceGuard | undefined,
 ): string | undefined {
+  if (guard !== undefined && !ADAPTER_KINDS.has(guard.kind)) {
+    return undefined;
+  }
   const pure = declarations.filter(
     (declaration) =>
       (declaration.kind === "function" || declaration.kind === "value") &&

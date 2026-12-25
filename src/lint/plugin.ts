@@ -1,7 +1,12 @@
 import { allowedPaths } from "./rules/allowed-paths.ts";
 import type { RuleDefinition } from "./rules/ast.ts";
 import { boundaryImports } from "./rules/boundaries.ts";
-import { e2eNoBlindSleeps, e2eNoInternalImports, e2eNoRetries } from "./rules/e2e.ts";
+import {
+  e2eNoBlindSleeps,
+  e2eNoInternalImports,
+  e2eNoPlaywright,
+  e2eNoRetries,
+} from "./rules/e2e.ts";
 import { noAmbientEnv } from "./rules/env.ts";
 import { externalImports } from "./rules/external-imports.ts";
 import { noJunkDrawerFiles } from "./rules/file-names.ts";
@@ -76,6 +81,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "e2e-no-retries": e2eNoRetries,
     "e2e-no-blind-sleeps": e2eNoBlindSleeps,
     "e2e-no-internal-imports": e2eNoInternalImports,
+    "e2e-no-playwright": e2eNoPlaywright,
   },
 };
 

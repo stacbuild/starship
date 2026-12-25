@@ -298,12 +298,23 @@ function edgeFinding(
       `${from.name} (ui) may use ${to.name} (${to.kind}) only from its ui.serverPaths, and only when ui.allowServer lists it`,
     );
   }
-  return policy.database?.package === to.name &&
+  if (
+    policy.database?.package === to.name &&
     from.db === undefined &&
     ISOLATED_KINDS.includes(from.kind)
+  ) {
+    return finding(
+      "starship/db-owner-required",
+      `${from.name} (${from.kind}) owns no db slice, so it must not use database package ${to.name}`,
+    );
+  }
+  return to.wire === true &&
+    !SHELL_KINDS.includes(from.kind) &&
+    from.kind !== "tooling" &&
+    from.wire !== true
     ? finding(
-        "starship/db-owner-required",
-        `${from.name} (${from.kind}) owns no db slice, so it must not use database package ${to.name}`,
+        "starship/wire-isolation",
+        `${from.name} (${from.kind}) must not use wire package ${to.name}; only service, ui, tooling, and wire packages import the wire contract`,
       )
     : undefined;
 }

@@ -43,6 +43,10 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship-effect/no-effect-run",
   "starship-effect/no-vendor-transport",
   "starship-effect/no-ambient-time-or-random",
+  "starship-effect/no-raw-crypto",
+  "starship-effect/no-raw-fetch",
+  "starship-effect/prefer-effect-stdlib",
+  "starship-effect/no-http-api-below-shell",
   "oracle/require-oracle-tests",
   "starship/io-imports",
   "starship/adapter-io",
@@ -95,9 +99,14 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-vendor-transport":
       pack.banVendorTransport === true ? ["error", scope] : "off",
     "starship-effect/no-ambient-time-or-random": ["error", { ...scope, deterministicKinds, hosts }],
+    "starship-effect/no-raw-crypto": ["error", { ...scope, hosts }],
+    "starship-effect/no-raw-fetch": ["error", { ...scope, hosts }],
+    "starship-effect/prefer-effect-stdlib": ["error", { ...scope, hosts }],
+    "starship-effect/no-http-api-below-shell": ["error", { ...scope, hosts }],
     "starship-effect/prefer-inferred-service": "error",
     "starship-effect/one-http-api-group": "error",
     "starship-effect/http-api-error-reporter-ignore": "error",
+    "unicorn/prefer-top-level-await": "off",
   };
 }
 
@@ -192,7 +201,9 @@ function thinShellRules(
             ...scope,
             ...io,
             packages: resolvablePackageOptions(discovered),
-            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? false,
+            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? true,
+            browserPackages:
+              pack.browserPackages === undefined ? undefined : [...pack.browserPackages],
             guards: [...guards],
           }),
         ],
@@ -238,15 +249,16 @@ function thinShellOverrides(
 function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
   return [
     "error",
-    {
+    definedFields({
       ...scope,
       allow: (pack.allow ?? []).map(selectorOption),
+      allowPaths: pack.allowPaths === undefined ? undefined : [...pack.allowPaths],
       allowTests: true,
       envModules: (pack.envModules ?? []).map((module) => ({
         source: module.source,
         imports: [...module.imports],
       })),
-    },
+    }),
   ];
 }
 
@@ -339,12 +351,15 @@ function e2eOverrides(
   policy: CompiledPolicy,
   scope: RuleScope,
 ): ReadonlyArray<OxlintOverride> {
+  if (e2e === undefined || "disabled" in e2e) {
+    return [];
+  }
   const dirs = policy.workspaces.flatMap((workspace) =>
-    e2e?.workspaces.includes(workspace.name) === true
+    e2e.workspaces.includes(workspace.name)
       ? [workspace.dir === "." ? "**" : `${workspace.dir}/**`]
       : [],
   );
-  return e2e === undefined || dirs.length === 0
+  return dirs.length === 0
     ? []
     : [
         {
@@ -353,6 +368,7 @@ function e2eOverrides(
             "starship/no-real-timers-in-tests": "off",
             "starship/e2e-no-retries": "error",
             "starship/e2e-no-blind-sleeps": "error",
+            "starship/e2e-no-playwright": "error",
             "starship/e2e-no-internal-imports": [
               "error",
               definedFields({
@@ -407,7 +423,9 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     ioWallsRules(config, policy, scope, options.guards),
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
-    oracle === undefined ? none : oracleRules(oracle, scope, e2e?.workspaces ?? []),
+    oracle === undefined
+      ? none
+      : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
   ];
   return {
     rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),

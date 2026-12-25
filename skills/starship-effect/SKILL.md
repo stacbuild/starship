@@ -1,6 +1,6 @@
 ---
 name: starship-effect
-description: Write Effect 4 services, errors, models, and HTTP API groups the Starship way. Use when defining a Context.Service or its Layer, a tagged error, a domain or wire model, or an HttpApiGroup, and whenever a starship-effect lint finding appears. Overrides the service example in node_modules/effect/AGENTS.md.
+description: Write Effect 4 services, errors, models, and HTTP API groups the Starship way, and pick the Effect standard library module over a third-party package or platform API. Use when defining a Context.Service or its Layer, a tagged error, a domain or wire model, or an HttpApiGroup, when adding a dependency, calling fetch, hashing, encrypting, or generating ids, and whenever a starship-effect lint finding appears. Overrides the service example in node_modules/effect/AGENTS.md.
 ---
 
 # Starship Effect
@@ -51,6 +51,66 @@ export class Ledger extends Context.Service<
 `starship-effect/prefer-inferred-service` flags a class that writes its shape
 as a type argument and also builds `static layer`.
 
+## Effect 4 standard library
+
+Reach for the Effect module before a package or a platform API. Import paths
+are exact:
+
+| Need | Use | Import from | Instead of |
+| :--- | :--- | :--- | :--- |
+| Validation and models | `Schema` | `effect` | `zod`, `valibot`, `yup`, `arktype`, `@sinclair/typebox` |
+| HTTP requests | `HttpClient`, `HttpClientRequest`, `HttpClientResponse`; `FetchHttpClient.layer` at the composition root | `effect/http` | `fetch`, `axios`, `ky`, `got`, `node-fetch`, `undici`, `ofetch` |
+| Logging | `Effect.log`, `Effect.logInfo`, `Effect.logError`; `Logger` for output | `effect` | `console`, `pino`, `winston`, `consola`, `bunyan` |
+| Dates and durations | `DateTime`, `Duration`, `Clock` | `effect` | `Date.now`, `dayjs`, `date-fns`, `moment`, `luxon` |
+| Tokens and unguessable ids | `SecureRandom`: `uuidV4()`, `randomBytes(n)` | `effect/crypto` | `crypto.randomUUID`, `uuid`, `nanoid`, `cuid`, `@paralleldrive/cuid2` |
+| Sortable ids that are not secret | `SecureRandom`: `uuidV7()`, `ulid` | `effect/crypto` | `uuid`, `ulid` |
+| Sampling and jitter | `Random` | `effect` | `Math.random` |
+| Hashes | `Digest` | `effect/crypto` | `createHash`, `crypto.subtle.digest` |
+| Message authentication | `Mac`, `Mac.timingSafeEqual` | `effect/crypto` | `createHmac`, `timingSafeEqual` |
+| Encryption | `Aead`; `Cipher` when a protocol needs AES-CTR or AES-CBC | `effect/crypto` | `createCipheriv`, `crypto.subtle.encrypt` |
+| Key derivation | `Kdf` | `effect/crypto` | `scrypt`, `pbkdf2` |
+| Password hashes | `Password` | `effect/crypto` | `bcrypt`, `bcryptjs` |
+| Signatures | `Signature` | `effect/crypto` | `createSign`, `crypto.subtle.sign` |
+| Key wrapping and exchange | `KeyWrap`, `KeyAgreement` | `effect/crypto` | `crypto.subtle.wrapKey`, `createECDH` |
+| A substitute WebCrypto object | `WebCrypto.layer` | `effect/crypto` | patching `globalThis.crypto` |
+| Text encodings | `Hex`, `Base64`, `Base64Url` | `effect/encoding` | `Buffer.from(text, "hex")`, `btoa`, `atob` |
+| Retries | `Effect.retry` with a `Schedule` | `effect` | `p-retry`, `async-retry` |
+| Concurrency limits and queues | `Semaphore` (`Semaphore.make`), `Queue` | `effect` | `p-limit`, `p-queue` |
+| Caches | `Cache` | `effect` | `lru-cache` |
+| Command lines | `Command`, `Flag`, `Argument` | `effect/cli` | `commander`, `yargs`, `cac` |
+
+`Random` is not a CSPRNG. Never draw a token, key, IV, or unguessable id from
+it. Take the `SecureRandom` service instead:
+
+```ts
+const random = yield* SecureRandom.SecureRandom;
+const token = yield* random.uuidV4();
+const nonce = yield* random.randomBytes(12);
+const orderId = yield* random.ulid;
+```
+
+- Provide `SecureRandom.layerWebCrypto` at the composition root. In tests,
+  provide a seeded service:
+  `Layer.succeed(SecureRandom.SecureRandom)(SecureRandom.make(seededBytes))`.
+- `Digest`, `Mac`, `Aead`, `Cipher`, `Kdf`, `Signature`, `KeyWrap`, and
+  `KeyAgreement` each have a `layerWebCrypto`. `Password` has
+  `Password.layer({ algorithm })`, which needs `Kdf` and `SecureRandom`.
+- `Password` reads Argon2id and PBKDF2 hashes, not bcrypt. Plan a migration
+  before you replace `bcrypt` where hashes are stored.
+
+Three rules hold production files to this table. `tooling` packages, the effect
+pack's `hosts`, tests, and testkits are exempt, and type-only imports pass:
+
+- `starship-effect/prefer-effect-stdlib` bans the third-party packages above
+  and names the replacement in each finding.
+- `starship-effect/no-raw-fetch` bans the global `fetch`. A browser file of a
+  `ui` package may call it only while the file imports no value from `effect`;
+  files under `ui.serverPaths` never may. A parameter named `fetch` and a
+  method such as `worker.fetch(request)` pass.
+- `starship-effect/no-raw-crypto` bans loading `node:crypto` and using
+  `crypto.subtle`. Oracles keep both, so they check a service against an
+  independent reference.
+
 ## HTTP APIs: one group per file
 
 A file declares at most one `HttpApiGroup.make` and at most one
@@ -58,14 +118,33 @@ A file declares at most one `HttpApiGroup.make` and at most one
 the API where it is assembled, with `HttpApi.make(...).add(...)`
 (`starship-effect/one-http-api-group`).
 
+Declare the HTTP contract in a `shared` wire package or in the `service`.
+`starship-effect/no-http-api-below-shell` bans `HttpApi`, `HttpApiGroup`,
+`HttpApiEndpoint`, `HttpApiError`, `HttpApiSchema`, `HttpApiBuilder`,
+`HttpApiMiddleware`, `HttpApiSecurity`, `HttpApiSwagger`, `HttpApiScalar`, and
+`httpApiStatus` annotations in `domain`, `vendor`, and `platform` packages
+outside the effect pack's `hosts`. Return a domain error without a status, and
+map it to the wire error in the handler. `HttpApiClient` stays legal. Once a
+`shared` package declares `wire: true`, the ban also covers every `shared`
+package without it.
+
 ## Errors and models
 
 - Declare each failure as a branded `Schema.TaggedError`:
   `class InvoiceMissing extends Schema.TaggedError<InvoiceMissing, { readonly
   brand: unique symbol }>()("InvoiceMissing", { id: Schema.String }) {}`.
-- Give every tagged error with an `httpApiStatus` the class property
-  `override readonly [ErrorReporter.ignore] = true`, so an expected response
-  never reaches the error reporter as a crash
+- Use `Schema.Error` only for an error that needs no `_tag`. A `Schema.Error`
+  that declares `_tag` by hand is a `Schema.TaggedError`
+  (`starship-effect/no-manual-effect-error-tag`). Their arguments differ:
+
+  ```ts
+  class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields, annotations) {}
+  class Fault extends Schema.Error<Fault>("Fault")(fields, annotations) {}
+  ```
+
+- Give every `Schema.TaggedError` or `Schema.Error` with an `httpApiStatus`
+  below 500 the class property `override readonly [ErrorReporter.ignore] = true`,
+  so an expected response never reaches the error reporter as a crash
   (`starship-effect/http-api-error-reporter-ignore`).
 - Handle failures with `Effect.catchTag`, `Effect.catchTags`, or
   `Match.valueTags`. Never write `_tag` by hand, compare `_tag` strings, or
@@ -81,8 +160,10 @@ the API where it is assembled, with `HttpApi.make(...).add(...)`
   hosts, and tests call `Effect.run*`, `ManagedRuntime.make`, or web handler
   builders. Every other package returns the Effect.
 - `starship-effect/no-ambient-time-or-random`: read time from `Clock` or
-  `DateTime`, draw randomness from `Random`, and decode date strings with
-  Schema.
+  `DateTime`, and decode date strings with `Schema.DateTimeUtcFromString`.
+  Replace `Math.random()` with `Random`, and replace `crypto.randomUUID`,
+  `crypto.getRandomValues`, and the `node:crypto` generators with
+  `SecureRandom` from `effect/crypto`.
 
 ## Rule index
 
@@ -95,6 +176,10 @@ exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example:
 - `starship-effect/no-schema-class`
 - `starship-effect/no-effect-run`
 - `starship-effect/no-ambient-time-or-random`
+- `starship-effect/prefer-effect-stdlib`
+- `starship-effect/no-raw-fetch`
+- `starship-effect/no-raw-crypto`
+- `starship-effect/no-http-api-below-shell`
 - `starship-effect/no-service-constructor-imports`
 - `starship-effect/no-vendor-transport`
 - `starship-effect/prefer-effect-match`

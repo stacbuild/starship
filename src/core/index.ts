@@ -53,6 +53,8 @@ export {
   DeadCodePack,
   E2eCoverageConfig,
   E2eCoverageExemption,
+  E2eDisabledPack,
+  E2eEnabledPack,
   E2ePack,
   EffectPack,
   EnvModule,

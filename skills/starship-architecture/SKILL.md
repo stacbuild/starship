@@ -17,7 +17,7 @@ by directory glob. No `package.json` carries it.
 | `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. |
-| `shared` | Browser-safe pure values, schemas, and wire contracts. |
+| `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
 Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
@@ -165,12 +165,17 @@ No oracle owns a `service` or `ui` file, so no decision may stay there.
 - `starship/thin-shell` caps each function's cognitive complexity, 6 in
   `service` and 8 in `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
   plus their nesting depth; `else`, `else if`, each change of `&&` or `||`,
-  and labeled jumps cost 1. The finding lists each increment by line.
+  and labeled jumps cost 1. The finding lists each increment by line. In `.tsx`
+  components, split conditional UI sections into focused subcomponents and
+  extract pure view-model rules into `shared`.
 - `max-depth` allows 2 nested blocks, and `max-lines-per-function` 60 lines.
-- `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`,
-  or under `ui.serverPaths`, that exports functions but reaches no I/O, Effect
-  service, `platform` package, runtime global, or UI. Async code and a module
-  that composes two or more `domain` or `vendor` packages belong in the shell.
+- `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`
+  or `ui` workspace that exports functions while reaching no I/O, Effect
+  service, `platform` package, browser adapter library, runtime global, or UI.
+  Async code and a module that composes two or more `domain` or `vendor`
+  packages belong in the shell. Add repo-specific browser or WebGL/WASM adapter
+  packages to `Starship.thinShell({ browserPackages })` rather than disabling
+  `checkUiBrowserPureModules`.
 
 Fix all four the same way: move the decision into a pure function in a
 `domain`, `vendor`, or `shared` package, own it with an oracle, and have the
@@ -181,9 +186,40 @@ matches a file wins:
 
 ```ts
 Starship.thinShell({
+  browserPackages: ["three", "lowlight"],
   budgets: [{ maxComplexity: 12, paths: ["apps/api/src/handlers/legacy/**"] }],
 }),
 ```
+
+### Local-first browser storage: pure query plans
+
+Browser apps that run local SQLite (such as `@effect/sql-sqlite-wasm` in a Web
+Worker) must not import ORMs in `ui` (`starship/db-no-orm-in-shells`) or keep
+query-building logic inside unowned browser `.ts` files
+(`starship/no-pure-modules-in-shell`):
+
+1. Build pure `{ sql, params }` query plans, migrations, and row decoders in a
+   `shared` package (for example `@acme/model`), where strict oracle ownership
+   checks every query shape and edge case.
+2. Execute those plans inside a thin browser worker adapter in `ui`
+   (`apps/web/src/device/worker.ts`) using `@effect/sql-sqlite-wasm` or the
+   WASM driver.
+3. Verify the SQL statements against a real SQLite engine in a contract test
+   against an in-memory SQLite boundary.
+
+### Shipped standalone zero-dependency scripts
+
+A downloadable script served as a static asset for users or agents to run in
+vanilla Node or Bun (for example `apps/agent/src/watch.mjs`) cannot import
+Effect `Config`, `Effect.log`, or `HttpClient`:
+
+- Exclude only that file in `Starship.ambientEnv({ allowPaths: ["apps/agent/src/watch.mjs"] })`
+  instead of adding the whole service package to `allow`.
+- List it in `Starship.deadCode({ entry: [...] })` when a bundler or server
+  loads it as raw text rather than through a TypeScript import.
+- Scope any remaining zero-dep runtime overrides (`no-console`,
+  `starship-effect/no-raw-crypto`, `starship-effect/no-raw-fetch`) to that exact
+  file in `Starship.oxlint({ overrides })`.
 
 ## Name test files by kind
 
@@ -195,7 +231,7 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | every workspace except a `service`, a `ui`, or an E2E workspace |
 | `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; never in `shared` |
-| `<name>.e2e.test.ts` | a running stack, driven from outside | only an E2E workspace `Starship.e2e` lists |
+| `<name>.e2e.test.ts` | a running stack, driven from outside with `e2e` (`@e2e-dev/web`) | only an E2E workspace `Starship.e2e` lists (set `tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`) |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
 A generic name such as `orders.test.ts` fails. In `domain`, `vendor`,
@@ -218,7 +254,7 @@ Run `starship explain <rule-id>` for a rule's reason, its fixes ranked
 `[safe]`, `[care]`, and `[person]`, and an example. `starship explain` with no
 id lists every rule.
 
-- `starship/kind-matrix`, `starship/domain-vendor-isolation`
+- `starship/kind-matrix`, `starship/domain-vendor-isolation`, `starship/wire-isolation`
 - `starship/boundary-imports` (lint: imports across workspaces)
 - `starship/import-zone`, `starship/shadowed-zone`, `starship/allowed-paths`
 - `starship/tsconfig-missing`, `starship/tsconfig-floor`

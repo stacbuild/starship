@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Result } from "effect";
+import { parseSync } from "oxc-parser";
 import {
   decodeOxlintOverrides,
   decodeOxlintRules,
@@ -13,6 +14,9 @@ import {
   relocateOxlintConfig,
   rewriteArgsForRoot,
 } from "./index.ts";
+import type { WorkspaceGuard } from "./guards.ts";
+import { anatomyDiagnosis, fileAnatomy } from "./rules/file-anatomy.ts";
+import { isAstNode } from "./rules/branches.ts";
 import { unloadableConfig } from "./runner.ts";
 
 const dirs: Array<string> = [];
@@ -246,5 +250,41 @@ describe("oxlint relocation and runner hardening", () => {
         "error: Cannot read the configuration file /repo/node_modules/.starship/a.json:\n",
       ),
     ).toBe("/repo/node_modules/.starship/a.json");
+  });
+});
+
+const diagnosisOf = (source: string, kind?: WorkspaceGuard["kind"]): string | undefined => {
+  const program: unknown = parseSync("big.ts", source).program;
+  if (!isAstNode(program)) {
+    throw new Error("oxc-parser returned no program");
+  }
+  const guard =
+    kind === undefined ? undefined : { name: "@acme/a", dir: "apps/a", kind, tests: false };
+  return anatomyDiagnosis(fileAnatomy(program, undefined), "apps/a/src/big.ts", guard);
+};
+
+describe("file anatomy by workspace kind", () => {
+  const mixed =
+    'export const load = () => fetch("https://acme.test");\nexport const total = (a) => load(a);\nexport const twice = (a) => a * 2;\n';
+
+  test("only domain, vendor, and unowned files hear that I/O mixes with pure logic", () => {
+    for (const kind of ["domain", "vendor", undefined] as const) {
+      expect(diagnosisOf(mixed, kind)).toContain(
+        "move the I/O into apps/a/src/http/big.ts and keep the pure functions where an oracle can own them",
+      );
+    }
+    for (const kind of ["service", "ui", "shared", "platform", "tooling"] as const) {
+      expect(diagnosisOf(mixed, kind)).toBeUndefined();
+    }
+  });
+
+  test("every kind still hears about Context.Service classes and groups that never meet", () => {
+    const services =
+      'class Orders extends Context.Service()("Orders") {}\nclass Mailer extends Context.Service()("Mailer") {}\n';
+    const groups = "const a = 1;\nexport const b = a;\nconst c = fetch;\nexport const d = c;\n";
+    for (const kind of ["service", "ui", "domain"] as const) {
+      expect(diagnosisOf(services, kind)).toStartWith("It declares 2 Context.Service classes");
+    }
+    expect(diagnosisOf(groups, "service")).toStartWith("It holds 2 groups that never reference");
   });
 });

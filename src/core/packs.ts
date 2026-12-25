@@ -43,6 +43,7 @@ export const AmbientEnvPack = Schema.Struct({
   pack: Schema.Literal("ambientEnv"),
   envModules: Schema.optionalKey(Schema.Array(EnvModule)),
   allow: Schema.optionalKey(Schema.Array(RuleSelector)),
+  allowPaths: Schema.optionalKey(Schema.Array(RelativePath)),
 });
 
 export type AmbientEnvPack = typeof AmbientEnvPack.Type;
@@ -113,12 +114,24 @@ export const E2eCoverageConfig = Schema.Struct({
 
 export type E2eCoverageConfig = typeof E2eCoverageConfig.Type;
 
-export const E2ePack = Schema.Struct({
+export const E2eEnabledPack = Schema.Struct({
   pack: Schema.Literal("e2e"),
   workspaces: Schema.NonEmptyArray(PackageName),
   allowImports: Schema.optionalKey(Schema.Array(ModulePattern)),
   coverage: Schema.optionalKey(Schema.Union([Schema.Literal(false), E2eCoverageConfig])),
 });
+
+export type E2eEnabledPack = typeof E2eEnabledPack.Type;
+
+export const E2eDisabledPack = Schema.Struct({
+  pack: Schema.Literal("e2e"),
+  disabled: Schema.Literal(true),
+  why: Schema.NonEmptyString,
+});
+
+export type E2eDisabledPack = typeof E2eDisabledPack.Type;
+
+export const E2ePack = Schema.Union([E2eEnabledPack, E2eDisabledPack]);
 
 export type E2ePack = typeof E2ePack.Type;
 
@@ -174,6 +187,7 @@ export const ThinShellPack = Schema.Struct({
   maxLinesPerFunction: Schema.optionalKey(LineLimit),
   budgets: Schema.optionalKey(Schema.NonEmptyArray(ThinShellBudget)),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
+  browserPackages: Schema.optionalKey(Schema.Array(PackagePattern)),
 });
 
 export type ThinShellPack = typeof ThinShellPack.Type;

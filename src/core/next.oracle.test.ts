@@ -127,6 +127,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/domain-vendor-isolation",
       "starship/tooling-no-prod-import",
       "starship/ui-browser-boundary",
+      "starship/wire-isolation",
       "starship/shared-browser-safe",
       "starship/domain-no-fetch",
       "starship/db-owner-required",
@@ -146,11 +147,16 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/adapter-io",
       "starship/no-test-imports",
       "starship/e2e-no-internal-imports",
+      "starship/e2e-no-playwright",
       "starship/retired-lint-rule",
       "starship-effect/no-effect-run",
       "starship-effect/no-service-constructor-imports",
       "starship-effect/no-vendor-transport",
       "starship-effect/no-ambient-time-or-random",
+      "starship-effect/no-raw-crypto",
+      "starship-effect/no-raw-fetch",
+      "starship-effect/prefer-effect-stdlib",
+      "starship-effect/no-http-api-below-shell",
     ],
   ],
   ["static", "blocking", ["starship/lint-run", "starship/type-error", "starship/typecheck-run"]],
@@ -1061,17 +1067,16 @@ const LADDER_LAW = {
     "- On, when the config sets its guard.",
     "- Missing, when the repository needs an absent guard.",
     "- Skipped, with a reason, otherwise.",
-    "The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
+    "Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
     "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
     "Oracle lock, law hygiene, e2e, prose, and context come last.",
-    "The ladder ignores oracle files in a service or ui.",
+    "The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or ui workspaces.",
     "The next rung is the first missing one, or nothing.",
-    "- It carries a layer, a skill, and a verify command.",
-    "- It adds the peer install when oracle peers are missing.",
-    "- Its snippet has no comments and takes sizes from the repository.",
+    "- It carries a layer, skill, verify command, and any missing oracle install.",
+    "- Its snippet has no comments and takes repo sizes.",
   ].join("\n"),
   authority:
-    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option).",
+    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists).",
   limits:
     "One to 24 repositories per history, each with one to four workspaces over a seven-entry dependency pool; why texts and skip reasons are judged as present, not by wording; every config declares one fixed tooling workspace that the e2e pack and strict rules name.",
 } satisfies OracleLaw;
@@ -1514,12 +1519,19 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "specs",
       "starship-architecture",
       "starship check --only e2e",
-      { on: packs.e2e, applies: workspaces.some(({ e2e }) => e2e) },
-      inPacks(
-        `Starship.e2e({ workspaces: [${strings(
-          workspaces.filter(({ e2e }) => e2e).map(({ name }) => name),
-        )}], coverage: false }),`,
-      ),
+      {
+        on: packs.e2e,
+        applies:
+          workspaces.some(({ e2e }) => e2e) ||
+          workspaces.some(({ kind }) => kind === "service" || kind === "ui"),
+      },
+      workspaces.some(({ e2e }) => e2e)
+        ? inPacks(
+            `Starship.e2e({ workspaces: [${strings(
+              workspaces.filter(({ e2e }) => e2e).map(({ name }) => name),
+            )}], coverage: false }),`,
+          )
+        : undefined,
     ),
     rung(
       "prose",

@@ -11,6 +11,7 @@ export const CoreRuleId = Schema.Literals([
   "starship/db-runtime-subpath",
   "starship/db-no-orm-in-shells",
   "starship/ui-browser-boundary",
+  "starship/wire-isolation",
   "starship/shared-browser-safe",
   "starship/domain-no-fetch",
   "starship/tooling-no-prod-import",
@@ -168,10 +169,33 @@ export const CORE_RULE_META = {
     ways: [
       { safety: "safe", text: "Keep ORM imports in test files only." },
       { safety: "care", text: "Move the query into the domain package that owns the table." },
+      {
+        safety: "care",
+        text: "For local-first browser storage, return pure { sql, params } query plans from a shared package and run them through a thin worker executor.",
+      },
     ],
     example: {
       finding: "@acme/api imports drizzle-orm",
       fixed: "@acme/api calls @acme/orders, which runs the query.",
+    },
+  },
+  "starship/wire-isolation": {
+    id: "starship/wire-isolation",
+    why: "A wire package holds the external HTTP, MCP, or event contract that shells expose; packages below service and ui, and non-wire shared packages, stay decoupled from it so domain and model code can change without breaking clients.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Import the shared value or schema from a non-wire shared model package instead.",
+      },
+      {
+        safety: "care",
+        text: "Return a plain domain or model value and map it to the wire contract inside the service or ui shell.",
+      },
+    ],
+    example: {
+      finding: "@acme/orders (domain) depends on @acme/wire (wire)",
+      fixed:
+        "@acme/orders imports shared types from @acme/model, and @acme/api maps results to @acme/wire.",
     },
   },
   "starship/ui-browser-boundary": {

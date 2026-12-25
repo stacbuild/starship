@@ -46,15 +46,14 @@ leading `/`, no drive letter, and no `..` segment. A path may be a file, a direc
 - `packs` holds neither `Starship.core()` nor `Starship.boundaries()`, or names a pack more than
   once;
 - a workspace declares `db` without `Starship.database()` in `packs`;
-- `db` sits on a kind other than `domain` or `vendor`, or `ui` on a kind other than `ui`;
+- `db` sits on a kind other than `domain` or `vendor`, `ui` on a kind other than `ui`, or `wire` on a kind other than `shared`;
 - a zone name repeats, or `allowZones` or `denyZones` names an undeclared zone;
 - a custom rule id repeats, starts with `starship/`, or denies an empty list;
 - an `externalImports` ban lists no package, or a package or module pattern is malformed;
 - an oracle `strict` rule names neither `kind` nor `packages`, or selects a workspace other
   than a `platform` or `tooling` one by kind or by name (`shared`, `domain`, and `vendor` are always
   strict, and `service` and `ui` hold no oracle tests; see [Strict ownership](#strict-ownership));
-- a `Starship.e2e` workspace is not declared or is not kind `tooling`, or its `coverage` names an
-  undeclared package.
+- an active `Starship.e2e` workspace is not declared or is not kind `tooling`, its `coverage` names an undeclared package, or a disabled `Starship.e2e` omits `why`.
 
 ## Workspaces
 
@@ -63,6 +62,7 @@ type WorkspaceDecl = {
   readonly kind: Kind;
   readonly db?: string;
   readonly ui?: { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> };
+  readonly wire?: boolean;
   readonly zones?: ReadonlyArray<ZoneRule>;
   readonly allowedPaths?: [RelativePath, ...RelativePath[]];
 };
@@ -81,6 +81,7 @@ type ZoneRule = {
 | `kind` | The workspace's layer. Dependencies point down: `service` -> `domain` or `vendor` -> `platform` -> `shared`, and `ui` -> `shared`. Only `tooling` depends on a `service` or `ui`. `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On kind `ui`, for a frontend with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared`. A `ui` without it is browser-only and imports only `shared` packages. |
+| `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
@@ -148,11 +149,11 @@ is ready for.
 | `Starship.prose(options?)` | `{ exclude?: ReadonlyArray<RelativePath>; comments?: boolean }` |
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInShells?: ReadonlyArray<PackageName> }` |
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
-| `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector> }` |
+| `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector>; allowPaths?: ReadonlyArray<RelativePath> }` |
 | `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; strict?: ReadonlyArray<OracleStrictRule>; lock?: { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
 | `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<PackagePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
-| `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage }` |
-| `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean }` |
+| `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage } \| { disabled: true; why: string }` |
+| `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
 | `Starship.fileSize(options)` | `{ budgets: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
 | `Starship.sunsets(options?)` | `{ file?: RelativePath }` |
 | `Starship.papercuts(options?)` | `{ file?: RelativePath }` |
@@ -327,22 +328,23 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules, automatically loads the Effect Oxlint plugin, and makes
+Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch`, and `no-http-api-below-shell`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
 [`starship typecheck`](cli.md#typecheck) run `effect-tsgo tsrs` instead of `bun check`, so Effect
 diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `hosts` | `[]` | Packages that may run Effects (`no-effect-run`) and open database connections; a `platform` host may also use ambient time and randomness. |
+| `hosts` | `[]` | Packages that may run Effects (`no-effect-run`), open database connections, and call raw `node:crypto`, `crypto.subtle`, or `fetch`; a `platform` host may also use ambient time and randomness. |
 | `banVendorTransport` | `false` | Turns on `starship-effect/no-vendor-transport`: vendor clients depend on `HttpClient.HttpClient`. |
 | `deterministicKinds` | `["domain", "shared"]` | Kinds that may not import live layers or use ambient time and randomness. Every `vendor`, and every `platform` outside `hosts`, also bans ambient time and randomness. |
 
 ### ambientEnv
 
 Turns on `starship/no-ambient-env`: no `process.env`, `Bun.env`, `Deno.env`, or
-`import.meta.env` reads outside the workspaces `allow` selects and outside tests. `envModules`
-adds modules whose named imports count as ambient reads, such as
-`{ source: "cloudflare:workers", imports: ["env"] }`.
+`import.meta.env` reads outside the workspaces `allow` selects, the repo-relative file paths or
+globs `allowPaths` lists, and tests. Use `allowPaths` for narrow single-file exceptions such as a
+shipped standalone script instead of allowing a whole workspace. `envModules` adds modules whose
+named imports count as ambient reads, such as `{ source: "cloudflare:workers", imports: ["env"] }`.
 
 ### oracle
 
@@ -479,39 +481,45 @@ Starship.ioWalls({
 
 ### e2e
 
-Declares the workspaces that hold E2E tests. `Starship.define` requires each one to be declared
-by name in `workspaces.packages` with kind `"tooling"`; a `workspaces.globs` entry does not count.
-Every test file in it is a `*.e2e.test.*` file.
+Declares the workspaces that hold E2E tests built with `e2e` (`@e2e-dev/web`). `Starship.define`
+requires each one to be declared by name in `workspaces.packages` with kind `"tooling"`; a
+`workspaces.globs` entry does not count. Every test file in it is a `*.e2e.test.*` file (set
+`tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`). Repositories with a `service` or `ui`
+workspace that cannot run E2E tests yet opt out explicitly with
+`Starship.e2e({ disabled: true, why: "..." })`.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `workspaces` | required | The E2E workspaces, by package name. |
 | `allowImports` | `[]` | Module patterns an E2E file may import from the database package, for seeding fixtures, such as `@acme/db/schema/*`. |
 | `coverage` | off | `false`, or the targets the `e2e` check step requires an E2E file to reach. |
+| `disabled`, `why` | none | Explicit opt-out instead of `workspaces`, explaining why the repository has no E2E suite. |
 
 Lint runs these rules on every file of an E2E workspace, with `starship/no-real-timers-in-tests`
 off:
 
 | Rule | Reports |
 | :--- | :--- |
-| `starship/e2e-no-retries` | A `retries`, `retry`, or `repeats` property whose value is not the literal `0`, in a Playwright config, `test.describe.configure`, or anywhere else. |
-| `starship/e2e-no-blind-sleeps` | `*.waitForTimeout()`, `Bun.sleep`, `Bun.sleepSync`, `Effect.sleep`, `timers/promises`, and `new Promise((r) => setTimeout(r, n))`. `expect.poll`, `toPass({ timeout })`, `locator.waitFor()`, and `AbortSignal.timeout` pass. |
+| `starship/e2e-no-retries` | A `retries`, `retry`, or `repeats` property whose value is not the literal `0`, or `repeatEach` not `1`, in `e2e.config.ts` or any other file in the E2E workspace. |
+| `starship/e2e-no-blind-sleeps` | `Bun.sleep`, `Bun.sleepSync`, `Effect.sleep`, `Effect.delay`, `timers/promises`, `*.waitForTimeout()`, and `new Promise((r) => setTimeout(r, n))`. `expect.poll`, `locator.waitFor()`, and `AbortSignal.timeout` pass. |
 | `starship/e2e-no-internal-imports` | An import of a `domain`, `vendor`, `service`, or `ui` workspace, of the database package outside `allowImports`, or a relative import that leaves the E2E workspace. |
+| `starship/e2e-no-playwright` | An import of `@playwright/test` or `playwright`; standardize E2E workspaces on `e2e` (`@e2e-dev/web`). |
 
 `starship/no-module-mock`, `no-test-doubles`, `no-snapshot-tests`, and `no-dom-render-tests` stay
 on there too.
 
 The `e2e` step of `starship check` runs whenever `Starship.e2e()` is in `packs`, `--fast`
 included. It reports a `--retries`, `--retry`, `--rerun-each`, or `--repeat-each` flag with a
-value other than `0` in an E2E workspace's `package.json` scripts (`starship/e2e-no-retries`).
-With a `coverage` object it also fails on every target no E2E file or E2E testkit reaches
+value other than `0` (or `1` for `--repeat-each`) in an E2E workspace's `package.json` scripts
+(`starship/e2e-no-retries`). With a `coverage` object it fails if a configured `api`, `routes`, or
+`unions` target discovers zero targets, and fails on every target no E2E file or E2E testkit reaches
 (`starship/e2e-uncovered`):
 
 | Field | Targets | Target id |
 | :--- | :--- | :--- |
-| `api` | Every `HttpApiEndpoint` of each `HttpApiGroup.make("<group>")` in the package, one group per file | `<group>.<endpoint>` |
+| `api` | Every `HttpApiEndpoint` of each `HttpApiGroup.make("<group>")` in the package (resolving import aliases and tracking each group chain separately) | `<group>.<endpoint>` |
 | `routes` | Every `createFileRoute("<path>")` under `dir` (default `src/routes`) in the package | the route path |
-| `unions` | The tags of the `Schema.TaggedStruct` members of the named module-level export, such as a queue job union; opt-in, since a browser cannot reach them | `<export>:<tag>` |
+| `unions` | The tags of the `Schema.TaggedStruct` members of the named module-level export (resolving `Schema` aliases), such as a queue job union; opt-in, since a browser cannot reach them | `<export>:<tag>` |
 
 An API target counts as reached when an E2E file or E2E testkit holds a typed client call chain
 ending in `<group>.<endpoint>` (for a group made with `{ topLevel: true }`, any call ending in
@@ -554,7 +562,8 @@ production files only (test files and testkits are exempt):
 | `maxDepth` | `2` | Nested blocks per function. |
 | `maxLinesPerFunction` | `60` | Lines per function. |
 | `budgets` | none | `{ maxComplexity, paths }` entries with repository-relative paths. The last budget that matches a file replaces its kind's cap, and a budget may name paths of other kinds. |
-| `checkUiBrowserPureModules` | `false` | `true` extends `no-pure-modules-in-shell` to every non-JSX file of a `ui` workspace. |
+| `checkUiBrowserPureModules` | `true` | Checks every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. Set `false` to limit `ui` checks to `ui.serverPaths`. |
+| `browserPackages` | `[]` | Extra browser, WebGL, WASM, or DOM adapter package patterns that count as shell modules in `ui` workspaces. |
 
 **Cognitive complexity** follows SonarSource. `if`, `switch` (once, not per `case`), each loop,
 `catch`, and `?:` add 1 plus their nesting depth, and nest their body. `else if`, `else`, each run of
@@ -568,15 +577,17 @@ and `ui` workspaces only. Their tests, testkits, and nested workspaces of anothe
 values `Starship.oxlint({ rules })` sets.
 
 **Pure modules.** The rule checks every `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, and `.cjs` file of a
-`service`, and those under `ui.serverPaths` of a `ui`. A function counts as exported directly, inside
-an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
+`service` or `ui` workspace (or only `ui.serverPaths` when `checkUiBrowserPureModules: false`). A
+function counts as exported directly, inside an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
 (`export const f = memo((x) => ...)`). A file passes when it exports only types, constants, schemas,
 classes, or re-exports. It also passes when it, or a module of the same workspace it value-imports by
 relative path, by its own package name, or by a `#` subpath import, has a shell signal:
 
 - a value import of `node:*` or a bare Node builtin such as `crypto`, `bun:*`, `cloudflare:*`,
-  `react`, `react-dom`, `@tanstack/*`, an `effect/http*` module, or a module of the database or HTTP
-  set of [ioWalls](#iowalls);
+  a UI or browser adapter library (`react`, `react-dom`, `@tanstack/*`, `three`, `lowlight`,
+  `@effect/wa-sqlite`, etc.), a package matching `browserPackages`, a `.wasm`/media/style asset
+  import, an `effect/http*` or `effect/ui` module, or a module of the database or HTTP set of
+  [ioWalls](#iowalls);
 - a value import of `Effect`, `Layer`, `Context`, `ManagedRuntime`, `Config`, `Logger`, `Metric`,
   `Tracer`, `Clock`, `Random`, `Stream`, `Queue`, `PubSub`, `Deferred`, `Fiber`, `Ref`,
   `SynchronizedRef`, `Scope`, `HttpApiBuilder`, `HttpRouter`, `HttpClient`, or `HttpServer*` from
@@ -584,8 +595,8 @@ relative path, by its own package name, or by a `#` subpath import, has a shell 
   other data modules stay pure;
 - a value import of a workspace declared `platform`, such as the package that wraps the Worker runtime;
 - value imports of two or more `domain` or `vendor` workspaces, since only a `service` may compose them;
-- a runtime global, such as `fetch`, `process`, `crypto`, `document`, `setTimeout`, or `Response`, or
-  `import.meta.env`;
+- a runtime global, such as `fetch`, `process`, `document`, `setTimeout`, `WebAssembly`, or
+  `Response`, or `import.meta.env` (ambient `crypto` alone does not mark a module as shell code);
 - JSX, a `yield*`, an `async` function, an `await`, a class that extends `DurableObject` or
   `WorkerEntrypoint`, or a default-exported Worker handler (`fetch`, `queue`, `scheduled`, or `alarm`).
 
@@ -763,7 +774,7 @@ type ToOxlintOptions = {
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
 | `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
-| `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`). |
+| `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`, `**/.source/**`). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`). |
 
 When `Starship.sunsets({ file })` names another ledger, `starship lint` reads that file

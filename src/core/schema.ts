@@ -64,6 +64,7 @@ export const WorkspaceDecl = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
+  wire: Schema.optionalKey(Schema.Boolean),
   zones: Schema.optionalKey(Schema.Array(ZoneRule)),
   allowedPaths: Schema.optionalKey(Schema.NonEmptyArray(RelativePath)),
 });

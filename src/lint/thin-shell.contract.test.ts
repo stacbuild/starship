@@ -312,6 +312,200 @@ describe("thin-shell", () => {
   );
 });
 
+const component = (name: string, ...body: ReadonlyArray<string>): string =>
+  lines(
+    `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
+    ...body.map((line) => `  ${line}`),
+    "}",
+  );
+
+const sitesOf = (body: string) => {
+  const program: unknown = parseSync("slots.tsx", `const view = (a, b) => ${body};`).program;
+  const found: Array<readonly [string, number, boolean | undefined]> = [];
+  if (isAstNode(program)) {
+    walkAst(program, (node: AstNode) => {
+      if (FUNCTION_TYPES.has(node.type)) {
+        found.push(
+          ...complexitySites(node).map(
+            ({ kind, points, jsx }) => [kind, points, jsx] satisfies (typeof found)[number],
+          ),
+        );
+      }
+    });
+  }
+  return found;
+};
+
+describe("thin-shell in ui workspaces", () => {
+  const slots = component(
+    "Slots",
+    "return (",
+    "  <div>",
+    "    {a && <p>a</p>}",
+    "    {b ? <p>b</p> : <p>c</p>}",
+    "    {a || <></>}",
+    "  </div>",
+    ");",
+  );
+
+  const mixed = component(
+    "Mixed",
+    "if (a) { return null; }",
+    "if (b) { return null; }",
+    "return <div>{a && <p>a</p>}</div>;",
+  );
+
+  const SPLIT =
+    "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules. [care]";
+  const EXTRACT =
+    "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents. [care]";
+
+  const RULE_CODE = "starship(thin-shell)";
+
+  test(
+    "a component gets a subcomponent split or a view-model extraction, never a Decision function, and a .ts file names the packages it can import",
+    linted(
+      shellProject(
+        {
+          "apps/web/src/slots.tsx": slots,
+          "apps/web/src/mixed.tsx": mixed,
+          "apps/web/src/branches.tsx": ifs(3),
+          "apps/web/src/callback.tsx":
+            "export const rows = [1].map((x) => (x ? <a /> : x > 1 ? <b /> : x > 2 ? <i /> : null));\n",
+          "apps/web/src/browser.ts": ifs(3),
+          "apps/web/src/server/load.ts": ifs(3),
+          "apps/spa/src/browser.ts": ifs(3),
+          "apps/api/src/three.ts": ifs(3),
+        },
+        { uiMaxComplexity: 2, serviceMaxComplexity: 2 },
+      ),
+      (diags) => {
+        const message = (file: string): string => messageOf(diags, RULE_CODE, file) ?? "";
+        expect(message("apps/web/src/slots.tsx")).toContain(
+          `Increments: line 4 (&& +1), 5 (?: +1), 6 (|| +1). ${SPLIT}`,
+        );
+        expect(message("apps/web/src/callback.tsx")).toContain(SPLIT);
+        expect(message("apps/web/src/mixed.tsx")).toContain(EXTRACT);
+        expect(message("apps/web/src/branches.tsx")).toContain(EXTRACT);
+        for (const file of ["slots", "callback", "mixed", "branches"]) {
+          expect(message(`apps/web/src/${file}.tsx`)).not.toMatch(/Decision`/);
+        }
+        const anywhere =
+          "Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care]";
+        const shared = "Move the decisions into a pure `pickDecision` in a shared package. [care]";
+        expect(message("apps/web/src/browser.ts")).toContain(shared);
+        expect(message("apps/spa/src/browser.ts")).toContain(shared);
+        expect(message("apps/web/src/server/load.ts")).toContain(anywhere);
+        expect(message("apps/api/src/three.ts")).toContain(anywhere);
+      },
+    ),
+  );
+
+  test("marks a site as a JSX slot when it fills an expression container or renders JSX, and keeps its weight", () => {
+    expect(sitesOf("<p>{a && <b />}</p>")).toEqual([["&&", 1, true]]);
+    expect(sitesOf("<p>{(a ? 'x' : 'y')}</p>")).toEqual([["?:", 1, true]]);
+    expect(sitesOf("a ? (b && <b />) : null")).toEqual([
+      ["?:", 1, true],
+      ["&&", 1, true],
+    ]);
+    expect(sitesOf("<p>{format(a ? 1 : 2)}</p>")).toEqual([["?:", 1, false]]);
+    expect(sitesOf("a && b")).toEqual([["&&", 1, false]]);
+  });
+});
+
+describe("file-size fixes by workspace kind", () => {
+  const PACKAGE_DIRS = {
+    domain: "packages/orders",
+    vendor: "packages/pay",
+    service: "apps/api",
+    ui: "apps/web",
+    shared: "packages/model",
+    platform: "packages/edge",
+    tooling: "tooling/ci",
+  } as const;
+
+  const mixedIo = lines(
+    'import { eq } from "orm";',
+    "export const find = () => eq;",
+    'export const load = () => fetch("https://acme.test");',
+    "export const total = (a: number): number => a + 1;",
+    "export const twice = (a: number): number => a * 2;",
+  );
+
+  const FIXES = {
+    adapter:
+      "[care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.",
+    service:
+      "[care] Split runtime wiring, ports, and route or job handlers into focused modules (for example src/runtime/*, src/ports.ts, src/handlers/*), and move pure decisions into a domain, vendor, or shared package.",
+    ui: "[care] Split into focused components or hooks, and move pure state, formatting, or query-plan logic into a shared package where an oracle can own it.",
+    concept:
+      "[care] Split the module along its domain nouns, one concept or Context.Service per file, named after what it owns.",
+  };
+
+  const project: LintProject = {
+    config: starshipConfig({
+      workspaces: {
+        packages: {
+          "@acme/orders": { kind: "domain" },
+          "@acme/pay": { kind: "vendor" },
+          "@acme/api": { kind: "service" },
+          "@acme/web": { kind: "ui" },
+          "@acme/model": { kind: "shared" },
+          "@acme/edge": { kind: "platform" },
+          "@acme/ci": { kind: "tooling" },
+        },
+      },
+      packs: [
+        { pack: "core" },
+        { pack: "database", package: "@acme/db", banOrmInShells: ["orm"] },
+        { pack: "fileSize", budgets: [{ max: 3, paths: ["*/*/src"] }] },
+      ],
+    }),
+    files: {
+      "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
+      "tsconfig.json": TSCONFIG,
+      ...Object.fromEntries(
+        Object.entries({
+          "@acme/orders": PACKAGE_DIRS.domain,
+          "@acme/pay": PACKAGE_DIRS.vendor,
+          "@acme/api": PACKAGE_DIRS.service,
+          "@acme/web": PACKAGE_DIRS.ui,
+          "@acme/model": PACKAGE_DIRS.shared,
+          "@acme/edge": PACKAGE_DIRS.platform,
+          "@acme/ci": PACKAGE_DIRS.tooling,
+        }).flatMap(([name, dir]) => [
+          [`${dir}/package.json`, pkg(name)],
+          [`${dir}/src/big.ts`, mixedIo],
+        ]),
+      ),
+    },
+  };
+
+  test(
+    "domain and vendor files get the adapter and oracle advice, and every other kind gets a split that fits it",
+    linted(project, (diags) => {
+      const message = (kind: keyof typeof PACKAGE_DIRS): string =>
+        messageOf(diags, "starship(file-size)", `${PACKAGE_DIRS[kind]}/src/big.ts`) ?? "";
+      const explain = " (run `starship explain starship/file-size`) Do not golf lines";
+      for (const kind of ["domain", "vendor"] as const) {
+        expect(message(kind)).toContain(`${FIXES.adapter}${explain}`);
+        expect(message(kind)).toContain("It mixes database I/O (find line 2) and HTTP I/O");
+        expect(message(kind)).toContain("keep the pure functions where an oracle can own them");
+      }
+      expect(message("service")).toContain(`${FIXES.service}${explain}`);
+      expect(message("ui")).toContain(`${FIXES.ui}${explain}`);
+      for (const kind of ["shared", "platform", "tooling"] as const) {
+        expect(message(kind)).toContain(`3-line budget. ${FIXES.concept}${explain}`);
+      }
+      for (const kind of ["service", "ui"] as const) {
+        expect(message(kind)).toContain("has 5 lines of code, over its 3-line budget. [care]");
+        expect(message(kind)).not.toMatch(/src\/repo\/|src\/http\/|pure logic|pure functions/);
+      }
+      expect(message("service")).not.toContain("oracle can own");
+    }),
+  );
+});
+
 describe("thin-shell scope", () => {
   const busy = `${DEEP}${longFunction(60)}${ifs(9)}`;
 
@@ -436,43 +630,271 @@ const using = (expression: string): string => `export const run = () => ${expres
 const inApi = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
   Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/api/src/${name}`, text]));
 
+const withPureModuleOptions = (
+  project: LintProject,
+  extra: Pick<ThinShell, "browserPackages" | "checkUiBrowserPureModules"> = {},
+): LintProject => ({
+  ...project,
+  config: (root) => {
+    const config = project.config(root);
+    const entry = config.rules?.["starship/no-pure-modules-in-shell"];
+    const options: unknown = Array.isArray(entry) ? entry[1] : undefined;
+    if (typeof options !== "object" || options === null) {
+      throw new Error("the thinShell pack set no no-pure-modules-in-shell options");
+    }
+    const rest = Object.fromEntries(
+      Object.entries(options).filter(([key]) => key !== "checkUiBrowserPureModules"),
+    );
+    return {
+      ...config,
+      rules: {
+        ...config.rules,
+        "starship/no-pure-modules-in-shell": ["error", { ...rest, ...extra }],
+      },
+    };
+  },
+});
+
+const inSpa = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
+  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/spa/src/${name}`, text]));
+
+const BROWSER_FILES = {
+  "apps/web/src/server/total.ts": PURE,
+  "apps/web/src/total.ts": PURE,
+  "apps/web/src/view.tsx": PURE,
+  "apps/spa/src/total.ts": PURE,
+};
+
+describe("no-pure-modules-in-shell in browser code", () => {
+  test(
+    "the rule checks every non-JSX ui file when checkUiBrowserPureModules is omitted",
+    linted(withPureModuleOptions(shellProject(BROWSER_FILES)), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/web/src/server/total.ts": 1,
+        "apps/web/src/total.ts": 1,
+        "apps/spa/src/total.ts": 1,
+      });
+    }),
+  );
+
+  test(
+    "checkUiBrowserPureModules: false keeps the check on ui.serverPaths only",
+    linted(
+      withPureModuleOptions(shellProject(BROWSER_FILES), { checkUiBrowserPureModules: false }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({ "apps/web/src/server/total.ts": 1 });
+      },
+    ),
+  );
+
+  test(
+    "ambient crypto, URL, and TextEncoder leave a module pure",
+    linted(
+      withPureModuleOptions(
+        shellProject({
+          ...inSpa({
+            "outbox.ts": lines(
+              "export const entry = (path: string) => ({ id: crypto.randomUUID(), path });",
+            ),
+            "url.ts": using('new URL("https://acme.test").host'),
+            "encode.ts": using('new TextEncoder().encode("a")'),
+          }),
+          "apps/api/src/id.ts": using("crypto.randomUUID()"),
+        }),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/outbox.ts": 1,
+          "apps/spa/src/url.ts": 1,
+          "apps/spa/src/encode.ts": 1,
+          "apps/api/src/id.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
+    "passes browser adapters, bundled assets, and browser globals, directly or through a relative module, but not their types or names that only look alike",
+    linted(
+      withPureModuleOptions(
+        shellProject(
+          inSpa({
+            "sqlite.ts": lines(
+              'import * as SQLite from "@effect/wa-sqlite";',
+              'import wasm from "@effect/wa-sqlite/dist/wa-sqlite.wasm" with { type: "file" };',
+              "export const open = () => [SQLite, wasm];",
+            ),
+            "scene-views.ts": importing("three", "Vector3"),
+            "scene-hop.ts": wraps("./scene-views.ts"),
+            "syntax.ts": importing("lowlight", "createLowlight"),
+            "next.ts": importing("next/navigation"),
+            "atoms.ts": importing("@effect/atom-react"),
+            "effect-ui.ts": importing("effect/ui"),
+            "effect-ui-module.ts": importing("effect/ui/Atom"),
+            "d3-scale.ts": importing("d3-scale"),
+            "editor.ts": importing("@codemirror/view"),
+            "engine.ts": importing("./engine.wasm"),
+            "font.ts": importing("./inter.woff2?url"),
+            "icon.ts": importing("./icon.SVG?raw"),
+            "theme.ts": 'import "./theme.css";\nexport const run = () => 1;\n',
+            "codec.ts": lines(
+              'import codec from "./codec.bin" with { type: "bytes" };',
+              "export const run = () => codec;",
+            ),
+            "compile.ts": using("WebAssembly.Module"),
+            "observe.ts": using("new ResizeObserver(() => undefined)"),
+            "parse.ts": using("new DOMParser()"),
+            "typed-three.ts": lines(
+              'import type { Vector3 } from "three";',
+              "export const x = (v: Vector3) => [v];",
+            ),
+            "typed-asset.ts": lines(
+              'import type { Icon } from "./icon.svg";',
+              "export const x = (v: Icon) => [v];",
+            ),
+            "json.ts": lines(
+              'import data from "./data.json" with { type: "json" };',
+              "export const run = () => data;",
+            ),
+            "lookalike.ts": importing("three-math"),
+            "svg-name.ts": importing("./icon.svg.ts"),
+            "local-image.ts": "export const run = (Image: string) => Image;\n",
+          }),
+        ),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/typed-three.ts": 1,
+          "apps/spa/src/typed-asset.ts": 1,
+          "apps/spa/src/json.ts": 1,
+          "apps/spa/src/lookalike.ts": 1,
+          "apps/spa/src/svg-name.ts": 1,
+          "apps/spa/src/local-image.ts": 1,
+        });
+      },
+    ),
+  );
+
+  const custom = inSpa({
+    "webgl.ts": importing("my-webgl-kit/scene"),
+    "charts.ts": importing("@viz/charts"),
+    "typed.ts": lines(
+      'import type { Chart } from "@viz/charts";',
+      "export const x = (v: Chart) => [v];",
+    ),
+    "other.ts": importing("tiny-math"),
+  });
+
+  test(
+    "browserPackages adds package patterns whose value imports count as browser adapters",
+    linted(
+      withPureModuleOptions(shellProject(custom), { browserPackages: ["my-webgl-kit", "@viz/*"] }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/typed.ts": 1,
+          "apps/spa/src/other.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
+    "without browserPackages the same imports leave the modules pure",
+    linted(withPureModuleOptions(shellProject(custom)), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/spa/src/webgl.ts": 1,
+        "apps/spa/src/charts.ts": 1,
+        "apps/spa/src/typed.ts": 1,
+        "apps/spa/src/other.ts": 1,
+      });
+    }),
+  );
+
+  test(
+    "passes DOM and React type adapters in ui workspaces while keeping shadowed names and service files pure",
+    linted(
+      withPureModuleOptions(
+        shellProject({
+          ...inSpa({
+            "scroll.ts": lines(
+              "export function scroll(list: HTMLElement): boolean {",
+              "  list.scrollTop += 1;",
+              "  return list.scrollTop > 0;",
+              "}",
+            ),
+            "audio-events.ts": lines(
+              'import type { ComponentProps } from "react";',
+              'export function audioEvents(): ComponentProps<"audio"> {',
+              "  return { onPause: () => undefined };",
+              "}",
+            ),
+            "mouse.ts": "export const pos = (e: React.MouseEvent): number => e.clientX;\n",
+            "local-element.ts": lines(
+              "type Element = { readonly id: string };",
+              "export const id = (el: Element): string => el.id;",
+            ),
+            "generic-element.ts": "export const first = <Element>(el: Element): Element => el;\n",
+            "unused-react-type.ts": lines(
+              'import type { ComponentProps } from "react";',
+              "export const add = (a: number, b: number): number => a + b;",
+            ),
+          }),
+          "apps/api/src/dom-type.ts":
+            "export const width = (el: HTMLElement): number => el.clientWidth;\n",
+        }),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/local-element.ts": 1,
+          "apps/spa/src/generic-element.ts": 1,
+          "apps/spa/src/unused-react-type.ts": 1,
+          "apps/api/src/dom-type.ts": 1,
+        });
+      },
+    ),
+  );
+});
+
 describe("no-pure-modules-in-shell", () => {
   test(
-    "flags a service file or ui server file that exports functions and reaches nothing, once, on every export form, and skips JSX, tests, testkits, and browser files",
+    "flags a service file or ui server file that exports functions and reaches nothing, once, on every export form, and skips JSX, tests, testkits, and, with checkUiBrowserPureModules: false, browser files",
     linted(
-      shellProject({
-        "apps/api/src/policy.ts": lines(
-          'import { Option, Schema } from "effect";',
-          'import type { Layer } from "effect";',
-          'import type { Socket } from "node:net";',
-          "export const Money = Schema.Number;",
-          "export type Wire = Layer.Layer<never> | Socket | Request;",
-          "function hidden(a: number): number {",
-          "  return a;",
-          "}",
-          "const local = (a: number): number => hidden(a);",
-          "export { local as renamed, hidden };",
-          "export function first(value: number): Option.Option<number> {",
-          "  return Option.some(value);",
-          "}",
-          "export default local;",
-        ),
-        "apps/api/src/anonymous.mts": "export default () => 1;\n",
-        "apps/api/src/shadow.ts": lines(
-          "export function place(location: string, history: ReadonlyArray<string>): string {",
-          "  const document = { fetch: location };",
-          "  return history.includes(document.fetch) ? location : `${document.fetch}?`;",
-          "}",
-        ),
-        "apps/api/src/view.tsx": PURE,
-        "apps/api/src/total.contract.test.ts": PURE,
-        "apps/api/src/total.testkit.ts": PURE,
-        "apps/api/src/total.d.ts": "export declare function total(a: number): number;\n",
-        "apps/web/src/server/total.ts": PURE,
-        "apps/web/src/total.ts": PURE,
-        "apps/spa/src/total.ts": PURE,
-        "packages/orders/src/total.ts": PURE,
-      }),
+      shellProject(
+        {
+          "apps/api/src/policy.ts": lines(
+            'import { Option, Schema } from "effect";',
+            'import type { Layer } from "effect";',
+            'import type { Socket } from "node:net";',
+            "export const Money = Schema.Number;",
+            "export type Wire = Layer.Layer<never> | Socket | Request;",
+            "function hidden(a: number): number {",
+            "  return a;",
+            "}",
+            "const local = (a: number): number => hidden(a);",
+            "export { local as renamed, hidden };",
+            "export function first(value: number): Option.Option<number> {",
+            "  return Option.some(value);",
+            "}",
+            "export default local;",
+          ),
+          "apps/api/src/anonymous.mts": "export default () => 1;\n",
+          "apps/api/src/shadow.ts": lines(
+            "export function place(location: string, history: ReadonlyArray<string>): string {",
+            "  const document = { fetch: location };",
+            "  return history.includes(document.fetch) ? location : `${document.fetch}?`;",
+            "}",
+          ),
+          "apps/api/src/view.tsx": PURE,
+          "apps/api/src/total.contract.test.ts": PURE,
+          "apps/api/src/total.testkit.ts": PURE,
+          "apps/api/src/total.d.ts": "export declare function total(a: number): number;\n",
+          "apps/web/src/server/total.ts": PURE,
+          "apps/web/src/total.ts": PURE,
+          "apps/spa/src/total.ts": PURE,
+          "packages/orders/src/total.ts": PURE,
+        },
+        { checkUiBrowserPureModules: false },
+      ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
           "apps/api/src/policy.ts": 1,
@@ -481,7 +903,7 @@ describe("no-pure-modules-in-shell", () => {
           "apps/web/src/server/total.ts": 1,
         });
         expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
-          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
+          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
           "it exports `default`",
@@ -572,7 +994,6 @@ describe("no-pure-modules-in-shell", () => {
           "fetch.ts": using('fetch("https://acme.test")'),
           "timer.ts": using("setTimeout(() => 1, 1)"),
           "global.ts": using("globalThis.name"),
-          "crypto.ts": using("crypto.randomUUID()"),
           "xhr.ts": using("new XMLHttpRequest()"),
           "xhr-global.ts": using("new window.XMLHttpRequest()"),
           "socket-pair.ts": using("new WebSocketPair()"),

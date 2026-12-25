@@ -986,6 +986,7 @@ describe("starship lint plugin rules", () => {
             {
               pack: "ambientEnv",
               allow: ["@example/host", { kind: ["tooling"] }],
+              allowPaths: ["packages/orders/standalone.mjs"],
               envModules: [{ source: "cloudflare:workers", imports: ["env"] }],
             },
           ],
@@ -1020,6 +1021,7 @@ describe("starship lint plugin rules", () => {
             "",
           ].join("\n"),
           "packages/orders/orders.test.ts": "export const t = process.env.CI;\n",
+          "packages/orders/standalone.mjs": "export const standalone = process.env.CI;\n",
           "packages/host/package.json": pkg("@example/host"),
           "packages/host/env.ts": 'export { env } from "cloudflare:workers";\n',
           "packages/tools/package.json": pkg("@example/tools"),
@@ -1047,6 +1049,7 @@ describe("starship lint plugin rules", () => {
         for (const file of [
           "packages/orders/clean.ts",
           "packages/orders/orders.test.ts",
+          "packages/orders/standalone.mjs",
           "packages/host/env.ts",
           "packages/tools/env.ts",
         ]) {
@@ -1128,7 +1131,7 @@ describe("starship lint plugin rules", () => {
           "apps/web/src/dense.ts has 7 lines of code, over its 6-line budget.",
         );
         expect(message).toContain(
-          "budget. [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file",
+          "budget. [care] Split the module along its domain nouns, one concept or Context.Service per file, named after what it owns.",
         );
         expect(message).toContain("(run `starship explain starship/file-size`)");
         expect(diags.find((diag) => diag.filename === "apps/web/src/index.ts")?.message).toContain(
@@ -2563,13 +2566,12 @@ describe("E2E workspaces", () => {
           "tsconfig.json": TSCONFIG,
           "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
           "tooling/e2e/package.json": pkg("@example/e2e"),
-          "tooling/e2e/playwright.config.ts":
-            "export default { retries: 2, use: { trace: 'on' } };\n",
+          "tooling/e2e/e2e.config.ts": "export default { retries: 2, targets: [] };\n",
           "tooling/e2e/zero.ts":
             "export const config = { retries: 0, retry: 0 as const, repeats: 0, repeatEach: 1 };\n",
-          "tooling/e2e/playwright.repeat.config.ts": lines(
+          "tooling/e2e/e2e.repeat.config.ts": lines(
             "export default {",
-            "  projects: [{ name: 'a', repeatEach: 3 }, { name: 'b', repeatEach: 0 }],",
+            "  targets: [{ name: 'a', repeatEach: 3 }, { name: 'b', repeatEach: 0 }],",
             "};",
           ),
           "tooling/e2e/src/effect.e2e.test.ts": lines(
@@ -2591,7 +2593,9 @@ describe("E2E workspaces", () => {
           ),
           "tooling/e2e/src/inside.testkit.ts": "export const inside = 1;\n",
           "tooling/e2e/src/checkout.e2e.test.ts": lines(
-            'import { expect, test } from "@playwright/test";',
+            'import { expect } from "e2e";',
+            'import { test } from "@e2e-dev/web";',
+            'import { test as legacyPw } from "@playwright/test";',
             'import { setTimeout as wait } from "node:timers/promises";',
             'import { Effect } from "effect";',
             'import { orders } from "@example/orders";',
@@ -2610,7 +2614,7 @@ describe("E2E workspaces", () => {
             "  await expect.poll(() => 1).toBe(1);",
             '  await page.locator("x").waitFor();',
             "  AbortSignal.timeout(100);",
-            "  expect([wait, orders, api, model, tables, pool, outside, inside]).toBeDefined();",
+            "  expect([legacyPw, wait, orders, api, model, tables, pool, outside, inside]).toBeDefined();",
             "});",
           ),
           "tooling/e2e/src/doubles.e2e.test.ts": lines(
@@ -2633,15 +2637,18 @@ describe("E2E workspaces", () => {
       },
       (diags) => {
         expect(hitsFrom(diags, "starship(e2e-no-retries)")).toEqual({
-          "tooling/e2e/playwright.config.ts": 1,
-          "tooling/e2e/playwright.repeat.config.ts": 2,
+          "tooling/e2e/e2e.config.ts": 1,
+          "tooling/e2e/e2e.repeat.config.ts": 2,
           "tooling/e2e/src/checkout.e2e.test.ts": 1,
         });
         expect(
           diags
-            .filter((diag) => diag.filename === "tooling/e2e/playwright.repeat.config.ts")
+            .filter((diag) => diag.filename === "tooling/e2e/e2e.repeat.config.ts")
             .every((diag) => diag.message.includes("`repeatEach` must be 1.")),
         ).toBe(true);
+        expect(hitsFrom(diags, "starship(e2e-no-playwright)")).toEqual({
+          "tooling/e2e/src/checkout.e2e.test.ts": 1,
+        });
         expect(hitsFrom(diags, "starship(e2e-no-blind-sleeps)")).toEqual({
           "tooling/e2e/src/checkout.e2e.test.ts": 5,
           "tooling/e2e/src/effect.e2e.test.ts": 3,
@@ -2852,7 +2859,7 @@ describe("refactoring steering", () => {
         const sizeOf = (file: string): string | undefined =>
           messageOf(diags, "starship(file-size)", `packages/orders/src/${file}`);
         const way =
-          " [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it. (run `starship explain starship/file-size`) Do not golf lines or rewrite branches to squeeze under the cap. Split or extract cleanly and re-run `starship check`.";
+          " [care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it. (run `starship explain starship/file-size`) Do not golf lines or rewrite branches to squeeze under the cap. Split or extract cleanly and re-run `starship check`.";
         expect(sizeOf("services.ts")).toBe(
           `packages/orders/src/services.ts has 5 lines of code, over its 3-line budget. It declares 4 Context.Service classes (Orders line 2, Refunds line 3, PayoutLedger line 4, and 1 more): move each into its own file: orders.ts, refunds.ts, payout-ledger.ts, and 1 more.${way}`,
         );
@@ -3099,6 +3106,79 @@ describe("refactoring steering", () => {
         expect(tail("starship(boundary-imports)", "packages/orders/src/bad.ts")).toBe(
           " Do not re-export, copy, or deep-import across the boundary to silence it. Oracles and tests guard this module: move the code cleanly and re-run `starship check`.",
         );
+      },
+    ),
+  );
+
+  test(
+    "ignores .source/** by default, disables unicorn/prefer-top-level-await with Starship.effect(), and enforces wire-isolation in boundary-imports",
+    linted(
+      {
+        config: starshipConfig(
+          {
+            workspaces: {
+              packages: {
+                "@acme/api": { kind: "service" },
+                "@acme/web": { kind: "ui" },
+                "@acme/orders": { kind: "domain" },
+                "@acme/model": { kind: "shared" },
+                "@acme/wire": { kind: "shared", wire: true },
+                "@acme/e2e": { kind: "tooling" },
+              },
+            },
+            packs: [{ pack: "core" }, { pack: "effect" }],
+          },
+          {
+            jsPlugins: [
+              {
+                name: "starship-effect",
+                specifier: new URL("../effect/plugin.ts", import.meta.url).pathname,
+              },
+            ],
+          },
+        ),
+        files: {
+          "package.json": ROOT("apps/*", "packages/*", "tooling/*"),
+          "tsconfig.json": TSCONFIG,
+          ".source/workflows/oracles.ts":
+            'import { defineWorkflow } from "@tanstack-source/ci";\nexport default defineWorkflow("ci");\n',
+          "apps/api/package.json": pkg("@acme/api"),
+          "apps/api/src/index.ts": lines(
+            'import { route } from "@acme/wire";',
+            "declare const HttpRouter: { add(m: string, p: string, h: unknown): void };",
+            "declare const Effect: { catch(fn: () => void): unknown };",
+            "declare const media: { pipe(op: unknown): unknown };",
+            'HttpRouter.add("GET", "/media/*", media.pipe(Effect.catch(() => undefined)));',
+            "export const ok = route;",
+          ),
+          "apps/web/package.json": pkg("@acme/web"),
+          "apps/web/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const ok = route;\n',
+          "packages/orders/package.json": pkg("@acme/orders"),
+          "packages/orders/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const bad = route;\n',
+          "packages/model/package.json": pkg("@acme/model"),
+          "packages/model/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const bad = route;\n',
+          "packages/wire/package.json": pkg("@acme/wire"),
+          "packages/wire/src/index.ts": 'export const route = "/ok";\n',
+          "tooling/e2e/package.json": pkg("@acme/e2e"),
+          "tooling/e2e/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const ok = route;\n',
+        },
+      },
+      (diags) => {
+        expect(diags.some((diag) => diag.filename.includes(".source/"))).toBe(false);
+        expect(
+          diags.some((diag) => diag.code === "eslint-plugin-unicorn(prefer-top-level-await)"),
+        ).toBe(false);
+        expect(hitsFrom(diags, "starship(boundary-imports)")).toEqual({
+          "packages/orders/src/index.ts": 1,
+          "packages/model/src/index.ts": 1,
+        });
+        expect(
+          messageOf(diags, "starship(boundary-imports)", "packages/model/src/index.ts"),
+        ).toContain("starship/wire-isolation");
       },
     ),
   );

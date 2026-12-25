@@ -41,16 +41,16 @@ dead-code-graph:
 dependency-edges:
   package: "@stacbuild/starship"
   statement: |-
-    A dependency of a declared workspace gets the first violation in this order:
+    A declared workspace dependency gets the first violation in order:
     - tooling-no-prod-import: non-tooling needs tooling in production.
-    - domain-vendor-isolation: a domain or vendor needs another domain or vendor.
-    - kind-matrix: the target is not lower in service or ui, domain or vendor, platform, shared.
-    - ui-browser-boundary: a ui needs another kind than shared or tooling, off its server allowlist.
-    - db-owner-required: a domain or vendor without a slice needs the database package.
-    - A custom rule denies it, except a dev dependency when the rule allows tests.
-    Platform and shared may use their own kind. Tooling and undeclared sources pass.
-    Only an exact, active dependency waiver hides a finding.
-    JSON round trips change no answer.
+    - domain-vendor-isolation: domain or vendor needs another.
+    - kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.
+    - ui-browser-boundary: ui needs another kind than shared or tooling, off its allowlist.
+    - db-owner-required: domain or vendor without a slice needs the database package.
+    - wire-isolation: non-wire outside service, ui, and tooling needs a wire package.
+    - Custom rule denies it, unless it allows tests on a dev edge.
+    Platform and shared allow their kind. Tooling and undeclared sources pass.
+    Only an exact active waiver hides a finding. JSON round trips match.
   limits: >-
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
@@ -177,14 +177,13 @@ next-rung-ladder:
     - On, when the config sets its guard.
     - Missing, when the repository needs an absent guard.
     - Skipped, with a reason, otherwise.
-    The rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
+    Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
     Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.
     Oracle lock, law hygiene, e2e, prose, and context come last.
-    The ladder ignores oracle files in a service or ui.
+    The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or ui workspaces.
     The next rung is the first missing one, or nothing.
-    - It carries a layer, a skill, and a verify command.
-    - It adds the peer install when oracle peers are missing.
-    - Its snippet has no comments and takes sizes from the repository.
+    - It carries a layer, skill, verify command, and any missing oracle install.
+    - Its snippet has no comments and takes repo sizes.
   limits: >-
     One to 24 repositories per history, each with one to four workspaces over a
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
@@ -225,17 +224,17 @@ starship-config-decode:
   statement: |-
     A valid config becomes plain data that keeps every option.
     Any of these throws a schema error:
-    - Neither the core pack nor boundaries.
-    - A pack, custom rule id, or zone repeats. A key is unknown.
-    - A database slice sits outside domain and vendor, or lacks its pack.
-    - A ui boundary sits on another kind than ui.
-    - A zone names an undeclared zone.
-    - A name, path, pattern, or allowed term is malformed. A needed list is empty.
-    - A strict rule selects nothing, or anything but platform and tooling.
-    - A statement limit, word limit, budget, or cap is below 1.
-    - A custom rule takes a starship id or denies nothing.
-    - An external import ban lists no package.
-    - The e2e pack names no workspace, an undeclared or non-tooling one, or undeclared coverage.
+    - Neither core nor boundaries.
+    - A repeated pack, rule id, or zone, or an unknown key.
+    - A database slice outside domain and vendor, or lacking its pack.
+    - A ui boundary outside ui, or a wire flag outside shared.
+    - A zone naming an undeclared zone.
+    - A malformed name, path, pattern, or allowed term, or an empty needed list.
+    - A strict rule selecting nothing, or anything but platform and tooling.
+    - A statement limit, word limit, budget, or cap below 1.
+    - A custom rule taking a starship id or denying nothing.
+    - An external import ban with no package.
+    - An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,

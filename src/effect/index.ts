@@ -30,6 +30,10 @@ export const EFFECT_RULES = {
   "starship-effect/prefer-inferred-service": "error",
   "starship-effect/one-http-api-group": "error",
   "starship-effect/http-api-error-reporter-ignore": "error",
+  "starship-effect/no-raw-crypto": "error",
+  "starship-effect/no-raw-fetch": "error",
+  "starship-effect/prefer-effect-stdlib": "error",
+  "starship-effect/no-http-api-below-shell": "error",
 } as const;
 
 export function createEffectJsPlugin(): EffectJsPluginDescriptor {

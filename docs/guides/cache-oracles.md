@@ -146,13 +146,20 @@ service. Import the `oracleCache` step instead:
    });
    ```
 
-2. Pin the import to its commit. This writes `.source/src.lock`:
+2. Pin the import to its commit. This writes `.source/src.lock` and generates local `.source/.modules/` and `.source/tsconfig.json` files:
 
    ```sh
    src ci update --pin
    ```
 
-3. Check the workflow, then commit it with the lock:
+3. Ignore the generated local files in `.gitignore` so only `.source/src.lock` and `.source/workflows/*` are committed:
+
+   ```text
+   .source/.modules/
+   .source/tsconfig.json
+   ```
+
+4. Check the workflow, then commit it with the lock and `.gitignore`:
 
    ```sh
    src ci plan
@@ -165,7 +172,10 @@ editor.
 ### Rules for the step
 
 - **Run the oracles on pushes to `main`.** A new branch starts from the cache of `main`. Without a
-  run on `main`, the first run of every pull request starts empty.
+  run on `main`, the first run of every pull request starts empty. On TanStack Source, a pull request
+  that reuses a cache from `main` (`reusedFrom`) does not automatically promote that cache onto
+  `branch:main` when merged, so keep `push({ branches: ["main"] })` so `main` populates its own cache
+  after merge.
 - **Use the tag of the version you install.** When you upgrade `@stacbuild/starship`, change the
   tag too. On TanStack Source, run `src ci update --pin` again.
 - **Give each oracle job its own `key`.** Two jobs or matrix legs with the same key replace each

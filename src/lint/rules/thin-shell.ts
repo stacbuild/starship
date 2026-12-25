@@ -1,6 +1,6 @@
 import { basename, dirname, extname, resolve } from "node:path";
 import type { StarshipKind } from "../../core/index.ts";
-import { formatOxlintMessage, matchGlob, matchGlobWithin, SHELL_KINDS } from "../../core/index.ts";
+import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
 import { Schema } from "effect";
 import {
   GUARDS_SCHEMA_PROPERTY,
@@ -12,11 +12,13 @@ import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { functionName } from "./branches.ts";
+import type { ComplexitySite } from "./cognitive.ts";
 import { complexityOf, complexitySites, formatComplexitySites } from "./cognitive.ts";
 import {
   cachedOptions,
   isLintedFile,
   owningWorkspace,
+  packageRelative,
   repoRelative,
   SCOPE_SCHEMA_PROPERTIES,
   ScopeFields,
@@ -49,6 +51,7 @@ type ShellCap = {
 type Problem = {
   readonly line: number;
   readonly detail: string;
+  readonly sites: ReadonlyArray<ComplexitySite>;
 };
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ThinShellOptions));
@@ -99,10 +102,18 @@ function rulesModule(rel: string): string {
   return parent === "." ? name : `${parent}/${name}`;
 }
 
+const ANY_PURE_PACKAGE = "in a domain, vendor, platform, or shared package";
+
 function decisionHome(options: ThinShellOptions, rel: string): string {
-  const kind = kindOf(options, rel);
-  if (kind !== undefined && SHELL_KINDS.includes(kind)) {
-    return "in a domain, vendor, platform, or shared package";
+  const workspace = owningWorkspace(options.workspaces, rel);
+  if (workspace?.kind === "service") {
+    return ANY_PURE_PACKAGE;
+  }
+  if (workspace?.kind === "ui") {
+    const path = packageRelative(workspace, rel);
+    return (workspace.uiServerPaths ?? []).some((glob) => matchGlobWithin(glob, path))
+      ? ANY_PURE_PACKAGE
+      : "in a shared package";
   }
   const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
   const target = rulesModule(rel);
@@ -111,11 +122,36 @@ function decisionHome(options: ThinShellOptions, rel: string): string {
     : "outside the thin-shell paths";
 }
 
+const JSX_FILE = /\.[jt]sx$/i;
+
+const SPLIT_SECTIONS =
+  "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules.";
+
+const EXTRACT_VIEW_RULES =
+  "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents.";
+
+const isSlot = (site: ComplexitySite): boolean => site.jsx === true;
+
+const UI_JSX_FIX =
+  "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.";
+
+function isUiJsx(
+  rel: string,
+  options: ThinShellOptions,
+  sites: ReadonlyArray<ComplexitySite>,
+): boolean {
+  return kindOf(options, rel) === "ui" && (JSX_FILE.test(rel) || sites.some(isSlot));
+}
+
 function decisionSentence(
   name: string,
   rel: string,
   options: ThinShellOptions,
+  sites: ReadonlyArray<ComplexitySite>,
 ): ReadonlyArray<string> {
+  if (isUiJsx(rel, options, sites)) {
+    return [sites.length > 0 && sites.every(isSlot) ? SPLIT_SECTIONS : EXTRACT_VIEW_RULES];
+  }
   const base = decisionBaseName(name);
   return base === undefined
     ? []
@@ -162,12 +198,15 @@ export const thinShell: RuleDefinition = {
         ? undefined
         : {
             line,
+            sites,
             detail: `${subject} in ${rel} has cognitive complexity ${complexity}, over its thin-shell ${cap.label} of ${cap.max}. ${formatComplexitySites(sites)}`,
           };
     };
-    const messageOf = (detail: string): string =>
+    const messageOf = (detail: string, sites: ReadonlyArray<ComplexitySite>): string =>
       withGuardNote(
-        formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
+        isUiJsx(rel, options, sites)
+          ? `${detail} [care] ${UI_JSX_FIX} (run \`starship explain starship/thin-shell\`)`
+          : formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
         "starship/thin-shell",
         options.guards,
         rel,
@@ -176,8 +215,11 @@ export const thinShell: RuleDefinition = {
       const name = functionName(fn);
       const problem = problemOf(fn, `\`${name}\``);
       if (problem !== undefined) {
-        const detail = [problem.detail, ...decisionSentence(name, rel, options)].join(" ");
-        context.report({ node: fn, message: messageOf(detail) });
+        const detail = [
+          problem.detail,
+          ...decisionSentence(name, rel, options, problem.sites),
+        ].join(" ");
+        context.report({ node: fn, message: messageOf(detail, problem.sites) });
       }
     };
     return {
@@ -185,7 +227,10 @@ export const thinShell: RuleDefinition = {
         const problem = problemOf(program, "Top-level code");
         if (problem !== undefined) {
           const at = { line: problem.line, column: 0 };
-          context.report({ loc: { start: at, end: at }, message: messageOf(problem.detail) });
+          context.report({
+            loc: { start: at, end: at },
+            message: messageOf(problem.detail, problem.sites),
+          });
         }
       },
       FunctionDeclaration: check,

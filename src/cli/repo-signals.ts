@@ -10,6 +10,7 @@ import {
   isSourceFile,
   isTestSupportFile,
   matchGlob,
+  matchPackagePattern,
 } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, listRepoFiles, ownerDir } from "../dag/index.ts";
@@ -130,7 +131,7 @@ export function repoSignals(
       dependencies,
       serverPaths: serverPathsOf(root, workspace.dir),
       e2e:
-        dependencies.includes("@playwright/test") ||
+        dependencies.some((name) => name === "e2e" || matchPackagePattern("@e2e-dev/*", name)) ||
         E2E_DIRS.some((glob) => matchGlob(glob, workspace.dir)),
       oracleFiles: oracleOwners.filter((owner) => owner === workspace.dir).length,
     };

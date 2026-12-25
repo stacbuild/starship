@@ -8,6 +8,8 @@ import type {
   CustomRulesPack,
   DatabasePack,
   DeadCodePack,
+  E2eDisabledPack,
+  E2eEnabledPack,
   E2ePack,
   EffectPack,
   ExternalImportsPack,
@@ -53,6 +55,9 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
     ...(decl.ui === undefined || decl.kind === "ui"
       ? []
       : [`"${key}": "ui" is allowed only on kind "ui", not "${decl.kind}"`]),
+    ...(decl.wire === undefined || decl.kind === "shared"
+      ? []
+      : [`"${key}": "wire" is allowed only on kind "shared", not "${decl.kind}"`]),
     ...zoneProblems(key, decl.zones ?? []),
   ];
 }
@@ -97,7 +102,7 @@ function strictRuleProblems(
   ];
 }
 
-function coveragePackages(coverage: E2ePack["coverage"]): ReadonlyArray<string> {
+function coveragePackages(coverage: E2eEnabledPack["coverage"]): ReadonlyArray<string> {
   return !Predicate.isObject(coverage)
     ? []
     : [
@@ -108,6 +113,9 @@ function coveragePackages(coverage: E2ePack["coverage"]): ReadonlyArray<string> 
 }
 
 function e2eProblems(pack: E2ePack, declared: Declared): ReadonlyArray<string> {
+  if ("disabled" in pack) {
+    return [];
+  }
   return [
     ...pack.workspaces.flatMap((name) => {
       const kind = declared.get(name)?.kind;
@@ -231,5 +239,8 @@ export const Starship = {
     pack: "ioWalls",
     ...options,
   }),
-  e2e: (options: Omit<E2ePack, "pack">): E2ePack => ({ pack: "e2e", ...options }),
+  e2e: (options: Omit<E2eEnabledPack, "pack"> | Omit<E2eDisabledPack, "pack">): E2ePack => ({
+    pack: "e2e",
+    ...options,
+  }),
 };

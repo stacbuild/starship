@@ -59,6 +59,7 @@ export const E2E_RULE_META = {
 
 export type E2eReport = {
   readonly workspaces: number;
+  readonly disabled?: string | undefined;
   readonly targets: number | undefined;
   readonly covered: number;
   readonly exempt: number;
@@ -181,12 +182,22 @@ function coverageTargets(
       configFinding(`Starship.e2e coverage.${what} names ${name}, which no workspace resolves to`),
     );
   };
+  const empty = (what: string, detail: string): void => {
+    findings.push(
+      configFinding(
+        `Starship.e2e coverage.${what} discovered 0 ${detail}, so the step would check nothing`,
+      ),
+    );
+  };
   if (coverage.api !== undefined) {
     const files = packageFiles(sources, policy, coverage.api.package, undefined);
+    const found = apiTargets(files ?? []);
     if (files === undefined) {
       missing("api", coverage.api.package);
+    } else if (found.length === 0) {
+      empty("api", `HttpApiEndpoint targets in ${coverage.api.package}`);
     }
-    for (const target of apiTargets(files ?? [])) {
+    for (const target of found) {
       targets.push({
         id: target.id,
         label: `${target.id} (${target.path})`,
@@ -201,10 +212,13 @@ function coverageTargets(
   if (coverage.routes !== undefined) {
     const dir = coverage.routes.dir ?? "src/routes";
     const files = packageFiles(sources, policy, coverage.routes.package, dir);
+    const found = routeTargets(files ?? []);
     if (files === undefined) {
       missing("routes", coverage.routes.package);
+    } else if (found.length === 0) {
+      empty("routes", `route targets in ${coverage.routes.package} under ${dir}`);
     }
-    for (const target of routeTargets(files ?? [])) {
+    for (const target of found) {
       targets.push({
         id: target.path,
         label: `route ${target.path}`,
@@ -226,6 +240,8 @@ function coverageTargets(
           `Starship.e2e coverage.unions names ${union.export}, which no production file of ${union.package} declares as a module-level const`,
         ),
       );
+    } else if (found.tags.length === 0) {
+      empty("unions", `Schema.TaggedStruct tags in ${union.export} of ${union.package}`);
     }
     for (const tag of found?.tags ?? []) {
       targets.push({
@@ -236,7 +252,7 @@ function coverageTargets(
       });
     }
   }
-  const unique = new Map(targets.map((target) => [target.id, target]));
+  const unique = new Map(targets.map((target) => [target.label, target]));
   return { targets: [...unique.values()], findings };
 }
 
@@ -245,7 +261,12 @@ function judgeCoverage(
   exempt: E2eCoverageConfig["exempt"],
 ): ReadonlyArray<PolicyFinding> {
   const exemptions = new Map((exempt ?? []).map((entry) => [entry.target, entry]));
-  const byId = new Map(report.targets.map((target) => [target.id, target]));
+  const byId = new Map(
+    [
+      ...report.targets.filter(({ covered }) => covered),
+      ...report.targets.filter(({ covered }) => !covered),
+    ].map((target) => [target.id, target]),
+  );
   return [
     ...report.findings,
     ...report.targets.flatMap((target) =>
@@ -288,6 +309,16 @@ export function checkE2e(
   policy: CompiledPolicy,
   files: ReadonlyArray<string>,
 ): E2eReport {
+  if ("disabled" in pack) {
+    return {
+      workspaces: 0,
+      disabled: pack.why,
+      targets: undefined,
+      covered: 0,
+      exempt: 0,
+      findings: [],
+    };
+  }
   const sources: Sources = {
     root,
     files,
@@ -338,6 +369,12 @@ function indent(text: string): string {
 }
 
 export function e2eSection(report: E2eReport): Section {
+  if (report.disabled !== undefined) {
+    return {
+      lines: [`✓ e2e: disabled (${report.disabled})`],
+      failures: 0,
+    };
+  }
   if (report.findings.length === 0) {
     const coverage =
       report.targets === undefined

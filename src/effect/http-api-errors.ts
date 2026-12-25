@@ -1,25 +1,24 @@
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
-import {
-  classMembers,
-  memberAccess,
-  propertyName,
-  TEST_FILE_PATTERN,
-  unwrapTypes,
-} from "./rule.ts";
+import { classMembers, memberAccess, propertyName, unwrapTypes } from "./rule.ts";
+import { isTestOrTestkit } from "./scope.ts";
 
 const STATUS_KEY = "httpApiStatus";
 
 const SERVER_FAULT_STATUS = 500;
 
-const TESTKIT_FILE_PATTERN = /\.testkit\.(?:[cm]?[jt]s|[jt]sx)$/i;
-
-type EffectNames = {
+export type EffectNames = {
+  readonly module: string;
   readonly namespaces: Set<string>;
-  readonly members: Set<string>;
+  readonly members: Map<string, string>;
 };
 
-function collectImports(node: AstNode, module: string, member: string, names: EffectNames): void {
+export function effectNames(module: string, namespaces: ReadonlyArray<string> = []): EffectNames {
+  return { module, namespaces: new Set(namespaces), members: new Map() };
+}
+
+export function collectImports(node: AstNode, names: EffectNames): void {
+  const { module } = names;
   const source = propertyName(node.source);
   const subpath = `effect/${module}`;
   if (node.importKind === "type" || (source !== "effect" && source !== subpath)) {
@@ -37,18 +36,19 @@ function collectImports(node: AstNode, module: string, member: string, names: Ef
       }
     } else if (source === "effect" && imported === module) {
       names.namespaces.add(local);
-    } else if (source === subpath && imported === member) {
-      names.members.add(local);
+    } else if (source === subpath && imported !== undefined) {
+      names.members.set(local, imported);
     }
   }
 }
 
-function namesMember(node: AstNode | undefined, member: string, names: EffectNames): boolean {
-  if (node?.type === "Identifier") {
-    return names.members.has(node.name ?? "");
+export function memberOf(node: AstNode | null | undefined, names: EffectNames): string | undefined {
+  const inner = unwrapTypes(node);
+  if (inner?.type === "Identifier") {
+    return names.members.get(inner.name ?? "");
   }
-  const access = memberAccess(node);
-  return access !== undefined && access.prop === member && names.namespaces.has(access.obj);
+  const access = memberAccess(inner);
+  return access !== undefined && names.namespaces.has(access.obj) ? access.prop : undefined;
 }
 
 function numericValue(
@@ -77,30 +77,38 @@ function collectNumberConstants(node: AstNode, constants: Map<string, number>): 
   }
 }
 
+const ANNOTATIONS_ARGUMENT: ReadonlyMap<string, number> = new Map([
+  ["TaggedError", 2],
+  ["Error", 1],
+]);
+
+export function httpStatusProperty(
+  superClass: AstNode | null | undefined,
+  schema: EffectNames,
+): AstNode | undefined {
+  const declared = unwrapTypes(superClass);
+  const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
+  const constructor =
+    factory?.type === "CallExpression" ? memberOf(factory.callee, schema) : undefined;
+  const index = ANNOTATIONS_ARGUMENT.get(constructor ?? "");
+  const object = index === undefined ? undefined : unwrapTypes(declared?.arguments?.[index]);
+  return object?.type === "ObjectExpression"
+    ? ((object.properties ?? []).find(
+        (entry) =>
+          entry?.type === "Property" &&
+          entry.computed !== true &&
+          propertyName(entry.key) === STATUS_KEY,
+      ) ?? undefined)
+    : undefined;
+}
+
 function statusRequirement(
   superClass: AstNode | null | undefined,
   schema: EffectNames,
   constants: ReadonlyMap<string, number>,
 ): string | undefined {
-  const declared = unwrapTypes(superClass);
-  const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
-  if (
-    factory?.type !== "CallExpression" ||
-    !namesMember(unwrapTypes(factory.callee), "TaggedError", schema)
-  ) {
-    return undefined;
-  }
-  const object = unwrapTypes(declared?.arguments?.[2]);
-  if (object?.type !== "ObjectExpression") {
-    return undefined;
-  }
-  const property = (object.properties ?? []).find(
-    (entry) =>
-      entry?.type === "Property" &&
-      entry.computed !== true &&
-      propertyName(entry.key) === STATUS_KEY,
-  );
-  if (property === undefined || property === null) {
+  const property = httpStatusProperty(superClass, schema);
+  if (property === undefined) {
     return undefined;
   }
   const status =
@@ -118,7 +126,7 @@ function ignoresReporter(node: AstNode, reporter: EffectNames): boolean {
       member.type === "PropertyDefinition" &&
       member.static !== true &&
       member.computed === true &&
-      namesMember(unwrapTypes(member.key), "ignore", reporter) &&
+      memberOf(member.key, reporter) === "ignore" &&
       value?.type === "Literal" &&
       value.value === true
     );
@@ -130,16 +138,16 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError that declares an httpApiStatus below 500 (or an unreadable dynamic status), so expected client responses never reach the error reporter as crashes while 5xx faults stay reported.",
+        "Require `override readonly [ErrorReporter.ignore] = true` on every Schema.TaggedError and Schema.Error that declares an httpApiStatus below 500 (or an unreadable dynamic status), so expected client responses never reach the error reporter as crashes while 5xx faults stay reported.",
     },
     schema: [],
   },
   create(context) {
-    if (TEST_FILE_PATTERN.test(context.filename) || TESTKIT_FILE_PATTERN.test(context.filename)) {
+    if (isTestOrTestkit(context.filename)) {
       return {};
     }
-    const schema: EffectNames = { namespaces: new Set(), members: new Set() };
-    const reporter: EffectNames = { namespaces: new Set(), members: new Set() };
+    const schema = effectNames("Schema");
+    const reporter = effectNames("ErrorReporter");
     const constants = new Map<string, number>();
     const check = (node: AstNode): void => {
       const label = statusRequirement(node.superClass, schema, constants);
@@ -156,8 +164,8 @@ export const httpApiErrorReporterIgnore: RuleDefinition = {
     };
     return {
       ImportDeclaration(node) {
-        collectImports(node, "Schema", "TaggedError", schema);
-        collectImports(node, "ErrorReporter", "ignore", reporter);
+        collectImports(node, schema);
+        collectImports(node, reporter);
       },
       VariableDeclaration(node) {
         collectNumberConstants(node, constants);

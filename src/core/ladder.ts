@@ -119,7 +119,7 @@ type Rung = {
   readonly verify: string;
   readonly on: (facts: Facts) => boolean;
   readonly applies?: { readonly when: (facts: Facts) => boolean; readonly reason: string };
-  readonly edit?: (facts: Facts) => Edit;
+  readonly edit?: (facts: Facts) => Edit | undefined;
   readonly install?: (facts: Facts) => string | undefined;
 };
 
@@ -419,20 +419,26 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "e2e",
     layer: "specs",
-    why: "An E2E workspace exists without Starship.e2e(), so its tests can import internals and retry.",
+    why: "A service or ui workspace needs black-box E2E tests with Starship.e2e() (or an explicit disabled opt-out), so real journeys run without retries or internal imports.",
     skill: "starship-architecture",
     verify: "starship check --only e2e",
     on: tagged("e2e"),
     applies: {
-      when: ({ signals }) => signals.workspaces.some(({ e2e }) => e2e),
-      reason: "no E2E workspace or @playwright/test dependency",
+      when: ({ signals }) =>
+        signals.workspaces.some(({ e2e }) => e2e) || signals.workspaces.some(isShell),
+      reason: "no E2E workspace and no service or ui workspace",
     },
-    edit: ({ signals }) => ({
-      at: "packs",
-      snippet: `Starship.e2e({ workspaces: [${quoted(
-        signals.workspaces.filter(({ e2e }) => e2e).map(({ name }) => name),
-      )}], coverage: false }),`,
-    }),
+    edit: ({ signals }) => {
+      const e2eWorkspaces = signals.workspaces.filter(({ e2e }) => e2e);
+      return e2eWorkspaces.length === 0
+        ? undefined
+        : {
+            at: "packs",
+            snippet: `Starship.e2e({ workspaces: [${quoted(
+              e2eWorkspaces.map(({ name }) => name),
+            )}], coverage: false }),`,
+          };
+    },
   },
   {
     id: "prose",
@@ -491,8 +497,9 @@ function objectiveOf(rung: Rung, facts: Facts): RungObjectiveInput {
     verify: rung.verify,
   };
   const install = rung.install?.(facts);
-  if (rung.edit !== undefined) {
-    draft.config = { file: "starship.config.ts", ...rung.edit(facts) };
+  const edit = rung.edit?.(facts);
+  if (edit !== undefined) {
+    draft.config = { file: "starship.config.ts", ...edit };
   }
   if (install !== undefined) {
     draft.install = install;
