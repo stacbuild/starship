@@ -1,5 +1,4 @@
 import { dirname, resolve } from "node:path";
-import type { RuleMeta } from "../../core/index.ts";
 import {
   formatOxlintMessage,
   matchModulePattern,
@@ -52,25 +51,6 @@ const TIMER_HOLDERS: ReadonlySet<string> = new Set(["globalThis", "window", "sel
 const INTERNAL_KINDS: ReadonlySet<string> = new Set(["domain", "vendor", "service", "ui"]);
 
 const PLAYWRIGHT_PACKAGES: ReadonlyArray<string> = ["playwright", "@playwright/*"];
-
-export const E2E_NO_PLAYWRIGHT_META: RuleMeta = {
-  id: "starship/e2e-no-playwright",
-  why: "Starship standardizes E2E tests on `e2e` (e2e.com) with the `@e2e-dev/web` engine; a Playwright import brings a second runner whose config, retries, and reports the `e2e run` gate never sees.",
-  ways: [
-    {
-      safety: "care",
-      text: 'Import `expect` from "e2e" and `test` from "@e2e-dev/web", or from a `test.extend` fixture built on it.',
-    },
-    {
-      safety: "care",
-      text: "Move playwright.config.ts settings to e2e.config.ts (`satisfies E2EConfig`, `retries: 0`), run the tests with `e2e run`, and remove the Playwright packages from package.json.",
-    },
-  ],
-  example: {
-    finding: 'import { expect, test } from "@playwright/test"',
-    fixed: 'import { expect } from "e2e"; import { test } from "@e2e-dev/web"',
-  },
-};
 
 const E2eImportOptions = Schema.Struct({
   ...ScopeFields,
@@ -323,7 +303,7 @@ export const e2eNoPlaywright: RuleDefinition = {
           node,
           message: formatOxlintMessage(
             `E2E tests run on e2e and @e2e-dev/web, not Playwright (\`${specifier}\`).`,
-            E2E_NO_PLAYWRIGHT_META,
+            LINT_RULE_META["starship/e2e-no-playwright"],
           ),
         });
       }

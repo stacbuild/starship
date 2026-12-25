@@ -358,6 +358,7 @@ function e2eOverrides(
             "starship/no-real-timers-in-tests": "off",
             "starship/e2e-no-retries": "error",
             "starship/e2e-no-blind-sleeps": "error",
+            "starship/e2e-no-playwright": "error",
             "starship/e2e-no-internal-imports": [
               "error",
               definedFields({

@@ -986,6 +986,7 @@ describe("starship lint plugin rules", () => {
             {
               pack: "ambientEnv",
               allow: ["@example/host", { kind: ["tooling"] }],
+              allowPaths: ["packages/orders/standalone.mjs"],
               envModules: [{ source: "cloudflare:workers", imports: ["env"] }],
             },
           ],
@@ -1020,6 +1021,7 @@ describe("starship lint plugin rules", () => {
             "",
           ].join("\n"),
           "packages/orders/orders.test.ts": "export const t = process.env.CI;\n",
+          "packages/orders/standalone.mjs": "export const standalone = process.env.CI;\n",
           "packages/host/package.json": pkg("@example/host"),
           "packages/host/env.ts": 'export { env } from "cloudflare:workers";\n',
           "packages/tools/package.json": pkg("@example/tools"),
@@ -1047,6 +1049,7 @@ describe("starship lint plugin rules", () => {
         for (const file of [
           "packages/orders/clean.ts",
           "packages/orders/orders.test.ts",
+          "packages/orders/standalone.mjs",
           "packages/host/env.ts",
           "packages/tools/env.ts",
         ]) {
@@ -2563,13 +2566,12 @@ describe("E2E workspaces", () => {
           "tsconfig.json": TSCONFIG,
           "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
           "tooling/e2e/package.json": pkg("@example/e2e"),
-          "tooling/e2e/playwright.config.ts":
-            "export default { retries: 2, use: { trace: 'on' } };\n",
+          "tooling/e2e/e2e.config.ts": "export default { retries: 2, targets: [] };\n",
           "tooling/e2e/zero.ts":
             "export const config = { retries: 0, retry: 0 as const, repeats: 0, repeatEach: 1 };\n",
-          "tooling/e2e/playwright.repeat.config.ts": lines(
+          "tooling/e2e/e2e.repeat.config.ts": lines(
             "export default {",
-            "  projects: [{ name: 'a', repeatEach: 3 }, { name: 'b', repeatEach: 0 }],",
+            "  targets: [{ name: 'a', repeatEach: 3 }, { name: 'b', repeatEach: 0 }],",
             "};",
           ),
           "tooling/e2e/src/effect.e2e.test.ts": lines(
@@ -2591,7 +2593,9 @@ describe("E2E workspaces", () => {
           ),
           "tooling/e2e/src/inside.testkit.ts": "export const inside = 1;\n",
           "tooling/e2e/src/checkout.e2e.test.ts": lines(
-            'import { expect, test } from "@playwright/test";',
+            'import { expect } from "e2e";',
+            'import { test } from "@e2e-dev/web";',
+            'import { test as legacyPw } from "@playwright/test";',
             'import { setTimeout as wait } from "node:timers/promises";',
             'import { Effect } from "effect";',
             'import { orders } from "@example/orders";',
@@ -2610,7 +2614,7 @@ describe("E2E workspaces", () => {
             "  await expect.poll(() => 1).toBe(1);",
             '  await page.locator("x").waitFor();',
             "  AbortSignal.timeout(100);",
-            "  expect([wait, orders, api, model, tables, pool, outside, inside]).toBeDefined();",
+            "  expect([legacyPw, wait, orders, api, model, tables, pool, outside, inside]).toBeDefined();",
             "});",
           ),
           "tooling/e2e/src/doubles.e2e.test.ts": lines(
@@ -2633,15 +2637,18 @@ describe("E2E workspaces", () => {
       },
       (diags) => {
         expect(hitsFrom(diags, "starship(e2e-no-retries)")).toEqual({
-          "tooling/e2e/playwright.config.ts": 1,
-          "tooling/e2e/playwright.repeat.config.ts": 2,
+          "tooling/e2e/e2e.config.ts": 1,
+          "tooling/e2e/e2e.repeat.config.ts": 2,
           "tooling/e2e/src/checkout.e2e.test.ts": 1,
         });
         expect(
           diags
-            .filter((diag) => diag.filename === "tooling/e2e/playwright.repeat.config.ts")
+            .filter((diag) => diag.filename === "tooling/e2e/e2e.repeat.config.ts")
             .every((diag) => diag.message.includes("`repeatEach` must be 1.")),
         ).toBe(true);
+        expect(hitsFrom(diags, "starship(e2e-no-playwright)")).toEqual({
+          "tooling/e2e/src/checkout.e2e.test.ts": 1,
+        });
         expect(hitsFrom(diags, "starship(e2e-no-blind-sleeps)")).toEqual({
           "tooling/e2e/src/checkout.e2e.test.ts": 5,
           "tooling/e2e/src/effect.e2e.test.ts": 3,
