@@ -491,7 +491,7 @@ describe("@stacbuild/starship/cli", () => {
       expect(explained.stdout).toBe(`${formatRuleExplanation(meta)}\n`);
     }
     expect(runCli(["explain", "starship/file-size"], dir).stdout).toContain(
-      "  fix:\n    [care] Move I/O out of the file: database queries to src/repo/",
+      "  fix:\n    [care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/",
     );
 
     const custom = runCli(["explain", "acme/no-wire-in-model"], dir);

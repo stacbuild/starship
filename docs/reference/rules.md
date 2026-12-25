@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 100 rules, grouped below by the export that reports them.
+Starship ships 106 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -8,13 +8,13 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 | Module | Rules |
 | :--- | ---: |
-| `@stacbuild/starship/core` | 24 |
+| `@stacbuild/starship/core` | 25 |
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 25 |
+| `@stacbuild/starship/lint` | 26 |
 | `@stacbuild/starship/lint preset` | 1 |
-| `@stacbuild/starship/effect` | 12 |
+| `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 11 |
 
@@ -142,12 +142,29 @@ Fixes:
 
 - `[safe]` Keep ORM imports in test files only.
 - `[care]` Move the query into the domain package that owns the table.
+- `[care]` For local-first browser storage, return pure { sql, params } query plans from a shared package and run them through a thin worker executor.
 
 Example:
 
 ```text
 finding: @acme/api imports drizzle-orm
 fixed:   @acme/api calls @acme/orders, which runs the query.
+```
+
+### `starship/wire-isolation`
+
+A wire package holds the external HTTP, MCP, or event contract that shells expose; packages below service and ui, and non-wire shared packages, stay decoupled from it so domain and model code can change without breaking clients.
+
+Fixes:
+
+- `[safe]` Import the shared value or schema from a non-wire shared model package instead.
+- `[care]` Return a plain domain or model value and map it to the wire contract inside the service or ui shell.
+
+Example:
+
+```text
+finding: @acme/orders (domain) depends on @acme/wire (wire)
+fixed:   @acme/orders imports shared types from @acme/model, and @acme/api maps results to @acme/wire.
 ```
 
 ### `starship/ui-browser-boundary`
@@ -672,17 +689,17 @@ fixed:   program.pipe(Effect.provide(Mailer.layerFake))
 
 ### `starship/no-real-timers-in-tests`
 
-Tests that wait for real time are slow and flaky; TestClock makes time deterministic.
+Tests that wait for real time (including live-clock Effect.sleep or Effect.delay outside TestClock) are slow and flaky; TestClock makes time deterministic.
 
 Fixes:
 
-- `[safe]` Advance TestClock instead of arming a real timer.
+- `[safe]` Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock.
 - `[care]` Use the repository's Bun test helper instead of @effect/vitest.
 
 Example:
 
 ```text
-finding: await Bun.sleep(1000)
+finding: await Effect.runPromise(Effect.sleep("1 second"))
 fixed:   yield* TestClock.adjust("1 second")
 ```
 
@@ -805,7 +822,7 @@ Configuration enters through the composition root, so a package's behavior never
 Fixes:
 
 - `[care]` Read the value through an Effect Config or a service the composition root provides.
-- `[person]` Ask the owner to add the package to the ambientEnv allow list.
+- `[person]` Ask the owner to add a narrow file path to ambientEnv allowPaths (for a standalone script), or add a host package to allow.
 
 Example:
 
@@ -836,7 +853,8 @@ A file over its budget holds more than one concern, so agents load code they do 
 
 Fixes:
 
-- `[care]` Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it.
+- `[care]` In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.
+- `[care]` In service workspaces, split runtime wiring, ports, and route or job handlers into focused modules; in ui workspaces, split components or hooks and extract pure logic into shared.
 - `[care]` Split the remaining module along its domain nouns, one concept and one HttpApiGroup per file, named after what it owns, never types.ts, helpers.ts, utils.ts, or a -part2 file.
 - `[person]` Ask the owner to change the budget in starship.config.ts, or to record a sunset waiveLint entry while the split lands.
 
@@ -854,6 +872,7 @@ Service and ui code is a shell: it calls ports, decodes results, and hands value
 Fixes:
 
 - `[care]` Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.
+- `[care]` In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.
 - `[care]` Flatten the nesting that is left: return early, and map over data instead of branching inside loops.
 - `[person]` Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.
 
@@ -866,13 +885,13 @@ fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an or
 
 ### `starship/no-pure-modules-in-shell`
 
-Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
+Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
 
 Fixes:
 
-- `[care]` Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there.
+- `[care]` Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically.
 - `[care]` Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.
-- `[person]` Ask the owner for a sunset waiveLint entry while the move lands.
+- `[person]` Ask the owner to add a browser adapter package to Starship.thinShell({ browserPackages }), or record a sunset waiveLint entry while the move lands.
 
 Example:
 
@@ -889,7 +908,7 @@ Fixes:
 
 - `[safe]` Change an import used only for types to `import type`.
 - `[care]` Move the code that reaches the database into src/repo/, or the code that speaks HTTP into src/http/, behind a service the rest of the package requires.
-- `[care]` Move I/O out of a shared package into the platform, domain, or vendor package that owns it.
+- `[care]` Move I/O out of a shared package into the platform, domain, or vendor package that owns it, or return pure { sql, params } query plans from shared for a thin worker executor.
 - `[person]` Ask the owner for a sunset waiveLint entry while the move lands.
 
 Example:
@@ -1020,14 +1039,14 @@ A retry turns a flaky E2E test green and hides the fault; E2E tests run once and
 
 Fixes:
 
-- `[safe]` Set retries to 0.
+- `[safe]` Set retries to 0 in e2e.config.ts and drop --retries flags.
 - `[care]` Replace the race the retry hides with a wait for the condition, such as expect.poll or locator.waitFor().
 
 Example:
 
 ```text
-finding: test.describe.configure({ retries: 2 })
-fixed:   test.describe.configure({ retries: 0 })
+finding: export default { retries: 2 } satisfies E2EConfig
+fixed:   export default { retries: 0 } satisfies E2EConfig
 ```
 
 ### `starship/e2e-no-blind-sleeps`
@@ -1036,14 +1055,14 @@ A fixed sleep is too short on a slow run and wasted time on a fast one; an E2E t
 
 Fixes:
 
-- `[care]` Wait for the condition with expect.poll, toPass({ timeout }), or locator.waitFor().
+- `[care]` Wait for the condition with expect.poll, locator.waitFor(), or an e2e matcher.
 - `[care]` Bound a real wait with AbortSignal.timeout on the request that needs it.
 
 Example:
 
 ```text
-finding: await page.waitForTimeout(2000)
-fixed:   await expect(page.getByText("Paid")).toBeVisible()
+finding: await Bun.sleep(2000)
+fixed:   await expect(screen.getByText("Paid")).toBeVisible()
 ```
 
 ### `starship/e2e-no-internal-imports`
@@ -1061,6 +1080,22 @@ Example:
 ```text
 finding: tooling/e2e/src/checkout.e2e.test.ts imports "@acme/orders"
 fixed:   tooling/e2e/src/checkout.e2e.test.ts calls the orders endpoint through the typed API client
+```
+
+### `starship/e2e-no-playwright`
+
+Starship standardizes E2E tests on `e2e` (e2e.com) with the `@e2e-dev/web` engine; a Playwright import brings a second runner whose config, retries, and reports the `e2e run` gate never sees.
+
+Fixes:
+
+- `[care]` Import `expect` from "e2e" and `test` from "@e2e-dev/web", or from a `test.extend` fixture built on it.
+- `[care]` Move playwright.config.ts settings to e2e.config.ts (`satisfies E2EConfig`, `retries: 0`), run the tests with `e2e run`, and remove the Playwright packages from package.json.
+
+Example:
+
+```text
+finding: import { expect, test } from "@playwright/test"
+fixed:   import { expect } from "e2e"; import { test } from "@e2e-dev/web"
 ```
 
 ## `@stacbuild/starship/lint preset`
@@ -1086,11 +1121,12 @@ fixed:   type Order = { readonly id: string }
 
 ### `starship-effect/no-manual-effect-error-tag`
 
-Schema.TaggedError and Data.TaggedError own the \_tag, so a hand-written one can only drift from the class name.
+Schema.TaggedError and Data.TaggedError own the \_tag, so a hand-written one can only drift from the class name. Schema.Error defines no \_tag, so a Schema.Error that declares one is a Schema.TaggedError written by hand.
 
 Fixes:
 
 - `[safe]` Delete the \_tag field and let the tagged base class define it.
+- `[safe]` Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the \_tag field.
 - `[care]` Turn the `extends Error` class into a Schema.TaggedError.
 
 Example:
@@ -1210,20 +1246,23 @@ fixed:   yield* HttpClient.HttpClient, with FetchHttpClient.layer provided by th
 
 ### `starship-effect/no-ambient-time-or-random`
 
-Domain, shared, vendor, and non-host platform packages read time and randomness from Effect services, so TestClock and seeded tests control them. The rule bans new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators (randomBytes, randomUUID, randomInt, randomFill, generateKey, generateKeyPair, generatePrime), in tests too. Outside tests it also bans Date.parse and new Date(string), whose lenient parser accepts engine-specific formats. Deterministic crypto stays allowed: createHash, createHmac, timingSafeEqual, scrypt, pbkdf2, createCipheriv, createDecipheriv, and crypto.subtle digest, importKey, sign, verify, encrypt, and decrypt.
+Domain, shared, vendor, and non-host platform packages read time and randomness from Effect services, so TestClock and seeded tests control them. The rule bans new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators (randomBytes, randomUUID, randomInt, randomFill, generateKey, generateKeyPair, generatePrime), in tests too. Outside tests it also bans Date.parse and new Date(string), whose lenient parser accepts engine-specific formats. Random from effect replaces only Math.random(): it is not cryptographically secure, so tokens, keys, IVs, and unguessable ids come from SecureRandom in effect/crypto. starship-effect/no-raw-crypto bans the rest of node:crypto and crypto.subtle in production files.
 
 Fixes:
 
-- `[safe]` Read time from Clock or DateTime.now, parse dates with DateTime.make, and draw randomness from Random.
-- `[safe]` Decode date strings at the boundary with Schema.DateTimeUtcFromString, and build fixed dates from epoch milliseconds with new Date(ms).
-- `[care]` Take secret bytes, IVs, and UUIDs from an Effect service the composition root provides as a Layer, so tests swap in a seeded fake.
+- `[safe]` Read time from Clock or DateTime.now.
+- `[safe]` Parse dates with DateTime.make, or decode date strings at the boundary with Schema.DateTimeUtcFromString.
+- `[safe]` Draw the non-cryptographic randomness Math.random() gave from Random, which tests seed with Random.withSeed.
+- `[safe]` Take SecureRandom from effect/crypto: `yield* SecureRandom.SecureRandom`, then `uuidV4()`, `randomBytes(n)`, or `ulid`, provided by SecureRandom.layerWebCrypto or, in tests, a Layer over a seeded SecureRandom.make. Random from effect is not cryptographically secure, so never use it for tokens, keys, or unguessable ids.
+- `[care]` Generate keys with generateKey on Mac, Aead, Cipher, or KeyWrap, and key pairs with generateKeyPair on Signature, KeyAgreement, or KeyWrap, all from effect/crypto.
+- `[care]` Build fixed dates from epoch milliseconds with new Date(ms).
 - `[person]` Ask the owner to list a runtime platform package under the effect pack's hosts.
 
 Example:
 
 ```text
-finding: const now = Date.now()
-fixed:   const now = yield* Clock.currentTimeMillis
+finding: const token = crypto.randomUUID()
+fixed:   const random = yield* SecureRandom.SecureRandom; const token = yield* random.uuidV4()
 ```
 
 ### `starship-effect/prefer-inferred-service`
@@ -1260,7 +1299,7 @@ fixed:   src/orders-api.ts declares Orders, src/refunds-api.ts declares Refunds,
 
 ### `starship-effect/http-api-error-reporter-ignore`
 
-A Schema.TaggedError with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.
+A Schema.TaggedError or Schema.Error with an httpApiStatus below 500 is an expected client response, such as a 404 or a 409. Without `[ErrorReporter.ignore] = true`, Effect hands it to the error reporter, so normal refusals page people and bury real faults. Errors with a 5xx status stay up to the service so server faults can still report.
 
 Fixes:
 
@@ -1272,6 +1311,71 @@ Example:
 ```text
 finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}
 fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
+```
+
+### `starship-effect/no-raw-crypto`
+
+effect/crypto wraps WebCrypto in services with typed errors and Layers, so tests inject a double and one composition root picks the implementation. The rule bans loading node:crypto and any use of crypto.subtle in production files outside tooling packages and the effect pack's hosts. Tests and testkits keep both, so an oracle can check a service against an independent reference. Type-only imports pass.
+
+Fixes:
+
+- `[care]` Use the effect/crypto service for the job (Digest, Mac, Aead, Cipher, Kdf, Password, Signature, KeyWrap, KeyAgreement, or SecureRandom), and provide its layerWebCrypto at the composition root (Password.layer for Password) and an injected Layer in tests.
+- `[care]` Replace timingSafeEqual with Mac.timingSafeEqual, or check a tag with the Mac service's verify.
+- `[person]` Ask the owner to list a runtime package under the effect pack's hosts.
+
+Example:
+
+```text
+finding: createHash("sha256").update(bytes).digest("hex")
+fixed:   const digest = yield* Digest.Digest; const hex = yield* digest.digestHex(Digest.sha256, bytes)
+```
+
+### `starship-effect/no-raw-fetch`
+
+HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call it only while the file imports no value from effect, such as a service worker. Local bindings named fetch and methods such as worker.fetch(request) pass.
+
+Fixes:
+
+- `[care]` Call HttpClient.HttpClient from effect/http, and provide FetchHttpClient.layer at the composition root.
+- `[person]` Ask the owner to list a runtime package under the effect pack's hosts.
+
+Example:
+
+```text
+finding: Effect.tryPromise(() => fetch(url))
+fixed:   const client = yield* HttpClient.HttpClient; const response = yield* client.get(url)
+```
+
+### `starship-effect/prefer-effect-stdlib`
+
+Effect 4 ships schemas, an HTTP client, logging, dates, secure ids, retries, concurrency limits, caches, password hashing, and a CLI parser. A second library for the same job adds a dependency whose errors, time, and randomness no Layer controls. The rule bans value imports of those packages in production files outside tooling packages and the effect pack's hosts, and each finding names the replacement. Type-only imports pass.
+
+Fixes:
+
+- `[care]` Replace the package with the Effect module the finding names, then remove the dependency.
+- `[person]` Ask the owner before you replace bcrypt: Password verifies Argon2id and PBKDF2 hashes only, so stored bcrypt hashes need a migration.
+
+Example:
+
+```text
+finding: import { z } from "zod"
+fixed:   import { Schema } from "effect"
+```
+
+### `starship-effect/no-http-api-below-shell`
+
+Domain, vendor, and platform packages stay transport-neutral, so the same logic serves a queue, a CLI, or another API. The rule bans HttpApi declarations and httpApiStatus error annotations there, outside the effect pack's hosts. Once any workspace declares `wire: true`, it also covers shared packages without it, so the wire contract lives in one place. Services, ui packages, tooling, wire packages, tests, and testkits may declare them.
+
+Fixes:
+
+- `[care]` Move the HTTP API declaration or the httpApiStatus error to the shared wire package or the service, and map the domain error to it in the handler.
+- `[person]` Ask the owner to declare `wire: true` on the shared package that holds the HTTP contract.
+
+Example:
+
+```text
+finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
+fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
 ```
 
 ## `@stacbuild/starship/oracle`

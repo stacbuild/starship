@@ -3109,4 +3109,77 @@ describe("refactoring steering", () => {
       },
     ),
   );
+
+  test(
+    "ignores .source/** by default, disables unicorn/prefer-top-level-await with Starship.effect(), and enforces wire-isolation in boundary-imports",
+    linted(
+      {
+        config: starshipConfig(
+          {
+            workspaces: {
+              packages: {
+                "@acme/api": { kind: "service" },
+                "@acme/web": { kind: "ui" },
+                "@acme/orders": { kind: "domain" },
+                "@acme/model": { kind: "shared" },
+                "@acme/wire": { kind: "shared", wire: true },
+                "@acme/e2e": { kind: "tooling" },
+              },
+            },
+            packs: [{ pack: "core" }, { pack: "effect" }],
+          },
+          {
+            jsPlugins: [
+              {
+                name: "starship-effect",
+                specifier: new URL("../effect/plugin.ts", import.meta.url).pathname,
+              },
+            ],
+          },
+        ),
+        files: {
+          "package.json": ROOT("apps/*", "packages/*", "tooling/*"),
+          "tsconfig.json": TSCONFIG,
+          ".source/workflows/oracles.ts":
+            'import { defineWorkflow } from "@tanstack-source/ci";\nexport default defineWorkflow("ci");\n',
+          "apps/api/package.json": pkg("@acme/api"),
+          "apps/api/src/index.ts": lines(
+            'import { route } from "@acme/wire";',
+            "declare const HttpRouter: { add(m: string, p: string, h: unknown): void };",
+            "declare const Effect: { catch(fn: () => void): unknown };",
+            "declare const media: { pipe(op: unknown): unknown };",
+            'HttpRouter.add("GET", "/media/*", media.pipe(Effect.catch(() => undefined)));',
+            "export const ok = route;",
+          ),
+          "apps/web/package.json": pkg("@acme/web"),
+          "apps/web/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const ok = route;\n',
+          "packages/orders/package.json": pkg("@acme/orders"),
+          "packages/orders/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const bad = route;\n',
+          "packages/model/package.json": pkg("@acme/model"),
+          "packages/model/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const bad = route;\n',
+          "packages/wire/package.json": pkg("@acme/wire"),
+          "packages/wire/src/index.ts": 'export const route = "/ok";\n',
+          "tooling/e2e/package.json": pkg("@acme/e2e"),
+          "tooling/e2e/src/index.ts":
+            'import { route } from "@acme/wire";\nexport const ok = route;\n',
+        },
+      },
+      (diags) => {
+        expect(diags.some((diag) => diag.filename.includes(".source/"))).toBe(false);
+        expect(
+          diags.some((diag) => diag.code === "eslint-plugin-unicorn(prefer-top-level-await)"),
+        ).toBe(false);
+        expect(hitsFrom(diags, "starship(boundary-imports)")).toEqual({
+          "packages/orders/src/index.ts": 1,
+          "packages/model/src/index.ts": 1,
+        });
+        expect(
+          messageOf(diags, "starship(boundary-imports)", "packages/model/src/index.ts"),
+        ).toContain("starship/wire-isolation");
+      },
+    ),
+  );
 });

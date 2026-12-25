@@ -80,12 +80,13 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
 function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
   return {
     root,
-    workspaces: policy.workspaces.map(({ name, dir, kind, db, ui }) =>
+    workspaces: policy.workspaces.map(({ name, dir, kind, db, ui, wire }) =>
       definedFields({
         name,
         dir,
         kind,
         db,
+        wire,
         uiServerPaths: ui?.serverPaths === undefined ? undefined : [...ui.serverPaths],
       }),
     ),
