@@ -11,8 +11,14 @@ import {
 } from "../../core/index.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode } from "./ast.ts";
-import { isImportMeta, memberName, propertyName, unwrapTypeWrappers } from "./ast.ts";
-import { FUNCTION_TYPES, isAstNode, walkAst } from "./branches.ts";
+import {
+  isImportMeta,
+  memberName,
+  propertyName,
+  stringLiteralValue,
+  unwrapTypeWrappers,
+} from "./ast.ts";
+import { childNodes, FUNCTION_TYPES, isAstNode, walkAst } from "./branches.ts";
 import type { TopLevelValues } from "./exported-functions.ts";
 import { programBody, topLevelValues } from "./exported-functions.ts";
 import type { IoSets, ModuleUse } from "./io-modules.ts";
@@ -32,7 +38,63 @@ const RUNTIME_MODULES: ReadonlyArray<string> = ["node:*", "bun:*", "cloudflare:*
 
 const NODE_BUILTINS: ReadonlySet<string> = new Set(builtinModules);
 
-const UI_PACKAGES: ReadonlyArray<string> = ["react", "react-dom", "@tanstack/*"];
+const UI_PACKAGES: ReadonlyArray<string> = [
+  "react",
+  "react-dom",
+  "preact",
+  "solid-js",
+  "vue",
+  "svelte",
+  "next",
+  "astro",
+  "@tanstack/*",
+  "react-router",
+  "@effect/atom-react",
+  "@effect/platform-browser",
+];
+
+const BROWSER_ADAPTER_PACKAGES: ReadonlyArray<string> = [
+  "three",
+  "@effect/wa-sqlite",
+  "wa-sqlite",
+  "sql.js",
+  "@sqlite.org/*",
+  "idb",
+  "hls.js",
+  "lowlight",
+  "shiki",
+  "prismjs",
+  "highlight.js",
+  "pixi.js",
+  "babylonjs",
+  "@babylonjs/*",
+  "d3",
+  "d3-*",
+  "chart.js",
+  "recharts",
+  "echarts",
+  "leaflet",
+  "mapbox-gl",
+  "maplibre-gl",
+  "monaco-editor",
+  "codemirror",
+  "@codemirror/*",
+  "prosemirror-*",
+  "@tiptap/*",
+  "xterm",
+  "@xterm/*",
+  "pdfjs-dist",
+  "lottie-web",
+  "konva",
+  "fabric",
+];
+
+const ASSET_SPECIFIER =
+  /\.(?:wasm|css|scss|sass|less|svg|png|jpe?g|webp|avif|gif|woff2?|ttf|otf|mp3|wav|mp4|webm|glb|gltf)(?:\?.*)?$/i;
+
+const ASSET_TYPES: ReadonlySet<string> = new Set(["file", "bytes", "css"]);
+
+const EFFECT_UI_MODULE = "effect/ui";
 
 const EFFECT_HTTP_MODULE = /^effect\/(?:unstable\/)?http/;
 
@@ -81,7 +143,22 @@ const RUNTIME_GLOBALS: ReadonlySet<string> = new Set([
   "console",
   "performance",
   "caches",
-  "crypto",
+  "WebAssembly",
+  "Worker",
+  "SharedWorker",
+  "AudioContext",
+  "OfflineAudioContext",
+  "IntersectionObserver",
+  "ResizeObserver",
+  "MutationObserver",
+  "DOMParser",
+  "Image",
+  "Audio",
+  "MessageChannel",
+  "MessagePort",
+  "Notification",
+  "EventTarget",
+  "CustomEvent",
 ]);
 
 const WORKER_CLASSES: ReadonlySet<string> = new Set(["DurableObject", "WorkerEntrypoint"]);
@@ -97,17 +174,34 @@ function isEffectRuntime(use: ModuleUse): boolean {
   const module = use.specifier.split("/")[1];
   return module === undefined
     ? use.names === undefined || use.names.some((name) => EFFECT_RUNTIME_NAME.test(name))
-    : EFFECT_RUNTIME_NAME.test(module) || EFFECT_HTTP_MODULE.test(use.specifier);
+    : EFFECT_RUNTIME_NAME.test(module) ||
+        EFFECT_HTTP_MODULE.test(use.specifier) ||
+        matchModulePattern(EFFECT_UI_MODULE, use.specifier);
 }
 
-function isShellModule(use: ModuleUse, { sets, kinds }: ShellSearch): boolean {
+function hasAssetType(node: AstNode): boolean {
+  return childNodes(node).some(
+    ({ type, key, value }) =>
+      type === "ImportAttribute" &&
+      propertyName(key) === "type" &&
+      isAstNode(value) &&
+      ASSET_TYPES.has(stringLiteralValue(value) ?? ""),
+  );
+}
+
+const isAssetImport = (use: ModuleUse): boolean =>
+  !use.typeOnly && (ASSET_SPECIFIER.test(use.specifier) || hasAssetType(use.node));
+
+function isShellModule(use: ModuleUse, { sets, kinds, browserPackages }: ShellSearch): boolean {
   return (
     moduleIoOf(sets, use) !== undefined ||
     isEffectRuntime(use) ||
     kinds.get(packageNameOf(use.specifier)) === "platform" ||
     NODE_BUILTINS.has(use.specifier) ||
     RUNTIME_MODULES.some((pattern) => matchModulePattern(pattern, use.specifier)) ||
-    UI_PACKAGES.some((pattern) => matchPackagePattern(pattern, use.specifier))
+    [...UI_PACKAGES, ...BROWSER_ADAPTER_PACKAGES, ...browserPackages].some((pattern) =>
+      matchPackagePattern(pattern, use.specifier),
+    )
   );
 }
 
@@ -200,6 +294,7 @@ type ShellSearch = {
   readonly workspace: { readonly name: string };
   readonly kinds: ReadonlyMap<string, StarshipKind>;
   readonly packages: ReadonlyArray<ResolvablePackage>;
+  readonly browserPackages: ReadonlyArray<string>;
   readonly inWorkspace: (path: string) => boolean;
 };
 
@@ -259,6 +354,7 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
     if (
       composed.size > 1 ||
       scan.globals.length > 0 ||
+      scan.modules.some(isAssetImport) ||
       uses.some((use) => isShellModule(use, search)) ||
       hasShellSyntax(module) ||
       exportsWorkerHandler(module)

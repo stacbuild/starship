@@ -26,6 +26,7 @@ const PureModulesOptions = Schema.Struct({
   httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
+  browserPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   ...GuardsField,
 });
 
@@ -49,7 +50,7 @@ function inScope(options: PureModulesOptions, { workspace, rel }: Omit<ShellFile
       return true;
     case "ui":
       return (
-        options.checkUiBrowserPureModules === true ||
+        options.checkUiBrowserPureModules !== false ||
         (workspace.uiServerPaths ?? []).some((path) =>
           matchGlobWithin(path, packageRelative(workspace, rel)),
         )
@@ -81,7 +82,7 @@ export const noPureModulesInShell: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Reject a non-JSX production file of a service workspace, or under a ui workspace's ui.serverPaths, that exports functions while neither it nor a relative module it imports reaches I/O, async code, an Effect service, a platform package, two domain or vendor packages, a runtime global, or UI. checkUiBrowserPureModules extends the check to every non-JSX file of a ui workspace.",
+        "Reject a non-JSX production file of a service or ui workspace that exports functions while neither it nor a relative module it imports reaches I/O, async code, an Effect service, a platform package, two domain or vendor packages, a runtime global, a bundled asset, or UI. Browser adapters such as three or wa-sqlite count as UI, and browserPackages adds more. checkUiBrowserPureModules: false limits a ui workspace to its ui.serverPaths.",
     },
     schema: [
       {
@@ -93,6 +94,7 @@ export const noPureModulesInShell: RuleDefinition = {
           httpPackages: { type: "array", items: { type: "string" } },
           packages: { type: "array", items: { type: "object" } },
           checkUiBrowserPureModules: { type: "boolean" },
+          browserPackages: { type: "array", items: { type: "string" } },
           ...GUARDS_SCHEMA_PROPERTY,
         },
         additionalProperties: false,
@@ -118,6 +120,7 @@ export const noPureModulesInShell: RuleDefinition = {
       workspace,
       kinds: new Map(sets.workspaces.map(({ name, kind }) => [name, kind])),
       packages: sets.packages ?? [],
+      browserPackages: sets.browserPackages ?? [],
       inWorkspace,
     };
     return {

@@ -1,6 +1,6 @@
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestSupportFile } from "../test-files.ts";
+import { isTestkitFile, isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import {
   memberAccess,
@@ -10,6 +10,7 @@ import {
   stringLiteralValue,
   unwrapTypeWrappers,
 } from "./ast.ts";
+import { liveClockWaits } from "./test-timers.ts";
 
 const BANNED_TIMER_IMPORTS = new Set([
   "node:timers",
@@ -153,7 +154,8 @@ export const noRealTimersInTests: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
-      description: "Disallow real timers and sleeps in tests; advance TestClock instead.",
+      description:
+        "Disallow real timers and sleeps in tests, and Effect.sleep and Effect.delay that run on the live clock; advance TestClock instead.",
     },
     schema: [],
   },
@@ -163,6 +165,16 @@ export const noRealTimersInTests: RuleDefinition = {
     }
     const timer = realTime("Tests never wait for real time.");
     return {
+      Program(program) {
+        for (const { node, name } of liveClockWaits(program, isTestkitFile(context.filename))) {
+          context.report({
+            node,
+            message: realTime(
+              `Tests never wait on the live clock with \`${name}\` (use \`it.effect\` or \`TestClock.layer()\`).`,
+            ),
+          });
+        }
+      },
       ...moduleSourceListeners((node, specifier) => {
         if (BANNED_TIMER_IMPORTS.has(specifier)) {
           context.report({ node, message: timer });
