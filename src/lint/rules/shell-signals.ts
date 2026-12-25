@@ -90,7 +90,7 @@ const BROWSER_ADAPTER_PACKAGES: ReadonlyArray<string> = [
 ];
 
 const ASSET_SPECIFIER =
-  /\.(?:wasm|css|scss|sass|less|svg|png|jpe?g|webp|avif|gif|woff2?|ttf|otf|mp3|wav|mp4|webm|glb|gltf)(?:\?.*)?$/i;
+  /(?:\.(?:wasm|css|scss|sass|less|svg|png|jpe?g|webp|avif|gif|woff2?|ttf|otf|mp3|wav|mp4|webm|glb|gltf)(?:\?.*)?|\?(?:worker|sharedworker|url|raw|inline)(?:&.*)?)$/i;
 
 const ASSET_TYPES: ReadonlySet<string> = new Set(["file", "bytes", "css"]);
 

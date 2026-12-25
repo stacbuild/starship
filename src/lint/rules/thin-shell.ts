@@ -132,13 +132,24 @@ const EXTRACT_VIEW_RULES =
 
 const isSlot = (site: ComplexitySite): boolean => site.jsx === true;
 
+const UI_JSX_FIX =
+  "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.";
+
+function isUiJsx(
+  rel: string,
+  options: ThinShellOptions,
+  sites: ReadonlyArray<ComplexitySite>,
+): boolean {
+  return kindOf(options, rel) === "ui" && (JSX_FILE.test(rel) || sites.some(isSlot));
+}
+
 function decisionSentence(
   name: string,
   rel: string,
   options: ThinShellOptions,
   sites: ReadonlyArray<ComplexitySite>,
 ): ReadonlyArray<string> {
-  if (kindOf(options, rel) === "ui" && (JSX_FILE.test(rel) || sites.some(isSlot))) {
+  if (isUiJsx(rel, options, sites)) {
     return [sites.length > 0 && sites.every(isSlot) ? SPLIT_SECTIONS : EXTRACT_VIEW_RULES];
   }
   const base = decisionBaseName(name);
@@ -191,9 +202,11 @@ export const thinShell: RuleDefinition = {
             detail: `${subject} in ${rel} has cognitive complexity ${complexity}, over its thin-shell ${cap.label} of ${cap.max}. ${formatComplexitySites(sites)}`,
           };
     };
-    const messageOf = (detail: string): string =>
+    const messageOf = (detail: string, sites: ReadonlyArray<ComplexitySite>): string =>
       withGuardNote(
-        formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
+        isUiJsx(rel, options, sites)
+          ? `${detail} [care] ${UI_JSX_FIX} (run \`starship explain starship/thin-shell\`)`
+          : formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
         "starship/thin-shell",
         options.guards,
         rel,
@@ -206,7 +219,7 @@ export const thinShell: RuleDefinition = {
           problem.detail,
           ...decisionSentence(name, rel, options, problem.sites),
         ].join(" ");
-        context.report({ node: fn, message: messageOf(detail) });
+        context.report({ node: fn, message: messageOf(detail, problem.sites) });
       }
     };
     return {
@@ -214,7 +227,10 @@ export const thinShell: RuleDefinition = {
         const problem = problemOf(program, "Top-level code");
         if (problem !== undefined) {
           const at = { line: problem.line, column: 0 };
-          context.report({ loc: { start: at, end: at }, message: messageOf(problem.detail) });
+          context.report({
+            loc: { start: at, end: at },
+            message: messageOf(problem.detail, problem.sites),
+          });
         }
       },
       FunctionDeclaration: check,

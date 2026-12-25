@@ -434,7 +434,7 @@ describe("file-size fixes by workspace kind", () => {
 
   const FIXES = {
     adapter:
-      "[care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it.",
+      "[care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.",
     service:
       "[care] Split runtime wiring, ports, and route or job handlers into focused modules (for example src/runtime/*, src/ports.ts, src/handlers/*), and move pure decisions into a domain, vendor, or shared package.",
     ui: "[care] Split into focused components or hooks, and move pure state, formatting, or query-plan logic into a shared package where an oracle can own it.",
@@ -859,7 +859,7 @@ describe("no-pure-modules-in-shell", () => {
           "apps/web/src/server/total.ts": 1,
         });
         expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
-          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
+          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
           "it exports `default`",

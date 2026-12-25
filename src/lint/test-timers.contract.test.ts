@@ -140,7 +140,7 @@ describe("no-real-timers-in-tests on the live clock", () => {
     linted(files(live), (diags) => {
       expect(hitsFrom(diags, RULE)).toEqual(once(live));
       expect(messageOf(diags, RULE, "plain.test.ts")).toBe(
-        "Tests never wait on the live clock with `Effect.sleep` (use `it.effect` or `TestClock.layer()`). [safe] Advance TestClock instead of arming a real timer. (run `starship explain starship/no-real-timers-in-tests`)",
+        "Tests never wait on the live clock with `Effect.sleep` (use `it.effect` or `TestClock.layer()`). [safe] Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock. (run `starship explain starship/no-real-timers-in-tests`)",
       );
       expect(messageOf(diags, RULE, "modifier.test.ts")).toStartWith(
         "Tests never wait on the live clock with `Effect.delay`",

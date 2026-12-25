@@ -1131,7 +1131,7 @@ describe("starship lint plugin rules", () => {
           "apps/web/src/dense.ts has 7 lines of code, over its 6-line budget.",
         );
         expect(message).toContain(
-          "budget. [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file",
+          "budget. [care] Split the module along its domain nouns, one concept or Context.Service per file, named after what it owns.",
         );
         expect(message).toContain("(run `starship explain starship/file-size`)");
         expect(diags.find((diag) => diag.filename === "apps/web/src/index.ts")?.message).toContain(
@@ -2859,7 +2859,7 @@ describe("refactoring steering", () => {
         const sizeOf = (file: string): string | undefined =>
           messageOf(diags, "starship(file-size)", `packages/orders/src/${file}`);
         const way =
-          " [care] Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it. (run `starship explain starship/file-size`) Do not golf lines or rewrite branches to squeeze under the cap. Split or extract cleanly and re-run `starship check`.";
+          " [care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it. (run `starship explain starship/file-size`) Do not golf lines or rewrite branches to squeeze under the cap. Split or extract cleanly and re-run `starship check`.";
         expect(sizeOf("services.ts")).toBe(
           `packages/orders/src/services.ts has 5 lines of code, over its 3-line budget. It declares 4 Context.Service classes (Orders line 2, Refunds line 3, PayoutLedger line 4, and 1 more): move each into its own file: orders.ts, refunds.ts, payout-ledger.ts, and 1 more.${way}`,
         );
