@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { formatOxlintMessage } from "../../core/index.ts";
+import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
 import { Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
@@ -47,6 +47,7 @@ const EnvModuleOption = Schema.Struct({
 const AmbientEnvOptions = Schema.Struct({
   ...ScopeFields,
   allow: Schema.optionalKey(Selectors),
+  allowPaths: Schema.optionalKey(Schema.Array(Schema.String)),
   allowTests: Schema.optionalKey(Schema.Boolean),
   envModules: Schema.optionalKey(Schema.Array(EnvModuleOption)),
 });
@@ -95,7 +96,7 @@ export const noAmbientEnv: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow ambient environment reads (process.env, Bun.env, Deno.env, import.meta.env, and host-declared env modules) outside the workspaces the ambientEnv pack allows, and outside tests when allowTests is set.",
+        "Disallow ambient environment reads (process.env, Bun.env, Deno.env, import.meta.env, and host-declared env modules) outside the workspaces the ambientEnv pack allows, the repo-relative paths in allowPaths, and tests when allowTests is set.",
     },
     schema: [
       {
@@ -103,6 +104,7 @@ export const noAmbientEnv: RuleDefinition = {
         properties: {
           ...SCOPE_SCHEMA_PROPERTIES,
           allow: SELECTORS_SCHEMA,
+          allowPaths: { type: "array", items: { type: "string" } },
           allowTests: { type: "boolean" },
           envModules: { type: "array", items: { type: "object" } },
         },
@@ -120,9 +122,13 @@ export const noAmbientEnv: RuleDefinition = {
         : owningWorkspace(options.workspaces, rel);
     if (
       options === undefined ||
+      rel === undefined ||
       current === undefined ||
       (options.allowTests === true && isTestSupportFile(file)) ||
-      (options.allow ?? []).some((selector) => selects(selector, current))
+      (options.allow ?? []).some((selector) => selects(selector, current)) ||
+      (options.allowPaths ?? []).some(
+        (pattern) => matchGlob(pattern, rel) || matchGlobWithin(pattern, rel),
+      )
     ) {
       return {};
     }

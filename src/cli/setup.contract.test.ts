@@ -74,6 +74,36 @@ describe("setup self-check and unified check command", () => {
     }
   });
 
+  test("writes stable node_modules/$schema headers even when @stacbuild/starship resolves through a Bun .bun store symlink", () => {
+    const dir = mkdtempSync(join(tmpdir(), "starship-bun-store-"));
+    dirs.push(dir);
+    const bunStore = join(
+      dir,
+      "node_modules/.bun/@stacbuild+starship@0.7.0/node_modules/@stacbuild/starship",
+    );
+    mkdirSync(join(bunStore, "schemas"), { recursive: true });
+    writeFileSync(join(bunStore, "schemas/sunsets.schema.json"), "{}\n");
+    writeFileSync(join(bunStore, "schemas/papercuts.schema.json"), "{}\n");
+    mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
+    symlinkSync(
+      "../.bun/@stacbuild+starship@0.7.0/node_modules/@stacbuild/starship",
+      join(dir, "node_modules/@stacbuild/starship"),
+      "dir",
+    );
+
+    expect(runInit(dir).exitCode).toBe(0);
+    const sunsets = readFileSync(join(dir, "sunsets.yaml"), "utf8");
+    const papercuts = readFileSync(join(dir, "papercuts.yaml"), "utf8");
+    expect(sunsets).toContain(
+      "# yaml-language-server: $schema=./node_modules/@stacbuild/starship/schemas/sunsets.schema.json",
+    );
+    expect(papercuts).toContain(
+      "# yaml-language-server: $schema=./node_modules/@stacbuild/starship/schemas/papercuts.schema.json",
+    );
+    expect(sunsets).not.toContain("/.bun/");
+    expect(papercuts).not.toContain("/.bun/");
+  });
+
   test("skills link through stable node_modules path and survive .claude/skills symlinked to .agents/skills", () => {
     const dir = makeRepo();
     expect(readlinkSync(join(dir, ".agents/skills/writing"))).toBe(

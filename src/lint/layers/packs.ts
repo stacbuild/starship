@@ -98,6 +98,7 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/prefer-inferred-service": "error",
     "starship-effect/one-http-api-group": "error",
     "starship-effect/http-api-error-reporter-ignore": "error",
+    "unicorn/prefer-top-level-await": "off",
   };
 }
 
@@ -238,15 +239,16 @@ function thinShellOverrides(
 function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
   return [
     "error",
-    {
+    definedFields({
       ...scope,
       allow: (pack.allow ?? []).map(selectorOption),
+      allowPaths: pack.allowPaths === undefined ? undefined : [...pack.allowPaths],
       allowTests: true,
       envModules: (pack.envModules ?? []).map((module) => ({
         source: module.source,
         imports: [...module.imports],
       })),
-    },
+    }),
   ];
 }
 

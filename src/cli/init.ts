@@ -28,6 +28,8 @@ type TemplateTarget = {
 
 const TEMPLATES_DIR = join(PACKAGE_ROOT, "templates");
 
+const INSTALLED_SCHEMAS_DIR = "node_modules/@stacbuild/starship/schemas";
+
 const INIT_KIND = "tooling";
 
 const EMPTY_PACKAGES = "    packages: {},\n";
@@ -40,9 +42,17 @@ function relativeSchemaUrl(fromFile: string, schemaPath: string): string {
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
+function schemaPathFor(root: string, schema: string): string {
+  const installed = join(root, INSTALLED_SCHEMAS_DIR, schema);
+  return existsSync(installed) ? installed : join(SCHEMAS_DIR, schema);
+}
+
 function withSchema(placeholder: string, schema: string): TemplateTarget["render"] {
-  return ({ template, destPath }) => ({
-    content: template.replace(placeholder, relativeSchemaUrl(destPath, join(SCHEMAS_DIR, schema))),
+  return ({ template, root, destPath }) => ({
+    content: template.replace(
+      placeholder,
+      relativeSchemaUrl(destPath, schemaPathFor(root, schema)),
+    ),
   });
 }
 

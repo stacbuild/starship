@@ -18,13 +18,16 @@ export const LINT_RULE_META = {
   },
   "starship/no-real-timers-in-tests": {
     id: "starship/no-real-timers-in-tests",
-    why: "Tests that wait for real time are slow and flaky; TestClock makes time deterministic.",
+    why: "Tests that wait for real time (including live-clock Effect.sleep or Effect.delay outside TestClock) are slow and flaky; TestClock makes time deterministic.",
     ways: [
-      { safety: "safe", text: "Advance TestClock instead of arming a real timer." },
+      {
+        safety: "safe",
+        text: "Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock.",
+      },
       { safety: "care", text: "Use the repository's Bun test helper instead of @effect/vitest." },
     ],
     example: {
-      finding: "await Bun.sleep(1000)",
+      finding: 'await Effect.runPromise(Effect.sleep("1 second"))',
       fixed: 'yield* TestClock.adjust("1 second")',
     },
   },
@@ -135,7 +138,10 @@ export const LINT_RULE_META = {
         safety: "care",
         text: "Read the value through an Effect Config or a service the composition root provides.",
       },
-      { safety: "person", text: "Ask the owner to add the package to the ambientEnv allow list." },
+      {
+        safety: "person",
+        text: "Ask the owner to add a narrow file path to ambientEnv allowPaths (for a standalone script), or add a host package to allow.",
+      },
     ],
     example: {
       finding: "process.env.API_KEY in @acme/orders",
@@ -167,7 +173,11 @@ export const LINT_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so the pure logic left behind sits where an oracle can own it.",
+        text: "In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.",
+      },
+      {
+        safety: "care",
+        text: "In service workspaces, split runtime wiring, ports, and route or job handlers into focused modules; in ui workspaces, split components or hooks and extract pure logic into shared.",
       },
       {
         safety: "care",
@@ -194,6 +204,10 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
+        text: "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.",
+      },
+      {
+        safety: "care",
         text: "Flatten the nesting that is left: return early, and map over data instead of branching inside loops.",
       },
       {
@@ -210,11 +224,11 @@ export const LINT_RULE_META = {
   },
   "starship/no-pure-modules-in-shell": {
     id: "starship/no-pure-modules-in-shell",
-    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service, or under ui.serverPaths of a ui workspace, that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.",
+    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.",
     ways: [
       {
         safety: "care",
-        text: "Move the pure functions into a domain, vendor, or shared package, where strict oracle ownership covers them automatically, or into a platform package a strict rule selects, and import them from there.",
+        text: "Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically.",
       },
       {
         safety: "care",
@@ -222,7 +236,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "person",
-        text: "Ask the owner for a sunset waiveLint entry while the move lands.",
+        text: "Ask the owner to add a browser adapter package to Starship.thinShell({ browserPackages }), or record a sunset waiveLint entry while the move lands.",
       },
     ],
     example: {
@@ -246,7 +260,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Move I/O out of a shared package into the platform, domain, or vendor package that owns it.",
+        text: "Move I/O out of a shared package into the platform, domain, or vendor package that owns it, or return pure { sql, params } query plans from shared for a thin worker executor.",
       },
       {
         safety: "person",
@@ -402,15 +416,15 @@ export const LINT_RULE_META = {
     id: "starship/e2e-no-retries",
     why: "A retry turns a flaky E2E test green and hides the fault; E2E tests run once and a failure is a fault to fix.",
     ways: [
-      { safety: "safe", text: "Set retries to 0." },
+      { safety: "safe", text: "Set retries to 0 in e2e.config.ts and drop --retries flags." },
       {
         safety: "care",
         text: "Replace the race the retry hides with a wait for the condition, such as expect.poll or locator.waitFor().",
       },
     ],
     example: {
-      finding: "test.describe.configure({ retries: 2 })",
-      fixed: "test.describe.configure({ retries: 0 })",
+      finding: "export default { retries: 2 } satisfies E2EConfig",
+      fixed: "export default { retries: 0 } satisfies E2EConfig",
     },
   },
   "starship/e2e-no-blind-sleeps": {
@@ -419,7 +433,7 @@ export const LINT_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Wait for the condition with expect.poll, toPass({ timeout }), or locator.waitFor().",
+        text: "Wait for the condition with expect.poll, locator.waitFor(), or an e2e matcher.",
       },
       {
         safety: "care",
@@ -427,8 +441,8 @@ export const LINT_RULE_META = {
       },
     ],
     example: {
-      finding: "await page.waitForTimeout(2000)",
-      fixed: 'await expect(page.getByText("Paid")).toBeVisible()',
+      finding: "await Bun.sleep(2000)",
+      fixed: 'await expect(screen.getByText("Paid")).toBeVisible()',
     },
   },
   "starship/e2e-no-internal-imports": {
