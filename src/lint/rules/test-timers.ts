@@ -246,7 +246,7 @@ function waitsLive(
   return kind === undefined && !allowsLooseWaits();
 }
 
-export function liveClockWaits(program: AstNode, testkit: boolean): ReadonlyArray<LiveWait> {
+export function liveClockWaits(program: AstNode, allowLoose: boolean): ReadonlyArray<LiveWait> {
   const bindings = bindingsOf(program);
   const names = scopeNames();
   const candidates: Array<Candidate> = [];
@@ -259,7 +259,7 @@ export function liveClockWaits(program: AstNode, testkit: boolean): ReadonlyArra
   });
   let loose: boolean | undefined;
   const allowsLooseWaits = (): boolean => {
-    loose ??= testkit || referencesClock(program, bindings) || hasVirtualTest(program, bindings);
+    loose ??= allowLoose || referencesClock(program, bindings) || hasVirtualTest(program, bindings);
     return loose;
   };
   return candidates.flatMap(({ node, name, chain }) => {

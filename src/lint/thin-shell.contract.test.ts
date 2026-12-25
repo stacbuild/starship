@@ -809,6 +809,50 @@ describe("no-pure-modules-in-shell in browser code", () => {
       });
     }),
   );
+
+  test(
+    "passes DOM and React type adapters in ui workspaces while keeping shadowed names and service files pure",
+    linted(
+      withPureModuleOptions(
+        shellProject({
+          ...inSpa({
+            "scroll.ts": lines(
+              "export function scroll(list: HTMLElement): boolean {",
+              "  list.scrollTop += 1;",
+              "  return list.scrollTop > 0;",
+              "}",
+            ),
+            "audio-events.ts": lines(
+              'import type { ComponentProps } from "react";',
+              'export function audioEvents(): ComponentProps<"audio"> {',
+              "  return { onPause: () => undefined };",
+              "}",
+            ),
+            "mouse.ts": "export const pos = (e: React.MouseEvent): number => e.clientX;\n",
+            "local-element.ts": lines(
+              "type Element = { readonly id: string };",
+              "export const id = (el: Element): string => el.id;",
+            ),
+            "generic-element.ts": "export const first = <Element>(el: Element): Element => el;\n",
+            "unused-react-type.ts": lines(
+              'import type { ComponentProps } from "react";',
+              "export const add = (a: number, b: number): number => a + b;",
+            ),
+          }),
+          "apps/api/src/dom-type.ts":
+            "export const width = (el: HTMLElement): number => el.clientWidth;\n",
+        }),
+      ),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/local-element.ts": 1,
+          "apps/spa/src/generic-element.ts": 1,
+          "apps/spa/src/unused-react-type.ts": 1,
+          "apps/api/src/dom-type.ts": 1,
+        });
+      },
+    ),
+  );
 });
 
 describe("no-pure-modules-in-shell", () => {

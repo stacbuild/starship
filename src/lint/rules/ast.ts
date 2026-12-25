@@ -58,6 +58,7 @@ export type AstNode = {
   readonly declarations?: ReadonlyArray<AstNode | null>;
   readonly elements?: ReadonlyArray<AstNode | null>;
   readonly superClass?: AstNode | null;
+  readonly typeName?: AstNode | null;
   readonly quasis?: ReadonlyArray<{
     readonly value?: { readonly raw?: string; readonly cooked?: string | null };
   }>;

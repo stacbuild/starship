@@ -167,6 +167,18 @@ const WORKER_HANDLERS: ReadonlySet<string> = new Set(["fetch", "queue", "schedul
 
 const JSX_NODES: ReadonlySet<string> = new Set(["JSXElement", "JSXFragment"]);
 
+const DOM_AMBIENT_TYPE =
+  /^(?:(?:HTML|SVG|MathML)[A-Za-z0-9]*Element|Element|Node|Document|DocumentFragment|Window|ShadowRoot|DOMRect(?:ReadOnly)?|DOMTokenList|CSSStyleDeclaration|CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D|WebGL(?:2)?RenderingContext|AudioNode|MediaStream(?:Track)?|EventTarget|UIEvent|MouseEvent|PointerEvent|KeyboardEvent|FocusEvent|TouchEvent|DragEvent|WheelEvent|InputEvent|ClipboardEvent|AnimationEvent|TransitionEvent|ResizeObserverEntry|IntersectionObserverEntry|MutationRecord)$/;
+
+const UI_TYPE_NAMESPACES: ReadonlySet<string> = new Set(["JSX", "React"]);
+
+const TYPE_DECLARATIONS: ReadonlySet<string> = new Set([
+  "TSTypeAliasDeclaration",
+  "TSInterfaceDeclaration",
+  "TSEnumDeclaration",
+  "ClassDeclaration",
+]);
+
 function isEffectRuntime(use: ModuleUse): boolean {
   if (packageNameOf(use.specifier) !== "effect") {
     return false;
@@ -266,6 +278,63 @@ function hasShellSyntax(program: AstNode): boolean {
   return found || globals.some(({ name, chain }) => !names.shadows(name, chain));
 }
 
+function rootTypeName(
+  node: AstNode | null | undefined,
+): { readonly name: string; readonly qualified: boolean } | undefined {
+  if (node === undefined || node === null) {
+    return undefined;
+  }
+  if (node.type === "Identifier" && node.name !== undefined) {
+    return { name: node.name, qualified: false };
+  }
+  let current: AstNode | null | undefined = node;
+  while (current?.type === "TSQualifiedName") {
+    current = current.left;
+  }
+  return current?.type === "Identifier" && current.name !== undefined
+    ? { name: current.name, qualified: true }
+    : undefined;
+}
+
+function hasDomUiTypes(program: AstNode): boolean {
+  const uiTypes = new Set<string>();
+  const localTypes = new Set<string>();
+  const refs: Array<{ readonly name: string; readonly qualified: boolean }> = [];
+  walkAst(program, (node, ancestors) => {
+    if (node.type === "ImportDeclaration") {
+      const specifier = stringLiteralValue(node.source);
+      const ui =
+        specifier !== undefined &&
+        UI_PACKAGES.some((pattern) => matchPackagePattern(pattern, specifier));
+      for (const item of node.specifiers ?? []) {
+        const name = item?.local?.name;
+        if (name !== undefined) {
+          (ui ? uiTypes : localTypes).add(name);
+        }
+      }
+    } else if (TYPE_DECLARATIONS.has(node.type) && node.id?.name !== undefined) {
+      localTypes.add(node.id.name);
+    } else if (
+      node.type === "Identifier" &&
+      node.name !== undefined &&
+      ancestors.at(-1)?.type === "TSTypeParameter"
+    ) {
+      localTypes.add(node.name);
+    } else if (node.type === "TSTypeReference") {
+      const root = rootTypeName(node.typeName);
+      if (root !== undefined) {
+        refs.push(root);
+      }
+    }
+  });
+  return refs.some(
+    ({ name, qualified }) =>
+      uiTypes.has(name) ||
+      (!localTypes.has(name) &&
+        (qualified ? UI_TYPE_NAMESPACES.has(name) : DOM_AMBIENT_TYPE.test(name))),
+  );
+}
+
 function exportsWorkerHandler(program: AstNode): boolean {
   const body = programBody(program);
   const top = topLevelValues(body);
@@ -291,7 +360,7 @@ type ShellSearch = {
   readonly file: string;
   readonly root: string;
   readonly sets: IoSets;
-  readonly workspace: { readonly name: string };
+  readonly workspace: { readonly name: string; readonly kind: StarshipKind };
   readonly kinds: ReadonlyMap<string, StarshipKind>;
   readonly packages: ReadonlyArray<ResolvablePackage>;
   readonly browserPackages: ReadonlyArray<string>;
@@ -357,6 +426,7 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
       scan.modules.some(isAssetImport) ||
       uses.some((use) => isShellModule(use, search)) ||
       hasShellSyntax(module) ||
+      (search.workspace.kind === "ui" && hasDomUiTypes(module)) ||
       exportsWorkerHandler(module)
     ) {
       return true;

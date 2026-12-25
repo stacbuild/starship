@@ -133,6 +133,10 @@ describe("no-real-timers-in-tests on the live clock", () => {
       "const runtime = ManagedRuntime.make(Layer.empty);",
       "export const settle = () => runtime.runPromise(Effect.sleep(1));",
     ),
+    "run.oracle.test.ts": lines(
+      EFFECT,
+      'export const run = () => Effect.runPromise(Effect.sleep("1 second"));',
+    ),
   };
 
   test(
@@ -211,6 +215,11 @@ describe("no-real-timers-in-tests on the virtual clock", () => {
         "source.testkit.ts": lines(
           EFFECT,
           "export const slow = Effect.gen(function* () { yield* Effect.sleep(1); return 1; });",
+        ),
+        "driver.oracle.test.ts": lines(
+          EFFECT,
+          "export const driver = () =>",
+          "  play(() => Effect.gen(function* () { yield* Effect.sleep(1); }));",
         ),
         "clocked.testkit.ts": lines(
           EFFECT,

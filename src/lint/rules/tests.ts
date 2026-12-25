@@ -1,6 +1,6 @@
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
-import { isTestkitFile, isTestSupportFile } from "../test-files.ts";
+import { isOracleFile, isTestkitFile, isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import {
   memberAccess,
@@ -166,7 +166,8 @@ export const noRealTimersInTests: RuleDefinition = {
     const timer = realTime("Tests never wait for real time.");
     return {
       Program(program) {
-        for (const { node, name } of liveClockWaits(program, isTestkitFile(context.filename))) {
+        const allowLoose = isTestkitFile(context.filename) || isOracleFile(context.filename);
+        for (const { node, name } of liveClockWaits(program, allowLoose)) {
           context.report({
             node,
             message: realTime(
