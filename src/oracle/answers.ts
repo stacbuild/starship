@@ -2,6 +2,8 @@ import type { PackageCheck } from "./engine/checks.ts";
 import type { EngineReply } from "./engine/run.ts";
 import { runOnEngine } from "./engine/run.ts";
 import type { Environment } from "./environment.ts";
+import type { DependencyContext } from "./installed-packages.ts";
+import { dependencyContext } from "./installed-packages.ts";
 import type { ResultSource } from "./kept-results.ts";
 import { keepResult, now, restoreResult } from "./kept-results.ts";
 import type { OracleCache } from "./oracle-cache.ts";
@@ -12,6 +14,7 @@ import type { SignalRelay } from "./signals.ts";
 import { describeError } from "./streams.ts";
 
 export type PreparedCheck = {
+  readonly name: string;
   readonly directory: string;
   readonly root: string;
   readonly out: string;
@@ -41,6 +44,7 @@ type Lookup = {
   readonly check: PreparedCheck;
   readonly inputs: PackageInputs | undefined;
   readonly source: ResultSource | undefined;
+  readonly missReason: string | undefined;
 };
 
 export type Answers = {
@@ -59,37 +63,48 @@ const UNANSWERED: EngineReply = { kind: "failed", problem: "the Bun engine did n
 const decidingArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
   args.filter((arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
 
-const inputsFor = (
-  { root, directory, oracleFiles, sources, args }: PreparedCheck,
-  { env, reusesResults }: AnswerSettings,
-): Promise<PackageInputs | undefined> =>
-  reusesResults
-    ? inputsOf({
-        root,
-        directory,
-        judged: [...oracleFiles, ...sources],
-        settings: decidingArgs(args),
-        env,
-      })
-    : Promise.resolve(undefined);
-
 const lookUp = async (
   cache: OracleCache,
   check: PreparedCheck,
   settings: AnswerSettings,
+  context: DependencyContext,
 ): Promise<Lookup> => {
-  const inputs = await inputsFor(check, settings);
-  const source =
-    inputs === undefined
-      ? undefined
-      : await restoreResult(check, { cache, inputs, isConfirmed: settings.confirmsRejections });
-  return { check, inputs, source };
+  if (!settings.reusesResults) {
+    return { check, inputs: undefined, source: undefined, missReason: undefined };
+  }
+  const looked = await inputsOf({
+    root: check.root,
+    directory: check.directory,
+    judged: [...check.oracleFiles, ...check.sources],
+    settings: decidingArgs(check.args),
+    env: settings.env,
+    context,
+  });
+  if (looked.kind === "unkeyed") {
+    return { check, inputs: undefined, source: undefined, missReason: looked.reason };
+  }
+  const restored = await restoreResult(check, {
+    cache,
+    inputs: looked.inputs,
+    isConfirmed: settings.confirmsRejections,
+  });
+  return restored.kind === "hit"
+    ? { check, inputs: looked.inputs, source: restored.source, missReason: undefined }
+    : { check, inputs: looked.inputs, source: undefined, missReason: restored.reason };
 };
 
 const tellSource = (lookups: ReadonlyArray<Lookup>, tell: AnswerSettings["tell"]): void => {
   const { length } = lookups.filter(({ source }) => source === "the remote cache");
   if (length > 0) {
     tell(`took the result of ${length} package(s) from the remote cache`);
+  }
+};
+
+const tellMisses = (lookups: ReadonlyArray<Lookup>, tell: AnswerSettings["tell"]): void => {
+  for (const { check, missReason } of lookups) {
+    if (missReason !== undefined) {
+      tell(`cache miss for ${check.name}: ${missReason}`);
+    }
   }
 };
 
@@ -101,11 +116,13 @@ const answerAll = async (
 ): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
   const { bun, env, signals, tell, isExhaustive, confirmsRejections } = settings;
   const startedAt = now();
-  const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings)));
+  const context = dependencyContext([root]);
+  const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings, context)));
   tellSource(lookups, tell);
+  tellMisses(lookups, tell);
   const asked = lookups.filter(({ source }) => source === undefined);
   const replies = runOnEngine({
-    build: { root, bun, cache, signals, tell },
+    build: { root, bun, cache, signals, tell, context },
     checks: asked.map(({ check: { directory, args, oracleFiles } }): PackageCheck => ({
       root,
       directory,

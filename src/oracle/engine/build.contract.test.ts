@@ -18,7 +18,7 @@ import {
 const scratch = scratchDirs();
 const DAY_MS = 86_400_000;
 const ENDED_PROCESS = 2 ** 30;
-const BUILDING = "building the Bun engine, once for this lockfile";
+const BUILDING = "building the Bun engine, once for these dependencies";
 
 afterEach(() => {
   scratch.dispose();
@@ -30,46 +30,94 @@ const problemOf = (built: Result.Result<string, string>): string =>
 const keyOf = async (root: string): Promise<string> =>
   basename(dirname(await enginePath(root, cacheIn(root))));
 
+const bunLock = (packages: Readonly<Record<string, ReadonlyArray<unknown>>>): string =>
+  JSON.stringify({ lockfileVersion: 2, packages });
+
 const worktree = (files: Readonly<Record<string, string>> = {}): string => {
   const root = scratch.make();
-  writeFiles(root, { "bun.lock": "one", ...files });
+  writeFiles(root, {
+    "bun.lock": bunLock({
+      tailwindcss: ["tailwindcss@4.0.0", "", {}, "sha512-tailwind-1"],
+    }),
+    ...files,
+  });
   return root;
 };
 
-const installed = (version: string) => ({
-  "node_modules/fees/package.json": JSON.stringify({ name: "fees", version, main: "index.js" }),
-  "node_modules/fees/index.js": "export const fee = 1;\n",
+const installed = (feesVersion: string, taxVersion = "1.0.0") => ({
+  "node_modules/fees/package.json": JSON.stringify({
+    name: "fees",
+    version: feesVersion,
+    main: "index.js",
+    dependencies: { tax: taxVersion },
+  }),
+  "node_modules/fees/index.js": 'import { rate } from "tax";\nexport const fee = 1 + rate;\n',
+  "node_modules/tax/package.json": JSON.stringify({
+    name: "tax",
+    version: taxVersion,
+    main: "index.js",
+  }),
+  "node_modules/tax/index.js": "export const rate = 0.1;\n",
   "src/fees.oracle.test.ts": 'import { fee } from "fees";\nvoid fee;\n',
 });
 
 describe("the engine's key", () => {
-  test("is the same in every worktree with the same lockfile, whatever else they hold", async () => {
+  test("is the same across worktrees, unrelated lockfile edits, unrelated patches, and unlocked repos", async () => {
     const first = await keyOf(worktree());
 
     expect(await keyOf(worktree())).toBe(first);
+    expect(await keyOf(scratch.make())).toBe(first);
     expect(await keyOf(worktree({ "src/fees.ts": "export const fee = 1;\n" }))).toBe(first);
+    expect(
+      await keyOf(
+        worktree({
+          "bun.lock": bunLock({
+            tailwindcss: ["tailwindcss@4.1.0", "", {}, "sha512-tailwind-2"],
+            react: ["react@19.0.0", "", {}, "sha512-react-1"],
+          }),
+          "package.json": JSON.stringify({
+            patchedDependencies: { "react@19.0.0": "patches/react.patch" },
+          }),
+          "patches/react.patch": "unrelated patch",
+        }),
+      ),
+    ).toBe(first);
   });
 
-  test("changes with the lockfile, a patch, and the installed packages that oracles import", async () => {
-    const patched = (patch: string): string =>
-      worktree({
-        "package.json": JSON.stringify({ patchedDependencies: { "a@1.0.0": "patches/a.patch" } }),
-        "patches/a.patch": patch,
+  test("changes with direct, transitive, lockfile-integrity, and patched dependencies of oracles or the engine", async () => {
+    const withFees = (extra: Readonly<Record<string, string>> = {}): string =>
+      worktree({ ...installed("1.0.0", "1.0.0"), ...extra });
+    const patched = (target: string, patch: string): string =>
+      withFees({
+        "package.json": JSON.stringify({
+          patchedDependencies: { [target]: "patches/dep.patch" },
+        }),
+        "patches/dep.patch": patch,
       });
-    const unlocked = [scratch.make(), scratch.make()];
     const keys = await Promise.all(
       [
         worktree(),
-        worktree({ "bun.lock": "two" }),
-        patched("one"),
-        patched("two"),
-        worktree(installed("1.0.0")),
-        worktree(installed("1.0.1")),
-        ...unlocked,
+        withFees(),
+        worktree(installed("1.0.1", "1.0.0")),
+        worktree(installed("1.0.0", "1.0.1")),
+        patched("fees@1.0.0", "one"),
+        patched("fees@1.0.0", "two"),
+        patched("tax@1.0.0", "one"),
+        patched("effect", "engine dep patch"),
+        withFees({
+          "bun.lock": bunLock({
+            tax: ["tax@1.0.0", "", {}, "sha512-tax-a"],
+          }),
+        }),
+        withFees({
+          "bun.lock": bunLock({
+            tax: ["tax@1.0.0", "", {}, "sha512-tax-b"],
+          }),
+        }),
       ].map(keyOf),
     );
 
-    expect(new Set(keys).size).toBe(8);
+    expect(new Set(keys).size).toBe(10);
   });
 });
 

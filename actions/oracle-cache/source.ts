@@ -10,12 +10,12 @@ export type OracleCacheOptions = {
 };
 
 async function restore(oracleCache: OracleCache, ctx: StepContext): Promise<void> {
-  const { name, path, prefix } = oracleCache;
+  const { name, path, prefix, restorePrefixes } = oracleCache;
   const restored: Array<string> = [];
   await cache({
     key: `${prefix}${randomUUID()}`,
     paths: [path],
-    restoreKeys: [prefix],
+    restoreKeys: restorePrefixes,
   }).do({
     ...ctx,
     afterJob: (save, options) => {

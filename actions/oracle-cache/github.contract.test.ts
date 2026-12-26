@@ -102,6 +102,13 @@ describe("the oracle-cache action", () => {
     expect(second.has(`${ENGINES}/a/oracle`)).toBe(true);
     expect((await second.post()).match(/Nothing new to save/g)).toHaveLength(2);
     expect(service.keys()).toHaveLength(1);
+
+    const third = job("3", service.url);
+    third.write("bun.lock", "a lockfile with unrelated web deps");
+    expect(await third.main()).toMatch(/Cache restored from key: oracle-engine-.*-1-1/);
+    expect(third.has(`${ENGINES}/a/oracle`)).toBe(true);
+    expect((await third.post()).match(/Nothing new to save/g)).toHaveLength(2);
+    expect(service.keys()).toHaveLength(1);
   });
 
   test("replaces an outdated engine and keeps the results of every package", async () => {

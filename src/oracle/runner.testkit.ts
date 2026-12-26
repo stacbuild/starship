@@ -73,10 +73,12 @@ export function fixturePackage(
 type Captured = {
   readonly io: OracleIo;
   readonly stdout: () => string;
+  readonly stderr: () => string;
 };
 
 export function capture(onLine: (text: string) => void = () => undefined): Captured {
   const out: Array<string> = [];
+  const err: Array<string> = [];
   return {
     io: {
       stdout: (text) => {
@@ -84,10 +86,12 @@ export function capture(onLine: (text: string) => void = () => undefined): Captu
         onLine(text);
       },
       stderr: (text) => {
+        err.push(text);
         onLine(text);
       },
     },
     stdout: () => out.join(""),
+    stderr: () => err.join(""),
   };
 }
 

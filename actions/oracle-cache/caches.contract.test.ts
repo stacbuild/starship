@@ -43,9 +43,11 @@ function engineCacheOf(workspace: string, machine = "Linux-X64"): OracleCache {
 const ENGINES = "cache/oracle/engine";
 
 describe("the engine's cache", () => {
-  test("is looked up by machine and lockfile", () => {
+  test("is looked up by machine and lockfile, falling back to the machine prefix", () => {
     const one = workspaceWith({ "bun.lock": "one" });
-    const { prefix } = engineCacheOf(one);
+    const engine = engineCacheOf(one);
+    const { prefix } = engine;
+    expect(engine.restorePrefixes).toEqual([prefix, "oracle-engine-Linux-X64-"]);
     expect(engineCacheOf(workspaceWith({ "bun.lock": "one" })).prefix).toBe(prefix);
     expect(engineCacheOf(workspaceWith({ "bun.lock": "two" })).prefix).not.toBe(prefix);
     expect(engineCacheOf(one, "Linux-ARM64").prefix).not.toBe(prefix);

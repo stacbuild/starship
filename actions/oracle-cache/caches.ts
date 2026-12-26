@@ -6,6 +6,7 @@ import { join, resolve, sep } from "node:path";
 export type OracleCache = {
   readonly name: string;
   readonly prefix: string;
+  readonly restorePrefixes: ReadonlyArray<string>;
   readonly path: string;
   readonly directory: string;
   readonly keepsUnchanged: boolean;
@@ -64,16 +65,21 @@ function lockfileHash(workspace: string): string {
 export function oracleCaches(scope: CacheScope): ReadonlyArray<OracleCache> {
   const { key, machine, workspace, env } = scope;
   const folder = cacheFolder(workspace, env);
+  const engineFallback = `oracle-engine-${machine}-`;
+  const enginePrefix = `${engineFallback}${lockfileHash(workspace)}-`;
+  const resultsPrefix = `oracle-results-${key}-`;
   return [
     {
       name: "engine",
-      prefix: `oracle-engine-${machine}-${lockfileHash(workspace)}-`,
+      prefix: enginePrefix,
+      restorePrefixes: [enginePrefix, engineFallback],
       ...placeOf(join(folder, "engine")),
       keepsUnchanged: false,
     },
     {
       name: "results",
-      prefix: `oracle-results-${key}-`,
+      prefix: resultsPrefix,
+      restorePrefixes: [resultsPrefix],
       ...placeOf(join(folder, "results")),
       keepsUnchanged: true,
     },
