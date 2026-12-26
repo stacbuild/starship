@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0](https://github.com/stacbuild/starship/compare/starship-v0.7.1...starship-v0.8.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **oracle:** replace --recheck, cancel active workers, and restore JSC JIT ([#129](https://github.com/stacbuild/starship/issues/129))
+
+### Features
+
+* **oracle:** replace --recheck, cancel active workers, and restore JSC JIT ([#129](https://github.com/stacbuild/starship/issues/129)) ([8e95590](https://github.com/stacbuild/starship/commit/8e95590ab88d9324bf1fecafb828c45004469862))
+
 ## [0.7.1](https://github.com/stacbuild/starship/compare/starship-v0.7.0...starship-v0.7.1) (2026-12-26)
 
 
