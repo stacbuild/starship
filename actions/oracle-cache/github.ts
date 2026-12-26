@@ -16,10 +16,10 @@ const {
 } = process.env;
 
 async function restore(cache: OracleCache): Promise<void> {
-  const { name, path, prefix } = cache;
+  const { name, path, prefix, restorePrefixes } = cache;
   const key = `${prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}`;
   saveState(`${name}-${KEY_STATE}`, key);
-  const restored = await restoreCache([path], key, [prefix]);
+  const restored = await restoreCache([path], key, [...restorePrefixes]);
   saveState(`${name}-${ENTRIES_STATE}`, entriesOf(cache).join(NEW_LINE));
   info(
     restored === undefined

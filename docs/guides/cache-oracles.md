@@ -202,9 +202,16 @@ A local machine prints the same line when it takes over what CI checked.
 
 ## When every package runs again
 
-- **The lockfile, Bun, or Starship changed.** Then every package runs again and the engine is built again.
+- **Bun, Starship, or one of Starship's engine dependencies changed.** Then every package runs again
+  and the engine is built again.
 - **A package that many others import changed.** Then those run again too.
+- **A direct or transitive dependency of a package changed** (or got a matching entry in
+  `patchedDependencies`). Then only the packages that use it run again; unrelated `bun.lock` edits
+  keep unaffected packages cached.
 - **An oracle imports an installed package for the first time.** Then only the engine is built again.
-- **The local install does not match the lockfile.** Then the results of CI do not count for it. Run
-  `bun install`.
+- **The local install does not match the lockfile.** Then the results of CI do not count for the
+  packages whose installed dependencies differ. Run `bun install`.
 - **A package failed or has a gap.** Starship keeps no such result, so it runs every time.
+
+When a package misses the cache, `starship oracle` prints a short reason on stderr (for example
+`starship oracle: cache miss for @acme/cards: dependencies changed`).

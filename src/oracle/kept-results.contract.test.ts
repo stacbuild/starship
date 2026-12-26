@@ -1,6 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { enginePath } from "./engine/build.ts";
+import { cacheIn } from "./engine/engine.testkit.ts";
+import { inputsOf } from "./package-inputs.ts";
 import { remoteEnv, startRemoteCache } from "./remote-cache.testkit.ts";
 import {
   ADULT,
@@ -14,21 +17,22 @@ import {
   writeFiles,
 } from "./runner.testkit.ts";
 
+const STARSHIP_PACKAGE = resolve(import.meta.dir, "../..");
 const scratch = scratchDirs();
 afterAll(scratch.dispose);
 
-const BASE_CONFIG = JSON.stringify({
-  compilerOptions: {
-    allowImportingTsExtensions: true,
-    lib: ["es2024"],
-    module: "preserve",
-    moduleResolution: "bundler",
-    noEmit: true,
-    skipLibCheck: true,
-    strict: true,
-    types: [],
-  },
-});
+const BASE_COMPILER_OPTIONS = {
+  allowImportingTsExtensions: true,
+  lib: ["es2024"],
+  module: "preserve",
+  moduleResolution: "bundler",
+  noEmit: true,
+  skipLibCheck: true,
+  strict: true,
+  types: [],
+};
+
+const BASE_CONFIG = JSON.stringify({ compilerOptions: BASE_COMPILER_OPTIONS });
 
 const READS_FILES = lines(
   'import { existsSync, readFileSync } from "node:fs";',
@@ -52,10 +56,13 @@ const packageOf = (files: Readonly<Record<string, string>> = {}): string =>
 
 type RunSettings = Omit<Parameters<typeof run>[1], "cwd">;
 
-const lockedPackage = (): string => packageOf({ "bun.lock": "one" });
+const bunLock = (packages: Readonly<Record<string, ReadonlyArray<unknown>>>): string =>
+  JSON.stringify({ lockfileVersion: 2, packages });
 
-const worktreeOf = (root: string): string => {
-  const other = scratch.make();
+const worktreeOf = (root: string, parentDir?: string): string => {
+  const other = parentDir === undefined ? scratch.make() : join(parentDir, "nested", "worktree");
+  mkdirSync(other, { recursive: true });
+  mkdirSync(join(other, "tmp"), { recursive: true });
   for (const name of Object.keys(FILES).map((file) => file.split("/")[0] ?? "")) {
     cpSync(join(root, name), join(other, name), { recursive: true });
   }
@@ -69,69 +76,312 @@ const reuses = async (root: string, settings: RunSettings = {}): Promise<boolean
   return packages[0]?.reused;
 };
 
+const reusesWithStderr = async (
+  root: string,
+  settings: RunSettings = {},
+): Promise<{ readonly reused: boolean | undefined; readonly stderr: string }> => {
+  const captured = capture();
+  const { packages } = await run(root, { io: captured.io, cwd: root, ...settings });
+  return { reused: packages[0]?.reused, stderr: captured.stderr() };
+};
+
+const checked = (packages: Awaited<ReturnType<typeof run>>["packages"]) =>
+  packages.filter(({ status }) => status !== "skipped").map(({ name, reused }) => [name, reused]);
+
+const readyKey = async (root: string) => {
+  const looked = await inputsOf({
+    root,
+    directory: root,
+    judged: ["src/adult.oracle.test.ts", "src/adult.ts"],
+    settings: ["--seed", "1"],
+    env: {},
+  });
+  expect(looked.kind).toBe("ready");
+  return looked.kind === "ready" ? looked.inputs : undefined;
+};
+
+const depPackage = (
+  name: string,
+  version: string,
+  dependencies?: Readonly<Record<string, string>>,
+) => {
+  const manifest =
+    dependencies === undefined
+      ? { name, version, types: "index.d.ts", main: "index.js" }
+      : { name, version, types: "index.d.ts", main: "index.js", dependencies };
+  return {
+    [`node_modules/${name}/package.json`]: JSON.stringify(manifest),
+    [`node_modules/${name}/index.d.ts`]: `export type Marker = "${name}@${version}";\n`,
+    [`node_modules/${name}/index.js`]: `export const marker = "${name}@${version}";\n`,
+  };
+};
+
+const workspaceOf = (): string => {
+  const root = scratch.make();
+  mkdirSync(join(root, "node_modules", "@stacbuild"), { recursive: true });
+  symlinkSync(STARSHIP_PACKAGE, join(root, "node_modules", "@stacbuild", "starship"), "dir");
+  writeFiles(root, {
+    "package.json": JSON.stringify({
+      name: "@fixture/monorepo",
+      private: true,
+      workspaces: ["packages/*", "apps/*"],
+    }),
+    "bun.lock": bunLock({
+      fees: ["fees@1.0.0", "", { dependencies: { tax: "1.0.0" } }, "sha512-fees-1"],
+      tax: ["tax@1.0.0", "", {}, "sha512-tax-1"],
+      tailwindcss: ["tailwindcss@4.0.0", "", {}, "sha512-tw-1"],
+    }),
+    ...depPackage("fees", "1.0.0", { tax: "1.0.0" }),
+    ...depPackage("tax", "1.0.0"),
+    "packages/a/package.json": JSON.stringify({
+      name: "@fixture/a",
+      private: true,
+      type: "module",
+      dependencies: { fees: "1.0.0" },
+    }),
+    "packages/a/tsconfig.json": JSON.stringify({
+      compilerOptions: BASE_COMPILER_OPTIONS,
+      include: ["src"],
+    }),
+    "packages/a/src/adult.ts": `import type { Marker } from "fees";\nexport type Used = Marker;\n${ADULT}`,
+    "packages/a/src/adult.oracle.test.ts": adultOracle(),
+    "packages/b/package.json": JSON.stringify({
+      name: "@fixture/b",
+      private: true,
+      type: "module",
+    }),
+    "packages/b/tsconfig.json": JSON.stringify({
+      compilerOptions: BASE_COMPILER_OPTIONS,
+      include: ["src"],
+    }),
+    "packages/b/src/adult.ts": ADULT,
+    "packages/b/src/adult.oracle.test.ts": adultOracle({ id: "b-adult-at-eighteen" }),
+    "apps/web/package.json": JSON.stringify({
+      name: "@fixture/web",
+      private: true,
+      dependencies: { tailwindcss: "4.0.0" },
+    }),
+  });
+  return root;
+};
+
 describe("a result kept between runs", () => {
   test(
-    "answers for a package that did not change, with the same report",
+    "answers for a package that did not change, with the same report and a cold-cache miss reason on the first run",
     async () => {
       const root = packageOf();
-      const { io, stdout } = capture();
-      const first = await run(root, { io, cwd: root });
+      const firstCapture = capture();
+      const first = await run(root, { io: firstCapture.io, cwd: root });
       const report = first.packages[0]?.report ?? "";
       const summary = readFileSync(report, "utf8");
       rmSync(join(root, "out"), { recursive: true });
-      const second = await run(root, { io, cwd: root });
+      const secondCapture = capture();
+      const second = await run(root, { io: secondCapture.io, cwd: root });
 
       expect(first.packages.map(({ status, reused, killed }) => [status, reused, killed])).toEqual([
         ["passed", false, 2],
       ]);
+      expect(firstCapture.stderr()).toContain(
+        "starship oracle: cache miss for @fixture/kept: no prior cached result",
+      );
       expect(second.packages).toEqual(first.packages.map((each) => ({ ...each, reused: true })));
       expect(readFileSync(report, "utf8")).toBe(summary);
-      expect(stdout().match(/unchanged since an earlier run/g)).toHaveLength(1);
+      expect(secondCapture.stdout().match(/unchanged since an earlier run/g)).toHaveLength(1);
+      expect(secondCapture.stderr()).not.toContain("cache miss");
     },
     E2E_TIMEOUT_MS,
   );
 
   test(
-    "is not used after a change to anything the result depends on",
+    "is not used after a change to anything the result depends on, and reports why it missed",
     async () => {
       const root = packageOf();
       await reuses(root);
+      const reasons: Record<string, string> = {};
       const answers: Record<string, ReadonlyArray<boolean | undefined>> = {};
-      for (const [file, text] of Object.entries({
-        "src/adult.ts": `${ADULT}\n`,
-        "src/adult.oracle.test.ts": `${READS_FILES}\n`,
-        "src/age.ts": "export type Age = number | bigint;\n",
-        "src/ambient.d.ts": "declare const added: string;\n",
-        "config/base.json": `${BASE_CONFIG}\n`,
-        "data/limit.txt": "21",
-        "data/closed": "",
-        "bun.lock": "another version",
-      })) {
-        writeFiles(root, { [file]: text });
-        answers[file] = [await reuses(root), await reuses(root)];
+      const cases: ReadonlyArray<readonly [string, Readonly<Record<string, string>>, string]> = [
+        ["src/adult.ts", { "src/adult.ts": `${ADULT}\n` }, "sources changed"],
+        [
+          "src/adult.oracle.test.ts",
+          { "src/adult.oracle.test.ts": `${READS_FILES}\n` },
+          "sources changed",
+        ],
+        ["src/age.ts", { "src/age.ts": "export type Age = number | bigint;\n" }, "sources changed"],
+        [
+          "src/ambient.d.ts",
+          { "src/ambient.d.ts": "declare const added: string;\n" },
+          "sources changed",
+        ],
+        ["config/base.json", { "config/base.json": `${BASE_CONFIG}\n` }, "config changed"],
+        ["data/limit.txt", { "data/limit.txt": "21" }, "read files changed"],
+        ["data/closed", { "data/closed": "" }, "read files changed"],
+      ];
+      for (const [name, files, expectedReason] of cases) {
+        writeFiles(root, files);
+        const first = await reusesWithStderr(root);
+        const second = await reusesWithStderr(root);
+        answers[name] = [first.reused, second.reused];
+        reasons[name] = expectedReason;
+        expect(first.stderr).toContain(`cache miss for @fixture/kept: ${expectedReason}`);
       }
-      for (const [name, settings] of Object.entries({
-        seed: { seed: "2" },
-        environment: { env: { ORACLE_LEVEL: "2" } },
-        recheck: { recheck: true },
-      })) {
-        answers[name] = [await reuses(root, settings), await reuses(root, settings)];
+      const optionCases: ReadonlyArray<readonly [string, RunSettings, string]> = [
+        ["seed", { seed: "2" }, "settings changed"],
+        ["environment", { env: { ORACLE_LEVEL: "2" } }, "env changed"],
+        ["recheck", { recheck: true }, "recheck required"],
+      ];
+      for (const [name, settings, expectedReason] of optionCases) {
+        await reuses(root);
+        const first = await reusesWithStderr(root, settings);
+        const second = await reusesWithStderr(root, settings);
+        answers[name] = [first.reused, second.reused];
+        reasons[name] = expectedReason;
+        expect(first.stderr).toContain(`cache miss for @fixture/kept: ${expectedReason}`);
       }
 
       expect(new Set(Object.values(answers).map(String))).toEqual(new Set(["false,true"]));
-      expect(Object.keys(answers)).toHaveLength(11);
+      expect(Object.keys(reasons)).toHaveLength(10);
     },
     E2E_TIMEOUT_MS,
   );
 
   test(
-    "is still used after a change to anything else",
+    "is still used after unrelated lockfile, patch, root manifest, or non-program changes",
     async () => {
-      const root = packageOf();
+      const root = packageOf({
+        "bun.lock": bunLock({ tailwindcss: ["tailwindcss@4.0.0", "", {}, "sha512-tw-1"] }),
+      });
       await reuses(root);
-      writeFiles(root, { "README.md": "# Kept\n", "data/other.txt": "1", "docs/a.ts": "" });
+      writeFiles(root, {
+        "README.md": "# Kept\n",
+        "data/other.txt": "1",
+        "docs/a.ts": "",
+        "bun.lock": bunLock({
+          tailwindcss: ["tailwindcss@4.1.0", "", {}, "sha512-tw-2"],
+          react: ["react@19.0.0", "", {}, "sha512-react-1"],
+        }),
+        "patches/react.patch": "unrelated patch",
+        "package.json": JSON.stringify({
+          name: "@fixture/kept",
+          private: true,
+          type: "module",
+          scripts: { dev: "bun run dev" },
+          devDependencies: { "@stacbuild/starship": "workspace:*", react: "19.0.0" },
+          patchedDependencies: { "react@19.0.0": "patches/react.patch" },
+        }),
+      });
 
       expect(await reuses(root, { env: { TERM: "dumb" }, contexts: 3 })).toBe(true);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "invalidates only packages whose direct, transitive, lockfile-integrity, or patched dependencies changed",
+    async () => {
+      const root = workspaceOf();
+      const engineKeyBefore = basename(dirname(await enginePath(root, cacheIn(root))));
+      const first = await run(root, { io: capture().io, cwd: root });
+      expect(checked(first.packages)).toEqual([
+        ["@fixture/a", false],
+        ["@fixture/b", false],
+      ]);
+
+      writeFiles(root, {
+        "bun.lock": bunLock({
+          fees: ["fees@1.0.0", "", { dependencies: { tax: "1.0.0" } }, "sha512-fees-1"],
+          tax: ["tax@1.0.0", "", {}, "sha512-tax-1"],
+          tailwindcss: ["tailwindcss@4.2.0", "", {}, "sha512-tw-2"],
+          "lucide-react": ["lucide-react@1.0.0", "", {}, "sha512-lucide-1"],
+        }),
+        "package.json": JSON.stringify({
+          name: "@fixture/monorepo",
+          private: true,
+          workspaces: ["packages/*", "apps/*"],
+          scripts: { web: "bun run --cwd apps/web dev" },
+          patchedDependencies: { "lucide-react@1.0.0": "patches/lucide.patch" },
+        }),
+        "patches/lucide.patch": "web-only patch",
+        "apps/web/package.json": JSON.stringify({
+          name: "@fixture/web",
+          private: true,
+          dependencies: { tailwindcss: "4.2.0", "lucide-react": "1.0.0" },
+        }),
+      });
+      expect(basename(dirname(await enginePath(root, cacheIn(root))))).toBe(engineKeyBefore);
+      const afterWebEdit = await run(root, { io: capture().io, cwd: root });
+      expect(checked(afterWebEdit.packages)).toEqual([
+        ["@fixture/a", true],
+        ["@fixture/b", true],
+      ]);
+
+      writeFiles(root, {
+        ...depPackage("fees", "1.0.1", { tax: "1.0.0" }),
+        "bun.lock": bunLock({
+          fees: ["fees@1.0.1", "", { dependencies: { tax: "1.0.0" } }, "sha512-fees-2"],
+          tax: ["tax@1.0.0", "", {}, "sha512-tax-1"],
+          tailwindcss: ["tailwindcss@4.2.0", "", {}, "sha512-tw-2"],
+        }),
+      });
+      const directCapture = capture();
+      const afterDirectBump = await run(root, { io: directCapture.io, cwd: root });
+      expect(checked(afterDirectBump.packages)).toEqual([
+        ["@fixture/a", false],
+        ["@fixture/b", true],
+      ]);
+      expect(directCapture.stderr()).toContain(
+        "starship oracle: cache miss for @fixture/a: dependencies changed",
+      );
+      expect(directCapture.stderr()).not.toContain("cache miss for @fixture/b");
+
+      writeFiles(root, {
+        ...depPackage("tax", "1.0.1"),
+        "bun.lock": bunLock({
+          fees: ["fees@1.0.1", "", { dependencies: { tax: "1.0.1" } }, "sha512-fees-2"],
+          tax: ["tax@1.0.1", "", {}, "sha512-tax-2"],
+          tailwindcss: ["tailwindcss@4.2.0", "", {}, "sha512-tw-2"],
+        }),
+      });
+      const transitiveCapture = capture();
+      const afterTransitiveBump = await run(root, { io: transitiveCapture.io, cwd: root });
+      expect(checked(afterTransitiveBump.packages)).toEqual([
+        ["@fixture/a", false],
+        ["@fixture/b", true],
+      ]);
+      expect(transitiveCapture.stderr()).toContain(
+        "starship oracle: cache miss for @fixture/a: dependencies changed",
+      );
+      expect(transitiveCapture.stderr()).not.toContain("cache miss for @fixture/b");
+
+      writeFiles(root, {
+        "package.json": JSON.stringify({
+          name: "@fixture/monorepo",
+          private: true,
+          workspaces: ["packages/*", "apps/*"],
+          patchedDependencies: { "tax@1.0.1": "patches/tax.patch" },
+        }),
+        "patches/tax.patch": "patch tax v1",
+      });
+      const patchCapture = capture();
+      const afterPatch = await run(root, { io: patchCapture.io, cwd: root });
+      expect(checked(afterPatch.packages)).toEqual([
+        ["@fixture/a", false],
+        ["@fixture/b", true],
+      ]);
+      expect(patchCapture.stderr()).toContain(
+        "starship oracle: cache miss for @fixture/a: dependencies changed",
+      );
+
+      writeFiles(root, {
+        "bun.lock": bunLock({
+          fees: ["fees@1.0.1", "", { dependencies: { tax: "1.0.1" } }, "sha512-fees-2"],
+          tax: ["tax@1.0.1", "", {}, "sha512-tax-2-republished"],
+        }),
+      });
+      const afterIntegrityChange = await run(root, { io: capture().io, cwd: root });
+      expect(checked(afterIntegrityChange.packages)).toEqual([
+        ["@fixture/a", false],
+        ["@fixture/b", true],
+      ]);
     },
     E2E_TIMEOUT_MS,
   );
@@ -179,30 +429,33 @@ describe("a result kept between runs", () => {
           { "tsconfig.json": unlisted },
         ].map(async (files) => {
           const root = packageOf(files);
-          const { packages } = await run(root, { io: capture().io, cwd: root });
-          return [packages[0]?.status, await reuses(root)];
+          const firstCapture = capture();
+          const { packages } = await run(root, { io: firstCapture.io, cwd: root });
+          return [packages[0]?.status, await reuses(root), firstCapture.stderr()];
         }),
       );
 
-      expect(answers).toEqual([
+      expect(answers.map(([status, reused]) => [status, reused])).toEqual([
         ["failed", false],
         ["passed", false],
         ["passed", false],
       ]);
+      expect(answers[2]?.[2]).toContain(
+        "starship oracle: cache miss for @fixture/kept: tsconfig.json omits an oracle or source file",
+      );
     },
     E2E_TIMEOUT_MS,
   );
 
   test(
-    "answers in another worktree of the machine, and in none when that is on other files",
+    "answers in another worktree of the machine even without a lockfile or at another directory depth",
     async () => {
-      const root = lockedPackage();
+      const root = packageOf();
       const env = { STARSHIP_CACHE_DIR: join(root, "cache") };
       await reuses(root, { env });
-      const same = worktreeOf(root);
-      writeFiles(same, { "bun.lock": "one" });
+      const same = worktreeOf(root, scratch.make());
       const other = worktreeOf(root);
-      writeFiles(other, { "bun.lock": "one", "data/limit.txt": "21" });
+      writeFiles(other, { "data/limit.txt": "21" });
 
       expect(await reuses(same, { env })).toBe(true);
       expect(await reuses(other, { env })).toBe(false);
@@ -218,19 +471,89 @@ describe("a result kept between runs", () => {
       const local = remoteEnv(remote.url);
       const ci = { ...local, CI: "true", GITHUB_ACTIONS: "true", LANG: "C.UTF-8" };
       try {
-        expect(await reuses(lockedPackage(), { env: local })).toBe(false);
+        expect(await reuses(packageOf(), { env: local })).toBe(false);
         expect(remote.keys()).toEqual([]);
 
-        expect(await reuses(lockedPackage(), { env: ci })).toBe(false);
-        expect(await reuses(lockedPackage(), { env: ci })).toBe(true);
-        expect(await reuses(lockedPackage(), { env: { ...local, LANG: "en_US.UTF-8" } })).toBe(
-          true,
-        );
-        expect(await reuses(lockedPackage(), { env: { ...ci, TURBO_FORCE: "true" } })).toBe(false);
+        expect(await reuses(packageOf(), { env: ci })).toBe(false);
+        expect(await reuses(packageOf(), { env: ci })).toBe(true);
+        expect(await reuses(packageOf(), { env: { ...local, LANG: "en_US.UTF-8" } })).toBe(true);
+        expect(await reuses(packageOf(), { env: { ...ci, TURBO_FORCE: "true" } })).toBe(false);
       } finally {
         await remote.stop();
       }
     },
     E2E_TIMEOUT_MS,
   );
+});
+
+describe("package inputs", () => {
+  test("tracks untyped runtime imports, their transitive deps, and installed tsconfig bases, while ignoring platform optional bindings and unused optional peers", async () => {
+    const root = packageOf({
+      "tsconfig.json": JSON.stringify({ extends: "@acme/tsconfig/base.json", include: ["src"] }),
+      "node_modules/@acme/tsconfig/package.json": JSON.stringify({
+        name: "@acme/tsconfig",
+        version: "1.0.0",
+      }),
+      "node_modules/@acme/tsconfig/base.json": BASE_CONFIG,
+      "node_modules/untyped-calc/package.json": JSON.stringify({
+        name: "untyped-calc",
+        version: "1.0.0",
+        main: "index.js",
+        dependencies: { "untyped-sub": "1.0.0" },
+        optionalDependencies: { "native-binding": "1.0.0" },
+        peerDependencies: { react: "^19.0.0" },
+        peerDependenciesMeta: { react: { optional: true } },
+      }),
+      "node_modules/untyped-calc/index.js":
+        'import { delta } from "untyped-sub";\nexport const n = 1 + delta;\n',
+      "node_modules/untyped-sub/package.json": JSON.stringify({
+        name: "untyped-sub",
+        version: "1.0.0",
+        main: "index.js",
+      }),
+      "node_modules/untyped-sub/index.js": "export const delta = 0;\n",
+      "node_modules/native-binding/package.json": JSON.stringify({
+        name: "native-binding",
+        version: "1.0.0",
+        os: ["darwin"],
+        cpu: ["arm64"],
+      }),
+      "src/ambient.d.ts": 'declare module "untyped-calc" { export const n: number; }\n',
+      "src/adult.ts": `import { n } from "untyped-calc";\nvoid n;\n${ADULT}`,
+    });
+
+    const baseline = await readyKey(root);
+    writeFiles(root, {
+      "node_modules/native-binding/package.json": JSON.stringify({
+        name: "native-binding",
+        version: "2.0.0",
+        os: ["linux"],
+        cpu: ["x64"],
+      }),
+      "node_modules/react/package.json": JSON.stringify({ name: "react", version: "19.0.0" }),
+    });
+    expect((await readyKey(root))?.key).toBe(baseline?.key);
+
+    writeFiles(root, {
+      "node_modules/untyped-sub/package.json": JSON.stringify({
+        name: "untyped-sub",
+        version: "1.0.1",
+        main: "index.js",
+      }),
+    });
+    const afterTransitive = await readyKey(root);
+    expect(afterTransitive?.key).not.toBe(baseline?.key);
+    expect(afterTransitive?.parts.dependencies).not.toBe(baseline?.parts.dependencies);
+    expect(afterTransitive?.parts.sources).toBe(baseline?.parts.sources);
+
+    writeFiles(root, {
+      "node_modules/@acme/tsconfig/package.json": JSON.stringify({
+        name: "@acme/tsconfig",
+        version: "1.0.1",
+      }),
+    });
+    const afterTsconfigPkg = await readyKey(root);
+    expect(afterTsconfigPkg?.key).not.toBe(afterTransitive?.key);
+    expect(afterTsconfigPkg?.parts.dependencies).not.toBe(afterTransitive?.parts.dependencies);
+  });
 });

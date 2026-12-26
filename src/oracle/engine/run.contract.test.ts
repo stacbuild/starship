@@ -14,7 +14,7 @@ afterEach(() => {
   scratch.dispose();
 });
 
-const BUILDING = "building the Bun engine, once for this lockfile";
+const BUILDING = "building the Bun engine, once for these dependencies";
 const FAILED_CHECK = 1;
 const REFUSED = 2;
 const OUT_OF_MEMORY = 137;

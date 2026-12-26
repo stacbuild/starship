@@ -904,12 +904,14 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
   }
   writeSchemaMistakes(target.dir, sources);
   const loaded = byOracleLoads(target.dir, sources, oracleFiles);
+  const root = workspaceRootOf(target.dir) ?? target.dir;
   return {
     kind: "check",
     target,
     check: {
+      name: target.name ?? (relative(root, target.dir) || "."),
       directory: target.dir,
-      root: workspaceRootOf(target.dir) ?? target.dir,
+      root,
       out,
       oracleFiles,
       sources,

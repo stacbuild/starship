@@ -347,9 +347,11 @@ is done.
 
 The installed packages that your oracles load are compiled into the engine, so `starship oracle`
 builds it for your repository, in `~/.cache/starship/oracle/engine/`. All worktrees with the same
-lockfile use the same engine. It builds again when the lockfile, a patch in `patchedDependencies`, Bun,
-or Starship changes, and when an oracle starts to load another installed package. A build takes 3 to
-20 s, and CI can [share it](../guides/cache-oracles.md).
+resolved oracle dependencies use the same engine. It builds again when Bun, Starship, a dependency
+of Starship's engine, an installed package that an oracle loads (or one of its transitive
+dependencies or matching patches in `patchedDependencies`) changes, or when an oracle starts to load
+another installed package. Unrelated edits to `bun.lock` do not rebuild the engine. A build takes 3
+to 20 s, and CI can [share it](../guides/cache-oracles.md).
 
 A run ends with exit code 3 when the engine does not build, or stops before it answers, for example
 when the machine runs out of memory. The line that starts with `starship oracle:` gives the reason.
@@ -382,14 +384,20 @@ Any change to one of these makes the package run again:
 
 - a file in the package's TypeScript program: its sources, tests, and oracle files, and every file
   of another workspace package that they import, for a value or only for a type;
-- a `package.json` or `tsconfig.json` beside or above those files, a config that one of them
-  extends, or the root `bunfig.toml`;
+- a `tsconfig.json` beside or above those files, a config that one of them extends, the
+  resolution fields of a `package.json` beside or above those files, or the root `bunfig.toml`;
 - a file that an oracle loads or reads while it runs through `node:fs` or `Bun.file`, or looks for
   and does not find;
-- the lockfile, a patch in `patchedDependencies`, the installed version of a package that its types
-  come from, Bun, or Starship;
+- an installed package that the package's types, runtime imports, or extended configs resolve to
+  (including its transitive dependencies, its `bun.lock` integrity, and any matching patch in
+  `patchedDependencies`), Bun, or Starship (including Starship's own engine dependencies);
 - an option that can change a verdict, such as `--seed`, or a variable an oracle sees, except those
   that describe the machine, such as `PATH`, `HOME`, `LANG`, and `CI`.
+
+When a package misses the cache, `starship oracle` prints a one-line reason on stderr (such as
+`cache miss for @acme/cards: sources changed`, `dependencies changed`, `config changed`,
+`read files changed`, or `no prior cached result`). Unrelated changes to `bun.lock` or root
+`package.json` scripts do not invalidate unaffected packages.
 
 The operating system and the CPU architecture are not on this list, so a result from Linux in CI also
 counts on a Mac. An oracle that only fails on one of them can then pass on the other. Give code that

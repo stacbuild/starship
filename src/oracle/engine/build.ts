@@ -12,12 +12,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { Option, Result, Schema } from "effect";
-import { installedPackages } from "../installed-packages.ts";
+import { Result } from "effect";
+import type { DependencyContext } from "../installed-packages.ts";
+import {
+  dependencyContext,
+  extendDependencyContext,
+  packageIdentity,
+  resolvePackageDirectory,
+  resolvedPackageClosure,
+} from "../installed-packages.ts";
 import type { OracleCache } from "../oracle-cache.ts";
 import { removeUnused } from "../oracle-cache.ts";
 import type { SignalRelay } from "../signals.ts";
-import { ENGINE_FILES } from "./engine-files.ts";
+import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
 import { findInstalledModules } from "./installed-imports.ts";
 
 export type EngineBuild = {
@@ -26,28 +33,24 @@ export type EngineBuild = {
   readonly bun: string;
   readonly signals: SignalRelay;
   readonly tell: (line: string) => void;
+  readonly context?: DependencyContext;
+};
+
+type StarshipKeyOptions = {
+  readonly context?: DependencyContext;
+  readonly platformIndependent?: boolean;
+  readonly extraDirs?: ReadonlyArray<string>;
 };
 
 const ENGINES = "engine";
-
-const LOCKFILES: ReadonlyArray<string> = [
-  "bun.lock",
-  "bun.lockb",
-  "npm-shrinkwrap.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-];
 const TEST_FILE = /\.test(?:kit)?\.ts$/;
 const KEPT_ENGINES = 8;
 const WAIT_MS = 100;
 const UNSIGNED_LOCK_MS = 10_000;
+const ENGINE_DEPENDENCIES: ReadonlyArray<string> = ["effect", "fast-check", "oxc-parser"];
 
-const Patches = Schema.Struct({
-  patchedDependencies: Schema.Record(Schema.String, Schema.String),
-});
-
-const decodePatches = Schema.decodeUnknownOption(Schema.fromJsonString(Patches));
+export const FRAMEWORK_OWNER =
+  /(?:@stacbuild\/starship\/oracle|@tanstack\/oracles\/dist\/esm)\/index\.js$/;
 
 const readIfPresent = (path: string): string => {
   try {
@@ -56,12 +59,6 @@ const readIfPresent = (path: string): string => {
     return "";
   }
 };
-
-const patchFiles = (root: string): ReadonlyArray<string> =>
-  Option.match(decodePatches(readIfPresent(join(root, "package.json"))), {
-    onNone: () => [],
-    onSome: ({ patchedDependencies }) => Object.values(patchedDependencies),
-  });
 
 const filesIn = (directory: string, recursive: boolean): ReadonlyArray<string> =>
   readdirSync(directory, { recursive, withFileTypes: true }).flatMap((entry) =>
@@ -73,38 +70,79 @@ const ownFiles = (): ReadonlyArray<string> => {
   return [...filesIn(dirname(engine), false), ...filesIn(engine, true)].toSorted();
 };
 
-const lockfilesIn = (root: string): ReadonlyArray<string> => {
-  const locked = LOCKFILES.flatMap((name) => {
-    const path = join(root, name);
-    return existsSync(path) ? [readIfPresent(path)] : [];
-  });
-  return locked.length > 0 ? locked : [realpathSync(root)];
+export const starshipPackageRoot = (): string => realpathSync(dirname(ENGINE_FILES.manifest));
+
+const engineDependencySeeds = (
+  starshipRoot: string,
+  extraDirs: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const seeds = new Set<string>();
+  const searchDirs = [starshipRoot, ...extraDirs];
+  for (const dep of ENGINE_DEPENDENCIES) {
+    for (const dir of searchDirs) {
+      const resolved = resolvePackageDirectory(dep, dir);
+      if (resolved !== undefined) {
+        seeds.add(resolved);
+      }
+    }
+  }
+  const tanstack = realpathSync(tanstackDirectory());
+  if (existsSync(join(tanstack, "package.json"))) {
+    seeds.add(tanstack);
+  }
+  return [...seeds];
 };
 
-export const sourcesKey = (root: string): string => {
+export const starshipKey = (root: string, options: StarshipKeyOptions = {}): string => {
+  const canonicalRoot = realpathSync(root);
+  const starshipRoot = starshipPackageRoot();
+  const baseContext = options.context ?? dependencyContext([canonicalRoot]);
+  const context = extendDependencyContext(baseContext, starshipRoot);
+  const seeds = engineDependencySeeds(starshipRoot, options.extraDirs ?? []);
+  const dependencies = resolvedPackageClosure(seeds, {
+    context,
+    platformIndependent: options.platformIndependent === true,
+    skipDirectories: new Set([starshipRoot]),
+  });
+  const selfIdentity = packageIdentity(starshipRoot, context, "@stacbuild/starship");
+
   const hash = createHash("sha256");
   hash.update(`${Bun.version} ${Bun.revision}\0`);
   for (const text of [
     ...[ENGINE_FILES.manifest, ...ownFiles()].map(readIfPresent),
-    ...lockfilesIn(root),
-    ...patchFiles(root).map((name) => readIfPresent(join(root, name))),
+    selfIdentity,
+    JSON.stringify(dependencies),
   ]) {
     hash.update(`${text}\0`);
   }
   return hash.digest("hex");
 };
 
-const engineKey = async (root: string): Promise<string> => {
-  const installed = await findInstalledModules(root);
+const engineKey = async (root: string, context?: DependencyContext): Promise<string> => {
+  const canonicalRoot = realpathSync(root);
+  const installed = await findInstalledModules(canonicalRoot);
+  const owner = [...installed].find(([key]) => FRAMEWORK_OWNER.test(key))?.[1];
+  const extraDirs = owner === undefined ? [] : [dirname(owner)];
+  const resolvedContext = context ?? dependencyContext([canonicalRoot]);
+  const starshipRoot = starshipPackageRoot();
+  const dependencies = resolvedPackageClosure(installed.values(), {
+    context: resolvedContext,
+    platformIndependent: false,
+    skipDirectories: new Set([starshipRoot]),
+  });
   return createHash("sha256")
     .update(
       JSON.stringify([
         ENGINES,
         process.platform,
         process.arch,
-        sourcesKey(root),
+        starshipKey(canonicalRoot, {
+          context: resolvedContext,
+          platformIndependent: false,
+          extraDirs,
+        }),
         [...installed.keys()],
-        installedPackages(installed.values()),
+        dependencies,
       ]),
     )
     .digest("hex");
@@ -113,8 +151,11 @@ const engineKey = async (root: string): Promise<string> => {
 const engineAt = ({ folder }: OracleCache, key: string): string =>
   join(folder, ENGINES, key, "oracle.aot");
 
-export const enginePath = async (root: string, cache: OracleCache): Promise<string> =>
-  engineAt(cache, await engineKey(realpathSync(root)));
+export const enginePath = async (
+  root: string,
+  cache: OracleCache,
+  context?: DependencyContext,
+): Promise<string> => engineAt(cache, await engineKey(realpathSync(root), context));
 
 const isAlive = (pid: number): boolean => {
   try {
@@ -162,7 +203,7 @@ const download = async ({ cache }: EngineBuild, key: string): Promise<boolean> =
 
 const compile = async (build: EngineBuild, engine: string): Promise<void> => {
   const { root, bun, signals, tell } = build;
-  tell("building the Bun engine, once for this lockfile");
+  tell("building the Bun engine, once for these dependencies");
   const child = Bun.spawn([bun, ENGINE_FILES.compile, root, engine], {
     cwd: root,
     env: { ...process.env, BUN_BE_BUN: "1" },
@@ -190,7 +231,7 @@ const obtain = async (build: EngineBuild, key: string, isStale: boolean): Promis
 };
 
 const buildOnce = async (build: EngineBuild, staleSince: number): Promise<string> => {
-  const key = await engineKey(realpathSync(build.root));
+  const key = await engineKey(realpathSync(build.root), build.context);
   const engine = engineAt(build.cache, key);
   const lock = `${engine}.lock`;
   const isReady = (): boolean => builtAt(engine) > staleSince;

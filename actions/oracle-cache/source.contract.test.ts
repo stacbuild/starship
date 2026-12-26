@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const FORGE = `
-export const cache = ({ key, paths, restoreKeys: [prefix] }) => ({
+export const cache = ({ key, paths, restoreKeys }) => ({
   do: async (ctx) => {
-    console.log("restore " + prefix + " to " + paths);
+    console.log("restore " + restoreKeys.join(",") + " to " + paths);
     ctx.afterJob(() => console.log("save " + key), { name: "Save cache " + key });
   },
 });
@@ -56,12 +56,12 @@ async function jobThatBuilds(...engines: ReadonlyArray<string>): Promise<Readonl
   return text
     .trim()
     .split("\n")
-    .map((line) => line.replace(/-[0-9a-f]{16}-/, "-HASH-").replace(/[0-9a-f-]{36}$/, "ID"))
-    .map((line) => line.replace(`${process.platform}-${process.arch}`, "MACHINE"));
+    .map((line) => line.replaceAll(/-[0-9a-f]{16}-/g, "-HASH-").replace(/[0-9a-f-]{36}$/, "ID"))
+    .map((line) => line.replaceAll(`${process.platform}-${process.arch}`, "MACHINE"));
 }
 
 const RESTORES = [
-  "restore oracle-engine-MACHINE-HASH- to ~/.cache/starship/oracle/engine",
+  "restore oracle-engine-MACHINE-HASH-,oracle-engine-MACHINE- to ~/.cache/starship/oracle/engine",
   "restore oracle-results-billing- to ~/.cache/starship/oracle/results",
 ];
 
