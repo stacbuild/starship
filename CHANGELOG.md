@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/stacbuild/starship/compare/starship-v0.7.0...starship-v0.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **oracle:** key oracle cache on per-package resolved dependencies ([#124](https://github.com/stacbuild/starship/issues/124)) ([02ecd12](https://github.com/stacbuild/starship/commit/02ecd12778423f53fa08e841e52318e7c6f3b6d9)), refs [#116](https://github.com/stacbuild/starship/issues/116)
+
 ## [0.7.0](https://github.com/stacbuild/starship/compare/starship-v0.6.2...starship-v0.7.0) (2026-12-25)
 
 
