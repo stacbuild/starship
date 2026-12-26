@@ -25,6 +25,7 @@ export type CasePlace = {
   readonly key: string;
   readonly history: number;
   readonly route: string;
+  readonly callBudget?: number;
 };
 
 export type CaseRun = {
@@ -66,10 +67,10 @@ export const keepModules = async ({
   probes,
   watch,
 }: KeepRequest): Promise<KeptModules> => {
-  const start = (mutant: number | null): void => {
+  const start = (mutant: number | null, budget = callBudget): void => {
     enterFile(file);
     liveTimers.clear();
-    lean.reset(mutant, callBudget, probes);
+    lean.reset(mutant, budget, probes);
   };
   startFile(file);
   startRun();
@@ -140,13 +141,13 @@ export const keepModules = async ({
         return false;
       }
     },
-    run: async ({ key, history, route }, mutant) => {
+    run: async ({ key, history, route, callBudget: placeBudget }, mutant) => {
       const kept = tests.get(key);
       const check = kept === undefined ? undefined : await checkOf(kept, history);
       if (kept === undefined || check === undefined) {
         throw new Error(`${key} has no history ${history}`);
       }
-      start(mutant);
+      start(mutant, placeBudget);
       restartRandomness(kept.seed);
       forgetNames();
       clockUse.seen = false;

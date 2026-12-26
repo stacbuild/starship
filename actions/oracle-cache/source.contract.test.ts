@@ -20,7 +20,7 @@ const ctx = { workspace: import.meta.dir, afterJob: (run, options) => hooks.push
 await oracleCache({ key: "billing" }).do(ctx);
 for (const name of process.argv.slice(2)) {
   mkdirSync(".cache/starship/oracle/engine/" + name, { recursive: true });
-  writeFileSync(".cache/starship/oracle/engine/" + name + "/oracle.aot", "an engine");
+  writeFileSync(".cache/starship/oracle/engine/" + name + "/main.js", "an engine");
 }
 for (let hook = hooks.pop(); hook !== undefined; hook = hooks.pop()) {
   await hook[0](ctx);

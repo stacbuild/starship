@@ -147,7 +147,7 @@ describe("the oracle-cache action", () => {
       TURBO_TOKEN: "a token",
     });
     expect(await main()).toContain("TURBO_API and TURBO_TOKEN are set");
-    write(`${ENGINES}/a/oracle.aot`, "an engine");
+    write(`${ENGINES}/a/main.js`, "an engine");
     await post();
     expect(service.keys()).toEqual([]);
   });

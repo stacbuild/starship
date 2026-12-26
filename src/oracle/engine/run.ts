@@ -32,7 +32,12 @@ const EndedCheck = Schema.Struct({
 
 type Exit = { readonly code: number; readonly problem: string };
 
-const COLLECTOR = { BUN_JSC_numberOfGCMarkers: "1", BUN_JSC_useConcurrentGC: "0" };
+const JSC_OPTIONS = {
+  BUN_JSC_numberOfGCMarkers: "1",
+  BUN_JSC_useConcurrentGC: "0",
+  BUN_JSC_useConcurrentJIT: "0",
+  BUN_JSC_jitMemoryReservationSize: "536870912",
+};
 const OUT_OF_MEMORY = 137;
 const EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
 
@@ -43,9 +48,9 @@ const askEngine = async (
   engine: string,
   onEnded: (ended: typeof EndedCheck.Type) => void,
 ): Promise<Exit> => {
-  const child = Bun.spawn([build.bun, "--aot-program-file", engine], {
+  const child = Bun.spawn([build.bun, engine], {
     cwd: build.root,
-    env: { ...env, ...COLLECTOR, BUN: build.bun },
+    env: { ...env, ...JSC_OPTIONS, BUN: build.bun },
     stdin: new Blob([checksText(checks)]),
     stdout: "pipe",
     stderr: "pipe",

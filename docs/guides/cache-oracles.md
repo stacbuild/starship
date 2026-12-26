@@ -5,7 +5,7 @@
 | What | What it saves |
 | :--- | :--- |
 | [The results](../reference/cli.md#results-kept-between-runs) of packages that passed | The check of every package that your change does not affect |
-| [The engine](../reference/cli.md#the-bun-engine) | The engine's build, 3 to 20 s |
+| [The engine](../reference/cli.md#the-bun-engine) | The engine's build |
 
 It looks for them in this order:
 
@@ -27,7 +27,7 @@ There is nothing to set up. A second worktree uses what the first one already ch
 - **Another folder:** set `STARSHIP_CACHE_DIR`. Without it, Starship follows `XDG_CACHE_HOME`.
 - **A folder it cannot write to**, as in some agent sandboxes: Starship says so and uses
   `node_modules/.starship-oracle/` at the workspace root instead.
-- **Size:** what nobody used for 14 days goes away, and at most eight engines stay, about 55 MB each.
+- **Size:** what nobody used for 14 days goes away, and at most eight engines stay.
   You can delete the folder at any time.
 
 ## Set up a remote cache

@@ -22,9 +22,9 @@ const ASKED = "asked.json";
 
 const FAKE_BUN = [
   `#!${process.execPath}`,
-  "const [mode, first, second] = process.argv.slice(2);",
-  'if (mode !== "--aot-program-file") {',
-  `  await Bun.write(second, ${JSON.stringify(BUILT)});`,
+  "const args = process.argv.slice(2);",
+  "if (args.length > 1) {",
+  `  await Bun.write(args[2], ${JSON.stringify(BUILT)});`,
   "  process.exit();",
   "}",
   "const starts = Bun.file(`${import.meta.path}.json`);",

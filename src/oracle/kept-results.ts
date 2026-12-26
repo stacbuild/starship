@@ -22,7 +22,6 @@ type ResultPlace = {
 type ResultRequest = {
   readonly cache: OracleCache;
   readonly inputs: PackageInputs;
-  readonly isConfirmed: boolean;
 };
 
 type FinishedRun = ResultRequest & {
@@ -70,7 +69,6 @@ const PriorRecord = Schema.fromJsonString(
     config: Schema.String,
     settings: Schema.String,
     env: Schema.String,
-    confirmed: Schema.Boolean,
   }),
 );
 
@@ -90,8 +88,7 @@ const encodePrior = Schema.encodeSync(PriorRecord);
 
 export const now = (): number => performance.timeOrigin + performance.now();
 
-const resultKey = ({ key }: PackageInputs, isConfirmed: boolean): string =>
-  sha256(RESULTS, key, isConfirmed ? "confirmed" : "once");
+const resultKey = ({ key }: PackageInputs): string => sha256(RESULTS, key);
 
 const folderOf = ({ folder }: OracleCache): string => join(folder, RESULTS);
 
@@ -110,21 +107,13 @@ const readPrior = (cache: OracleCache, packageId: string): Option.Option<PriorRe
   }
 };
 
-const partsMatch = (parts: InputParts, prior: PriorRecord): boolean =>
-  PART_KEYS.every((key) => parts[key] === prior[key]);
-
-const writePrior = (cache: OracleCache, inputs: PackageInputs, isConfirmed: boolean): void => {
+const writePrior = (cache: OracleCache, inputs: PackageInputs): void => {
   try {
-    const existing = Option.getOrUndefined(readPrior(cache, inputs.packageId));
-    const confirmed =
-      existing !== undefined && partsMatch(inputs.parts, existing)
-        ? existing.confirmed || isConfirmed
-        : isConfirmed;
     const directory = priorFolderOf(cache);
     const path = priorFileOf(cache, inputs.packageId);
     const writing = `${path}.${process.pid}`;
     mkdirSync(directory, { recursive: true });
-    writeFileSync(writing, encodePrior({ ...inputs.parts, confirmed }));
+    writeFileSync(writing, encodePrior(inputs.parts));
     renameSync(writing, path);
     const usedAt = new Date();
     utimesSync(directory, usedAt, usedAt);
@@ -133,12 +122,7 @@ const writePrior = (cache: OracleCache, inputs: PackageInputs, isConfirmed: bool
   }
 };
 
-const describeMiss = (
-  cache: OracleCache,
-  inputs: PackageInputs,
-  isConfirmed: boolean,
-  sawRead: boolean,
-): string => {
+const describeMiss = (cache: OracleCache, inputs: PackageInputs, sawRead: boolean): string => {
   if (sawRead) {
     return "read files changed";
   }
@@ -149,9 +133,6 @@ const describeMiss = (
   const changed = PART_KEYS.filter((key) => inputs.parts[key] !== prior[key]);
   if (changed.length > 0) {
     return `${changed.join(", ")} changed`;
-  }
-  if (isConfirmed && !prior.confirmed) {
-    return "recheck required";
   }
   return "no cached entry for these inputs";
 };
@@ -217,11 +198,9 @@ const findReports = async (top: string, start: string, lookup: Lookup): Promise<
 
 export const restoreResult = async (
   { root, out }: ResultPlace,
-  { cache, inputs, isConfirmed }: ResultRequest,
+  { cache, inputs }: ResultRequest,
 ): Promise<RestoreOutcome> => {
   const top = realpathSync(root);
-  const confirmed = resultKey(inputs, true);
-  const here: Lookup = (key) => Promise.resolve(localEntry(cache, key));
   let isRemote = false;
   const anywhere: Lookup = async (key) => {
     const local = localEntry(cache, key);
@@ -232,20 +211,16 @@ export const restoreResult = async (
     isRemote ||= Option.isSome(remote);
     return remote;
   };
-  const once = isConfirmed ? undefined : await findReports(top, resultKey(inputs, false), here);
-  const fromConfirmed =
-    once?.reports !== undefined ? undefined : await findReports(top, confirmed, anywhere);
-  const reports = once?.reports ?? fromConfirmed?.reports;
-  if (reports === undefined) {
-    const sawRead = once?.sawRead === true || fromConfirmed?.sawRead === true;
-    return { kind: "miss", reason: describeMiss(cache, inputs, isConfirmed, sawRead) };
+  const found = await findReports(top, resultKey(inputs), anywhere);
+  if (found.reports === undefined) {
+    return { kind: "miss", reason: describeMiss(cache, inputs, found.sawRead) };
   }
-  for (const [name, text] of Object.entries(reports).filter(([name]) =>
+  for (const [name, text] of Object.entries(found.reports).filter(([name]) =>
     REPORT_FILES.includes(name),
   )) {
     writeFileSync(join(out, name), text.replaceAll(OUT, out).replaceAll(ROOT, root));
   }
-  writePrior(cache, inputs, fromConfirmed?.reports !== undefined);
+  writePrior(cache, inputs);
   return { kind: "hit", source: isRemote ? "the remote cache" : "this machine" };
 };
 
@@ -271,7 +246,7 @@ const reportsIn = ({ root, out }: ResultPlace): Readonly<Record<string, string>>
 
 export const keepResult = (
   place: ResultPlace,
-  { cache, inputs, isConfirmed, read, startedAt }: FinishedRun,
+  { cache, inputs, read, startedAt }: FinishedRun,
 ): void => {
   const known = new Set(inputs.files);
   const others = read.filter((path) => !known.has(path));
@@ -290,18 +265,18 @@ export const keepResult = (
     writeEntry(cache, key, packed);
     cache.upload(key, packed);
   };
-  let key = resultKey(inputs, isConfirmed);
+  let key = resultKey(inputs);
   for (;;) {
     const entry = Option.getOrUndefined(localEntry(cache, key));
     if (entry !== undefined && "reports" in entry) {
-      writePrior(cache, inputs, isConfirmed);
+      writePrior(cache, inputs);
       return;
     }
     const listed = entry?.read ?? [...unlisted].toSorted();
     if (entry === undefined) {
       if (unlisted.size === 0) {
         write(key, { reports: reportsIn(place) });
-        writePrior(cache, inputs, isConfirmed);
+        writePrior(cache, inputs);
         cleanDaily(cache);
         return;
       }

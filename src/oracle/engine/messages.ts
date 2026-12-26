@@ -19,6 +19,8 @@ type OnBundle = { readonly file: string; readonly bundle: string };
 
 export type SharedCounters = Int32Array<SharedArrayBuffer>;
 
+export type CancelSignal = Int32Array<SharedArrayBuffer>;
+
 export type SharedRun = OnBundle & {
   readonly kind: "share";
   readonly counters: SharedCounters;
@@ -110,6 +112,7 @@ export type TaskReply =
 export type FileRead = { readonly kind: "read"; readonly path: string | undefined };
 
 export type RunnerRequest =
+  | { readonly kind: "signal"; readonly signal: CancelSignal }
   | { readonly kind: "package"; readonly package: number; readonly setup: PackageSetup }
   | { readonly kind: "drop"; readonly bundle: string }
   | {

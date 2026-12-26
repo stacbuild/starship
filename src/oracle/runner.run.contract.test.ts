@@ -214,4 +214,186 @@ describe("runOracle end to end", () => {
     },
     E2E_TIMEOUT_MS,
   );
+
+  test(
+    "matches exhaustive verdicts when a mutant leaks module state across histories",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "leaked"), "@fixture/leaked", {
+        "src/state.ts": lines(
+          "let stale = false;",
+          "export function runStep(mode: 'check' | 'setup', flag: boolean): string {",
+          "  if (mode === 'setup') {",
+          "    const clean = flag ? true : true;",
+          "    stale = !clean;",
+          "    return 'setup';",
+          "  }",
+          "  if (stale) {",
+          "    stale = false;",
+          "    return 'corrupted';",
+          "  }",
+          "  return 'clean';",
+          "}",
+        ),
+        "src/state.oracle.test.ts": lines(
+          'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+          'import { runStep } from "./state.ts";',
+          "",
+          "type Input = { readonly mode: 'check' | 'setup'; readonly flag: boolean };",
+          "",
+          "oracleProperty({",
+          '  id: "leaked-state",',
+          "  law: {",
+          '    statement: "Check returns clean and setup returns setup.",',
+          '    authority: "Fixture contract.",',
+          '    limits: "Two modes.",',
+          "  },",
+          '  owns: ["src/state.ts#runStep"],',
+          "  model: ({ mode }: Input) => (mode === 'setup' ? 'setup' : 'clean'),",
+          "  reached: ({ mode }: Input) => [mode],",
+          "  histories: {",
+          "    arbitrary: fc.constant<Input>({ mode: 'check', flag: true }),",
+          "    runs: 5,",
+          "    fixedSeeds: [1],",
+          '    states: ["check", "setup"],',
+          "    constructed: [",
+          '      { name: "check first", enters: ["check"], build: (): Input => ({ mode: "check", flag: true }) },',
+          '      { name: "setup second", enters: ["setup"], build: (): Input => ({ mode: "setup", flag: true }) },',
+          "    ],",
+          "  },",
+          "  driver: ({ mode, flag }, observe) => {",
+          '    observe("result", runStep(mode, flag));',
+          "  },",
+          "  check: (_input, observations, expected) =>",
+          '    differs("result", "leaked-state", observations[0]?.value, expected) ?? pass,',
+          "  calibrations: [",
+          "    {",
+          '      name: "wrong answer",',
+          '      law: "leaked-state",',
+          '      history: { constructed: "check first" },',
+          '      corrupt: (trace) => trace.map((o) => ({ ...o, value: "corrupted" })),',
+          "    },",
+          "  ],",
+          "});",
+        ),
+      });
+
+      const normal = await run(root, { cwd: pkg, io: capture().io, seed: "1", cache: false });
+      const exhaustive = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        seed: "1",
+        exhaustive: true,
+        cache: false,
+      });
+      const summaryOf = (res: typeof normal) => ({
+        exitCode: res.exitCode,
+        killed: res.packages[0]?.killed,
+        gaps: res.packages[0]?.gaps.map(({ id, outcome }) => [id, outcome]),
+      });
+      expect(summaryOf(normal)).toEqual(summaryOf(exhaustive));
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "runs tight byte loops with JIT active and kills endless-loop mutants by bounded work",
+    async () => {
+      const root = scratch.make();
+      const pkg = fixturePackage(join(root, "loops"), "@fixture/loops", {
+        "src/checksum.ts": lines(
+          "export function checksum(bytes: Uint8Array, table: Uint32Array): number {",
+          "  let sum = -1;",
+          "  for (const byte of bytes) {",
+          "    sum = (table[(sum ^ byte) & 255] ?? 0) ^ (sum >>> 8);",
+          "  }",
+          "  return ~sum >>> 0;",
+          "}",
+          "export function advance(limit: number): number {",
+          "  let at = 0;",
+          "  while (at < limit) {",
+          "    at = at + 1;",
+          "  }",
+          "  return at;",
+          "}",
+        ),
+        "src/checksum.oracle.test.ts": lines(
+          'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+          'import { advance, checksum } from "./checksum.ts";',
+          "",
+          "const TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {",
+          "  let value = byte;",
+          "  for (let bit = 0; bit < 8; bit += 1) {",
+          "    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;",
+          "  }",
+          "  return value;",
+          "});",
+          "const BIG = new Uint8Array(2 * 1024 * 1024);",
+          "for (let i = 0; i < BIG.length; i += 1) {",
+          "  BIG[i] = i & 255;",
+          "}",
+          "",
+          "const referenceChecksum = (bytes: Uint8Array): number => {",
+          "  let crc = 0xffffffff;",
+          "  for (let i = 0; i < bytes.length; i += 1) {",
+          "    crc ^= bytes[i] ?? 0;",
+          "    for (let b = 0; b < 8; b += 1) {",
+          "      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));",
+          "    }",
+          "  }",
+          "  return ~crc >>> 0;",
+          "};",
+          "const EXPECTED_BIG = referenceChecksum(BIG);",
+          "",
+          "oracleProperty({",
+          '  id: "loop-bounds",',
+          "  law: {",
+          '    statement: "advance counts up to limit and checksum matches CRC32.",',
+          '    authority: "Fixture contract.",',
+          '    limits: "Small non-negative counts and fixed 2 MiB buffer.",',
+          "  },",
+          '  owns: ["src/checksum.ts#advance", "src/checksum.ts#checksum"],',
+          "  model: (limit: number) => ({ count: limit, big: limit === 0 ? EXPECTED_BIG : 0 }),",
+          '  reached: (limit: number) => [limit === 0 ? "zero" : "positive"],',
+          "  histories: {",
+          "    arbitrary: fc.integer({ min: 0, max: 30 }),",
+          "    runs: 60,",
+          "    fixedSeeds: [1],",
+          '    states: ["zero", "positive"],',
+          "    constructed: [",
+          '      { name: "zero with big buffer", enters: ["zero"], build: () => 0 },',
+          '      { name: "small positive", enters: ["positive"], build: () => 3 },',
+          "    ],",
+          "  },",
+          "  driver: (limit, observe) => {",
+          '    observe("count", advance(limit));',
+          '    observe("big", limit === 0 ? checksum(BIG, TABLE) : 0);',
+          "  },",
+          "  check: (_limit, observations, expected) =>",
+          '    differs("count", "loop-bounds", observations[0]?.value, expected.count) ??',
+          '    differs("big", "loop-bounds", observations[1]?.value, expected.big) ??',
+          "    pass,",
+          "  calibrations: [",
+          "    {",
+          '      name: "wrong count",',
+          '      law: "loop-bounds",',
+          '      history: { constructed: "small positive" },',
+          '      corrupt: (trace) => trace.map((o) => (o.checkpoint === "count" ? { ...o, value: -1 } : o)),',
+          "    },",
+          "  ],",
+          "});",
+        ),
+      });
+
+      const began = performance.now();
+      const result = await run(root, { cwd: pkg, io: capture().io, seed: "1", cache: false });
+      const elapsedMs = performance.now() - began;
+      const [report] = result.packages;
+      expect(result.exitCode).toBe(0);
+      expect(report?.status).toBe("passed");
+      expect(report?.gaps).toEqual([]);
+      expect(elapsedMs).toBeLessThan(15_000);
+    },
+    E2E_TIMEOUT_MS,
+  );
 });

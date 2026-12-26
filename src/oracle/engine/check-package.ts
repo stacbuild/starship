@@ -92,12 +92,6 @@ const unknownLine = (names: ReadonlyArray<string>): string => {
   );
 };
 
-const unconfirmedLine = (names: ReadonlyArray<string>): string =>
-  streamLine(
-    "note",
-    `${names.length} rejections by a single case did not repeat in modules loaded anew, so whole copies judged them: ${names.slice(0, LISTED_NAMES).map(escapeControls).join(", ")}`,
-  );
-
 const secondsOf = ({ units }: Pass): string =>
   units.reduce((sum, { seconds }) => sum + seconds, 0).toFixed(1);
 
@@ -230,7 +224,7 @@ const logBaseline = (
 
 export const checkPackage = async (
   options: GapOptions,
-  { root, oracleFiles: listed, isExhaustive, confirmsRejections }: PackageCheck,
+  { root, oracleFiles: listed, isExhaustive }: PackageCheck,
   client: PackageClient,
 ): Promise<CheckOutput> => {
   const { pkg, out, only } = options;
@@ -377,7 +371,7 @@ export const checkPackage = async (
 
   const results: Array<JudgedMutant> = [];
   let gaps = 0;
-  const { judge, unconfirmed } = createJudge({
+  const { judge } = createJudge({
     client,
     tally,
     owners,
@@ -389,7 +383,6 @@ export const checkPackage = async (
     },
     relative,
     isExhaustive,
-    confirmsRejections,
     onResult: (result) => {
       results.push(result);
       if (gapsOf([result]).length > 0 && !isUnnoticedSchemaMistake(result)) {
@@ -433,9 +426,6 @@ export const checkPackage = async (
   const patched = await orFailure(byHand);
   for (const result of gapsOf([...judged.filter(isUnnoticedSchemaMistake), ...patched])) {
     stream.log(gapLine(result));
-  }
-  if (unconfirmed().length > 0) {
-    stream.log(unconfirmedLine(unconfirmed()));
   }
   const mutantSeconds = (performance.now() - began) / 1000;
   const types = await orFailure(client.types);

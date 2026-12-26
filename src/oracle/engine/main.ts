@@ -112,8 +112,13 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
     }
   };
 
+  const packageUrl = new URL(
+    import.meta.url.endsWith(".ts") ? "./package.ts" : "./package.js",
+    import.meta.url,
+  ).href;
+
   const packages = checks.map((check, index) => {
-    const thread = new Worker(new URL("./package.ts", import.meta.url).href);
+    const thread = new Worker(packageUrl);
     thread.onmessage = ({ data }: MessageEvent<PackageMessage>) => {
       receive(index, data);
     };

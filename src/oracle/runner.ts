@@ -9,7 +9,6 @@ import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
-import { runsInCi } from "./oracle-cache.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { writeSchemaMistakes } from "./schema-mistakes.ts";
@@ -44,7 +43,6 @@ export type RunOracleOptions = {
   readonly sources?: ReadonlyArray<string>;
   readonly out?: string;
   readonly exhaustive?: boolean;
-  readonly recheck?: boolean;
   readonly cache?: boolean;
   readonly bun?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -111,7 +109,6 @@ export type OracleCliOptions = {
   allowGaps: boolean;
   strictOwnership: boolean;
   exhaustive: boolean;
-  recheck?: boolean;
   cache: boolean;
   authored?: string;
   only?: string;
@@ -162,8 +159,6 @@ export const ORACLE_USAGE = [
   "  --out <dir>           Directory for the oracle-gaps reports",
   "  --exhaustive          Run every test that can reach a mutant, without a shortcut or a stop at",
   "                        the first rejection (a check of the engine itself)",
-  "  --recheck <on|off>    Repeat each rejection by a single history in modules loaded anew",
-  "                        (default on when CI is set, off elsewhere)",
   "  --no-cache            Judge every package, also one that did not change since it last passed",
   "  --docs                Print the directory of the @tanstack/oracles reference docs",
 ].join("\n");
@@ -223,7 +218,6 @@ const VALUE_FLAGS = new Set([
   "--env-prefix",
   "--source",
   "--out",
-  "--recheck",
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -940,7 +934,6 @@ function answersTo(
         io.stderr(`starship oracle: ${line}\n`);
       },
       isExhaustive,
-      confirmsRejections: options.recheck ?? runsInCi(env),
       reusesResults:
         options.cache !== false && !isOn(env["TURBO_FORCE"]) && isWhole && !isExhaustive,
     },
@@ -1340,13 +1333,6 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   const out = values.get("--out");
   if (out !== undefined) {
     options.out = out;
-  }
-  const recheck = values.get("--recheck");
-  if (recheck !== undefined) {
-    if (recheck !== "on" && recheck !== "off") {
-      return { kind: "invalid", error: `--recheck must be on or off, not ${recheck}` };
-    }
-    options.recheck = recheck === "on";
   }
   return { kind: "run", options };
 }

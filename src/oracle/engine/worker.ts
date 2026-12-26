@@ -1,7 +1,7 @@
 import "./install-guards.ts";
-import "./framework.ts";
 import { relative } from "node:path";
 import fc from "fast-check";
+import { oracleProperty } from "./framework.ts";
 import type { CaseTable } from "./case-table.ts";
 import { watchCases } from "./case-watch.ts";
 import { installClocks } from "./clocks.ts";
@@ -14,6 +14,7 @@ import { keepModules } from "./kept-modules.ts";
 import type { LoadedFile } from "./loading.ts";
 import { loadFile } from "./loading.ts";
 import type {
+  CancelSignal,
   CaseSearch,
   FileRead,
   FinishedCopy,
@@ -50,6 +51,10 @@ const DEFAULT_SEED = 20_251_102;
 const packages = new Map<number, OpenPackage>();
 const bundles = new Map<string, OpenBundle>();
 let entered: OpenPackage | undefined;
+let cancelSignal: CancelSignal | undefined;
+
+const isCancelled = (): boolean =>
+  cancelSignal !== undefined && Atomics.load(cancelSignal, 0) !== 0;
 
 const enter = (owner: OpenPackage): void => {
   if (entered === owner) {
@@ -106,6 +111,7 @@ const runUnmutated = async (
     ignore: [],
     horizon: undefined,
     claim: task.kind === "share" ? (tests) => claimTest(task.counters, tests) : undefined,
+    isCancelled,
   });
   const refused = refusedCall();
   return refused === undefined
@@ -133,6 +139,7 @@ const runMutant = async (
     select,
     ignore,
     horizon,
+    isCancelled,
   });
   return { ...ran, output: capturedOutput() };
 };
@@ -161,7 +168,10 @@ const search = async (
   captureOutput();
   const restore = rememberGlobals();
   try {
-    return { kind: "searched", search: await searchCases(opened.searched, task, watch) };
+    return {
+      kind: "searched",
+      search: await searchCases(opened.searched, task, watch, isCancelled),
+    };
   } finally {
     restore();
     watch.stop();
@@ -195,6 +205,9 @@ const answer = async (request: RunnerTask): Promise<TaskReply> => {
 
 const receive = async (request: RunnerRequest): Promise<void> => {
   switch (request.kind) {
+    case "signal":
+      cancelSignal = request.signal;
+      return;
     case "package":
       packages.set(request.package, {
         ...request.setup,
@@ -214,6 +227,9 @@ const tellRead = (path: string | undefined): void => {
   postMessage(read);
 };
 
+if (typeof oracleProperty !== "function") {
+  throw new Error("the oracle framework did not load");
+}
 onFileRead(tellRead);
 installClocks();
 installObservers();

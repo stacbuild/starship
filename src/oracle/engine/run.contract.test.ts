@@ -27,7 +27,6 @@ const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<Pac
     args: ["--package", root, `--${name}`],
     oracleFiles: [],
     isExhaustive: false,
-    confirmsRejections: true,
   }));
 
 const replying = (check: number, code: number, text = ""): string =>

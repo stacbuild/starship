@@ -65,11 +65,11 @@ describe("the engine's cache", () => {
   });
 
   test("has news only when the job built an engine, and then holds only that one", () => {
-    const workspace = workspaceWith({ [`${ENGINES}/a/oracle.aot`]: "an engine" });
+    const workspace = workspaceWith({ [`${ENGINES}/a/main.js`]: "an engine" });
     const cache = engineCacheOf(workspace);
     const restored = entriesOf(cache);
     expect(hasNews(cache, restored)).toBe(false);
-    write(workspace, `${ENGINES}/b/oracle.aot`, "the next engine");
+    write(workspace, `${ENGINES}/b/main.js`, "the next engine");
     expect(hasNews(cache, restored)).toBe(true);
     expect(entriesOf(cache)).toEqual(["b"]);
   });

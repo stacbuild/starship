@@ -118,9 +118,6 @@ for each and takes longer in total. With Turborepo, make it
 that, run `starship oracle --no-cache` on `main` every night: it judges every package again.
 `TURBO_FORCE=true` does the same.
 
-**The second look.** When `CI` is set, the engine repeats each rejection by a single history in
-modules loaded anew ([`--recheck`](../reference/cli.md#single-histories-first)). Pass `--recheck off` to leave it out.
-
 ## The oracle lock
 
 `oracles.lock` is the human-reviewed copy of every oracle law. With

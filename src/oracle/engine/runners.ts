@@ -1,13 +1,27 @@
 import type { CaseTable } from "./case-table.ts";
-import type { Bundle, FileRead, PackageSetup, RunnerRequest, TaskReply } from "./messages.ts";
+import type {
+  Bundle,
+  CancelSignal,
+  FileRead,
+  PackageSetup,
+  RunnerRequest,
+  TaskReply,
+} from "./messages.ts";
 import type { QueuedTask } from "./scheduler.ts";
 import { createScheduler } from "./scheduler.ts";
 
+type RunningTask = {
+  readonly queued: QueuedTask;
+  readonly since: number;
+  cancelledAt: number | undefined;
+};
+
 type Runner = {
   worker: Worker;
+  signal: CancelSignal;
   bundles: Set<string>;
   cases: Set<string>;
-  running: { readonly queued: QueuedTask; readonly since: number } | undefined;
+  running: RunningTask | undefined;
 };
 
 export type Runners = {
@@ -23,9 +37,11 @@ export type Runners = {
 type RunnersListener = {
   readonly onReply: (queued: QueuedTask, reply: TaskReply) => void;
   readonly onRead: (owner: number, path: string | undefined) => void;
+  readonly workerUrl?: string;
 };
 
 const LOOK_EVERY_MS = 250;
+const CANCEL_GRACE_MS = 250;
 const NOTHING_LEFT: TaskReply = { kind: "nothing left" };
 
 const cutReply = ({ task, limit }: QueuedTask): TaskReply => {
@@ -49,13 +65,21 @@ const cutReply = ({ task, limit }: QueuedTask): TaskReply => {
 const madeNoProgress = (reply: TaskReply): boolean =>
   reply.kind === "finished" && reply.copy.unit.cause === "no progress";
 
-const startWorker = (): Worker => new Worker(new URL("./worker.ts", import.meta.url).href);
+const defaultWorkerUrl = (): string =>
+  new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url).href;
+
+const startWorker = (url: string): Worker => new Worker(url);
+
+const createCancelSignal = (): CancelSignal => new Int32Array(new SharedArrayBuffer(4));
 
 const post = ({ worker }: Runner, request: RunnerRequest): void => {
   worker.postMessage(request);
 };
 
-export const startRunners = (count: number, { onReply, onRead }: RunnersListener): Runners => {
+export const startRunners = (
+  count: number,
+  { onReply, onRead, workerUrl = defaultWorkerUrl() }: RunnersListener,
+): Runners => {
   const scheduler = createScheduler();
   const bundles = new Map<string, Bundle>();
   const tables = new Map<string, CaseTable>();
@@ -68,7 +92,9 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
     runner.running = undefined;
     if (running !== undefined) {
       scheduler.finished(running.queued, performance.now() - running.since);
-      onReply(running.queued, reply);
+      if (running.cancelledAt === undefined) {
+        onReply(running.queued, reply);
+      }
     }
   };
 
@@ -79,7 +105,7 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
         return;
       }
       if (data.kind === "read") {
-        if (runner.running !== undefined) {
+        if (runner.running !== undefined && runner.running.cancelledAt === undefined) {
           onRead(runner.running.queued.package, data.path);
         }
       } else {
@@ -97,6 +123,7 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
         feed(runner);
       }
     };
+    post(runner, { kind: "signal", signal: runner.signal });
     for (const [owner, setup] of setups) {
       post(runner, { kind: "package", package: owner, setup });
     }
@@ -104,7 +131,8 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
 
   const replace = (runner: Runner): void => {
     void runner.worker.terminate();
-    runner.worker = startWorker();
+    runner.worker = startWorker(workerUrl);
+    runner.signal = createCancelSignal();
     runner.bundles = new Set();
     runner.cases = new Set();
     connect(runner);
@@ -114,7 +142,8 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
     const { task } = queued;
     const needsBundle = !runner.bundles.has(task.bundle);
     const needsCases = task.kind === "search" && !runner.cases.has(task.bundle);
-    runner.running = { queued, since: performance.now() };
+    Atomics.store(runner.signal, 0, 0);
+    runner.running = { queued, since: performance.now(), cancelledAt: undefined };
     runner.bundles.add(task.bundle);
     if (needsCases) {
       runner.cases.add(task.bundle);
@@ -162,7 +191,8 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
 
   const runners = Array.from({ length: count }, (): Runner => {
     const runner = {
-      worker: startWorker(),
+      worker: startWorker(workerUrl),
+      signal: createCancelSignal(),
       bundles: new Set<string>(),
       cases: new Set<string>(),
       running: undefined,
@@ -171,10 +201,31 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
     return runner;
   });
 
+  const cancelMatching = (matches: (queued: QueuedTask) => boolean): void => {
+    scheduler.remove(matches);
+    const now = performance.now();
+    for (const runner of runners) {
+      if (runner.running !== undefined && matches(runner.running.queued)) {
+        Atomics.store(runner.signal, 0, 1);
+        runner.running.cancelledAt ??= now;
+      }
+    }
+  };
+
   setInterval(() => {
+    const now = performance.now();
     for (const runner of runners) {
       const { running } = runner;
-      if (running !== undefined && performance.now() - running.since > running.queued.limit.ms) {
+      if (running === undefined) {
+        continue;
+      }
+      if (running.cancelledAt !== undefined) {
+        if (now - running.cancelledAt >= CANCEL_GRACE_MS) {
+          runner.running = undefined;
+          replace(runner);
+          feed(runner);
+        }
+      } else if (now - running.since > running.queued.limit.ms) {
         finish(runner, cutReply(running.queued));
         replace(runner);
         feed(runner);
@@ -206,10 +257,10 @@ export const startRunners = (count: number, { onReply, onRead }: RunnersListener
       feedSoon();
     },
     cancel: (owner, id) => {
-      scheduler.remove((queued) => queued.package === owner && queued.id === id);
+      cancelMatching((queued) => queued.package === owner && queued.id === id);
     },
     leave: (owner) => {
-      scheduler.remove((queued) => queued.package === owner);
+      cancelMatching((queued) => queued.package === owner);
     },
   };
 };

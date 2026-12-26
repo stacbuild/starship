@@ -415,8 +415,6 @@ Options:
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the
   [mutant gap search](#reference-docs) card describes.
-- `--recheck <on|off>`: repeat each rejection by a single history in modules
-  loaded anew. It is on when `CI` is set and off elsewhere.
 - `--exhaustive`: judge every mutant by whole runs, a check of the Bun engine
   itself. Use it when you doubt a verdict; it takes 10 to 20 times as long.
 - `--no-cache`: judge every package, also one that did not change since it
