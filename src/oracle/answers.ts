@@ -36,7 +36,6 @@ type AnswerSettings = {
   readonly signals: SignalRelay;
   readonly tell: (line: string) => void;
   readonly isExhaustive: boolean;
-  readonly confirmsRejections: boolean;
   readonly reusesResults: boolean;
 };
 
@@ -86,7 +85,6 @@ const lookUp = async (
   const restored = await restoreResult(check, {
     cache,
     inputs: looked.inputs,
-    isConfirmed: settings.confirmsRejections,
   });
   return restored.kind === "hit"
     ? { check, inputs: looked.inputs, source: restored.source, missReason: undefined }
@@ -114,7 +112,7 @@ const answerAll = async (
   checks: ReadonlyArray<PreparedCheck>,
   settings: AnswerSettings,
 ): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
-  const { bun, env, signals, tell, isExhaustive, confirmsRejections } = settings;
+  const { bun, env, signals, tell, isExhaustive } = settings;
   const startedAt = now();
   const context = dependencyContext([root]);
   const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings, context)));
@@ -129,7 +127,6 @@ const answerAll = async (
       args,
       oracleFiles,
       isExhaustive,
-      confirmsRejections,
     })),
     env,
   });
@@ -145,9 +142,8 @@ const answerAll = async (
           if (inputs === undefined || reply.kind !== "ended" || reply.inputs === undefined) {
             return;
           }
-          const isConfirmed = confirmsRejections;
           try {
-            keepResult(check, { cache, inputs, isConfirmed, read: reply.inputs, startedAt });
+            keepResult(check, { cache, inputs, read: reply.inputs, startedAt });
           } catch (error) {
             tell(`the result of ${check.directory} is not kept: ${describeError(error)}`);
           }

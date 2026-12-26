@@ -32,8 +32,8 @@ runner share. `src/core` also has its own
 
 ## Oracle engine
 
-`starship oracle` runs the gap check on a program that `src/oracle/engine/` compiles in the user's
-repository and Bun runs (`bun --aot-program-file`). [docs/reference/cli.md](docs/reference/cli.md#the-bun-engine) says what users see.
+`starship oracle` runs the gap check on a bundle that `src/oracle/engine/` builds for the user's
+repository and Bun runs. [docs/reference/cli.md](docs/reference/cli.md#the-bun-engine) says what users see.
 
 | Part | Files |
 | :--- | :--- |

@@ -1,6 +1,7 @@
-import { mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
+import { placeEngineFiles } from "./engine-archive.ts";
 import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
 import { GUARDED_MODULES } from "./guards.ts";
 import { INSTALLED, READ_NODE_ENV, findInstalledModules } from "./installed-imports.ts";
@@ -79,18 +80,12 @@ const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
 };
 
 const compile = async (root: string, engine: string): Promise<void> => {
-  const building = `${engine}.${process.pid}`;
-  const program = {
-    outfile: building,
-    aot: true,
-    aotAllowCodeFromDisk: true,
-    autoloadPackageJson: true,
-    autoloadTsconfig: true,
-    runtime: false,
-  };
-  mkdirSync(dirname(engine), { recursive: true });
+  const directory = dirname(engine);
+  const staging = join(directory, `.building.${process.pid}`);
+  mkdirSync(directory, { recursive: true });
+  rmSync(staging, { recursive: true, force: true });
   try {
-    await Bun.build({
+    const built = await Bun.build({
       entrypoints: [
         ENGINE_FILES.main,
         ENGINE_FILES.package,
@@ -98,16 +93,21 @@ const compile = async (root: string, engine: string): Promise<void> => {
         ENGINE_FILES.owners,
       ],
       root: dirname(ENGINE_FILES.main),
+      outdir: staging,
       target: "bun",
       format: "esm",
+      splitting: true,
       plugins: [engineModules(await findInstalledModules(root))],
       define: READ_NODE_ENV,
       minify: { syntax: true, whitespace: true, identifiers: false },
-      compile: program,
     });
-    renameSync(building, engine);
+    if (!built.success) {
+      const messages = built.logs.map((log) => log.message).join("\n");
+      throw new Error(messages === "" ? "the engine build failed" : messages);
+    }
+    placeEngineFiles(staging, directory, basename(engine));
   } finally {
-    rmSync(building, { force: true });
+    rmSync(staging, { recursive: true, force: true });
   }
 };
 

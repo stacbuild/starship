@@ -5,7 +5,6 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -24,6 +23,7 @@ import {
 import type { OracleCache } from "../oracle-cache.ts";
 import { removeUnused } from "../oracle-cache.ts";
 import type { SignalRelay } from "../signals.ts";
+import { packEngine, unpackEngine } from "./engine-archive.ts";
 import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
 import { findInstalledModules } from "./installed-imports.ts";
 
@@ -43,6 +43,7 @@ type StarshipKeyOptions = {
 };
 
 const ENGINES = "engine";
+const ENGINE_ENTRY = "main.js";
 const TEST_FILE = /\.test(?:kit)?\.ts$/;
 const KEPT_ENGINES = 8;
 const WAIT_MS = 100;
@@ -149,7 +150,7 @@ const engineKey = async (root: string, context?: DependencyContext): Promise<str
 };
 
 const engineAt = ({ folder }: OracleCache, key: string): string =>
-  join(folder, ENGINES, key, "oracle.aot");
+  join(folder, ENGINES, key, ENGINE_ENTRY);
 
 export const enginePath = async (
   root: string,
@@ -186,19 +187,13 @@ const isAbandoned = (lock: string): boolean => {
 export const builtAt = (engine: string): number =>
   statSync(engine, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
-const place = (engine: string, bytes: Uint8Array): void => {
-  const writing = `${engine}.${process.pid}`;
-  writeFileSync(writing, bytes);
-  renameSync(writing, engine);
-};
-
 const download = async ({ cache }: EngineBuild, key: string): Promise<boolean> => {
   const packed = await cache.download(key);
   if (packed === undefined) {
     return false;
   }
-  place(engineAt(cache, key), await Bun.zstdDecompress(packed));
-  return true;
+  const bytes = await Bun.zstdDecompress(packed);
+  return unpackEngine(bytes, dirname(engineAt(cache, key)), ENGINE_ENTRY);
 };
 
 const compile = async (build: EngineBuild, engine: string): Promise<void> => {
@@ -225,7 +220,7 @@ const obtain = async (build: EngineBuild, key: string, isStale: boolean): Promis
   const engine = engineAt(cache, key);
   if (isStale || !(await download(build, key))) {
     await compile(build, engine);
-    cache.upload(key, await Bun.zstdCompress(readFileSync(engine)));
+    cache.upload(key, await Bun.zstdCompress(packEngine(dirname(engine))));
   }
   removeUnused({ directory: join(cache.folder, ENGINES), most: KEPT_ENGINES });
 };

@@ -21,7 +21,7 @@ const TAG = "CACHEDIR.TAG";
 const TAG_TEXT = "Signature: 8a477f597d28d172789f06886806bc55\n";
 const UNUSED_MS = 14 * 86_400_000;
 
-export const runsInCi = (env: Environment): boolean => isOn(env["CI"]);
+const runsInCi = (env: Environment): boolean => isOn(env["CI"]);
 
 const chosenFolder = (root: string, env: Environment): string => {
   const { STARSHIP_CACHE_DIR: own = "", XDG_CACHE_HOME: shared = "" } = env;

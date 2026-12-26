@@ -43,7 +43,11 @@ export const createAnalyses = (
   post: (owner: number, answer: PackageAnswer) => void,
 ): Analyses => {
   const findOwners = (asked: ReadonlyArray<PackageOwners>): void => {
-    const thread = new Worker(new URL("./owners.ts", import.meta.url).href);
+    const ownersUrl = new URL(
+      import.meta.url.endsWith(".ts") ? "./owners.ts" : "./owners.js",
+      import.meta.url,
+    ).href;
+    const thread = new Worker(ownersUrl);
     const waiting = new Set(asked.map((each) => each.package));
     const answer = (owner: number, reply: OwnersReply): void => {
       waiting.delete(owner);

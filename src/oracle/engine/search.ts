@@ -1,3 +1,4 @@
+import { callBudget as budgetFor } from "@tanstack/oracles/oracle-gaps/plan.mjs";
 import type { CaseTable } from "./case-table.ts";
 import { casesReaching } from "./case-table.ts";
 import type { CaseWatch } from "./case-watch.ts";
@@ -35,17 +36,17 @@ const REMEMBERED_PLACES = 32;
 const CASES_PER_HINT = 4;
 const LONGEST_WORK_CHECK = 8;
 const WORK_CHECKS = 2;
-const NOWHERE = -1;
 const LONGEST_MESSAGE = 2000;
 const UNCLEAR: Outcome = { kind: "unclear" };
 const NEEDS_OWN_MODULES: Outcome = { kind: "needs own modules" };
 
-const placeIn = (table: CaseTable, place: number): CasePlace => {
+const placeIn = (table: CaseTable, place: number, maxBudget: number): CasePlace => {
   const test = table.testOf[place] ?? 0;
   return {
     key: table.tests[test] ?? "",
     history: table.historyOf[place] ?? 0,
     route: table.routes[test] ?? "",
+    callBudget: Math.min(maxBudget, budgetFor(table.calls[place])),
   };
 };
 
@@ -53,11 +54,11 @@ export const searchCases = async (
   file: SearchedFile,
   { mutants, tries, until, checksWork, callBudget }: CaseSearch,
   watch: CaseWatch,
+  isCancelled: () => boolean = () => false,
 ): Promise<FinishedSearch> => {
   const { table } = file;
   const recent: Array<number> = [];
   const isReaching = new Uint8Array(table.testOf.length);
-  let lastPassed = NOWHERE;
   let tried = 0;
 
   const kept = async (): Promise<KeptModules> => {
@@ -67,13 +68,11 @@ export const searchCases = async (
 
   const forget = (): void => {
     file.kept = undefined;
-    lastPassed = NOWHERE;
   };
 
   const runKept = async (place: number, mutant: number | null): Promise<CaseRun> => {
     const modules = await kept();
-    lastPassed = NOWHERE;
-    return modules.run(placeIn(table, place), mutant);
+    return modules.run(placeIn(table, place, callBudget), mutant);
   };
 
   const passUnmutated = async (place: number): Promise<CaseRun | undefined> => {
@@ -82,7 +81,6 @@ export const searchCases = async (
     if (run.ending !== "passed" || (known !== undefined && run.observed !== known)) {
       return undefined;
     }
-    lastPassed = place;
     return run;
   };
 
@@ -178,12 +176,17 @@ export const searchCases = async (
     };
 
     const attempt: Attempt = async (place) => {
+      if (isCancelled()) {
+        if (hasMetMutant) {
+          forget();
+        }
+        return UNCLEAR;
+      }
       if (seen.has(place)) {
         return undefined;
       }
       seen.add(place);
       tried += 1;
-      const passedBefore = lastPassed === place;
       const run = await runKept(place, mutant);
       if (run.ending === "cut") {
         forget();
@@ -194,8 +197,15 @@ export const searchCases = async (
       }
       hasMetMutant ||= run.touchedMutant;
       if (run.isRejected) {
-        if (passedBefore || (await passUnmutated(place)) !== undefined) {
-          return rejectedBy(mutant, place, run);
+        if ((await passUnmutated(place)) !== undefined) {
+          const again = await runKept(place, mutant);
+          if (again.isRejected) {
+            return rejectedBy(mutant, place, again);
+          }
+          if (again.ending === "cut") {
+            forget();
+            return UNCLEAR;
+          }
         }
         hasMetMutant = true;
         return leaveModules();
@@ -264,29 +274,59 @@ export const searchCases = async (
   ): Promise<Outcome | LeftMutant> => {
     const isLate = table.changedAtLoad.has(mutant);
     const seen = new Set<number>();
-    lastPassed = NOWHERE;
+    let ran = 0;
     let own: KeptModules;
     try {
       own = await file.keep({ mutant, watch, callBudget });
     } catch {
       return UNCLEAR;
     }
+    const repeatInFreshModules = async (place: number): Promise<Outcome> => {
+      let fresh: KeptModules;
+      try {
+        fresh = await file.keep({ mutant, watch, callBudget });
+      } catch {
+        return UNCLEAR;
+      }
+      const at = placeIn(table, place, callBudget);
+      if (!(await fresh.has(at))) {
+        return UNCLEAR;
+      }
+      const again = await fresh.run(at, mutant);
+      if (again.ending === "cut") {
+        forget();
+        return UNCLEAR;
+      }
+      return again.isRejected ? rejectedBy(mutant, place, again) : UNCLEAR;
+    };
     const attempt: Attempt = async (place) => {
+      if (isCancelled()) {
+        return UNCLEAR;
+      }
       if (seen.has(place)) {
         return undefined;
       }
       seen.add(place);
       tried += 1;
-      const at = placeIn(table, place);
+      const at = placeIn(table, place, callBudget);
       if (!(await own.has(at))) {
         return undefined;
       }
+      const isFirst = ran === 0;
+      ran += 1;
       const run = await own.run(at, mutant);
       if (run.ending === "cut") {
         forget();
         return UNCLEAR;
       }
-      return run.isRejected ? rejectedBy(mutant, place, run) : undefined;
+      if (!run.isRejected) {
+        return undefined;
+      }
+      if ((await passUnmutated(place)) === undefined) {
+        forget();
+        return UNCLEAR;
+      }
+      return isFirst ? rejectedBy(mutant, place, run) : repeatInFreshModules(place);
     };
     for (const place of recent.slice()) {
       const isLikely = isLate || isReaching[place] === 1;
@@ -321,6 +361,10 @@ export const searchCases = async (
   const rejected: Array<Rejection> = [];
   const left: Array<LeftMutant> = [];
   for (const [index, mutant] of mutants.entries()) {
+    if (isCancelled()) {
+      const notStarted = mutants.slice(index).map(({ number }) => number);
+      return { rejected, left, unclear: [], notStarted, tried };
+    }
     const outcome = await searchMutant(mutant);
     if (!("kind" in outcome)) {
       left.push(outcome);

@@ -227,7 +227,6 @@ describe("a result kept between runs", () => {
       const optionCases: ReadonlyArray<readonly [string, RunSettings, string]> = [
         ["seed", { seed: "2" }, "settings changed"],
         ["environment", { env: { ORACLE_LEVEL: "2" } }, "env changed"],
-        ["recheck", { recheck: true }, "recheck required"],
       ];
       for (const [name, settings, expectedReason] of optionCases) {
         await reuses(root);
@@ -239,7 +238,7 @@ describe("a result kept between runs", () => {
       }
 
       expect(new Set(Object.values(answers).map(String))).toEqual(new Set(["false,true"]));
-      expect(Object.keys(reasons)).toHaveLength(10);
+      expect(Object.keys(reasons)).toHaveLength(9);
     },
     E2E_TIMEOUT_MS,
   );
@@ -465,7 +464,7 @@ describe("a result kept between runs", () => {
   );
 
   test(
-    "travels from CI to every machine, and from no machine to CI",
+    "travels from CI to every machine on one unified result key, and from no machine to CI",
     async () => {
       const remote = startRemoteCache();
       const local = remoteEnv(remote.url);
@@ -474,9 +473,12 @@ describe("a result kept between runs", () => {
         expect(await reuses(packageOf(), { env: local })).toBe(false);
         expect(remote.keys()).toEqual([]);
 
-        expect(await reuses(packageOf(), { env: ci })).toBe(false);
-        expect(await reuses(packageOf(), { env: ci })).toBe(true);
-        expect(await reuses(packageOf(), { env: { ...local, LANG: "en_US.UTF-8" } })).toBe(true);
+        const firstCi = packageOf();
+        const secondCi = packageOf();
+        const localMachine = packageOf();
+        expect(await reuses(firstCi, { env: ci })).toBe(false);
+        expect(await reuses(secondCi, { env: ci })).toBe(true);
+        expect(await reuses(localMachine, { env: { ...local, LANG: "en_US.UTF-8" } })).toBe(true);
         expect(await reuses(packageOf(), { env: { ...ci, TURBO_FORCE: "true" } })).toBe(false);
       } finally {
         await remote.stop();

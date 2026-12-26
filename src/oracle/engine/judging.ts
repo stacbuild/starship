@@ -45,13 +45,11 @@ type JudgeInput = {
   readonly readAgain: () => void;
   readonly relative: (file: string) => string;
   readonly isExhaustive: boolean;
-  readonly confirmsRejections: boolean;
   readonly onResult: (result: JudgedMutant) => void;
 };
 
 type Judge = {
   readonly judge: (mutant: Mutant, ending: TrialEnding) => Promise<void>;
-  readonly unconfirmed: () => ReadonlyArray<string>;
 };
 
 const SHORT_COST = 10;
@@ -70,7 +68,6 @@ const sameTest = (unit: Unit, first: Evidence["first"], key: string): boolean =>
 export const createJudge = (input: JudgeInput): Judge => {
   const { client, tally, relative, files, isExhaustive } = input;
   const alone = new Map<string, Promise<FinishedCopy>>();
-  const unconfirmed: Array<string> = [];
 
   const runAlone = async ({ file, select }: Step): Promise<FinishedCopy> => {
     const copy = await client.copy(
@@ -93,7 +90,7 @@ export const createJudge = (input: JudgeInput): Judge => {
 
   const startCopy = ({ mutant, wasCut }: Judged, { file, select }: Step, stopsAtKill: boolean) => {
     const cost = files.get(file)?.cases()?.ms ?? SHORT_COST;
-    const { callBudget, horizonMs, ignored, limitMs } = input.evidence().ofFile(file);
+    const { callBudgetFor, horizonMs, ignored, limitMs } = input.evidence().ofFile(file);
     return client.copy(
       {
         kind: "copy",
@@ -102,7 +99,7 @@ export const createJudge = (input: JudgeInput): Judge => {
         mutant: mutant.number,
         select,
         ignore: ignored,
-        callBudget,
+        callBudget: callBudgetFor(select),
         horizon: horizonMs,
         stopsAtKill,
       },
@@ -180,10 +177,7 @@ export const createJudge = (input: JudgeInput): Judge => {
 
   const endsJudging = ({ unit }: FinishedCopy): boolean =>
     !isExhaustive &&
-    (unit.killed === true ||
-      (unit.timedOut &&
-        unit.cause !== "spin" &&
-        (kills(input.evidence(), unit) || cutByTime(unit))));
+    (unit.killed === true || (unit.timedOut && (kills(input.evidence(), unit) || cutByTime(unit))));
 
   const runSteps = async (
     judged: Judged,
@@ -311,38 +305,6 @@ export const createJudge = (input: JudgeInput): Judge => {
     };
   };
 
-  const rejectsAgain = async (
-    judged: Judged,
-    file: string,
-    key: string,
-    select: ReadonlyArray<string>,
-  ): Promise<boolean> => {
-    const copy = await startCopy(judged, { file, select }, false).done;
-    if (copy === undefined || copy.unit.timedOut) {
-      return false;
-    }
-    tally.count(copy);
-    const { rows, tests } = copy.unit;
-    const only = {
-      ...copy.unit,
-      rows: rows.filter(([row]) => row === key),
-      tests: tests.filter((test) => test.key === key),
-    };
-    return (
-      judgementOf(judged, [only]).outcome === "killed" &&
-      passesAlone(input.evidence(), (await runAloneOnce({ file, select })).unit)
-    );
-  };
-
-  const isConfirmed = async (judged: Judged, { file, rows = [] }: Unit): Promise<boolean> => {
-    const [[key] = [""]] = rows;
-    const tests = testsIn(file);
-    return (
-      (await rejectsAgain(judged, file, key, [key])) ||
-      (await rejectsAgain(judged, file, key, tests.slice(0, tests.indexOf(key) + 1)))
-    );
-  };
-
   return {
     judge: async (mutant, ending) => {
       const { owners, listed } = input.owners.at(mutant.source, mutant.position);
@@ -359,11 +321,8 @@ export const createJudge = (input: JudgeInput): Judge => {
       const isTarget = found !== undefined && targets.oracleTargets.includes(found.file);
       const unit = isTarget ? rejectingUnit(found) : undefined;
       if (unit !== undefined && judgementOf(judged, [unit]).outcome === "killed") {
-        if (!input.confirmsRejections || (await isConfirmed(judged, unit))) {
-          finish(judged, [unit]);
-          return;
-        }
-        unconfirmed.push(mutant.key ?? mutant.id);
+        finish(judged, [unit]);
+        return;
       }
       const { unmutated, valueChanges, baseline } = evidence;
       const unmutatedUnits = (): ReadonlyArray<Unit> =>
@@ -396,6 +355,5 @@ export const createJudge = (input: JudgeInput): Judge => {
         : stepsOf(exact);
       await judgeByCopies(exact, steps, isUnchanged);
     },
-    unconfirmed: () => unconfirmed,
   };
 };

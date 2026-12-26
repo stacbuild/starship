@@ -283,7 +283,6 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). |
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
-| `--recheck <on\|off>` | Repeat each rejection by a single history in modules loaded anew (default: on when `CI` is set, off elsewhere). |
 | `--no-cache` | Judge every package, also one that [did not change](#results-kept-between-runs) since it last passed. |
 | `--docs` | Print the directory of the `@tanstack/oracles` reference docs. |
 | `-h`, `--help` | Print the oracle usage. |
@@ -339,19 +338,19 @@ unused, nothing is rejected.
 
 ### The Bun engine
 
-`starship oracle` checks all packages at once in one compiled program, the engine, which your `bun`
-runs. It reads, plans, judges, and reports with the modules of `@tanstack/oracles`, and runs the
+`starship oracle` checks all packages at once in one bundled program, the engine, which your `bun`
+runs with its full JIT enabled. It reads, plans, judges, and reports with the modules of `@tanstack/oracles`, and runs the
 tests itself, without Node, Vite, or Vitest. The packages share its worker threads, and one type
 check covers the oracle files of all of them. The engine prints a package's lines when that package
 is done.
 
-The installed packages that your oracles load are compiled into the engine, so `starship oracle`
+The installed packages that your oracles load are bundled into the engine, so `starship oracle`
 builds it for your repository, in `~/.cache/starship/oracle/engine/`. All worktrees with the same
 resolved oracle dependencies use the same engine. It builds again when Bun, Starship, a dependency
 of Starship's engine, an installed package that an oracle loads (or one of its transitive
 dependencies or matching patches in `patchedDependencies`) changes, or when an oracle starts to load
-another installed package. Unrelated edits to `bun.lock` do not rebuild the engine. A build takes 3
-to 20 s, and CI can [share it](../guides/cache-oracles.md).
+another installed package. Unrelated edits to `bun.lock` do not rebuild the engine. A build takes
+under a second, and CI can [share it](../guides/cache-oracles.md).
 
 A run ends with exit code 3 when the engine does not build, or stops before it answers, for example
 when the machine runs out of memory. The line that starts with `starship oracle:` gives the reason.
@@ -403,9 +402,6 @@ The operating system and the CPU architecture are not on this list, so a result 
 counts on a Mac. An oracle that only fails on one of them can then pass on the other. Give code that
 depends on the machine its platform or time zone as a value, so that one run tests every case.
 
-A run with `CI` set [looks twice](#single-histories-first) at each rejection. It never uses the result
-of a run that looked only once.
-
 A change to `starship.config.ts` alone needs no new run, unless the package's `tsconfig.json` includes
 that file. Starship applies the config to the kept result, so a package that becomes strict still
 fails on its unowned code.
@@ -439,10 +435,12 @@ replay: cd /repo/packages/age && bun test ./src/adult.oracle.test.ts -t '^adult-
 #### Single histories first
 
 A mutant needs one history that rejects it. The engine records which histories of the unmutated
-tests a mutant changes a value in, and tries those one at a time, in modules that stay loaded. It
-counts a rejection only when the same history passes without the mutant right before or right after.
-Every other mutant is judged as `@tanstack/oracles` judges it, by whole runs of the test files that
-reach it:
+tests a mutant changes a value in, and tries those one at a time, in modules that stay loaded. In
+kept modules, a rejection counts only when the same history passes without the mutant right after
+and rejects again on a second mutated run. When a mutant falls back to its own freshly loaded
+modules, a rejection counts only when the same history passes without the mutant, and, if other
+histories already ran in those modules, rejects again in modules loaded anew. Every other mutant is
+judged as `@tanstack/oracles` judges it, by whole runs of the test files that reach it:
 
 - a mutant that no single history rejects, which includes every survivor;
 - a mutant whose tries end unclear, such as one that loops without end.
@@ -450,12 +448,8 @@ reach it:
 A mutant that changes no value in any test passes every test as the unmutated code does, so it
 survives without a run. `@tanstack/oracles` does the same.
 
-No law, history, seed, or mutant is left out, and no limit is shorter. Two options check this:
-
-- `--recheck on` runs the test that a rejection names again in modules loaded anew, with the mutant
-  and without it. When the rejection does not repeat, whole runs judge the mutant and a note names it.
-- `--exhaustive` uses none of the above: whole runs judge every mutant, also after a first rejection
-  and also when it changes no value.
+No law, history, seed, or mutant is left out, and no limit is shorter. `--exhaustive` checks this:
+whole runs judge every mutant, also after a first rejection and also when it changes no value.
 
 ## oracle lock
 

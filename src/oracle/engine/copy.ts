@@ -35,6 +35,7 @@ type Copy = {
   readonly ignore: ReadonlyArray<string>;
   readonly horizon: number | undefined;
   readonly claim: ((tests: number) => number | undefined) | undefined;
+  readonly isCancelled: () => boolean;
 };
 
 type RanCopy = { readonly unit: Unit; readonly recorded: ReadonlyArray<RecordedTest> };
@@ -196,6 +197,9 @@ const runTests = async (copy: Copy, progress: Progress): Promise<void> => {
       ? registeredTests().map((test, position) => ({ test, position }))
       : claimedTests(copy.claim);
   for (const { test, position } of tests) {
+    if (copy.isCancelled()) {
+      return;
+    }
     const fullName = `${test.suite} > ${test.name}`;
     const key = `${copy.file} > ${fullName}`;
     if (test.skipped || progress.killed || chosen?.has(key) === false) {

@@ -58,17 +58,8 @@ describe("starship oracle arguments", () => {
     });
   });
 
-  test("turns the second look at each rejection on or off, and leaves it to the run otherwise", () => {
-    expect(parseOracleArgs(["--recheck", "on"])).toMatchObject({ options: { recheck: true } });
-    expect(parseOracleArgs(["--recheck=off"])).toMatchObject({ options: { recheck: false } });
-    expect(parseOracleArgs(["--recheck", "always"])).toEqual({
-      kind: "invalid",
-      error: "--recheck must be on or off, not always",
-    });
-  });
-
-  test("no longer takes the options of the Node path", () => {
-    for (const flag of ["--engine", "--config", "--daemon", "--stop-daemon"]) {
+  test("no longer takes the retired options", () => {
+    for (const flag of ["--engine", "--config", "--daemon", "--stop-daemon", "--recheck"]) {
       expect(parseOracleArgs([flag])).toEqual({
         kind: "invalid",
         error: `Unknown option: ${flag}`,

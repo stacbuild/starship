@@ -6,6 +6,7 @@ import { oracleCache } from "../oracle-cache.ts";
 import { remoteEnv, startRemoteCache } from "../remote-cache.testkit.ts";
 import { scratchDirs, writeFiles } from "../runner.testkit.ts";
 import { builtAt, enginePath, oracleEngine } from "./build.ts";
+import { packEngine, unpackEngine } from "./engine-archive.ts";
 import {
   BUILT,
   buildIn,
@@ -139,7 +140,7 @@ describe("building the engine", () => {
     const cache = cacheIn(root);
     const engines = enginesOf(root);
     for (const days of [1, 2, 3, 4, 5, 6, 7, 8, 15]) {
-      writeOldEngine(join(engines, `day-${days}`, "oracle.aot"), days * DAY_MS);
+      writeOldEngine(join(engines, `day-${days}`, "main.js"), days * DAY_MS);
     }
     const engine = writeOldEngine(await enginePath(root, cache), DAY_MS);
     writeFileSync(`${engine}.lock`, String(ENDED_PROCESS));
@@ -155,7 +156,7 @@ describe("building the engine", () => {
     expect(built).toEqual([Result.succeed(engine), Result.succeed(engine)]);
     expect(await oracleEngine(other.build, staleSince)).toEqual(Result.succeed(engine));
     expect([...one.told, ...other.told]).toEqual([BUILDING]);
-    expect(readdirSync(dirname(engine))).toEqual(["oracle.aot"]);
+    expect(readdirSync(dirname(engine))).toEqual(["main.js"]);
     expect(readdirSync(engines).toSorted()).toEqual(
       [basename(dirname(engine)), ...[1, 2, 3, 4, 5, 6, 7].map((days) => `day-${days}`)].toSorted(),
     );
@@ -193,5 +194,25 @@ describe("building the engine", () => {
     const problem = problemOf(await oracleEngine(buildIn(root).build));
     expect(problem).toContain("cache/oracle/engine");
     expect(existsSync(await enginePath(root, cacheIn(root)))).toBe(false);
+  });
+
+  test("packs and unpacks a multi-file engine directory and rejects corrupt archives", () => {
+    const source = scratch.make();
+    const target = scratch.make();
+    writeFiles(source, {
+      "main.js": "export const main = 1;\n",
+      "worker.js": "export const worker = 2;\n",
+      "chunk-abc.js": "export const chunk = 3;\n",
+      "main.js.lock": "999",
+    });
+    const packed = packEngine(source);
+    expect(unpackEngine(packed, target, "main.js")).toBe(true);
+    expect(readdirSync(target).toSorted()).toEqual(["chunk-abc.js", "main.js", "worker.js"]);
+    expect(readFileSync(join(target, "chunk-abc.js"), "utf8")).toBe("export const chunk = 3;\n");
+
+    const bad = scratch.make();
+    expect(unpackEngine(new Uint8Array([1, 2, 3]), bad, "main.js")).toBe(false);
+    expect(unpackEngine(packed.subarray(0, packed.byteLength - 2), bad, "main.js")).toBe(false);
+    expect(existsSync(join(bad, "main.js"))).toBe(false);
   });
 });

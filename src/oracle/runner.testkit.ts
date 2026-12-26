@@ -148,8 +148,9 @@ export const shareEngine = async (root: string, cwd: string): Promise<void> => {
     }
     const engine = await enginePath(dir, cache);
     if (!existsSync(engine)) {
-      mkdirSync(dirname(engine), { recursive: true });
-      symlinkSync(built, engine);
+      const engineDir = dirname(engine);
+      mkdirSync(dirname(engineDir), { recursive: true });
+      symlinkSync(dirname(built), engineDir, "dir");
     }
   }
 };
