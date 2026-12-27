@@ -1,5 +1,6 @@
 import type { LawVerdict, Route, TestRow, Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { CaseTable } from "./case-table.ts";
+import type { Spent } from "./meter.ts";
 
 export type Bundle = {
   readonly id: string;
@@ -100,15 +101,18 @@ export type FinishedSearch = {
   readonly unclear: ReadonlyArray<number>;
   readonly notStarted: ReadonlyArray<number>;
   readonly tried: number;
+  readonly spent: ReadonlyArray<Spent & { readonly mutant: number }>;
 };
 
-export type TaskReply =
+type TaskOutcome =
   | { readonly kind: "finished"; readonly copy: FinishedCopy }
   | { readonly kind: "searched"; readonly search: FinishedSearch }
   | { readonly kind: "nothing left" }
   | { readonly kind: "failed"; readonly error: string }
   | { readonly kind: "refused"; readonly cause: string; readonly fix: string }
   | { readonly kind: "stale"; readonly missing: string };
+
+export type TaskReply = TaskOutcome & { readonly spent?: Spent };
 
 export type FileRead = { readonly kind: "read"; readonly path: string | undefined };
 

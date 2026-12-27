@@ -92,6 +92,18 @@ describe("the remote cache", () => {
     expect(stranger.told).toEqual([]);
   });
 
+  test("goes on when another run already uploaded the same key", async () => {
+    const { url, requests } = serve();
+    await uploadFrom({ url, isCi: true });
+    const late = machine({ url, isCi: true });
+    late.upload(KEY, new TextEncoder().encode("a later result"));
+    await late.finish();
+
+    expect(await textIn(late)).toBe("a result");
+    expect(late.told).toEqual([]);
+    expect(requests()).toEqual(["PUT acme", "PUT acme", "GET acme"]);
+  });
+
   test("is asked once and then left out when it does not work", async () => {
     const { url, requests } = serve(500);
     const cache = machine({ url, isCi: true });

@@ -7,6 +7,7 @@ import type {
   RunnerRequest,
   TaskReply,
 } from "./messages.ts";
+import type { Spent } from "./meter.ts";
 import type { QueuedTask } from "./scheduler.ts";
 import { createScheduler } from "./scheduler.ts";
 
@@ -37,6 +38,7 @@ export type Runners = {
 type RunnersListener = {
   readonly onReply: (queued: QueuedTask, reply: TaskReply) => void;
   readonly onRead: (owner: number, path: string | undefined) => void;
+  readonly onSpent?: (queued: QueuedTask, reply: TaskReply) => void;
   readonly workerUrl?: string;
 };
 
@@ -44,15 +46,30 @@ const LOOK_EVERY_MS = 250;
 const CANCEL_GRACE_MS = 250;
 const NOTHING_LEFT: TaskReply = { kind: "nothing left" };
 
-const cutReply = ({ task, limit }: QueuedTask): TaskReply => {
+const spinningSince = (since: number): Spent => {
+  const ms = performance.now() - since;
+  return { wallMs: ms, cpuMs: ms };
+};
+
+const cutReply = ({ task, limit }: QueuedTask, spent: Spent): TaskReply => {
   if (task.kind === "search") {
     const unclear = task.mutants.map(({ number }) => number);
+    const share = { wallMs: spent.wallMs / unclear.length, cpuMs: spent.cpuMs / unclear.length };
     return {
+      spent,
       kind: "searched",
-      search: { rejected: [], left: [], unclear, notStarted: [], tried: 0 },
+      search: {
+        rejected: [],
+        left: [],
+        unclear,
+        notStarted: [],
+        tried: 0,
+        spent: unclear.map((mutant) => ({ mutant, ...share })),
+      },
     };
   }
   return {
+    spent,
     kind: "finished",
     copy: {
       unit: { file: task.file, timedOut: true, seconds: limit.ms / 1000, cause: limit.cause },
@@ -78,7 +95,7 @@ const post = ({ worker }: Runner, request: RunnerRequest): void => {
 
 export const startRunners = (
   count: number,
-  { onReply, onRead, workerUrl = defaultWorkerUrl() }: RunnersListener,
+  { onReply, onRead, onSpent, workerUrl = defaultWorkerUrl() }: RunnersListener,
 ): Runners => {
   const scheduler = createScheduler();
   const bundles = new Map<string, Bundle>();
@@ -92,6 +109,7 @@ export const startRunners = (
     runner.running = undefined;
     if (running !== undefined) {
       scheduler.finished(running.queued, performance.now() - running.since);
+      onSpent?.(running.queued, reply);
       if (running.cancelledAt === undefined) {
         onReply(running.queued, reply);
       }
@@ -229,12 +247,13 @@ export const startRunners = (
       if (running.cancelledAt !== undefined) {
         if (now - running.cancelledAt >= CANCEL_GRACE_MS) {
           runner.running = undefined;
+          onSpent?.(running.queued, cutReply(running.queued, spinningSince(running.since)));
           replace(runner);
           feed(runner);
           feedAfterExclusive(running);
         }
       } else if (now - running.since > running.queued.limit.ms) {
-        finish(runner, cutReply(running.queued));
+        finish(runner, cutReply(running.queued, spinningSince(running.since)));
         replace(runner);
         feed(runner);
       }

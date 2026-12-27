@@ -5,10 +5,18 @@ import { checkPackage } from "./check-package.ts";
 import type { EndedCheck, PackageCheck } from "./checks.ts";
 import type { PackageClient } from "./package-client.ts";
 import { createClient } from "./package-client.ts";
-import type { CheckRequest, PackageAnswer, PackageMessage } from "./package-messages.ts";
+import type {
+  CheckRequest,
+  PackageAnswer,
+  PackageMessage,
+  PackageTimings,
+} from "./package-messages.ts";
 import { STALE_ENGINE, isStale } from "./stale-engine.ts";
 
-type Ended = Pick<EndedCheck, "code" | "stdout" | "stderr"> & { readonly isRepeatable: boolean };
+type Ended = Pick<EndedCheck, "code" | "stdout" | "stderr"> & {
+  readonly isRepeatable: boolean;
+  readonly timings?: PackageTimings;
+};
 
 const post = (message: PackageMessage): void => {
   postMessage(message);

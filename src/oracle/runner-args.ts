@@ -6,6 +6,7 @@ export type OracleCliOptions = {
   exhaustive: boolean;
   cache: boolean;
   ownershipOnly?: boolean;
+  timings?: boolean;
   authored?: string;
   only?: string;
   seed?: string;
@@ -58,6 +59,8 @@ export const ORACLE_USAGE = [
   "  --exhaustive          Run every test that can reach a mutant, without a shortcut or a stop at",
   "                        the first rejection (a check of the engine itself)",
   "  --no-cache            Judge every package, also one that did not change since it last passed",
+  "  --timings             Also report the seconds of each phase and oracle file, and the slowest",
+  "                        mutants and tests, in the output, --json, results.json, and summary.md",
   "  --docs                Print the directory of the @tanstack/oracles reference docs",
 ].join("\n");
 
@@ -79,6 +82,7 @@ const BOOLEAN_FLAGS = new Set([
   "--json",
   "--exhaustive",
   "--no-cache",
+  "--timings",
 ]);
 
 const OWNERSHIP_FLAGS: ReadonlySet<string> = new Set([
@@ -199,6 +203,9 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   };
   if (flags.has("--ownership-only")) {
     options.ownershipOnly = true;
+  }
+  if (flags.has("--timings")) {
+    options.timings = true;
   }
   const authored = values.get("--authored");
   if (authored !== undefined) {

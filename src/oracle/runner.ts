@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { Option, Result, Schema } from "effect";
@@ -19,6 +28,8 @@ import { createRelay, processSignals } from "./signals.ts";
 import { byOracleLoads } from "./source-order.ts";
 import type { OracleIo } from "./streams.ts";
 import { describeError, processIo } from "./streams.ts";
+import type { OracleTimings } from "./timings.ts";
+import { timingsOf, timingsSection, timingsText, withTimings } from "./timings.ts";
 
 export { declarativeBindings } from "./declarative.ts";
 export { ORACLE_USAGE, parseOracleArgs } from "./runner-args.ts";
@@ -51,6 +62,7 @@ export type RunOracleOptions = {
   readonly out?: string;
   readonly exhaustive?: boolean;
   readonly cache?: boolean;
+  readonly timings?: boolean;
   readonly bun?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly io?: OracleIo;
@@ -104,6 +116,7 @@ export type OraclePackageReport = {
   readonly failures: ReadonlyArray<OracleFailure>;
   readonly problems: ReadonlyArray<string>;
   readonly replays: ReadonlyArray<string>;
+  readonly timings?: OracleTimings | null;
 };
 
 export type OracleRunResult = {
@@ -175,6 +188,7 @@ const BaselineEntry = Schema.Struct({
 
 const MutantResult = Schema.Struct({
   id: Schema.String,
+  number: Schema.optionalKey(Schema.Finite),
   key: Schema.optionalKey(Schema.String),
   source: Schema.optionalKey(Schema.String),
   function: Schema.optionalKey(Schema.String),
@@ -969,7 +983,28 @@ function reportOn(
   if (report.status === "passed" && report.gaps.length === 0) {
     answer.keep();
   }
-  return report;
+  return options.timings === true ? timed(report, check, answer) : report;
+}
+
+function timed(
+  report: OraclePackageReport,
+  { out }: PreparedCheck,
+  { reply }: Answer,
+): OraclePackageReport {
+  const path = join(out, "results.json");
+  const results = report.report === null ? undefined : readResults(path);
+  if (
+    results === undefined ||
+    Result.isFailure(results) ||
+    reply.kind === "failed" ||
+    reply.timings === undefined
+  ) {
+    return { ...report, timings: null };
+  }
+  const timings = timingsOf(reply.timings, results.success.results);
+  writeFileSync(path, withTimings(readFileSync(path, "utf8"), timings));
+  appendFileSync(join(out, "summary.md"), timingsSection(timings));
+  return { ...report, timings };
 }
 
 function judgedFiles(
@@ -1060,6 +1095,16 @@ function label(report: OraclePackageReport, cwd: string): string {
   return report.name ?? (relative(cwd, report.package) || ".");
 }
 
+const NO_TIMINGS =
+  "timings: none, because this result was kept from an earlier run: pass --no-cache to measure it";
+
+function timingLines({ timings, reused }: OraclePackageReport): ReadonlyArray<string> {
+  if (timings === undefined || (timings === null && !reused)) {
+    return [];
+  }
+  return timings === null ? [NO_TIMINGS] : timingsText(timings);
+}
+
 export function renderOracleReport(report: OraclePackageReport, cwd: string): string {
   const name = label(report, cwd);
   if (report.status === "skipped") {
@@ -1116,6 +1161,7 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   if (report.report !== null) {
     lines.push(`    report: ${report.report}`);
   }
+  lines.push(...timingLines(report).map((line) => (line === "" ? "" : `    ${line}`)));
   return `${lines.join("\n")}\n`;
 }
 

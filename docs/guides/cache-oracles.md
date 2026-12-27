@@ -169,6 +169,27 @@ service. Import the `oracleCache` step instead:
 After a new clone, run `src ci sync` to download the pinned module for `src ci plan` and your
 editor.
 
+### Reuse what a pull request verified on main
+
+Without a remote cache, a push to `main` judges again what the pull request already judged:
+
+| CI | What a push to `main` can read |
+| :--- | :--- |
+| A [remote cache](#set-up-a-remote-cache), in any CI | Every result that a pull request uploaded. A package runs only when its inputs differ from those that the pull request tested, so an unchanged tree runs nothing. |
+| GitHub Actions with the step | Only caches of `main`. GitHub keeps the caches of a pull request to that pull request, and an action cannot change that. |
+| TanStack Source with the step | Only caches of `main`. But the forge gives a push the pass of a trusted pull request job whose commit had the same tree. |
+
+- **For the full effect, set up a remote cache.** Then remove a separate job that only warms the cache
+  on `main`: each pull request run uploads its results as it ends, and other pull requests need not
+  wait for `main`.
+- **On TanStack Source without one**, put the oracle job in one workflow with both `pullRequest` and
+  `push` triggers, as [above](#tanstack-source), not in a warm-up workflow of its own. A job with
+  secrets, variables, or permissions never takes the pass of a pull request. A job that takes a pass
+  does not run, so it saves no cache for `main`, and the next pull request judges those packages again.
+- **Who can write counts.** With a remote cache, a pull request that gets `TURBO_TOKEN` can write
+  results that `main` trusts. Give the token only to pull requests of people you trust, and run
+  `starship oracle --no-cache` on `main` every night.
+
 ### Rules for the step
 
 - **Run the oracles on pushes to `main`.** A new branch starts from the cache of `main`. Without a
@@ -213,5 +234,25 @@ A local machine prints the same line when it takes over what CI checked.
   packages whose installed dependencies differ. Run `bun install`.
 - **A package failed or has a gap.** Starship keeps no such result, so it runs every time.
 
-When a package misses the cache, `starship oracle` prints a short reason on stderr (for example
-`starship oracle: cache miss for @acme/cards: dependencies changed`).
+### Why a package missed
+
+When a package misses the cache, `starship oracle` prints the reason on stderr, such as
+`starship oracle: cache miss for @acme/cards: dependencies changed`:
+
+| Reason | What differs from the earlier result |
+| :--- | :--- |
+| `engine changed` | Bun, Starship, or a dependency of the engine |
+| `dependencies changed` | An installed package that the package uses, its integrity in `bun.lock`, or its patch |
+| `sources changed` | A file in the package's TypeScript program, also one of another workspace package |
+| `config changed` | A `tsconfig.json`, the `bunfig.toml`, or a resolution field of a `package.json` |
+| `settings changed` | An option such as `--seed`, or `allowEmbeddedSqlite` |
+| `env changed` | A variable that oracles see, such as `ORACLE_LEVEL` |
+| `read files changed` | A file that an oracle reads while it runs |
+| `no cached entry for these inputs` | Nothing: the result was deleted |
+| `no prior cached result` | Unknown: neither this machine nor the remote cache has a result of this package |
+
+One line can name several, such as `sources, config changed`. A machine compares with the last result
+of the package that it kept or used. The `oracle-cache` step copies the hashes for that along with the
+results. A new machine with a remote cache, such as a CI runner, compares with the uploaded result
+that has the most in common. Starship 0.10.1 and earlier did not upload those hashes, so the first
+CI run after an upgrade from them prints `no prior cached result`.

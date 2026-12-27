@@ -140,6 +140,19 @@ describe("the oracle-cache action", () => {
     ).toEqual([false, true, true, true]);
   });
 
+  test("gives the next job the inputs of the last results, so that it can say what changed", async () => {
+    const service = cacheService();
+    const first = job("1", service.url);
+    await first.main();
+    first.write(`${RESULTS}/a.zst`, "a result");
+    first.write(`${RESULTS}/.last/billing.json`, "the inputs of that result");
+    await first.post();
+
+    const second = job("2", service.url);
+    await second.main();
+    expect(second.has(`${RESULTS}/.last/billing.json`)).toBe(true);
+  });
+
   test("leaves the work to a remote cache that the job has", async () => {
     const service = cacheService();
     const { main, post, write } = job("1", service.url, {

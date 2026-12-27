@@ -432,6 +432,9 @@ Options:
 - `--no-cache`: judge every package, also one that did not change since it
   last passed. Use it when an oracle depends on something Starship cannot see,
   such as today's date.
+- `--timings`: also print the time of each phase and oracle file, and the
+  slowest mutants and tests. Use it with `--no-cache` on one package to find an
+  expensive generator, fixture, or driver.
 - `--strict-ownership`: also fail on any mutant in a function no oracle owns,
   in a partly owned file or in a file no oracle owns at all, in every package
   checked. Strict packages (step 3) get this without the flag.

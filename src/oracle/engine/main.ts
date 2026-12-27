@@ -1,15 +1,24 @@
 import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import type { EngineTimings } from "../timings.ts";
 import { createAnalyses } from "./analyses.ts";
 import type { EndedCheck, PackageCheck } from "./checks.ts";
 import { readChecks } from "./checks.ts";
-import type { CheckRequest, PackageAnswer, PackageMessage } from "./package-messages.ts";
+import type {
+  CheckRequest,
+  PackageAnswer,
+  PackageMessage,
+  PackageTimings,
+} from "./package-messages.ts";
 import { createReplies } from "./replies.ts";
 import type { Runners } from "./runners.ts";
 import { startRunners } from "./runners.ts";
+import { createSpending } from "./spending.ts";
 import { workersFor } from "./workers.ts";
 
 const STDIN = 0;
 const INTERNAL_ERROR = 3;
+const SLOWEST_MUTANTS = 10;
 
 const setTestEnvironment = ({ env }: Pick<NodeJS.Process, "env">): void => {
   env["NODE_ENV"] ??= "test";
@@ -26,6 +35,8 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   };
   const inputs = checks.map(() => new Set<string>());
   const untraced = new Set<number>();
+  const spending = checks.map(createSpending);
+  const directories = new Map<number, string>();
   const runners: Runners = startRunners(workers, {
     onReply: (queued, reply) => {
       post(queued.package, { kind: "reply", id: queued.id, reply });
@@ -37,7 +48,19 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
         inputs[owner]?.add(path);
       }
     },
+    onSpent: ({ package: owner, task }, reply) => {
+      spending[owner]?.add(task, reply);
+    },
   });
+  const withSpending = (check: number, timings: PackageTimings): EngineTimings => {
+    const directory = directories.get(check) ?? "";
+    return {
+      workers,
+      ...timings,
+      files: spending[check]?.files((file) => relative(directory, file)) ?? [],
+      slowestMutants: spending[check]?.slowestMutants(SLOWEST_MUTANTS) ?? [],
+    };
+  };
   const analyses = createAnalyses(checks.length, post);
   const open = new Set(checks.keys());
   const replies = createReplies();
@@ -60,6 +83,7 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   const receive = (check: number, message: PackageMessage): void => {
     switch (message.kind) {
       case "setup":
+        directories.set(check, message.setup.directory);
         runners.setUp(check, message.setup);
         return;
       case "bundle":
@@ -91,10 +115,11 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
         analyses.types(check, message.projects);
         return;
       case "ended": {
-        const { code, stdout, stderr, isRepeatable } = message;
+        const { code, stdout, stderr, isRepeatable, timings } = message;
         const isTraced = isRepeatable && !untraced.has(check);
         const traced = isTraced ? { inputs: [...(inputs[check] ?? [])].toSorted() } : {};
-        end({ check, code, stdout, stderr, ...traced });
+        const timed = timings === undefined ? {} : { timings: withSpending(check, timings) };
+        end({ check, code, stdout, stderr, ...traced, ...timed });
       }
     }
   };

@@ -110,6 +110,16 @@ machines share these results, and CI jobs share the engine, through a remote cac
 Without one, the `oracle-cache` step keeps both between CI runs.
 [Share oracle results](cache-oracles.md) sets up either.
 
+**What a merge does not repeat.** With a remote cache, the push to `main` after a merge takes the
+results of the pull request, so an unchanged tree judges nothing and `main` needs no job that warms the
+cache. The `oracle-cache` step cannot do that, because GitHub does not let `main` read the caches of a
+pull request:
+[Reuse what a pull request verified on main](cache-oracles.md#reuse-what-a-pull-request-verified-on-main).
+
+**Why it repeats something.** Each package that runs again prints a line such as
+`starship oracle: cache miss for @acme/cards: sources changed`, also on a new runner. To see where the
+time of a slow run goes, add [`--timings`](../reference/cli.md#timings).
+
 **One run for the workspace.** Run `starship oracle` once, from the workspace root. The engine then
 checks every package in one program that shares the CPU cores. One run per package starts an engine
 for each and takes longer in total. With Turborepo, make it

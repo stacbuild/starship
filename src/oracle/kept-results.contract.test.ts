@@ -535,6 +535,97 @@ describe("a result kept between runs", () => {
   );
 });
 
+const CI = { CI: "true", GITHUB_ACTIONS: "true" };
+
+const CHANGES: ReadonlyArray<readonly [string, Readonly<Record<string, string>>, RunSettings]> = [
+  ["dependencies changed", depPackage("fees", "1.0.1"), {}],
+  ["sources changed", { "src/adult.ts": `import "fees";\n${ADULT}\n` }, {}],
+  ["config changed", { "config/base.json": `${BASE_CONFIG}\n` }, {}],
+  ["settings changed", {}, { seed: "2" }],
+  ["env changed", {}, { env: { ORACLE_LEVEL: "2" } }],
+  [
+    "sources, config changed",
+    {
+      "src/age.ts": "export type Age = number | bigint;\n",
+      "config/base.json": `${BASE_CONFIG}\n`,
+    },
+    {},
+  ],
+];
+
+const packageWithFees = (files: Readonly<Record<string, string>> = {}): string =>
+  packageOf({
+    ...depPackage("fees", "1.0.0"),
+    "src/adult.ts": `import "fees";\n${ADULT}`,
+    ...files,
+  });
+
+describe("the reason for a miss on a machine with an empty cache", () => {
+  test(
+    "names what changed since the results that CI uploaded",
+    async () => {
+      const remote = startRemoteCache();
+      const env = { ...remoteEnv(remote.url), ...CI };
+      try {
+        const first = await reusesWithStderr(packageWithFees(), { env });
+        expect(first.stderr).toContain("cache miss for @fixture/kept: no prior cached result");
+
+        for (const [reason, files, settings] of CHANGES) {
+          const missed = await reusesWithStderr(packageWithFees(files), {
+            ...settings,
+            env: { ...env, ...settings.env, TURBO_REMOTE_CACHE_READ_ONLY: "true" },
+          });
+          expect(missed.reused).toBe(false);
+          expect(missed.stderr).toContain(`cache miss for @fixture/kept: ${reason}\n`);
+        }
+      } finally {
+        await remote.stop();
+      }
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "compares with the uploaded result that has the most in common",
+    async () => {
+      const remote = startRemoteCache();
+      const env = { ...remoteEnv(remote.url), ...CI };
+      const newer = { "config/base.json": `${BASE_CONFIG}\n` };
+      try {
+        await reuses(packageWithFees(), { env });
+        await reuses(packageWithFees(newer), { env });
+        const { stderr } = await reusesWithStderr(
+          packageWithFees({ ...newer, ...depPackage("fees", "1.0.1") }),
+          { env },
+        );
+        expect(stderr).toContain("cache miss for @fixture/kept: dependencies changed\n");
+      } finally {
+        await remote.stop();
+      }
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "names what changed since the results in a restored cache folder",
+    async () => {
+      const root = packageWithFees();
+      await reuses(root, { env: { STARSHIP_CACHE_DIR: join(root, "cache") } });
+
+      for (const [reason, files, settings] of CHANGES.slice(0, 2)) {
+        const fresh = packageWithFees(files);
+        cpSync(join(root, "cache"), join(fresh, "restored"), { recursive: true });
+        const { stderr } = await reusesWithStderr(fresh, {
+          ...settings,
+          env: { ...CI, STARSHIP_CACHE_DIR: join(fresh, "restored") },
+        });
+        expect(stderr).toContain(`cache miss for @fixture/kept: ${reason}\n`);
+      }
+    },
+    E2E_TIMEOUT_MS,
+  );
+});
+
 describe("package inputs", () => {
   test("tracks untyped runtime imports, their transitive deps, and installed tsconfig bases, while ignoring platform optional bindings and unused optional peers", async () => {
     const root = packageOf({

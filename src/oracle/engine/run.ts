@@ -1,5 +1,6 @@
 import { Option, Result, Schema } from "effect";
 import { describeError, pumpLines } from "../streams.ts";
+import { EngineTimings } from "../timings.ts";
 import type { EngineBuild } from "./build.ts";
 import { builtAt, oracleEngine } from "./build.ts";
 import type { PackageCheck } from "./checks.ts";
@@ -14,6 +15,7 @@ export type EngineReply =
       readonly stdout: string;
       readonly stderr: string;
       readonly inputs?: ReadonlyArray<string> | undefined;
+      readonly timings?: EngineTimings | undefined;
     }
   | { readonly kind: "failed"; readonly problem: string };
 
@@ -29,6 +31,7 @@ const EndedCheck = Schema.Struct({
   stdout: Schema.String,
   stderr: Schema.String,
   inputs: Schema.optionalKey(Schema.Array(Schema.String)),
+  timings: Schema.optionalKey(EngineTimings),
 });
 
 type Exit = { readonly code: number; readonly problem: string };
@@ -107,9 +110,9 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
       engine,
       (ended) => {
         const check = asked[ended.check] ?? -1;
-        const { code, stdout, stderr, inputs } = ended;
+        const { code, stdout, stderr, inputs, timings } = ended;
         if (code !== STALE_ENGINE) {
-          settle(check, { kind: "ended", code, stdout, stderr, inputs });
+          settle(check, { kind: "ended", code, stdout, stderr, inputs, timings });
         } else if (isRebuilt) {
           settle(check, { kind: "failed", problem: `${stderr}, even after a new build` });
         } else {

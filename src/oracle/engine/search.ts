@@ -11,6 +11,8 @@ import type {
   Rejection,
   SearchedMutant,
 } from "./messages.ts";
+import type { Spent } from "./meter.ts";
+import { NOTHING_SPENT, minus, plus, startMeter } from "./meter.ts";
 
 export type SearchedFile = {
   readonly table: CaseTable;
@@ -57,9 +59,14 @@ export const searchCases = async (
   const recent: Array<number> = [];
   const isReaching = new Uint8Array(table.testOf.length);
   let tried = 0;
+  let loading = NOTHING_SPENT;
 
   const kept = async (): Promise<KeptModules> => {
-    file.kept ??= await file.keep({ mutant: null, callBudget });
+    if (file.kept === undefined) {
+      const spentLoading = startMeter();
+      file.kept = await file.keep({ mutant: null, callBudget });
+      loading = plus(loading, spentLoading());
+    }
     return file.kept;
   };
 
@@ -357,20 +364,24 @@ export const searchCases = async (
 
   const rejected: Array<Rejection> = [];
   const left: Array<LeftMutant> = [];
+  const spent: Array<Spent & { readonly mutant: number }> = [];
   for (const [index, mutant] of mutants.entries()) {
     if (isCancelled()) {
       const notStarted = mutants.slice(index).map(({ number }) => number);
-      return { rejected, left, unclear: [], notStarted, tried };
+      return { rejected, left, unclear: [], notStarted, tried, spent };
     }
+    loading = NOTHING_SPENT;
+    const spentOnMutant = startMeter();
     const outcome = await searchMutant(mutant);
+    spent.push({ mutant: mutant.number, ...minus(spentOnMutant(), loading) });
     if (!("kind" in outcome)) {
       left.push(outcome);
     } else if (outcome.kind === "rejected") {
       rejected.push(outcome.rejection);
     } else {
       const notStarted = mutants.slice(index + 1).map(({ number }) => number);
-      return { rejected, left, unclear: [mutant.number], notStarted, tried };
+      return { rejected, left, unclear: [mutant.number], notStarted, tried, spent };
     }
   }
-  return { rejected, left, unclear: [], notStarted: [], tried };
+  return { rejected, left, unclear: [], notStarted: [], tried, spent };
 };
