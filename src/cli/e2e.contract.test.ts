@@ -233,10 +233,10 @@ describe("starship check e2e", () => {
     });
     expect(findingsOf(report)).toEqual([
       "starship/config starship.config.ts: Starship.e2e coverage.unions names Missing, which no production file of @x/wire declares as a module-level const",
-      "starship/e2e-uncovered packages/wire/src/admin.ts: admin.invite (/admin/invites) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
-      "starship/e2e-uncovered packages/wire/src/pulses.ts: pulses.create (/pulses) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
-      "starship/e2e-uncovered packages/web/src/routes/about.tsx: route /about has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
-      'starship/e2e-uncovered packages/wire/src/index.ts: Job tag "heartbeat" has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.',
+      "starship/e2e-uncovered packages/wire/src/admin.ts: admin.invite (POST /admin/invites) has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import calls it or requests POST /admin/invites.",
+      "starship/e2e-uncovered packages/wire/src/pulses.ts: pulses.create (POST /pulses) has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import calls it or requests POST /pulses.",
+      "starship/e2e-uncovered packages/web/src/routes/about.tsx: route /about has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import names its path.",
+      'starship/e2e-uncovered packages/wire/src/index.ts: Job tag "heartbeat" has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import names it.',
       "starship/e2e-stale-exempt starship.config.ts: Starship.e2e coverage.exempt lists admin.listUsers, which an E2E test now covers.",
       "starship/e2e-stale-exempt starship.config.ts: Starship.e2e coverage.exempt lists admin.gone, which matches no API endpoint, route, or union tag.",
     ]);
@@ -297,7 +297,7 @@ describe("starship check e2e", () => {
       { workspaces: ["@x/e2e"], coverage: { api: { package: "@x/wire" } } },
     );
     expect(findingsOf(report)).toEqual([
-      "starship/e2e-uncovered packages/wire/src/system.ts: system.status (/status) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+      "starship/e2e-uncovered packages/wire/src/system.ts: system.status (GET /status) has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import calls it or requests GET /status.",
     ]);
     expect(report).toMatchObject({ targets: 4, covered: 3, exempt: 0 });
   });
@@ -351,8 +351,22 @@ describe("starship check e2e", () => {
       expect({ file, targets: apiTargets([{ file, source }]) }).toEqual({
         file,
         targets: [
-          { id: "api.list", member: "api.list", call: undefined, path: "/list", file },
-          { id: "api.send", member: "api.send", call: undefined, path: "/send", file },
+          {
+            id: "api.list",
+            member: "api.list",
+            call: undefined,
+            method: "GET",
+            path: "/list",
+            file,
+          },
+          {
+            id: "api.send",
+            member: "api.send",
+            call: undefined,
+            method: file === "platform" ? "DELETE" : "POST",
+            path: "/send",
+            file,
+          },
         ],
       });
     }
@@ -453,7 +467,7 @@ describe("starship check e2e", () => {
       { workspaces: ["@x/e2e"], coverage: { api: { package: "@x/wire" } } },
     );
     expect(findingsOf(report)).toEqual([
-      "starship/e2e-uncovered packages/wire/src/api.ts: orders.list (/orders) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+      "starship/e2e-uncovered packages/wire/src/api.ts: orders.list (GET /orders) has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import calls it or requests GET /orders.",
     ]);
     expect(report).toMatchObject({ targets: 2, covered: 1 });
   });
@@ -469,7 +483,7 @@ describe("starship check e2e", () => {
     const api = { package: "@x/wire" };
     const open = checked(files, { workspaces: ["@x/e2e"], coverage: { api } });
     expect(findingsOf(open)).toEqual([
-      "starship/e2e-uncovered packages/wire/src/a-orders.ts: list (/orders) has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.",
+      "starship/e2e-uncovered packages/wire/src/a-orders.ts: list (GET /orders) has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import calls it or requests GET /orders.",
     ]);
     const exempt = [{ target: "list", why: "Orders need a paid fixture." }];
     const waived = checked(files, { workspaces: ["@x/e2e"], coverage: { api, exempt } });

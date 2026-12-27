@@ -80,7 +80,7 @@ what each file is:
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/deadcode` | `checkDeadCode`, the `deadcode` check step: it scans every tracked source file with `oxc-parser` (`scanModule`), resolves its imports, collects the entries (package exports, bins, scripts, configs, tests, and files a tool loads by path), and reports `starship/dead-file` and `starship/unused-export` through `findDeadCode`. |
+| `@stacbuild/starship/deadcode` | `checkDeadCode`, the `deadcode` check step: it scans every tracked source file with `oxc-parser` (`scanModule`), resolves its imports, collects the entries (package exports, bins, scripts, configs, tests, and files a tool loads by path), and reports `starship/dead-file` and `starship/unused-export` through `findDeadCode`. `repoResolver` returns the resolver it uses, which the `e2e` step shares. |
 
 ## effect
 

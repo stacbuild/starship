@@ -105,7 +105,7 @@ function exportsRecord(workspace: DiscoveredWorkspace): PackageExports {
   );
 }
 
-function resolverOf(
+export function repoResolver(
   root: string,
   files: ReadonlyArray<string>,
   workspaces: ReadonlyArray<DiscoveredWorkspace>,
@@ -199,7 +199,7 @@ export function checkDeadCode(
       workspaces.map(({ name, dir }) => ({ name, dir })),
     ).workspaces.map((workspace) => workspace.dir),
   );
-  const resolver = resolverOf(root, files, workspaces);
+  const resolver = repoResolver(root, files, workspaces);
   const ignore = pack?.ignore ?? [];
   const reportable = (file: string): boolean => {
     const owner = resolver.workspaceOf(file);

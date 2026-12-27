@@ -1,5 +1,6 @@
 export {
   checkDeadCode,
+  repoResolver,
   type CheckDeadCodeOptions,
   type DeadCodeFinding,
   type DeadCodeReport,
