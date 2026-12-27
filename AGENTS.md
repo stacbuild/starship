@@ -19,7 +19,7 @@ Start here for orientation:
 - [papercuts.yaml](papercuts.yaml): unplanned repository friction (use the `log-papercut` skill).
 - [oracles.lock](oracles.lock): the human-reviewed oracle laws, checked by `bun run starship:check`; never edit it or run `bun run starship oracle lock` without explicit user approval.
 
-Skills ship in [skills/](skills/) and `starship init` links them into host
+Skills ship in [skills/](skills/) and `starship init` copies them into host
 repositories. Use `writing` for docs and PR descriptions,
 `starship-architecture` for where code lives, `starship-effect` for Effect
 code, and the `oracles-*` skills for oracle work.

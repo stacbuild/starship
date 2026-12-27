@@ -3,24 +3,40 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   symlinkSync,
-  unlinkSync,
+  writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 const SKILLS_DIR = join(PACKAGE_ROOT, "skills");
 
-export const AGENTS_SKILLS_DIR = ".agents/skills";
-export const CLAUDE_SKILLS_DIR = ".claude/skills";
+const AGENTS_SKILLS_DIR = ".agents/skills";
+const CLAUDE_SKILLS_DIR = ".claude/skills";
 
-const INSTALLED_SKILLS_DIR = "node_modules/@stacbuild/starship/skills";
+const SKILL_FILE = "SKILL.md";
+
+const OS_FILES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db"]);
 
 type StarshipSkill = {
   readonly name: string;
   readonly dir: string;
+};
+
+type SkillFiles = ReadonlyMap<string, string>;
+
+type SkillEntry =
+  | { readonly state: "missing" | "current" | "package-link" | "foreign" }
+  | { readonly state: "other-link"; readonly target: string }
+  | { readonly state: "stale"; readonly difference: string };
+
+type SkillProblem = {
+  readonly file: string;
+  readonly detail: string;
 };
 
 export function starshipSkills(): ReadonlyArray<StarshipSkill> {
@@ -28,22 +44,13 @@ export function starshipSkills(): ReadonlyArray<StarshipSkill> {
     return [];
   }
   return readdirSync(SKILLS_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(join(SKILLS_DIR, entry.name, "SKILL.md")))
+    .filter((entry) => entry.isDirectory() && existsSync(join(SKILLS_DIR, entry.name, SKILL_FILE)))
     .map((entry) => ({ name: entry.name, dir: join(SKILLS_DIR, entry.name) }))
     .toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
-type Existing = "missing" | "same" | "link" | "file" | "directory";
-
-function existing(path: string, baseDir: string, target: string): Existing {
-  const stats = lstatSync(path, { throwIfNoEntry: false });
-  if (stats === undefined) {
-    return "missing";
-  }
-  if (stats.isSymbolicLink()) {
-    return resolve(baseDir, readlinkSync(path)) === resolve(baseDir, target) ? "same" : "link";
-  }
-  return stats.isDirectory() ? "directory" : "file";
+function posix(path: string): string {
+  return path.replaceAll("\\", "/");
 }
 
 function sameRealDirectory(a: string, b: string): boolean {
@@ -54,15 +61,22 @@ function sameRealDirectory(a: string, b: string): boolean {
   }
 }
 
-function symlinkPointsTo(linkPath: string, targetPath: string): boolean {
-  const stat = lstatSync(linkPath, { throwIfNoEntry: false });
-  if (stat?.isSymbolicLink() !== true) {
-    return false;
-  }
-  return resolve(dirname(linkPath), readlinkSync(linkPath)) === resolve(targetPath);
+function isSymlink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 }
 
-export function skillDirsAreShared(root: string): boolean {
+function linkTarget(path: string): string {
+  return resolve(realpathSync(dirname(path)), readlinkSync(path));
+}
+
+function symlinkPointsTo(linkPath: string, targetPath: string): boolean {
+  return (
+    isSymlink(linkPath) &&
+    (linkTarget(linkPath) === resolve(targetPath) || sameRealDirectory(linkPath, targetPath))
+  );
+}
+
+function skillDirsAreShared(root: string): boolean {
   const agents = join(root, AGENTS_SKILLS_DIR);
   const claude = join(root, CLAUDE_SKILLS_DIR);
   return (
@@ -73,62 +87,218 @@ export function skillDirsAreShared(root: string): boolean {
 }
 
 function ensureDirectory(dir: string): void {
-  const stat = lstatSync(dir, { throwIfNoEntry: false });
-  if (stat?.isSymbolicLink() === true) {
-    if (!existsSync(dir)) {
-      mkdirSync(resolve(dirname(dir), readlinkSync(dir)), { recursive: true });
-    }
-    return;
+  if (!isSymlink(dir)) {
+    mkdirSync(dir, { recursive: true });
+  } else if (!existsSync(dir)) {
+    mkdirSync(linkTarget(dir), { recursive: true });
   }
-  mkdirSync(dir, { recursive: true });
 }
 
-function stableSkillDestination(root: string, skill: StarshipSkill): string {
-  const realRoot = realpathSync(root);
-  const installed = join(realRoot, INSTALLED_SKILLS_DIR, skill.name);
-  if (existsSync(join(installed, "SKILL.md"))) {
-    return installed;
-  }
-  return realpathSync(skill.dir);
+function skillFiles(dir: string): SkillFiles {
+  return new Map(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => !entry.isDirectory() && !OS_FILES.has(entry.name))
+      .map((entry): readonly [string, string] => {
+        const full = join(entry.parentPath, entry.name);
+        return [
+          posix(relative(dir, full)),
+          entry.isFile() ? readFileSync(full, "utf8") : `symlink ${readlinkSync(full)}`,
+        ];
+      })
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
-function link(root: string, path: string, destination: string, force: boolean): string {
-  const rel = relative(root, path).replaceAll("\\", "/");
-  ensureDirectory(dirname(path));
-  const baseDir = realpathSync(dirname(path));
-  const target = relative(baseDir, destination);
-  if (resolve(baseDir, target) === resolve(baseDir, basename(path))) {
-    return `- skipped ${rel} (already linked)`;
-  }
-  const found = existing(path, baseDir, target);
-  if (found === "same") {
-    return `- skipped ${rel} (already linked)`;
-  }
-  if (found === "directory") {
-    return `- skipped ${rel} (a directory; remove it to link the Starship skill)`;
-  }
-  if (found !== "missing" && !force) {
-    return `- skipped ${rel} (already exists; pass --force to relink)`;
-  }
-  if (found !== "missing") {
-    unlinkSync(path);
-  }
-  symlinkSync(target, path, "dir");
-  return `✓ ${found === "missing" ? "linked" : "relinked"} ${rel} -> ${target}`;
+function sameText(a: string | undefined, b: string): boolean {
+  return a?.replaceAll("\r\n", "\n") === b.replaceAll("\r\n", "\n");
 }
 
-export function linkStarshipSkills(root: string, force: boolean): ReadonlyArray<string> {
+function firstDifference(copy: SkillFiles, shipped: SkillFiles): string | undefined {
+  const changed = [...shipped].find(([file, content]) => !sameText(copy.get(file), content));
+  if (changed !== undefined) {
+    return copy.has(changed[0]) ? `${changed[0]} differs` : `${changed[0]} is missing`;
+  }
+  const extra = [...copy.keys()].find((file) => !shipped.has(file));
+  return extra === undefined ? undefined : `${extra} is not a file of the installed skill`;
+}
+
+function isInstalledPath(path: string): boolean {
+  return posix(path).includes("/node_modules/");
+}
+
+function classifyLink(root: string, path: string, skill: StarshipSkill): SkillEntry {
+  const target = linkTarget(path);
+  const real = existsSync(path) ? realpathSync(path) : undefined;
+  if (
+    isInstalledPath(target) ||
+    (real !== undefined && (isInstalledPath(real) || real === realpathSync(skill.dir)))
+  ) {
+    return { state: "package-link" };
+  }
+  const inRepo = real !== undefined && !posix(relative(realpathSync(root), real)).startsWith("..");
+  return inRepo &&
+    lstatSync(real).isDirectory() &&
+    firstDifference(skillFiles(real), skillFiles(skill.dir)) === undefined
+    ? { state: "current" }
+    : { state: "other-link", target: posix(readlinkSync(path)) };
+}
+
+function classify(root: string, path: string, skill: StarshipSkill): SkillEntry {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) {
+    return { state: "missing" };
+  }
+  if (stat.isSymbolicLink()) {
+    return classifyLink(root, path, skill);
+  }
+  if (!stat.isDirectory()) {
+    return { state: "foreign" };
+  }
+  const copy = skillFiles(path);
+  const difference = firstDifference(copy, skillFiles(skill.dir));
+  if (difference === undefined) {
+    return { state: "current" };
+  }
+  return copy.size === 0 || /starship/i.test(copy.get(SKILL_FILE) ?? "")
+    ? { state: "stale", difference }
+    : { state: "foreign" };
+}
+
+function writeCopy(path: string, skill: StarshipSkill): void {
+  rmSync(path, { recursive: true, force: true });
+  for (const [file, content] of skillFiles(skill.dir)) {
+    const destination = join(path, file);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, content);
+  }
+}
+
+type Placement = {
+  readonly root: string;
+  readonly rel: string;
+  readonly skill: StarshipSkill;
+  readonly force: boolean;
+  readonly linkTo?: string;
+};
+
+function place({ root, rel, skill, force, linkTo }: Placement): string {
+  const path = join(root, rel);
+  const entry = classify(root, path, skill);
+  if (entry.state === "current") {
+    return `- skipped ${rel} (matches the installed skill)`;
+  }
+  if (entry.state === "foreign") {
+    return `- skipped ${rel} (not a Starship skill; rename or remove it to get the Starship one)`;
+  }
+  if (entry.state === "other-link" && !force) {
+    return `- skipped ${rel} (a symlink to ${entry.target}; pass --force to replace it)`;
+  }
+  if (linkTo === undefined || entry.state === "stale") {
+    writeCopy(path, skill);
+    return {
+      missing: `✓ copied ${rel}`,
+      stale: `✓ updated ${rel}`,
+      "package-link": `✓ replaced the symlink ${rel} with a copy`,
+      "other-link": `✓ replaced the symlink ${rel} with a copy`,
+    }[entry.state];
+  }
+  rmSync(path, { force: true });
+  symlinkSync(linkTo, path, "dir");
+  return `✓ linked ${rel} -> ${linkTo}`;
+}
+
+function linksToAgents(root: string, name: string): boolean {
+  return symlinkPointsTo(
+    join(root, CLAUDE_SKILLS_DIR, name),
+    join(realpathSync(join(root, AGENTS_SKILLS_DIR)), name),
+  );
+}
+
+export function syncStarshipSkills(root: string, force: boolean): ReadonlyArray<string> {
   ensureDirectory(join(root, AGENTS_SKILLS_DIR));
   const shared = skillDirsAreShared(root);
+  if (!shared) {
+    ensureDirectory(join(root, CLAUDE_SKILLS_DIR));
+  }
   return starshipSkills().flatMap((skill) => {
-    const agentsLink = join(root, AGENTS_SKILLS_DIR, skill.name);
-    const destination = stableSkillDestination(root, skill);
-    const agentsLine = link(root, agentsLink, destination, force);
+    const copied = place({ root, rel: `${AGENTS_SKILLS_DIR}/${skill.name}`, skill, force });
     if (shared) {
-      return [agentsLine];
+      return [copied];
     }
-    const claudeLink = join(root, CLAUDE_SKILLS_DIR, skill.name);
-    const agentsDir = realpathSync(dirname(agentsLink));
-    return [agentsLine, link(root, claudeLink, join(agentsDir, skill.name), force)];
+    const rel = `${CLAUDE_SKILLS_DIR}/${skill.name}`;
+    if (linksToAgents(root, skill.name)) {
+      return [copied, `- skipped ${rel} (already linked)`];
+    }
+    const linkTo = posix(
+      relative(
+        realpathSync(join(root, CLAUDE_SKILLS_DIR)),
+        join(realpathSync(join(root, AGENTS_SKILLS_DIR)), skill.name),
+      ),
+    );
+    return [copied, place({ root, rel, skill, force, linkTo })];
   });
+}
+
+export function skillDirectories(root: string): ReadonlyArray<string> {
+  const realRoot = realpathSync(root);
+  const dirs = [AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR].flatMap((dir) =>
+    existsSync(join(root, dir))
+      ? [dir, posix(relative(realRoot, realpathSync(join(root, dir))))]
+      : [],
+  );
+  return [...new Set(dirs)].filter((dir) => dir !== "" && !dir.startsWith(".."));
+}
+
+function entryDetail(rel: string, entry: SkillEntry): string | undefined {
+  switch (entry.state) {
+    case "current":
+      return undefined;
+    case "missing":
+      return `missing Starship skill ${rel}`;
+    case "package-link":
+      return `${rel} is a symlink into the installed package, so it is broken in a checkout without node_modules`;
+    case "other-link":
+      return `${rel} is a symlink to ${entry.target}, not a copy of the installed Starship skill`;
+    case "stale":
+      return `${rel} differs from the installed @stacbuild/starship: ${entry.difference}`;
+    case "foreign":
+      return `${rel} is not the Starship skill of that name; rename or remove it, then run \`bunx starship init\``;
+  }
+}
+
+function retiredLinks(root: string, base: string): ReadonlyArray<SkillProblem> {
+  const dir = join(root, base);
+  const shipped = new Set(starshipSkills().map(({ name }) => name));
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => !shipped.has(name) && isSymlink(join(dir, name)))
+        .filter((name) => !existsSync(join(dir, name)))
+        .map((name) => ({ name, target: posix(readlinkSync(join(dir, name))) }))
+        .filter(({ target }) => target.includes("/starship/skills/"))
+        .map(({ name, target }) => ({
+          file: `${base}/${name}`,
+          detail: `broken Starship skill symlink ${base}/${name} -> ${target}; remove it`,
+        }))
+    : [];
+}
+
+export function skillProblems(root: string): ReadonlyArray<SkillProblem> {
+  const bases = skillDirsAreShared(root)
+    ? [AGENTS_SKILLS_DIR]
+    : [AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR];
+  const problems = starshipSkills().flatMap((skill) =>
+    bases.flatMap((base) => {
+      if (
+        base === CLAUDE_SKILLS_DIR &&
+        existsSync(join(root, AGENTS_SKILLS_DIR)) &&
+        linksToAgents(root, skill.name)
+      ) {
+        return [];
+      }
+      const file = `${base}/${skill.name}`;
+      const detail = entryDetail(file, classify(root, join(root, file), skill));
+      return detail === undefined ? [] : [{ file, detail }];
+    }),
+  );
+  return [...problems, ...bases.flatMap((base) => retiredLinks(root, base))];
 }

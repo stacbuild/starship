@@ -38,12 +38,15 @@ one is not ready.
 
 | Shortcut | What to look for |
 | :--- | :--- |
-| **Law after code** | An oracle written without approved potential laws, a law with no authority, or a `law` that disagrees with the model. Also law prose that is a list of fields or IDs instead of sentences (ORC-003), prose that carries review material or open questions, or a file that does not read in literate order (law, model, histories, driver, check). |
+| **Law after code** | An oracle written after the production change it should have driven, a law with no authority, or a `law` that disagrees with the model. Also law prose that is a list of fields or IDs instead of sentences (ORC-003), prose that carries review material or open questions, or a file that does not read in literate order (law, model, histories, driver, check). |
 | **Law as examples** | A law written as a list of cases, not one sentence over the domain. A proposed law with no new case it predicts, or no law for a promise people forget. |
 | **Skipped design grammar** | A trigger from `oracles-design` step 1 fired when the laws were proposed or after a gap check, and the design grammar card was not used. |
 | **Production first** | A defect fix in owned code without a RED result from the extended oracle on the code before the change. A later run does not count. |
 | **Unproven refactor** | A refactor of owned code without the refactor evidence in `oracles-design` step 7. A refactor needs no RED. |
 | **Re-asking an adopted law** | Stopping for approval to strengthen enforcement of a law that is already adopted. |
+| **Early stop** | Feature or pull request work that stopped for law approval before the oracle, the gap check, and the rest of the task were done, or that asked a person to run `starship oracle lock`. The one stop is the lock gate (`oracles-design` step 10). |
+| **Skipped gate** | An `oracles.lock` that changed without a person's approval of the `starship laws --diff` output, or a summary shown in place of that output. A proposed law that waits at the gate is not a finding. |
+| **Hidden loss** | A law that rounds, truncates, drops, merges, or breaks a tie, presented without a concrete input and its output. |
 | **Model hacking** | A model rule changed to match production output without an authority. Production output is evidence, not authority. |
 | **Unreachable claim** | A claim about a state no constructed history enters, or a reach count nobody measured. Also a state a law depends on that sits in `measured`, where nothing requires it. |
 | **Quiet exclusion** | Any skip, narrowed grammar, added filter or validity predicate, relaxed comparison, disabled lint rule, or exemption, other than probe-only code and the `super()` region of a derived constructor. Also a `Starship.oracle({ strict })` rule or sunset `waiveOwnership` entry grown to cover more than thin I/O adapters, and a business decision (a limit, a state transition, a price, a permission) moved into `src/repo/` or `src/http/`, where no oracle has to own it. |

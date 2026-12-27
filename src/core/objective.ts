@@ -424,8 +424,8 @@ function lockGate({ file, laws }: LockGateInput): Objective {
   return Objective.cases.HumanGate.make({
     gate: "oracle-lock",
     detail: `${file} differs from the laws in the oracle files: ${laws.added.length} added, ${laws.changed.length} changed, ${laws.removed.length} removed`,
-    ask: "A human reviews each law, then runs bunx starship oracle lock.",
-    never: [`edit ${file}`, "run starship oracle lock"],
+    ask: "Print bunx starship laws --diff verbatim and ask a human to approve it. Once approved, run bunx starship oracle lock yourself.",
+    never: [`edit ${file}`, "run starship oracle lock before a human approves"],
     laws,
     resume: NEXT_COMMAND,
   });

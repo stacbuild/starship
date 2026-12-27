@@ -1,6 +1,6 @@
 ---
 name: oracles-setup
-description: Set up or upgrade oracle testing with @stacbuild/starship/oracle in a Starship repository. Declare the package, wire its Oxlint rules, link the oracle skills, add the agent instructions, and run the first oracle through `starship oracle`. Use when a repository or package adopts oracles, when the developer wants to keep the work of a first oracle session (a commit or a pull request), or when @stacbuild/starship/oracle is upgraded. Its "Add the package" and "Where oracle files go" sections also cover the minimal setup a first session needs.
+description: Set up or upgrade oracle testing with @stacbuild/starship/oracle in a Starship repository. Declare the package, wire its Oxlint rules, copy the oracle skills, add the agent instructions, and run the first oracle through `starship oracle`. Use when a repository or package adopts oracles, when the developer wants to keep the work of a first oracle session (a commit or a pull request), or when @stacbuild/starship/oracle is upgraded. Its "Add the package" and "Where oracle files go" sections also cover the minimal setup a first session needs.
 ---
 
 # Set up a repository for oracles
@@ -11,14 +11,14 @@ wraps `@tanstack/oracles`: it re-exports the oracle runtime and fast-check (as
 that keep oracle files honest. Do the steps in order. Ask the developer before
 each step that writes outside the repository. When no developer is available,
 choose the default this skill gives, record each choice in your report, and
-continue. That default covers setup questions only. Potential laws have no
-default: propose them, report them, and stop.
+continue. That default never covers `oracles.lock`: write the laws, finish the
+setup, and stop once at the end for a person to approve them (step 7).
 
 This skill has two uses. A first session (`oracles-explore`) uses only "Add
 the package" and "Where oracle files go", for the minimal setup an oracle
 needs to run, and step 7's command once its oracle passes. Finishing the setup
 uses all of it, usually after a first session, when the developer wants to
-keep the work. If there is no oracle yet, load `oracles-explore` first.
+keep the work. If there is no oracle yet, build one in step 6.
 
 Setup ends when one oracle passes on production and `starship oracle` leaves no
 gap open in that oracle's own contract, unless the developer decides
@@ -207,7 +207,7 @@ With `lock`, `starship check` compares every law (its `id`, package,
 `statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
 with a word diff while they differ. `lock.exclude` takes package-name globs
 whose laws stay out of the lock. Do not write the lock now: step 7 writes it
-once the developer approves the first oracle's laws. Ask the developer
+once a person approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
 The rules. With `Starship.oracle()` and the plugin, all but
@@ -277,7 +277,7 @@ Never list a package to make a run pass.
 
 When you classify an existing test: a test that checks a real boundary is a
 contract test, and moves under the workspace's contract paths; a test of pure
-behavior becomes laws in an oracle file (`oracles-explore`), after the logic
+behavior becomes laws in an oracle file (`oracles-design`), after the logic
 leaves a `service` or `ui` workspace; a fixture module
 becomes a testkit. A suite that cannot move in one PR stays where it is under
 a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
@@ -308,37 +308,48 @@ and keep the rest of the file.
 Oracle files (`*.oracle.test.ts`) state the code's laws and check production
 against an independent model with `@stacbuild/starship/oracle`; the models,
 histories, and drivers they share live in `*.testkit.ts` files. The laws
-belong to the maintainers: propose a law, never adopt or change one without
-their approval. The owned production code is yours to improve; every oracle
-passing is the review. Work oracle first: probe the real code, propose laws with their
+belong to the maintainers, who approve them once, at `oracles.lock`. The owned
+production code is yours to improve; every oracle passing is the review. Work
+oracle first: probe the real code, write the laws you propose with their
 authority, make the oracle fail on a bug before fixing production, and never
 weaken or quarantine an oracle. Run oracles through `starship oracle`, not
 `bun test` alone; green is not done until it reports no gaps, and there
-are no equivalent mutants. `oracles.lock` holds the approved laws: never edit
-it or run `starship oracle lock` without explicit user approval, and first print
-`bunx starship laws --diff` to the user verbatim. Skills: `oracles-explore`
-(find where an oracle helps), `oracles-design` (before changing an oracle or
-the code it owns), `oracles-review`, and `oracles-evaluate-review`.
+are no equivalent mutants.
+
+`oracles.lock` is the single human gate. Do not stop mid-feature for law
+approval: finish the feature, the oracles, the tests, and the build, and leave
+only `oracles.lock` untouched. Then stop once: print `bunx starship laws --diff`
+verbatim, with concrete input and output examples for each subtle or lossy
+rule, and ask for approval. Once the user approves, run
+`bunx starship oracle lock` yourself. Never edit `oracles.lock`, and never lock
+without that approval. Skills: `oracles-design` (before changing an oracle or
+the code it owns), `oracles-explore` (an interactive session the user asks
+for), `oracles-review`, and `oracles-evaluate-review`.
 ```
 
 ## 5. Make the skills findable
 
-`starship init` links all ten Starship skills, the five oracle skills
-included, into `.agents/skills/<name>` and `.claude/skills/<name>`, so a link
-always reads the installed version. Check that `oracles-explore`,
+`starship init` copies all ten Starship skills, the five oracle skills
+included, into `.agents/skills/<name>`, and links `.claude/skills/<name>` to
+each copy. Commit both directories, so an agent finds the skills in a fresh
+checkout before anyone installs. Check that `oracles-explore`,
 `oracles-design`, `oracles-review`, `oracles-evaluate-review`, and
-`oracles-setup` are there. If they are not, run `starship init`: it skips
-every file and link that exists and never replaces a real directory, so it
-never overwrites a skill with the same name; tell the developer about each
-`skipped` line. For an agent that reads another skills directory, link the
-same skills there. Check that git does not ignore the skills directories
+`oracles-setup` are there. If they are not, or `starship check` reports
+`starship/skill-copies`, run `starship init`: it writes missing skills, updates
+copies of another Starship version, and replaces symlinks into `node_modules`.
+It never replaces a skill of the same name that Starship did not write; tell the
+developer about each `(not a Starship skill ...)` line. Never edit a copy: put
+the repository's own rules in its `AGENTS.md` or in a skill with another name.
+For an agent that reads another skills directory, link the same copies there.
+Check that git does not ignore the skills directories
 (`git check-ignore .agents/skills .claude/skills`).
 
 ## 6. Build the first oracle
 
 Usually the oracle exists from the first session. Keep it, and continue with
-its gap check. If there is none, build it from the potential laws the
-developer approved: load `oracles-design`, and follow it from its first step.
+its gap check. If there is none, load `oracles-design`, and follow it from its
+first step. When the developer wants to choose the spot and the laws with you,
+load `oracles-explore` instead.
 
 If the first oracle fails on unchanged production under an adopted law, it
 found a defect. The red run is the finding: report it with its replay line,
@@ -466,19 +477,20 @@ hand makes the oracle fail, or the report shows the change never ran), show
 the developer the evidence, record it with the `log-papercut` skill, and go
 on. Do not rewrite production or the oracle to make it go away.
 
-**Lock the laws.** Once the oracle passes, run `starship check`: with
-`lock: {}` it fails and prints every new law. Run `bunx starship laws --diff`
-and print its output to the developer verbatim. Only after they approve it,
-run `starship oracle lock` from the repository root, and commit
+**Lock the laws last.** Once the oracle passes with no gap and everything else
+is green, `starship check --keep-going` fails only on the `lock` step (without
+the flag, that failure skips the oracles). Follow the lock gate in
+`oracles-design` step 10: print `bunx starship laws --diff` verbatim with
+concrete examples, and ask for approval. Once a person approves, run
+`bunx starship oracle lock` yourself from the repository root, and commit
 `oracles.lock` with the oracle file.
-`starship check` passes once the lock matches.
 
 ## 8. Report
 
 Tell the developer:
 
 - the `@stacbuild/starship` version and where configuration changed
-- which skill links were written
+- which skills `starship init` copied or updated
 - the first oracle's law and its result, and whether the developer approved
   it into `oracles.lock`
 - the gap check's totals, and every gap left, grouped as: open because its

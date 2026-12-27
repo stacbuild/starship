@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 109 rules, grouped below by the export that reports them.
+Starship ships 110 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -16,7 +16,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 12 |
+| `@stacbuild/starship/cli` | 13 |
 
 ## `@stacbuild/starship/core`
 
@@ -1660,20 +1660,35 @@ finding: bunfig.toml defines a [lint] section that overrides Starship's generate
 fixed:   [lint] removed from bunfig.toml
 ```
 
-### `starship/skills-links`
+### `starship/skill-copies`
 
-Linked skills in .agents/skills and .claude/skills keep coding agents aligned with the installed @stacbuild/starship version.
+Agents read .agents/skills and .claude/skills before anyone runs bun install, so the repository commits real copies of the skills, and each copy must match the installed @stacbuild/starship version.
 
 Fixes:
 
-- `[safe]` Run `bunx starship init` (or `bunx starship init --force` to fix wrong targets).
-- `[safe]` Remove any broken symlink pointing into @stacbuild/starship/skills.
+- `[safe]` Run `bunx starship init` and commit .agents/skills and .claude/skills. It writes missing skills, updates copies of another version, and replaces symlinks into node_modules.
+- `[care]` Move your own edits to a Starship skill into a skill with another name, since init overwrites the copy.
 
 Example:
 
 ```text
-finding: missing skill symlink .agents/skills/writing
-fixed:   bunx starship init links every shipped Starship skill
+finding: .agents/skills/writing is a symlink into the installed package, so it is broken in a checkout without node_modules
+fixed:   .agents/skills/writing/SKILL.md committed, equal to the installed skill
+```
+
+### `starship/claude-md`
+
+Claude Code loads CLAUDE.md, so a repository whose rules live in AGENTS.md needs a CLAUDE.md that imports it.
+
+Fixes:
+
+- `[safe]` Run `bunx starship init` to create CLAUDE.md, or add the line `@AGENTS.md` to the CLAUDE.md you have.
+
+Example:
+
+```text
+finding: missing CLAUDE.md with the line `@AGENTS.md`, so Claude Code never loads AGENTS.md
+fixed:   CLAUDE.md contains @AGENTS.md
 ```
 
 ### `starship/ledger-schema-placeholder`

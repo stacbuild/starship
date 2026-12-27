@@ -39,7 +39,7 @@ rules reference check. Run `bun fmt` before each commit.
 
 Never edit `oracles.lock` by hand. When your change adds or changes a law, `bun run starship:check`
 prints the law diff: paste it into the pull request description. After a maintainer approves it,
-run `bun run starship oracle lock` and commit the lock with the oracle change.
+you or your agent runs `bun run starship oracle lock` and commits the lock with the oracle change.
 
 ## Pull requests and releases
 

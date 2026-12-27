@@ -47,8 +47,9 @@ passes the moment it lands. The `thinShell` snippet takes the default caps, so i
 decisions that still have to leave the shells.
 
 An agent loops `bunx starship next` until it exits 0 and stops at every `HumanGate`. The
-`oracle-lock` rung adds `lock: {}`, and the next run stops at the lock gate until a human reviews
-the laws and runs `bunx starship oracle lock`. The [CLI reference](../reference/cli.md#next)
+`oracle-lock` rung adds `lock: {}`, and the next run stops at the lock gate. There the agent prints
+`bunx starship laws --diff` verbatim and asks for approval. Once a human approves, the agent runs
+`bunx starship oracle lock` itself and resumes the loop. The [CLI reference](../reference/cli.md#next)
 documents the objectives, the ranking, and `--json`.
 
 ## 1. Start with the foundation
@@ -215,7 +216,9 @@ PR, or raise a cap for a path with `budgets` while you extract its decisions.
 ## 11. Oracles and E2E
 
 Add `Starship.oracle()` to `packs` (`starship lint` loads the oracle plugin automatically), then
-follow the `oracles-setup` skill for one package and the `oracles-explore` skill for its first law. `starship oracle --allow-gaps` explores; only a
+follow the `oracles-setup` skill for one package. For its first law, start an `/oracles-explore`
+session to choose the spot and the laws with an agent, or let the agent write them with
+`oracles-design` and approve them once at the lock. `starship oracle --allow-gaps` explores; only a
 run with no gaps closes the work.
 
 `starship/oracle-purity` fails an oracle whose imports reach a database, at any depth. Give the
@@ -238,7 +241,8 @@ The pack also turns on two rules that reach past oracle files:
 Then tighten in this order:
 
 1. `strict` rules for the `platform` and `tooling` packages whose code every oracle must own.
-2. `lock: {}` and a first `starship oracle lock`, with the laws approved by a human.
+2. `lock: {}`. The agent finishes the oracles first, shows you `starship laws --diff` with examples,
+   and runs `starship oracle lock` once you approve.
 3. `maxStatementChars` and `banFakeAttribution`, which keep new laws short and honest.
 4. `Starship.e2e({ workspaces })` once an E2E workspace exists, first with `coverage: false`, then
    with the API and route targets it must reach.
@@ -247,7 +251,7 @@ Then tighten in this order:
 
 `Starship.prose()` turns on the `prose` step and `starship/no-prose-comments` in lint. The `prose`
 step reads every text file git lists and reports each em-dash; it skips binary files, symlinks,
-lockfiles, `dist`, `build`, `coverage`, and the linked skill directories. In `.md` and `.mdx`
+lockfiles, `dist`, `build`, `coverage`, `.agents/skills`, and `.claude/skills`. In `.md` and `.mdx`
 files it also reports chat residue, placeholders, and the other mechanical prose tells. Write a
 data literal that must render the character as the escape `"\u2014"` or `&mdash;`. `exclude`
 takes a whole content tree, such as `changes/**`, out of both the step and `no-prose-comments`,

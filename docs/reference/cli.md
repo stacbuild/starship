@@ -20,7 +20,7 @@ starship <command> [options]
 | [`oracle`](#oracle) | Run oracle files through the gap check |
 | [`oracle lock`](#oracle-lock) | Write every oracle law into the lock file |
 | [`laws`](#laws) | Print every oracle law by layer and package, with its lock status |
-| [`init`](#init) | Scaffold the config, docs, ledgers, and skill links |
+| [`init`](#init) | Scaffold the config, docs, ledgers, and skill copies |
 | [`schemas`](#schemas) | Generate or verify the ledger JSON Schemas |
 | [`papercut triage`](#papercut-triage) | Group open papercuts by area |
 
@@ -53,7 +53,7 @@ enabled step in order:
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
-| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml` |
+| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills` and `.claude/skills` |
 | `lint` | always | `starship lint` |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
 
@@ -476,7 +476,7 @@ starship oracle lock
 Writes every law (`id`, package, `statement`, and `limits`) of every oracle file into the file
 `Starship.oracle({ lock })` names, default `oracles.lock`, and prints how many it locked. It fails
 when the config sets no `lock`, or when an oracle file cannot be read. Run it only with explicit
-human approval: `starship check` compares the oracle files with this file, so a lock run approves
+human approval. An agent runs it itself once that approval is given: `starship check` compares the oracle files with this file, so a lock run approves
 every law change since the last one. See [CI](../guides/ci.md#the-oracle-lock).
 
 ## laws
@@ -507,7 +507,8 @@ Without a `lock` in `Starship.oracle()`, every law prints with no badge and the 
 `no lock file`. Laws of packages the lock's `exclude` names are left out, as they are from the lock.
 
 When you present law changes for approval, run `bunx starship laws --diff` and show its output to
-the person verbatim; `starship check` points at this command when the lock differs.
+the person verbatim, with input and output examples for each subtle or lossy rule. Once they
+approve, run `bunx starship oracle lock`. `starship check` points at this command when the lock differs.
 
 Exit codes: 0 when the laws print; 1 on an unknown or conflicting option, a `--package` no workspace
 matches, `--diff` without a lock, or a config, oracle file, or lock file that cannot be read.
@@ -520,9 +521,22 @@ starship init [--force]
 
 Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts` (declaring every
 discovered workspace as kind `tooling`, with the seven pyramid packs listed one by one beside
-`sunsets`, `papercuts`, and `context`), `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`. Then it
-links each Starship skill into `.agents/skills/<name>` and `.claude/skills/<name>`. It skips files
-and links that exist; `--force` overwrites the files and relinks the skills. It never replaces a real directory with a link. When it creates a file, it
+`sunsets`, `papercuts`, and `context`), `AGENTS.md`, `CLAUDE.md` (the line `@AGENTS.md`),
+`CONTEXT-MAP.md`, and `GLOSSARY.md`. It skips files that exist, and `--force` overwrites them.
+
+Then it copies each Starship skill, nested files included, into `.agents/skills/<name>`, and links
+`.claude/skills/<name>` to the copy:
+
+| `.agents/skills/<name>` is | `init` |
+| :--- | :--- |
+| missing, or a symlink into `node_modules` | writes the copy |
+| a copy of another Starship version, or an edited one | replaces the copy |
+| a symlink to another place | skips it; `--force` replaces the link |
+| a skill Starship did not write (its `SKILL.md` never mentions Starship) | skips it, also with `--force` |
+
+`starship check` reports a missing, linked, or different copy as `starship/skill-copies`, and a
+`CLAUDE.md` that never loads `AGENTS.md` as `starship/claude-md`. Unless `bunfig.toml` already
+ignores their Markdown, `init` lists both skill directories in `.prettierignore`. When it creates a file, it
 ends by reminding you to run your formatter (for example `bun fmt`), since the templates follow
 Starship's format rather than the repository's formatter config.
 

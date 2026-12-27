@@ -301,7 +301,7 @@ tests for `expect-expect`.
 
 Turns on the `prose` step and `starship/no-prose-comments`. The step reads every text file git
 lists, skipping binary files, symlinks, lockfiles, `.git`, `node_modules`, `.turbo`, `.output`,
-`.wrangler`, `.next`, `dist`, `build`, `coverage`, and the linked skill directories. It reports
+`.wrangler`, `.next`, `dist`, `build`, `coverage`, `.agents/skills`, and `.claude/skills`. It reports
 each em-dash (`starship/no-em-dash`) in any of those files and the markdown prose rules in `.md`
 and `.mdx` files.
 

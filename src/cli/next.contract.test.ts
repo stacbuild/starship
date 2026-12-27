@@ -447,7 +447,7 @@ describe("starship next", () => {
       _tag: "HumanGate",
       gate: "oracle-lock",
       laws: { added: ["answer-stays"], changed: [], removed: [] },
-      never: ["edit oracles.lock", "run starship oracle lock"],
+      never: ["edit oracles.lock", "run starship oracle lock before a human approves"],
       resume: "starship next",
     });
     expect(report.evaluated).toEqual(["setup", "lock"]);

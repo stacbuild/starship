@@ -495,7 +495,9 @@ that cannot rename every file in one PR stages the rest with a sunset
      file's laws differ from it, and `starship laws --diff` prints the
      pending laws by layer and package, each statement in full. Only `starship oracle lock`, run with a
      human's explicit approval of that diff, rewrites the lock, so every
-     change to what the code must do reaches a person.
+     change to what the code must do reaches a person. The lock is the single
+     human gate: an agent finishes the feature and its oracles, stops once with
+     the diff and concrete examples, and locks the laws itself once approved.
    - **Independent model:** a pure function, reference structure, transition
      table, or step function computes the expected observation from the plan
      alone. It never imports or mirrors production's machinery, and lint
@@ -531,8 +533,8 @@ that cannot rename every file in one PR stages the rest with a sunset
      migration leaves paths out through a sunset's `waiveOwnership`, which
      retires with the entry, and `oracles-review` reports a widened `exclude`
      or a decision moved into an adapter.
-   - **Five skills** hold agents to the discipline: `oracles-explore` (probe
-     real code, propose laws, build the first oracle), `oracles-design` (law,
+   - **Five skills** hold agents to the discipline: `oracles-explore` (an
+     interactive session: probe real code, agree on laws, build the first oracle), `oracles-design` (law,
      model, histories, driver, check, evidence, and gap closure, oracle first),
      `oracles-review`, `oracles-evaluate-review` (a lossless ledger of review
      findings), and `oracles-setup`.
