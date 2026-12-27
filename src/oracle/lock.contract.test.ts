@@ -9,6 +9,7 @@ import {
   extractOracleLaws,
   formatOracleLock,
   parseOracleLock,
+  renderOracleLockDiff,
   wordDiff,
   wordHunks,
   writeOracleLock,
@@ -430,15 +431,79 @@ describe("checkOracleLock and writeOracleLock", () => {
     const message = changed.status === "differs" ? changed.message : "";
     expect(message).toContain("oracles.lock: 1 added, 1 changed, 0 removed law(s)");
     expect(message).toContain(
-      "  + added ship-once (@acme/orders, packages/orders/src/ship.oracle.test.ts:2)",
+      "  + added ship-once (@acme/orders, packages/orders/src/ship.oracle.test.ts:2) [1 rule(s), 36 chars]",
     );
-    expect(message).toContain("returns the paid amount at [-most-] {+least+} 3 times.");
+    expect(message).toContain(
+      lines(
+        "  ~ changed refund-cap (@acme/orders, packages/orders/src/moved/refunds.oracle.test.ts:10)",
+        "      rules: 1 edited",
+        "       1 edit  - For every order, Refund brief says a refund returns the paid amount at most 3",
+        `${" ".repeat(88)}^^^^`,
+        "                 times.",
+        "               + For every order, Refund brief says a refund returns the paid amount at least 3",
+        `${" ".repeat(88)}^^^^^`,
+        "                 times.",
+      ),
+    );
+    expect(message).not.toContain("\u001B");
+    expect(message).not.toContain("\u23CE");
     expect(message).toContain(
       "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
     );
     expect(message).toEndWith(
-      "For review, `bunx starship laws --diff` prints the same changes grouped by layer, package, and oracle file, with each statement in full.",
+      "For review, `bunx starship laws --diff` prints every pending law in full, and `bunx starship laws --diff --html --out <file>` writes them as a page.",
     );
+  });
+
+  test("print only the changed rules of a law, with its package and limits changes", () => {
+    const diff = diffOracleLock(
+      [
+        {
+          id: "refusals",
+          package: "@acme/orders",
+          statement: lines(
+            "A refund fails when:",
+            "- the card is closed.",
+            "- the ledger is locked.",
+            "- the order has no payment yet.",
+          ),
+          limits: "Up to six orders; cash is outside the law.",
+        },
+        { id: "wraps", package: "@acme/orders", statement: "One total. Two totals." },
+        { id: "old", package: "@acme/orders", statement: "The old rule held." },
+      ],
+      [
+        {
+          id: "refusals",
+          package: "@acme/billing",
+          statement: lines(
+            "A refund fails when:",
+            "- the order has no payment yet.",
+            "- the card is closed.",
+            "- the month is over.",
+          ),
+          limits: "Up to eight orders; cash is outside the law.",
+        },
+        { id: "wraps", package: "@acme/orders", statement: "One total.\nTwo totals." },
+      ],
+    );
+    expect(renderOracleLockDiff("oracles.lock", diff).split("\n").slice(0, -2)).toEqual([
+      "oracles.lock: 0 added, 2 changed, 1 removed law(s)",
+      "  ~ changed refusals (@acme/billing)",
+      "      package: @acme/orders -> @acme/billing",
+      "      rules: 1 new, 1 gone, 1 moved, 2 same",
+      "         gone  - • the ledger is locked.",
+      "       3 moved   • the card is closed. (was rule 2)",
+      "       4 new   + • the month is over.",
+      "      limits: 1 edited, 1 same",
+      "       1 edit  - Up to six orders;",
+      "                       ^^^",
+      "               + Up to eight orders;",
+      "                       ^^^^^",
+      "  ~ changed wraps (@acme/orders)",
+      "      rules: same words; only line breaks or bullets changed",
+      "  - removed old (@acme/orders) [1 rule(s), 18 chars]",
+    ]);
   });
 
   test("pass with no lock file while no law exists, and fail once a law appears or a locked law is removed", () => {
