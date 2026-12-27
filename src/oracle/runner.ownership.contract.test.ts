@@ -478,6 +478,25 @@ describe("strict ownership of a package with no oracle files", () => {
     );
   });
 
+  test("points a package that its kind makes strict at a sunset waiver, never at an exclude its config rejects", async () => {
+    const root = scratch.make();
+    const pkg = oracleless(root);
+    const byKind = new Map([["@fixture/adult", { exclude: ["src/adapters"], isStrictKind: true }]]);
+    const { packages } = await run(root, { cwd: pkg, io: capture().io, strictPackages: byKind });
+    const owned = await strictRun(
+      scratch.make(),
+      adaptersPackage(scratch.make()),
+      OWNED_AND_ORPHANED,
+      byKind,
+    );
+    for (const report of [packages[0], owned.report]) {
+      expect(report?.status).toBe("failed");
+      const problems = report?.problems.join("\n");
+      expect(problems).toContain("to the waiveOwnership of a temporary sunsets.yaml entry");
+      expect(problems).not.toContain("the rule's exclude");
+    }
+  });
+
   test("skips a strict package once its exclude covers every production file, and a lenient one always", async () => {
     const root = scratch.make();
     const pkg = oracleless(root);

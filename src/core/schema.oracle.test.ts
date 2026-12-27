@@ -157,6 +157,7 @@ const CORRUPTIONS = [
   "adapter-cap-below-one",
   "e2e-without-workspaces",
   "e2e-disabled-empty-why",
+  "e2e-disabled-false",
   "e2e-workspace-undeclared",
   "e2e-workspace-not-tooling",
   "e2e-api-undeclared",
@@ -888,6 +889,8 @@ const corruptedInput = (
       return withE2e(withEmpty(E2E_UNCOVERED, "workspaces"));
     case "e2e-disabled-empty-why":
       return withE2e({ disabled: true, why: "" });
+    case "e2e-disabled-false":
+      return withE2e(withFalse(E2E_DISABLED, "disabled"));
     case "e2e-workspace-undeclared":
       return withE2e({ workspaces: [E2E_WORKSPACE, GHOST] });
     case "e2e-workspace-not-tooling":
@@ -965,6 +968,11 @@ const withExtraKey = <T extends object>(value: T): T => {
 const withEmpty = <T extends object>(value: T, key: keyof T): T => {
   const emptied = { ...value, [key]: [] };
   return emptied;
+};
+
+const withFalse = <T extends object>(value: T, key: keyof T): T => {
+  const turnedOff = { ...value, [key]: false };
+  return turnedOff;
 };
 
 const decide = (history: ConfigHistory): Decision => {

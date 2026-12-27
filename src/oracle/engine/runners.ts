@@ -95,6 +95,13 @@ export const startRunners = (
       if (running.cancelledAt === undefined) {
         onReply(running.queued, reply);
       }
+      feedAfterExclusive(running);
+    }
+  };
+
+  const feedAfterExclusive = ({ queued }: RunningTask): void => {
+    if (queued.isExclusive === true) {
+      feedSoon();
     }
   };
 
@@ -224,6 +231,7 @@ export const startRunners = (
           runner.running = undefined;
           replace(runner);
           feed(runner);
+          feedAfterExclusive(running);
         }
       } else if (now - running.since > running.queued.limit.ms) {
         finish(runner, cutReply(running.queued));

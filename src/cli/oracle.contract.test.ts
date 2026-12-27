@@ -8,7 +8,7 @@ import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import { shareEngine, testEnv } from "../oracle/runner.testkit.ts";
-import { oracleStrictPackages, runOracleCommand } from "./index.ts";
+import { checkSetup, oracleStrictPackages, runCheck, runOracleCommand } from "./index.ts";
 import { ownershipWaiversOf } from "./strict-ownership.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "../lint/config.ts");
@@ -569,6 +569,22 @@ const SENIOR_ADULT = lines(
   "}",
 );
 
+const waivingOwnership = (...paths: ReadonlyArray<string>): string =>
+  lines(
+    "- id: late-oracles",
+    "  paths: [packages/db, packages/tools]",
+    "  reason: These packages have no oracles for their other code yet.",
+    "  trigger: { kind: state, check: Oracles own both packages }",
+    '  expires: "2099-01-01"',
+    "  remove: Write the oracles.",
+    "  owner: alice",
+    "  waiveOwnership:",
+    ...paths.map((path) => `    - { path: ${path} }`),
+  );
+
+const unstrict = (root: string) =>
+  checkSetup(root, { checkSkills: false }).findings.map(({ rule, detail }) => [rule, detail]);
+
 function strictEntries(root: string): ReadonlyArray<readonly [string, unknown]> {
   const resolved = oracleStrictPackages(root);
   return Result.isSuccess(resolved)
@@ -596,10 +612,13 @@ describe("strict ownership from starship.config.ts", () => {
       "packages/web/src/repo/web.ts": DB_ADAPTER,
     });
     expect(strictEntries(root)).toEqual([
-      ["@example/http", { exclude: ["src/client.ts"] }],
-      ["@example/model", { exclude: ["**"] }],
-      ["@example/orders", { exclude: ["src/http/stripe.ts", "src/repo/orders.ts"] }],
-      ["@example/stripe", { exclude: ["src/http/client.ts", "src/legacy/**"] }],
+      ["@example/http", { exclude: ["src/client.ts"], isStrictKind: false }],
+      ["@example/model", { exclude: ["**"], isStrictKind: true }],
+      [
+        "@example/orders",
+        { exclude: ["src/http/stripe.ts", "src/repo/orders.ts"], isStrictKind: true },
+      ],
+      ["@example/stripe", { exclude: ["src/http/client.ts", "src/legacy/**"], isStrictKind: true }],
     ]);
 
     const noIoWalls = strictRepo(
@@ -610,10 +629,10 @@ describe("strict ownership from starship.config.ts", () => {
       },
     );
     expect(strictEntries(noIoWalls)).toEqual([
-      ["@example/http", { exclude: ["src/client.ts"] }],
-      ["@example/model", { exclude: [] }],
-      ["@example/orders", { exclude: ["src/repo/fat.ts"] }],
-      ["@example/stripe", { exclude: [] }],
+      ["@example/http", { exclude: ["src/client.ts"], isStrictKind: false }],
+      ["@example/model", { exclude: [], isStrictKind: true }],
+      ["@example/orders", { exclude: ["src/repo/fat.ts"], isStrictKind: true }],
+      ["@example/stripe", { exclude: [], isStrictKind: true }],
     ]);
 
     expect(oracleStrictPackages(scratchProject({ "package.json": "{}" }))).toEqual(
@@ -701,11 +720,53 @@ describe("strict ownership from starship.config.ts", () => {
       "packages/model/src/legacy.ts": STOWAWAY,
     });
     expect(strictEntries(root)).toEqual([
-      ["@example/http", { exclude: ["src/client.ts"] }],
-      ["@example/model", { exclude: ["src/legacy.ts"] }],
-      ["@example/orders", { exclude: ["src/legacy.ts", "src/http/parse.ts"] }],
-      ["@example/stripe", { exclude: ["src/http/client.ts"] }],
+      ["@example/http", { exclude: ["src/client.ts"], isStrictKind: false }],
+      ["@example/model", { exclude: ["src/legacy.ts"], isStrictKind: true }],
+      ["@example/orders", { exclude: ["src/legacy.ts", "src/http/parse.ts"], isStrictKind: true }],
+      ["@example/stripe", { exclude: ["src/http/client.ts"], isStrictKind: true }],
     ]);
+  });
+
+  test("requires a strict rule, or a waiver over the whole package, for a platform or tooling package that holds oracle files", () => {
+    const files = {
+      "packages/http/src/client.oracle.test.ts": PLAIN_TEST,
+      "packages/db/src/plan.ts": STOWAWAY,
+      "packages/db/src/plan.oracle.test.ts": PLAIN_TEST,
+      "packages/db/src/rows.oracle.test.tsx": PLAIN_TEST,
+      "packages/tools/src/release.ts": STOWAWAY,
+      "packages/tools/src/release.oracle.test.ts": PLAIN_TEST,
+      "packages/model/src/money.oracle.test.ts": PLAIN_TEST,
+    };
+    const db = [
+      "starship/unstrict-oracles",
+      "@example/db (platform) holds 2 oracle file(s), such as packages/db/src/plan.oracle.test.ts, and no Starship.oracle({ strict }) rule selects it",
+    ];
+    const tools = [
+      "starship/unstrict-oracles",
+      "@example/tools (tooling) holds 1 oracle file(s), such as packages/tools/src/release.oracle.test.ts, and no Starship.oracle({ strict }) rule selects it",
+    ];
+
+    const bare = strictRepo(STRICT_CONFIG, files);
+    expect(unstrict(bare)).toEqual([db, tools]);
+    const checked = runCheck(bare, { steps: ["setup"], checkSkills: false });
+    expect(checked.exitCode).toBe(1);
+    expect(checked.stdout).toContain("✗ setup starship/unstrict-oracles: @example/db");
+
+    const partly = waivingOwnership("packages/db/src/rows.ts", "packages/tools/src");
+    expect(unstrict(strictRepo(STRICT_CONFIG, { ...files, "sunsets.yaml": partly }))).toEqual([db]);
+    const whole = waivingOwnership("packages/db", "packages/*/src/release.ts");
+    expect(unstrict(strictRepo(STRICT_CONFIG, { ...files, "sunsets.yaml": whole }))).toEqual([]);
+
+    const byKind: StarshipConfigInput = {
+      ...STRICT_CONFIG,
+      packs: [{ pack: "core" }, { pack: "oracle", strict: [{ kind: ["platform", "tooling"] }] }],
+    };
+    expect(unstrict(strictRepo(byKind, files))).toEqual([]);
+    const ungoverned = {
+      ...STRICT_CONFIG,
+      packs: [{ pack: "core" }],
+    } satisfies StarshipConfigInput;
+    expect(unstrict(strictRepo(ungoverned, files))).toEqual([]);
   });
 
   test("refuses to run on a config that fails to load or a sunsets ledger it cannot read, instead of running without their exclusions", async () => {

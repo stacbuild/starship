@@ -427,7 +427,10 @@ describe("starship next", () => {
   });
 
   test("a differing oracles.lock stops at a human gate before lint runs, and clears once locked", async () => {
-    const dir = makeRepo([...BASE_PACKS, { pack: "oracle", lock: {} }]);
+    const dir = makeRepo([
+      ...BASE_PACKS,
+      { pack: "oracle", lock: {}, strict: [{ kind: ["tooling"] }] },
+    ]);
     write(dir, { "src/answer.oracle.test.ts": oracleFile("answer-stays") });
     const failing = lintRun(1, [
       { code: "eslint(no-debugger)", filename: "src/index.ts", line: 1, message: "`debugger`" },

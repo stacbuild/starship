@@ -227,3 +227,45 @@ describe("runner cancellation terminates active workers", () => {
     expect(reply.kind === "finished" ? reply.copy.output : "").toBe("2");
   });
 });
+
+describe("runner turns", () => {
+  test("an exclusive task waits for the running tasks, and the tasks that wait for it run after it", async () => {
+    const dir = scratch.make();
+    const workerFile = join(dir, "coop-worker.ts");
+    writeFileSync(workerFile, COOPERATIVE_WORKER);
+    const waiting = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    const replies: Array<number> = [];
+    const runners = startRunners(2, {
+      workerUrl: pathToFileURL(workerFile).href,
+      onRead: () => {
+        waiting.resolve();
+      },
+      onReply: ({ id }) => {
+        replies.push(id);
+        if (id === 2) {
+          runners.add(copyTask(0, 3, 2, 5000));
+          runners.add({ ...copyTask(0, 4, 2, 5000), isExclusive: true });
+        } else if (id === 4) {
+          ended.resolve();
+        }
+      },
+    });
+    runners.provide({
+      id: "/fixture/spin.oracle.test.ts",
+      file: "/fixture/spin.oracle.test.ts",
+      code: "(async function () {})",
+      installed: [],
+    });
+
+    runners.add(copyTask(0, 1, 1, 30_000));
+    await waiting.promise;
+    runners.add({ ...copyTask(0, 2, 2, 5000), isExclusive: true });
+    runners.add(copyTask(0, 5, 2, 5000));
+    runners.cancel(0, 1);
+    await ended.promise;
+    runners.leave(0);
+
+    expect(replies).toEqual([5, 2, 3, 4]);
+  });
+});

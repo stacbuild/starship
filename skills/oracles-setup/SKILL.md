@@ -163,6 +163,10 @@ that grew decisions, becomes owned and fails the run until an oracle owns it.
 Starship still mutates every excluded file and judges every mutant an oracle
 reaches there, so a gap in an excluded file still fails.
 
+A `platform` or `tooling` package that holds an `*.oracle.test.*` file needs a
+`strict` rule, or a sunset whose `waiveOwnership` covers the package:
+`starship check` fails without either (`starship/unstrict-oracles`).
+
 A `strict` rule selects `platform` or `tooling` packages by `kind`,
 by `packages`, or by both, and names at least one. Its `exclude` lists
 package-relative paths, each a file, a directory, or a glob. A rule that

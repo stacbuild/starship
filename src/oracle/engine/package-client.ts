@@ -23,6 +23,8 @@ type Running<Result> = {
   readonly cancel: () => void;
 };
 
+type Turn = { readonly limit?: TimeLimit; readonly isExclusive?: boolean };
+
 export type PackageClient = {
   readonly workers: number;
   readonly setUp: (setup: PackageSetup) => void;
@@ -32,7 +34,7 @@ export type PackageClient = {
   readonly copy: (
     task: SharedRun | WholeRun | MutantCopy,
     cost: number,
-    limit?: TimeLimit,
+    turn?: Turn,
   ) => Running<FinishedCopy>;
   readonly search: (task: CaseSearch, cost: number) => Running<FinishedSearch>;
   readonly loaded: (paths: ReadonlyArray<string>) => void;
@@ -58,7 +60,7 @@ export const createClient = (
   const run = <Result>(
     task: Task,
     cost: number,
-    limit: TimeLimit,
+    { limit = UNMUTATED_LIMIT, isExclusive }: Turn,
     read: (reply: TaskReply) => Result | undefined,
   ): Running<Result> => {
     const id = asked;
@@ -76,7 +78,7 @@ export const createClient = (
         resolve(read(reply));
       }
     });
-    post({ kind: "task", id, cost, limit, task });
+    post({ kind: "task", id, cost, limit, isExclusive, task });
     return {
       done: promise,
       cancel: () => {
@@ -102,10 +104,10 @@ export const createClient = (
     drop: (bundle) => {
       post({ kind: "drop", bundle });
     },
-    copy: (task, cost, limit = UNMUTATED_LIMIT) =>
-      run(task, cost, limit, (reply) => (reply.kind === "finished" ? reply.copy : undefined)),
+    copy: (task, cost, turn = {}) =>
+      run(task, cost, turn, (reply) => (reply.kind === "finished" ? reply.copy : undefined)),
     search: (task, cost) =>
-      run(task, cost, SEARCH_LIMIT, (reply) =>
+      run(task, cost, { limit: SEARCH_LIMIT }, (reply) =>
         reply.kind === "searched" ? reply.search : undefined,
       ),
     loaded: (paths) => {

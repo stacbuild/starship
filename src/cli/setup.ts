@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Result } from "effect";
 import type { RuleMeta, StarshipConfig } from "../core/index.ts";
+import { compilePolicy } from "../core/index.ts";
 import {
   DAG_RULE_META,
   discoverWorkspaces,
@@ -19,6 +20,7 @@ import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkPlan } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
 import { skillProblems } from "./skills.ts";
+import { unstrictOraclePackages } from "./strict-ownership.ts";
 
 const LEDGER_SCHEMA_PLACEHOLDERS: ReadonlyArray<string> = [
   "__STARSHIP_SUNSETS_SCHEMA__",
@@ -133,6 +135,26 @@ export const SETUP_RULE_META = {
       finding:
         "Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash; em-dashes moved to the prose check step",
       fixed: 'Starship.prose({ exclude: ["changes/**"] })',
+    },
+  },
+  "starship/unstrict-oracles": {
+    id: "starship/unstrict-oracles",
+    why: "An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.",
+    ways: [
+      {
+        safety: "care",
+        text: "Add the package to Starship.oracle({ strict: [{ packages: [...] }] }), and list only its thin adapters in exclude.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a temporary sunsets.yaml entry whose waiveOwnership lists the package directory, when its other code has no oracles yet.",
+      },
+    ],
+    example: {
+      finding:
+        "@acme/cloudflare (platform) holds 2 oracle file(s), such as packages/cloudflare/src/jobs-policy.oracle.test.ts, and no Starship.oracle({ strict }) rule selects it",
+      fixed:
+        'Starship.oracle({ strict: [{ packages: ["@acme/cloudflare"], exclude: ["src/queue-client.ts"] }] })',
     },
   },
 } satisfies { readonly [id: string]: RuleMeta };
@@ -321,6 +343,19 @@ function ledgerPlaceholderFindings(
   return findings;
 }
 
+function unstrictOracleFindings(root: string, config: StarshipConfig): ReadonlyArray<SetupFinding> {
+  const workspaces = discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir }));
+  return unstrictOraclePackages(root, config, compilePolicy(config, workspaces)).map(
+    ({ workspace: { name, kind, dir }, oracleFiles }): SetupFinding => ({
+      rule: "starship/unstrict-oracles",
+      file: STARSHIP_CONFIG_FILE,
+      detail: `${name} (${kind}) holds ${oracleFiles.length} oracle file(s), such as ${join(dir, oracleFiles[0] ?? "")}, and no Starship.oracle({ strict }) rule selects it`,
+      blocks: "none",
+      meta: SETUP_RULE_META["starship/unstrict-oracles"],
+    }),
+  );
+}
+
 export function checkSetup(root: string, options: CheckSetupOptions = {}): SetupReport {
   const findings: Array<SetupFinding> = [];
   const loaded = loadStarshipConfig(root);
@@ -379,6 +414,7 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
       blocks: "lint",
       meta: SETUP_RULE_META["starship/retired-lint-rule"],
     })),
+    ...unstrictOracleFindings(root, config),
   );
 
   return {

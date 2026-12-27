@@ -25,6 +25,7 @@ export type { OracleIo } from "./streams.ts";
 
 export type StrictOwnership = {
   readonly exclude: ReadonlyArray<string>;
+  readonly isStrictKind?: boolean;
 };
 
 export type RunOracleOptions = {
@@ -209,6 +210,8 @@ const PASSED_ENV_PREFIXES = ["LC"];
 
 export const SETUP_ERROR_HINT =
   "hint: a setup-error gap means an oracle file failed to load with the mutant in place. An oracle file that imports an owned module at its top crashes on load when the mutant breaks a call that the module makes on load: load the module at the top with a caught `await import(...)` and observe a failed load in the driver instead.";
+
+const UNDECIDED_OUTCOMES = new Set(["indeterminate", "timeout"]);
 
 const VALUE_FLAGS = new Set([
   "--authored",
@@ -659,13 +662,20 @@ function named(dir: string): PackageTarget {
 type Strictness = {
   readonly strict: boolean;
   readonly exclude: ReadonlyArray<string>;
+  readonly lastResort: string;
 };
+
+const EXCLUDE_HINT = "to the rule's exclude";
+
+const WAIVER_HINT =
+  "to the waiveOwnership of a temporary sunsets.yaml entry (a shared, domain, or vendor package takes no exclude)";
 
 function strictnessOf(options: RunOracleOptions, target: PackageTarget): Strictness {
   const configured = target.name === null ? undefined : options.strictPackages?.get(target.name);
   return {
     strict: options.strictOwnership === true || configured !== undefined,
     exclude: configured?.exclude ?? [],
+    lastResort: configured?.isStrictKind === true ? WAIVER_HINT : EXCLUDE_HINT,
   };
 }
 
@@ -799,6 +809,12 @@ function prepareOut(out: string): string | undefined {
 }
 
 function outcomeOf(result: MutantResult): string {
+  if (
+    result.class === "indeterminate" &&
+    (result.outcome === "survived" || result.outcome === "uncovered")
+  ) {
+    return result.class;
+  }
   if (result.outcome !== "uncovered") {
     return result.outcome;
   }
@@ -806,6 +822,17 @@ function outcomeOf(result: MutantResult): string {
     return "unowned";
   }
   return result.class === undefined ? result.detectedOutcome : "survived";
+}
+
+function undecidedHint(gaps: ReadonlyArray<OracleGap>): ReadonlyArray<string> {
+  const undecided = gaps.filter((gap) => UNDECIDED_OUTCOMES.has(gap.outcome));
+  if (undecided.length === 0) {
+    return [];
+  }
+  const timeouts = undecided.filter((gap) => gap.outcome === "timeout").length;
+  return [
+    `undecided: ${timeouts} timeout and ${undecided.length - timeouts} indeterminate gap(s) that no law judged, also not when each mutant ran once more with nothing else running. Make the tests that reach them faster, or independent of the clock and of random values`,
+  ];
 }
 
 function withCallTreeGaps(results: GapResults): GapResults {
@@ -840,7 +867,7 @@ function isDeclarativeSource(dir: string, source: string): boolean {
 }
 
 function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): OraclePackageReport {
-  const { strict, exclude } = strictnessOf(options, target);
+  const { strict, exclude, lastResort } = strictnessOf(options, target);
   const excluded = sourceExcluder(exclude);
   const unowned = strict
     ? productionSources(target.dir).filter(
@@ -858,7 +885,7 @@ function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): O
     problems: [
       options.strictOwnership === true
         ? `--strict-ownership: ${owed}. Write an oracle file that owns them, or remove the dead code`
-        : `strict ownership (Starship.oracle strict in starship.config.ts): ${owed}. Write an oracle file that owns them, remove the dead code, or add the files to the rule's exclude`,
+        : `strict ownership (Starship.oracle strict in starship.config.ts): ${owed}. Write an oracle file that owns them, remove the dead code, or add the files ${lastResort}`,
     ],
   });
 }
@@ -1068,6 +1095,7 @@ function judge(
   if (gaps.some((gap) => gap.outcome === "setup-error")) {
     problems.push(SETUP_ERROR_HINT);
   }
+  problems.push(...undecidedHint(gaps));
   if (report.provisional && failures.length === 0) {
     problems.push("oracle-gaps marked the report provisional: a baseline oracle file failed");
   }
@@ -1076,7 +1104,7 @@ function judge(
     problems.push(
       options.strictOwnership === true
         ? `--strict-ownership: ${ownership.unowned} mutant(s) in functions no oracle owns: ${ownership.functions.join(", ")}. Own each with an owns entry, or remove the dead code`
-        : `strict ownership (Starship.oracle strict in starship.config.ts): ${ownership.unowned} mutant(s) in functions no oracle owns: ${ownership.functions.join(", ")}. Own each with an owns entry, remove the dead code, or add its file to the rule's exclude`,
+        : `strict ownership (Starship.oracle strict in starship.config.ts): ${ownership.unowned} mutant(s) in functions no oracle owns: ${ownership.functions.join(", ")}. Own each with an owns entry, remove the dead code, or add its file ${strictness.lastResort}`,
     );
   }
   const failed =

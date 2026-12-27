@@ -158,6 +158,9 @@ Starship.oracle({
 }),
 ```
 
+A `platform` or `tooling` package that holds an `*.oracle.test.*` file needs
+such a rule (`starship/unstrict-oracles`).
+
 Never point a `strict` rule at a package of another kind (the
 config rejects it), and never widen `exclude` to make a run pass. Code that
 cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
@@ -264,6 +267,7 @@ id lists every rule.
 - `starship/boundary-imports` (lint: imports across workspaces)
 - `starship/import-zone`, `starship/shadowed-zone`, `starship/allowed-paths`
 - `starship/tsconfig-missing`, `starship/tsconfig-floor`
+- `starship/unstrict-oracles`
 - `starship/dead-file`, `starship/unused-export`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`,
   `starship/no-pure-modules-in-shell`
