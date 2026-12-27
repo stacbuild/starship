@@ -143,6 +143,7 @@ export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep
     ["typecheck", true],
     ["format", true],
     ["lint", true],
+    ["ownership", declaresOracle(config)],
     ["oracle", declaresOracle(config)],
   ];
   return new Set(gates.flatMap(([step, enabled]) => (enabled ? [step] : [])));

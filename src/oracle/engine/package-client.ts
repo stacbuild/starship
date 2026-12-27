@@ -12,7 +12,7 @@ import type {
   TaskReply,
   WholeRun,
 } from "./messages.ts";
-import type { OwnersReply, OwnersRequest } from "./ownership.ts";
+import type { OwnersReply, OwnersRequest } from "./owners-request.ts";
 import type { PackageAnswer, PackageMessage } from "./package-messages.ts";
 import type { TimeLimit } from "./scheduler.ts";
 import { StaleEngine } from "./stale-engine.ts";

@@ -11,6 +11,7 @@ export const ENGINE_FILES = {
   package: own("oracle/engine/package"),
   worker: own("oracle/engine/worker"),
   owners: own("oracle/engine/owners"),
+  staticOwnership: own("oracle/engine/static-ownership"),
   framework: own("oracle/engine/framework"),
   vitest: own("oracle/engine/vitest"),
   manifest: own("package.json"),

@@ -63,6 +63,7 @@ type ClosureOptions = {
   readonly extraSearchDirs?: ReadonlyArray<string>;
   readonly skipDirectories?: ReadonlySet<string>;
   readonly allowOptionalPeers?: ReadonlySet<string>;
+  readonly onVisit?: (directory: string) => void;
 };
 
 const sha256Bytes = (bytes: Uint8Array): string => {
@@ -450,6 +451,7 @@ export const resolvedPackageClosure = (
       continue;
     }
     visited.add(item.directory);
+    options.onVisit?.(item.directory);
     const name = manifest?.name ?? item.fallbackName;
     const version = manifest?.version ?? "";
     fingerprints.add(

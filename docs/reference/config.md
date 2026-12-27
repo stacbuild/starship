@@ -478,6 +478,9 @@ selects it. Without one, `starship check` fails with `starship/unstrict-oracles`
 the rest of such a package, a `waiveOwnership` entry that covers all its production files under
 `src/` stands in for the rule.
 
+The `ownership` step of `starship check`, also with `--fast`, fails on the same code without a test
+run: see [Ownership only](cli.md#ownership-only).
+
 A strict package with no `*.oracle.test.ts` file fails when it still has a production file under
 `src/` outside its exclusions, and is skipped when every production file is excluded.
 

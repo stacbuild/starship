@@ -1,6 +1,6 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { BunPlugin } from "bun";
 import { SKIPPED_DIRS, isOracleFile } from "../files.ts";
 
@@ -60,11 +60,17 @@ const oracleFilesUnder = (directory: string): ReadonlyArray<string> =>
     return isOracleFile(entry.name) ? [path] : [];
   });
 
+type RunModules = {
+  readonly installed: ReadonlyMap<string, string>;
+  readonly local: ReadonlyArray<string>;
+  readonly isComplete: boolean;
+};
+
 const scanFiles = async (
   files: ReadonlyArray<string>,
   found: Map<string, string>,
   cache: Map<string, string>,
-): Promise<boolean> => {
+): Promise<ReadonlyArray<string> | undefined> => {
   try {
     const built = await Bun.build({
       entrypoints: [...files],
@@ -81,27 +87,33 @@ const scanFiles = async (
       ],
       ignoreDCEAnnotations: true,
       define: READ_NODE_ENV,
+      metafile: true,
     });
-    return built.success;
+    return built.success && built.metafile !== undefined
+      ? Object.keys(built.metafile.inputs)
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
 
-export const findInstalledModulesFor = async (
-  files: ReadonlyArray<string>,
-): Promise<ReadonlyMap<string, string>> => {
+export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunModules> => {
   if (files.length === 0) {
-    return new Map();
+    return { installed: new Map(), local: [], isComplete: true };
   }
   const found = new Map<string, string>();
   const cache = new Map<string, string>();
-  const succeeded = await scanFiles(files, found, cache);
-  if (!succeeded && files.length > 1) {
-    await Promise.allSettled(files.map((file) => scanFiles([file], found, cache)));
-  }
-  return new Map([...found].toSorted(([a], [b]) => (a < b ? -1 : 1)));
+  const together = await scanFiles(files, found, cache);
+  const scans =
+    together !== undefined
+      ? [together]
+      : await Promise.all(files.map((file) => scanFiles([file], found, cache)));
+  return {
+    installed: new Map([...found].toSorted(([a], [b]) => (a < b ? -1 : 1))),
+    local: [...new Set(scans.flatMap((inputs) => inputs ?? []).map((path) => resolve(path)))],
+    isComplete: scans.every((inputs) => inputs !== undefined),
+  };
 };
 
-export const findInstalledModules = (root: string): Promise<ReadonlyMap<string, string>> =>
-  findInstalledModulesFor(oracleFilesUnder(root));
+export const findInstalledModules = async (root: string): Promise<ReadonlyMap<string, string>> =>
+  (await findRunModules(oracleFilesUnder(root))).installed;

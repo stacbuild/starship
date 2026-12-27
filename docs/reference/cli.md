@@ -56,6 +56,7 @@ enabled step in order:
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
 | `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills` and `.claude/skills` |
 | `lint` | always | `starship lint` |
+| `ownership` | `Starship.oracle()` | [`starship oracle --ownership-only`](#ownership-only): no production function or file of a strict package without an owning oracle. It runs no test, so it takes seconds |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
 
 `tsconfig`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
@@ -66,9 +67,9 @@ git repository, a walk of the tree). The `context` step does not run the prose r
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
-setup errors, on a refusal by `typecheck`, `lint`, or `oracle`, and on a file `bun fmt` cannot parse, and `3` on an internal oracle gap-check error. A blocking
-config failure skips the remaining steps and exits `2`; a Bun-version failure skips `lint` and
-`oracle`, fails `typecheck` and `format`, and still runs the other steps.
+setup errors, on a refusal by `typecheck`, `lint`, `ownership`, or `oracle`, and on a file `bun fmt` cannot parse, and `3` on an internal oracle gap-check error. A blocking
+config failure skips the remaining steps and exits `2`; a Bun-version failure skips `lint`,
+`ownership`, and `oracle`, fails `typecheck` and `format`, and still runs the other steps.
 
 `oracle` is the slowest step, so it runs last and only when every selected step before it passed. After a
 failure, such as an oracle law that differs from the lock file, `starship check` names the failed steps:
@@ -79,8 +80,8 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 
 | Option | Effect |
 | :--- | :--- |
-| `--fast` | Run every step but `oracle`, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
-| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--fast` | Run every step but `oracle`, with `ownership` in it, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
+| `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `ownership`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--keep-going` | Run the `oracle` step even when an earlier step failed. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
@@ -285,6 +286,7 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | :--- | :--- |
 | `--allow-gaps` | Report gaps without failing. For exploration only. |
 | `--strict-ownership` | Also fail on any mutant in a function no oracle owns, in every package. Without it, only strict packages fail on unowned code (see below). |
+| `--ownership-only` | Only find the functions no oracle owns in each strict package, without a test or mutant run: see [Ownership only](#ownership-only). Takes packages, `--json`, and `--strict-ownership`, and no other option. |
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
 | `--only <id,id>` | Run only these mutants, with only the oracle files that own their code: a partial run. |
@@ -312,6 +314,24 @@ Exit codes: 0 when every oracle file loads and runs a law, every law passes, eve
 rejects its wrong answer, every declared state is entered, and no gap is left (or the package has
 no oracle files); 1 on any failure or gap; 2 when the run is refused; 3 on an internal error of the
 gap check; 130 or 143 when stopped by `SIGINT` or `SIGTERM`.
+
+### Ownership only
+
+`starship oracle --ownership-only` answers one question from the source: which functions of each
+strict package does no oracle own? It reads the `owns` lists, follows the calls of each owned
+function with the TypeScript type checker, lists the mutants, and names each function whose mutants
+have no owner. It loads no oracle file and builds no engine, and it checks all packages with one
+TypeScript program.
+
+```text
+✗ starship oracle @acme/orders: failed, 5 oracle file(s), 12 source file(s), 3 unowned; strict ownership; ownership only, no test or mutant ran
+    strict ownership (Starship.oracle strict in starship.config.ts): 3 mutant(s) in functions no oracle owns: src/refunds.ts#refundable. Own each with an owns entry, remove the dead code, or add its file to the waiveOwnership of a temporary sunsets.yaml entry (a shared, domain, or vendor package takes no exclude)
+```
+
+It uses the ownership analysis of the full run, with the same exclusions, declarative schemas, and
+waivers, so both name the same functions. A package that is not strict is left out, unless
+`--strict-ownership` makes every package strict. An `owns` entry that names no function, or a
+missing file, exits with 2, as in a full run. The `ownership` step of `starship check` runs it, also with `--fast`.
 
 ### Undecided mutants
 
@@ -419,8 +439,11 @@ Any change to one of these makes the package run again:
 
 - a file in the package's TypeScript program: its sources, tests, and oracle files, and every file
   of another workspace package that they import, for a value or only for a type;
-- a `tsconfig.json` beside or above those files, a config that one of them extends, the
-  resolution fields of a `package.json` beside or above those files, or the root `bunfig.toml`;
+- a `tsconfig.json` beside or above those files, a config that one of them extends, or the root
+  `bunfig.toml`;
+- a resolution field of a `package.json` beside or above those files, such as `main`, `types`, or
+  `imports`. Of `exports`, only the entries for the subpaths that those files import count, with
+  every pattern that matches one, such as `"./*"`;
 - a file that an oracle loads or reads while it runs through `node:fs` or `Bun.file`, or looks for
   and does not find;
 - an installed package that the package's types, runtime imports, or extended configs resolve to
@@ -433,6 +456,12 @@ When a package misses the cache, `starship oracle` prints a one-line reason on s
 `cache miss for @acme/cards: sources changed`, `dependencies changed`, `config changed`,
 `read files changed`, or `no prior cached result`). Unrelated changes to `bun.lock` or root
 `package.json` scripts do not invalidate unaffected packages.
+
+A new `exports` entry that no file of the package's program imports keeps the result. Every entry
+counts when Starship cannot read from the source which subpaths the package loads: a file that runs
+calls `import()`, `require()`, or `import.meta.resolve()` with a name that is not a literal string or
+uses `createRequire`, a specifier is built from parts, or an installed package depends on the
+workspace package.
 
 The operating system and the CPU architecture are not on this list, so a result from Linux in CI also
 counts on a Mac. An oracle that only fails on one of them can then pass on the other. Give code that

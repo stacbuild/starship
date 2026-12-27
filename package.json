@@ -65,6 +65,7 @@
     "./oracle/engine/package": "./src/oracle/engine/package.ts",
     "./oracle/engine/worker": "./src/oracle/engine/worker.ts",
     "./oracle/engine/owners": "./src/oracle/engine/owners.ts",
+    "./oracle/engine/static-ownership": "./src/oracle/engine/static-ownership.ts",
     "./oracle/engine/framework": "./src/oracle/engine/framework.ts",
     "./oracle/engine/vitest": "./src/oracle/engine/vitest-stand-in.ts",
     "./tsconfig": "./src/tsconfig/index.ts",

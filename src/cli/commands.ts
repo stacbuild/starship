@@ -322,6 +322,7 @@ export type CheckCommandDeps = {
   readonly runTypecheckStep?: (root: string) => Promise<number>;
   readonly runFormatStep?: (root: string) => Promise<number>;
   readonly runLintStep?: (root: string) => Promise<number>;
+  readonly runOwnershipStep?: (root: string) => Promise<number>;
   readonly runOracleStep?: (root: string) => Promise<number>;
   readonly checkSkills?: boolean;
   readonly bunVersion?: string;
@@ -380,6 +381,8 @@ export async function runCheckCommand(
   const runTypecheckStep = deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io));
   const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io));
   const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
+  const runOwnershipStep =
+    deps.runOwnershipStep ?? ((dir) => runOracleCommand(["--ownership-only"], dir, io));
   const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
 
   let maxExit = fastResult.exitCode;
@@ -405,6 +408,14 @@ export async function runCheckCommand(
     } else {
       io.stdout("\n$ starship lint\n");
       record("lint", await runLintStep(root));
+    }
+  }
+  if (runs("ownership")) {
+    if (fastResult.blocksLint) {
+      io.stdout("- skipped ownership (setup failed)\n");
+    } else {
+      io.stdout("\n$ starship oracle --ownership-only\n");
+      record("ownership", await runOwnershipStep(root));
     }
   }
   if (runs("oracle")) {

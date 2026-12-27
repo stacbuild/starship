@@ -40,7 +40,7 @@ export default Starship.define({
 
 ```sh
 bunx starship check        # everything: setup, ledgers, DAG, tsconfig, context, prose, dead code, lock, types, format, lint, oracles
-bunx starship check --fast # everything but the oracles
+bunx starship check --fast # everything but the oracles; still finds code no oracle owns
 bunx starship typecheck    # types, and Effect diagnostics with Starship.effect(), in every workspace
 bunx starship lint         # Oxlint compiled automatically from starship.config.ts
 bunx starship oracle       # every *.oracle.test.ts file through the gap check

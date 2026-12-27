@@ -433,13 +433,17 @@ describe("setup self-check and unified check command", () => {
         calls.push("lint");
         return 0;
       },
+      runOwnershipStep: async () => {
+        calls.push("ownership");
+        return 0;
+      },
       runOracleStep: async () => {
         calls.push("oracle");
         return 0;
       },
     });
     expect(ok).toBe(0);
-    expect(calls).toEqual(["typecheck", "format", "lint", "oracle"]);
+    expect(calls).toEqual(["typecheck", "format", "lint", "ownership", "oracle"]);
     expect(io1.stdout()).toContain("✓ check: passed");
 
     calls.length = 0;
@@ -463,13 +467,17 @@ describe("setup self-check and unified check command", () => {
         calls.push("lint");
         return 0;
       },
+      runOwnershipStep: async () => {
+        calls.push("ownership");
+        return 0;
+      },
       runOracleStep: async () => {
         calls.push("oracle");
         return 0;
       },
     });
     expect(fast).toBe(0);
-    expect(calls).toEqual(["typecheck", "format", "lint"]);
+    expect(calls).toEqual(["typecheck", "format", "lint", "ownership"]);
 
     calls.length = 0;
     writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
@@ -490,13 +498,17 @@ describe("setup self-check and unified check command", () => {
         calls.push("lint");
         return 2;
       },
+      runOwnershipStep: async () => {
+        calls.push("ownership");
+        return 0;
+      },
       runOracleStep: async () => {
         calls.push("oracle");
         return 1;
       },
     });
     expect(maxExit).toBe(2);
-    expect(calls).toEqual(["typecheck", "format", "lint", "oracle"]);
+    expect(calls).toEqual(["typecheck", "format", "lint", "ownership", "oracle"]);
     expect(ioNonBlocking.stdout()).toContain("starship/stale-oxlint-config");
     expect(ioNonBlocking.stdout()).toContain("✗ check: failed (exit 2)");
     rmSync(join(dir, "oxlint.config.ts"));
@@ -531,6 +543,7 @@ describe("setup self-check and unified check command", () => {
         runTypecheckStep: step("typecheck", 0),
         runFormatStep: step("format", 0),
         runLintStep: step("lint", lint),
+        runOwnershipStep: step("ownership", 0),
         runOracleStep: step("oracle", 0),
       });
       return { exitCode, calls, stdout: captured.stdout() };
@@ -538,20 +551,21 @@ describe("setup self-check and unified check command", () => {
 
     const unlocked = await run([], 1);
     expect(unlocked.exitCode).toBe(1);
-    expect(unlocked.calls).toEqual(["typecheck", "format", "lint"]);
+    expect(unlocked.calls).toEqual(["typecheck", "format", "lint", "ownership"]);
     expect(unlocked.stdout).toContain(
       "- skipped oracle (lock, lint failed; pass --keep-going to run it anyway)\n",
     );
     expect(unlocked.stdout).toContain("✗ check: failed (exit 1)");
-    expect(unlocked.stdout).not.toContain("$ starship oracle");
+    expect(unlocked.stdout).not.toContain("$ starship oracle\n");
 
     const kept = await run(["--keep-going"], 1);
     expect(kept.exitCode).toBe(1);
-    expect(kept.calls).toEqual(["typecheck", "format", "lint", "oracle"]);
+    expect(kept.calls).toEqual(["typecheck", "format", "lint", "ownership", "oracle"]);
     expect(kept.stdout).not.toContain("skipped oracle");
 
     const fast = await run(["--fast"], 0);
     expect(fast.exitCode).toBe(1);
+    expect(fast.calls).toEqual(["typecheck", "format", "lint", "ownership"]);
     expect(fast.stdout).not.toContain("skipped oracle");
 
     const only = await run(["--only=lock,oracle"], 0);
