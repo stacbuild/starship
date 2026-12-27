@@ -333,6 +333,7 @@ const AMBIENT_FULL = {
 const ORACLE_FULL = {
   testHarnesses: ["@acme/testing"],
   contractBoundaries: ["@acme/testing/postgres", "@acme/db/schema/*", "node:fs/promises", "pg"],
+  allowEmbeddedSqlite: ["@acme/device", VAULT],
   strict: [
     { kind: ["platform", "tooling"], exclude: ["src/repo/**", "./src/http/"] },
     { packages: [VAULT] },

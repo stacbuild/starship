@@ -224,7 +224,7 @@ const logBaseline = (
 
 export const checkPackage = async (
   options: GapOptions,
-  { root, oracleFiles: listed, isExhaustive }: PackageCheck,
+  { root, oracleFiles: listed, isExhaustive, allowsSqlite }: PackageCheck,
   client: PackageClient,
 ): Promise<CheckOutput> => {
   const { pkg, out, only } = options;
@@ -252,6 +252,7 @@ export const checkPackage = async (
     seedVariable: `${options.envPrefix}_SEED`,
     seed: options.seed,
     probes: instrumented.probes,
+    allowsSqlite,
   });
 
   const failure = Promise.withResolvers<never>();

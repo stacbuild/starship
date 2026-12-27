@@ -47,7 +47,7 @@ import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
-import { oracleLockOf } from "./packs.ts";
+import { oracleLockOf, sqlitePackagesOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
@@ -238,11 +238,14 @@ export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<numbe
   return runStarshipLint(args, cwd, process.execPath, generated.success);
 }
 
-export function oracleStrictPackages(
-  root: string,
-): Result.Result<ReadonlyMap<string, StrictOwnership>, string> {
+type OracleSettings = {
+  readonly strictPackages: ReadonlyMap<string, StrictOwnership>;
+  readonly sqlitePackages: ReadonlyArray<string>;
+};
+
+function oracleSettings(root: string): Result.Result<OracleSettings, string> {
   if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
-    return Result.succeed(new Map());
+    return Result.succeed({ strictPackages: new Map(), sqlitePackages: [] });
   }
   const loaded = loadStarshipConfig(root);
   if (Result.isFailure(loaded)) {
@@ -253,7 +256,16 @@ export function oracleStrictPackages(
     config,
     discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir })),
   );
-  return strictPackagesOf(root, config, policy);
+  return Result.map(strictPackagesOf(root, config, policy), (strictPackages) => ({
+    strictPackages,
+    sqlitePackages: sqlitePackagesOf(config),
+  }));
+}
+
+export function oracleStrictPackages(
+  root: string,
+): Result.Result<ReadonlyMap<string, StrictOwnership>, string> {
+  return Result.map(oracleSettings(root), ({ strictPackages }) => strictPackages);
 }
 
 export const processIo: OracleIo = {
@@ -285,9 +297,9 @@ export async function runOracleCommand(
     return 1;
   }
   const root = findRepoRoot(cwd);
-  const strictPackages = oracleStrictPackages(root);
-  if (Result.isFailure(strictPackages)) {
-    io.stderr(`starship oracle: ${strictPackages.failure}\n`);
+  const settings = oracleSettings(root);
+  if (Result.isFailure(settings)) {
+    io.stderr(`starship oracle: ${settings.failure}\n`);
     return 2;
   }
   const result = await runOracle({
@@ -295,7 +307,7 @@ export async function runOracleCommand(
     cwd,
     io,
     env,
-    strictPackages: strictPackages.success,
+    ...settings.success,
   });
   return result.exitCode;
 }

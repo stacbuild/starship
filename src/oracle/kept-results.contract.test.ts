@@ -400,6 +400,20 @@ describe("a result kept between runs", () => {
   );
 
   test(
+    "is not used after allowEmbeddedSqlite starts to list the package",
+    async () => {
+      const root = packageOf();
+      const sqlitePackages = ["@fixture/kept"];
+      await reuses(root);
+
+      expect(await reuses(root, { sqlitePackages: ["@fixture/other"] })).toBe(true);
+      expect(await reuses(root, { sqlitePackages })).toBe(false);
+      expect(await reuses(root, { sqlitePackages })).toBe(true);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
     "never replaces a run that asks to judge every mutant or only some",
     async () => {
       const root = packageOf();

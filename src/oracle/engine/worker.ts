@@ -6,6 +6,7 @@ import type { CaseTable } from "./case-table.ts";
 import { watchCases } from "./case-watch.ts";
 import { installClocks } from "./clocks.ts";
 import { recordUnhandled, runCopy } from "./copy.ts";
+import { allowSqlite } from "./database-guards.ts";
 import { stackOf } from "./error-text.ts";
 import { onFileRead } from "./file-reads.ts";
 import { installHistories } from "./histories.ts";
@@ -65,6 +66,7 @@ const enter = (owner: OpenPackage): void => {
   }
   entered = owner;
   enterPackage(owner.directory);
+  allowSqlite(owner.allowsSqlite);
   if (owner.seed === undefined) {
     delete process.env[owner.seedVariable];
   } else {

@@ -1,3 +1,4 @@
+import { SQLITE_MODULES, guardDatabases } from "./database-guards.ts";
 import { countUntilSettled, countWithCallback } from "./outside-work.ts";
 import { PATH_MODULES } from "./package-directory.ts";
 import { refuseCall } from "./refused-calls.ts";
@@ -13,6 +14,28 @@ const PROCESS = "a child process";
 const THREAD = "a worker thread";
 const NETWORK = "a network connection";
 const SERVER = "a server";
+const LOOKUP = "a DNS lookup";
+const LOOKUPS = [
+  "lookup",
+  "lookupService",
+  "prefetch",
+  "resolve",
+  "resolve4",
+  "resolve6",
+  "resolveAny",
+  "resolveCaa",
+  "resolveCname",
+  "resolveMx",
+  "resolveNaptr",
+  "resolveNs",
+  "resolvePtr",
+  "resolveSoa",
+  "resolveSrv",
+  "resolveTlsa",
+  "resolveTxt",
+  "reverse",
+  "Resolver",
+];
 
 const REFUSED = new Map<string, Refusal>([
   [
@@ -36,6 +59,8 @@ const REFUSED = new Map<string, Refusal>([
   ["http", { what: NETWORK, calls: ["request", "get", "createServer"] }],
   ["https", { what: NETWORK, calls: ["request", "get", "createServer"] }],
   ["http2", { what: NETWORK, calls: ["connect", "createServer", "createSecureServer"] }],
+  ["dns", { what: LOOKUP, calls: LOOKUPS }],
+  ["dns/promises", { what: LOOKUP, calls: LOOKUPS }],
   ["fs/promises", { what: "a file watcher or glob", calls: ["glob", "watch"] }],
   [
     "fs",
@@ -49,8 +74,6 @@ const REFUSED = new Map<string, Refusal>([
 const ASYNCHRONOUS = new Map<string, RegExp>([
   ["fs", /^(?!exists$|constants$|promises$)[a-z](?!.*Sync$)/],
   ["fs/promises", /^(?!watch$|glob$)[a-z]/],
-  ["dns", /^(?:lookup|resolve|reverse)/],
-  ["dns/promises", /^[a-z]/],
   [
     "crypto",
     /^(?:scrypt|pbkdf2|hkdf|randomBytes|randomFill|randomInt|generateKey|generateKeyPair|generatePrime|checkPrime)$/,
@@ -79,7 +102,7 @@ const REFUSED_BY_BUN: ReadonlyArray<readonly [name: string, what: string]> = [
 ];
 
 export const GUARDED_MODULES: ReadonlyArray<string> = [
-  ...new Set([...REFUSED.keys(), ...ASYNCHRONOUS.keys(), ...PATH_MODULES]),
+  ...new Set([...REFUSED.keys(), ...ASYNCHRONOUS.keys(), ...SQLITE_MODULES, ...PATH_MODULES]),
 ];
 
 const refuse =
@@ -89,8 +112,10 @@ const refuse =
       return refuseCall(`starts ${what} (${call})`, FIX);
     };
 
+export const builtinName = (name: string): string => (name.includes(":") ? name : `node:${name}`);
+
 const guardModule = (name: string): void => {
-  const module = process.getBuiltinModule(`node:${name}`);
+  const module = process.getBuiltinModule(builtinName(name));
   if (module === undefined) {
     return;
   }
@@ -120,4 +145,8 @@ export const installGuards = (): void => {
   for (const [name, what] of REFUSED_BY_BUN) {
     wrapMember(Bun, name, refuse(what, `Bun.${name}`));
   }
+  for (const call of LOOKUPS) {
+    wrapMember(Bun.dns, call, refuse(LOOKUP, `Bun.dns.${call}`));
+  }
+  guardDatabases();
 };

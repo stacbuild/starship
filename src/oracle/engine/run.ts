@@ -5,6 +5,7 @@ import { builtAt, oracleEngine } from "./build.ts";
 import type { PackageCheck } from "./checks.ts";
 import { checksText } from "./checks.ts";
 import { STALE_ENGINE } from "./stale-engine.ts";
+import { compilesInBackground } from "./workers.ts";
 
 export type EngineReply =
   | {
@@ -35,7 +36,6 @@ type Exit = { readonly code: number; readonly problem: string };
 const JSC_OPTIONS = {
   BUN_JSC_numberOfGCMarkers: "1",
   BUN_JSC_useConcurrentGC: "0",
-  BUN_JSC_useConcurrentJIT: "0",
   BUN_JSC_jitMemoryReservationSize: "536870912",
 };
 const OUT_OF_MEMORY = 137;
@@ -50,7 +50,12 @@ const askEngine = async (
 ): Promise<Exit> => {
   const child = Bun.spawn([build.bun, engine], {
     cwd: build.root,
-    env: { ...env, ...JSC_OPTIONS, BUN: build.bun },
+    env: {
+      ...env,
+      ...JSC_OPTIONS,
+      BUN_JSC_useConcurrentJIT: compilesInBackground(checks) ? "1" : "0",
+      BUN: build.bun,
+    },
     stdin: new Blob([checksText(checks)]),
     stdout: "pipe",
     stderr: "pipe",

@@ -268,6 +268,13 @@ exempt. Name a repository's own boundary
 harness, such as a Postgres test package, in
 `Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
 
+`starship/oracle-purity` fails an oracle whose imports reach a database engine,
+client, or driver, or a `contractBoundaries` module, at any depth, and
+`starship oracle` refuses the same calls with exit code 2. A package whose
+product is a client-side SQLite store may use SQLite in its oracles when the
+owner lists it in `Starship.oracle({ allowEmbeddedSqlite: ["@your/device"] })`.
+Never list a package to make a run pass.
+
 When you classify an existing test: a test that checks a real boundary is a
 contract test, and moves under the workspace's contract paths; a test of pure
 behavior becomes laws in an oracle file (`oracles-explore`), after the logic

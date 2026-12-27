@@ -98,13 +98,14 @@ lines to fit the budget.
 
 I/O lives only in adapters, and adapters hold only I/O. In a `domain` or
 `vendor` package the adapters are `src/repo/` (the database) and `src/http/`
-(HTTP); a `shared` package has none and reaches no I/O at all. Three lint
+(HTTP); a `shared` package has none and reaches no I/O at all. Four lint
 rules hold the walls on production files of every `domain`, `vendor`, and
 `shared` workspace, in every config:
 
 | Lock | Rule | Fails |
 | :--- | :--- | :--- |
 | A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import. |
+| Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts`. |
 | B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
 
@@ -126,9 +127,14 @@ Put each piece where the walls expect it:
   outside both, such as `src/<noun>.ts` or `src/<noun>-rules.ts`, owned by an
   oracle.
 - An Effect service that calls ports and decides with pure functions: a
-  module outside the adapters too. It requires the repo and HTTP services and
-  imports no I/O package, and an oracle owns it: only adapter files that pass
+  module outside the adapters too. It requires the ports of the repo and HTTP
+  services and imports no I/O package, and an oracle owns it: only adapter files that pass
   the locks are left out of ownership, whatever directory holds the rest.
+
+- The port of a repo or HTTP service: `src/<noun>.ts`, as an abstract
+  `Context.Service<Orders, Shape>()(id)` with no `static layer`. The adapter
+  exports the live Layer (`ordersLive`), `src/index.ts` re-exports it, and the
+  `service` or `ui` provides it.
 
 When an adapter passes a B2 cap, extract the decision into a pure function an
 oracle owns and call it from the adapter, or split a fat file along its
@@ -261,7 +267,8 @@ id lists every rule.
 - `starship/dead-file`, `starship/unused-export`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`,
   `starship/no-pure-modules-in-shell`
-- `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`
+- `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`,
+  `starship/adapter-branches`
 - `oracle/require-oracle-tests`, `starship/no-test-imports`,
-  `starship/contract-boundary`
+  `starship/contract-boundary`, `starship/oracle-purity`
 - `typescript/consistent-type-definitions`

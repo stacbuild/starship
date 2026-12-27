@@ -5,11 +5,12 @@ import { Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
-import { isProductionFile } from "../test-files.ts";
+import { isOracleFile, isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
 import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
 import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
-import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
+import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
+import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -44,6 +45,7 @@ const IoWallsOptions = Schema.Struct({
   httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   maxBranches: Schema.optionalKey(Schema.Int),
   maxFileBranches: Schema.optionalKey(Schema.Int),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
   ...GuardsField,
 });
 
@@ -61,6 +63,7 @@ const IO_WALLS_SCHEMA = [
       httpPackages: { type: "array", items: { type: "string" } },
       maxBranches: { type: "integer" },
       maxFileBranches: { type: "integer" },
+      packages: { type: "array", items: { type: "object" } },
       ...GUARDS_SCHEMA_PROPERTY,
     },
     additionalProperties: false,
@@ -77,16 +80,19 @@ const ADAPTER_IO: Readonly<Record<"repo" | "http", IoClass>> = { repo: "database
 
 type Walled = {
   readonly options: IoWallsOptions;
-  readonly workspace: { readonly name: string; readonly kind: StarshipKind };
+  readonly workspace: IoWallsOptions["workspaces"][number];
   readonly rel: string;
   readonly fileRelative: string;
 };
 
-function walledFile(context: RuleContext, kinds: ReadonlySet<StarshipKind>): Walled | undefined {
+function walledFile(
+  context: RuleContext,
+  kinds: ReadonlySet<StarshipKind>,
+  holds: (file: string) => boolean = isProductionFile,
+): Walled | undefined {
   const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
   const file = resolve(context.filename);
-  const rel =
-    options === undefined || !isProductionFile(file) ? undefined : repoRelative(options.root, file);
+  const rel = options === undefined || !holds(file) ? undefined : repoRelative(options.root, file);
   const workspace =
     options === undefined || rel === undefined
       ? undefined
@@ -190,6 +196,61 @@ export const ioImports: RuleDefinition = {
         }
         for (const use of scan.globals) {
           report(use.node, globalIoOf(use), `\`${use.name}\``);
+        }
+      },
+    };
+  },
+};
+
+const isCoreOrOracle = (file: string): boolean => isProductionFile(file) || isOracleFile(file);
+
+function adapterReached(
+  { options, workspace }: Walled,
+  file: string,
+  specifier: string,
+): string | undefined {
+  return repositoryTargets(options, file, specifier)
+    .flatMap((target) => repoRelative(options.root, target) ?? [])
+    .find(
+      (target) =>
+        owningWorkspace(options.workspaces, target) === workspace &&
+        adapterOf(packageRelative(workspace, target)) !== undefined,
+    );
+}
+
+export const adapterImports: RuleDefinition = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring file src/index.ts may value-import src/repo/** or src/http/**. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
+    },
+    schema: IO_WALLS_SCHEMA,
+  },
+  create(context) {
+    const walled = walledFile(context, ADAPTER_KINDS, isCoreOrOracle);
+    if (walled === undefined) {
+      return {};
+    }
+    const { fileRelative, rel, workspace } = walled;
+    const isAdapter = isProductionFile(fileRelative) && adapterOf(fileRelative) !== undefined;
+    if (isAdapter || isWiringFile(fileRelative)) {
+      return {};
+    }
+    const file = resolve(context.filename);
+    return {
+      Program(node) {
+        for (const use of scanIo(node).modules.filter(({ typeOnly }) => !typeOnly)) {
+          const adapter = adapterReached(walled, file, use.specifier);
+          if (adapter !== undefined) {
+            context.report({
+              node: use.node,
+              message: formatOxlintMessage(
+                `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts and the adapters do.`,
+                LINT_RULE_META["starship/adapter-imports"],
+              ),
+            });
+          }
         }
       },
     };

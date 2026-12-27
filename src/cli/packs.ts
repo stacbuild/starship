@@ -88,6 +88,10 @@ export function sunsetsFileOf(config: StarshipConfig | undefined): string | unde
   return config === undefined ? undefined : checkPlan(config).sunsets;
 }
 
+export function sqlitePackagesOf(config: StarshipConfig): ReadonlyArray<string> {
+  return packOf(config, "oracle")?.allowEmbeddedSqlite ?? [];
+}
+
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {
   const lock = config === undefined ? undefined : packOf(config, "oracle")?.lock;
   return lock === undefined

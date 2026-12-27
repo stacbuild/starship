@@ -2088,6 +2088,186 @@ function optionsOf(entry: RuleEntry | undefined): RuleOptionValue | undefined {
   return typeof entry === "object" ? entry[1] : undefined;
 }
 
+describe("ports in the core and oracles without a database", () => {
+  const PACKAGES = {
+    "@example/orders": { kind: "domain" },
+    "@example/stripe": { kind: "vendor" },
+    "@example/device": { kind: "domain" },
+    "@example/db": { kind: "platform" },
+    "@example/testing": { kind: "tooling" },
+    "@example/api": { kind: "service" },
+  } as const;
+  const WORKSPACES = {
+    "tsconfig.json": TSCONFIG,
+    "package.json": ROOT("packages/*", "apps/*"),
+    "packages/orders/package.json": pkg("@example/orders", {
+      imports: { "#repo/*": "./src/repo/*.ts" },
+    }),
+    "packages/stripe/package.json": pkg("@example/stripe"),
+    "packages/device/package.json": pkg("@example/device"),
+    "packages/db/package.json": pkg("@example/db", { exports: { "./*": "./src/*.ts" } }),
+    "packages/testing/package.json": pkg("@example/testing", { exports: { "./*": "./src/*.ts" } }),
+    "apps/api/package.json": pkg("@example/api"),
+  };
+
+  test(
+    "adapter-imports lets only src/index.ts and the adapters of a domain or vendor package value-import src/repo/ or src/http/, and passes types, tests, and testkits",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: { packages: PACKAGES },
+          packs: [{ pack: "core" }, { pack: "ioWalls" }],
+        }),
+        files: {
+          ...WORKSPACES,
+          "packages/orders/src/orders.ts": lines(
+            'import { Context } from "effect";',
+            "type Shape = { readonly count: number };",
+            'export class Orders extends Context.Service<Orders, Shape>()("orders") {}',
+          ),
+          "packages/orders/src/repo/orders.ts": lines(
+            'import { Pool } from "pg";',
+            'import { Orders } from "../orders.ts";',
+            'import { send } from "../http/send.ts";',
+            "export const ordersLive = [Pool, Orders, send];",
+          ),
+          "packages/orders/src/http/send.ts": 'export const send = () => fetch("https://x");\n',
+          "packages/orders/src/index.ts": lines(
+            'export { Orders } from "./orders.ts";',
+            'export { ordersLive } from "./repo/orders.ts";',
+          ),
+          "packages/orders/src/checkout.ts": lines(
+            'import { ordersLive } from "./repo/orders.ts";',
+            "export const checkout = ordersLive;",
+          ),
+          "packages/orders/src/alias.ts": 'export { ordersLive } from "#repo/orders";\n',
+          "packages/orders/src/lazy.ts": 'export const load = () => import("./http/send.ts");\n',
+          "packages/orders/src/nested/index.ts": 'export * from "../repo/orders.ts";\n',
+          "packages/orders/src/typed.ts": lines(
+            'import type { ordersLive } from "./repo/orders.ts";',
+            'export { type send } from "./http/send.ts";',
+            "export type Live = typeof ordersLive;",
+          ),
+          "packages/orders/src/ported.ts": 'export { Orders as Port } from "./orders.ts";\n',
+          "packages/orders/src/orders.oracle.test.ts": lines(
+            'import { send } from "./http/send.ts";',
+            "void send;",
+          ),
+          "packages/orders/src/repo/orders.contract.test.ts": lines(
+            'import { ordersLive } from "./orders.ts";',
+            "void ordersLive;",
+          ),
+          "packages/orders/src/orders.testkit.ts": 'export * from "./repo/orders.ts";\n',
+          "packages/stripe/src/http/client.ts": 'export const get = () => fetch("https://x");\n',
+          "packages/stripe/src/charge.ts": 'export { get } from "./http/client.ts";\n',
+          "apps/api/src/repo/orders.ts": "export const orders = 1;\n",
+          "apps/api/src/main.ts": 'export { orders } from "./repo/orders.ts";\n',
+        },
+      },
+      (diags) => {
+        const code = "starship(adapter-imports)";
+        expect(hitsFrom(diags, code)).toEqual({
+          "packages/orders/src/alias.ts": 1,
+          "packages/orders/src/checkout.ts": 1,
+          "packages/orders/src/lazy.ts": 1,
+          "packages/orders/src/nested/index.ts": 1,
+          "packages/orders/src/orders.oracle.test.ts": 1,
+          "packages/stripe/src/charge.ts": 1,
+        });
+        const message = messageOf(diags, code, "packages/orders/src/checkout.ts");
+        expect(message).toContain(
+          "packages/orders/src/checkout.ts imports the adapter packages/orders/src/repo/orders.ts; in @example/orders (domain) only src/index.ts and the adapters do.",
+        );
+        expect(message).toContain("(run `starship explain starship/adapter-imports`)");
+      },
+    ),
+  );
+
+  test(
+    "oracle-purity finds a database engine, an ORM, a contract boundary, and an owned adapter from an oracle, through testkits, production modules, and workspace packages",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: { packages: PACKAGES },
+          packs: [
+            { pack: "core" },
+            {
+              pack: "oracle",
+              contractBoundaries: ["@example/testing/postgres"],
+              allowEmbeddedSqlite: ["@example/device"],
+            },
+          ],
+        }),
+        files: {
+          ...WORKSPACES,
+          "packages/db/src/runtime.ts": 'export { Pool } from "pg";\n',
+          "packages/db/src/tables.ts": 'export { pgTable } from "drizzle-orm/pg-core";\n',
+          "packages/testing/src/postgres.ts": "export const reset = 1;\n",
+          "packages/orders/src/pure.ts": "export const total = 1;\n",
+          "packages/orders/src/host.ts": 'export { Pool } from "@example/db/runtime";\n',
+          "packages/orders/src/loop.ts": 'export { again } from "./again.ts";\n',
+          "packages/orders/src/again.ts": lines(
+            'import * as loop from "./loop.ts";',
+            "export const again = [loop];",
+          ),
+          "packages/orders/src/world.testkit.ts": lines(
+            'import { eq } from "drizzle-orm";',
+            "export const world = eq;",
+          ),
+          "packages/orders/src/driver.oracle.test.ts": 'import "pg";\n',
+          "packages/orders/src/pglite.oracle.test.ts": 'import "@electric-sql/pglite";\n',
+          "packages/orders/src/host.oracle.test.ts": 'import "./host.ts";\n',
+          "packages/orders/src/world.oracle.test.ts": 'import "./world.testkit.ts";\n',
+          "packages/orders/src/harness.oracle.test.ts": 'import "@example/testing/postgres";\n',
+          "packages/orders/src/global.oracle.test.ts": "void [Bun.redis, Bun.sql];\n",
+          "packages/orders/src/sqlite.oracle.test.ts": 'import "bun:sqlite";\n',
+          "packages/orders/src/owns.oracle.test.ts":
+            'export const law = { owns: ["src/repo/orders.ts#find", "src/pure.ts"] };\n',
+          "packages/orders/src/tables.oracle.test.ts": 'import "@example/db/tables";\n',
+          "packages/orders/src/loop.oracle.test.ts": 'import "./loop.ts";\n',
+          "packages/orders/src/typed.oracle.test.ts": lines(
+            'import type { Pool } from "pg";',
+            'import { total } from "./pure.ts";',
+            "export type Used = Pool;",
+            "void total;",
+          ),
+          "packages/orders/src/repo/orders.contract.test.ts": 'import "pg";\n',
+          "packages/device/src/store.oracle.test.ts": 'import "bun:sqlite";\n',
+          "packages/device/src/remote.oracle.test.ts": 'import "pg";\n',
+        },
+      },
+      (diags) => {
+        const code = "starship(oracle-purity)";
+        const reached = (name: string): string =>
+          messageOf(diags, code, `packages/orders/src/${name}.oracle.test.ts`) ?? "";
+        expect(hitsFrom(diags, code)).toEqual({
+          "packages/device/src/remote.oracle.test.ts": 1,
+          "packages/orders/src/driver.oracle.test.ts": 1,
+          "packages/orders/src/global.oracle.test.ts": 2,
+          "packages/orders/src/harness.oracle.test.ts": 1,
+          "packages/orders/src/host.oracle.test.ts": 1,
+          "packages/orders/src/owns.oracle.test.ts": 1,
+          "packages/orders/src/pglite.oracle.test.ts": 1,
+          "packages/orders/src/sqlite.oracle.test.ts": 1,
+          "packages/orders/src/world.oracle.test.ts": 1,
+        });
+        expect(reached("host")).toContain(
+          'reaches a database engine ("pg") through packages/orders/src/host.ts -> packages/db/src/runtime.ts.',
+        );
+        expect(reached("world")).toContain(
+          'reaches an ORM ("drizzle-orm") through packages/orders/src/world.testkit.ts.',
+        );
+        expect(reached("harness")).toContain(
+          'reaches a contract boundary ("@example/testing/postgres").',
+        );
+        expect(reached("sqlite")).toContain('reaches embedded SQLite ("bun:sqlite").');
+        expect(reached("owns")).toContain('owns the adapter "src/repo/orders.ts#find"');
+        expect(reached("driver")).toContain("(run `starship explain starship/oracle-purity`)");
+      },
+    ),
+  );
+});
+
 describe("test kinds", () => {
   test(
     "no-test-doubles bans runner spies, mock functions, and call-recording matchers by import binding in tests and testkits, and lets Effect's Layer.mock and look-alike local imports pass",
@@ -2708,6 +2888,7 @@ describe("E2E workspaces", () => {
         Starship.oracle({
           testHarnesses: ["@example/testing"],
           contractBoundaries: ["@example/testing/postgres"],
+          allowEmbeddedSqlite: ["@example/web"],
         }),
         Starship.ioWalls({ httpPackages: ["@example/http"], adapters: { maxFileBranches: 20 } }),
         Starship.e2e({ workspaces: ["@example/e2e"], allowImports: ["@example/db/schema/*"] }),
@@ -2754,13 +2935,19 @@ describe("E2E workspaces", () => {
       httpPackages: ["@example/http"],
       contractBoundaries: ["@example/testing/postgres"],
     });
-    expect(optionsOf(built.rules?.["starship/no-test-imports"])).toEqual({
+    const packages = [
+      { name: "@example/web", dir: "apps/web", exports: {} },
+      { name: "@example/db", dir: "packages/db", exports: {} },
+      { name: "@example/e2e", dir: "tooling/e2e", exports: {} },
+    ];
+    for (const rule of ["starship/no-test-imports", "starship/adapter-imports"]) {
+      expect(optionsOf(built.rules?.[rule]), rule).toEqual({ ...scope, packages });
+    }
+    expect(optionsOf(built.rules?.["starship/oracle-purity"])).toEqual({
       ...scope,
-      packages: [
-        { name: "@example/web", dir: "apps/web", exports: {} },
-        { name: "@example/db", dir: "packages/db", exports: {} },
-        { name: "@example/e2e", dir: "tooling/e2e", exports: {} },
-      ],
+      packages,
+      contractBoundaries: ["@example/testing/postgres"],
+      allowEmbeddedSqlite: ["@example/web"],
     });
     const e2e = (built.overrides ?? []).find((override) =>
       Object.hasOwn(override.rules ?? {}, "starship/e2e-no-retries"),

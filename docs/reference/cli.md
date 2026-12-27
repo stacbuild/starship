@@ -344,6 +344,10 @@ tests itself, without Node, Vite, or Vitest. The packages share its worker threa
 check covers the oracle files of all of them. The engine prints a package's lines when that package
 is done.
 
+Each worker thread compiles its own code when the threads fill the machine. When `--contexts` gives
+each worker at least three CPUs, JavaScriptCore also compiles in background threads. The setting
+changes only the speed: verdicts and gaps are the same.
+
 The installed packages that your oracles load are bundled into the engine, so `starship oracle`
 builds it for your repository, in `~/.cache/starship/oracle/engine/`. All worktrees with the same
 resolved oracle dependencies use the same engine. It builds again when Bun, Starship, a dependency
@@ -360,7 +364,8 @@ needs something that would make a verdict depend on more than the code:
 
 | The oracle, or a module it loads | Do this instead |
 | :--- | :--- |
-| Starts a child process, a worker thread, a server, or a network connection, or opens a file stream or a file watcher | Give the driver a fake, such as a Layer, and test the real call in a `*.contract.test.ts` file |
+| Starts a child process, a worker thread, a server, or a network connection, opens a file stream or a file watcher, or looks up a name in DNS | Give the driver a fake, such as a Layer, and test the real call in a `*.contract.test.ts` file |
+| Opens a database: `Bun.SQL`, `Bun.sql`, `Bun.redis`, or PGlite; or `bun:sqlite`, `node:sqlite`, or `Bun.SQL` with SQLite in a package that `allowEmbeddedSqlite` does not list | Give the driver a fake Layer that keeps its state in memory, and test the real database in a `*.contract.test.ts` file |
 | Imports `vitest` or `vite`, or reads `import.meta.env` or `import.meta.glob` | Import everything from `@stacbuild/starship/oracle`, and read `process.env` or pass the value in |
 | Calls `useOracleClock` of `@tanstack/oracles` | Run the code with `runOracleEffect`, whose `TestClock` moves only when the oracle moves it, or give the code a clock |
 
@@ -390,7 +395,7 @@ Any change to one of these makes the package run again:
 - an installed package that the package's types, runtime imports, or extended configs resolve to
   (including its transitive dependencies, its `bun.lock` integrity, and any matching patch in
   `patchedDependencies`), Bun, or Starship (including Starship's own engine dependencies);
-- an option that can change a verdict, such as `--seed`, or a variable an oracle sees, except those
+- an option that can change a verdict, such as `--seed` or `allowEmbeddedSqlite`, or a variable an oracle sees, except those
   that describe the machine, such as `PATH`, `HOME`, `LANG`, and `CI`.
 
 When a package misses the cache, `starship oracle` prints a one-line reason on stderr (such as

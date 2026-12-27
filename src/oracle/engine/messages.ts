@@ -13,6 +13,7 @@ export type PackageSetup = {
   readonly seedVariable: string;
   readonly seed: string | undefined;
   readonly probes: ReadonlyArray<number>;
+  readonly allowsSqlite: boolean;
 };
 
 type OnBundle = { readonly file: string; readonly bundle: string };

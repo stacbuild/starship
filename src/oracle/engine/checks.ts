@@ -4,6 +4,7 @@ export type PackageCheck = {
   readonly args: ReadonlyArray<string>;
   readonly oracleFiles: ReadonlyArray<string>;
   readonly isExhaustive: boolean;
+  readonly allowsSqlite: boolean;
 };
 
 export type EndedCheck = {
@@ -29,7 +30,9 @@ const isPackageCheck = (value: unknown): value is PackageCheck =>
   "oracleFiles" in value &&
   isTextList(value.oracleFiles) &&
   "isExhaustive" in value &&
-  typeof value.isExhaustive === "boolean";
+  typeof value.isExhaustive === "boolean" &&
+  "allowsSqlite" in value &&
+  typeof value.allowsSqlite === "boolean";
 
 export const readChecks = (text: string): ReadonlyArray<PackageCheck> => {
   const checks: unknown = JSON.parse(text);

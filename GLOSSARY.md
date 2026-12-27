@@ -24,7 +24,11 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **I/O wall:** the two-way rule pair on `domain`, `vendor`, and `shared`
   workspaces: Lock A keeps database and HTTP I/O inside `src/repo/` and
   `src/http/` (and out of `shared`), while Lock B requires every file there to
-  import real I/O and stay within branch caps.
+  import real I/O and stay within branch caps. Only `src/index.ts` and the
+  adapters import an adapter; the core imports ports.
+- **Port:** an abstract `Context.Service<Port, Shape>()(id)` that the core of a
+  `domain` or `vendor` package declares and an adapter implements with a live
+  `Layer`. An oracle provides an in-memory `Layer` for it.
 - **Pyramid pack:** one of the seven rungs of the policy, each owning a
   disjoint set of lint rules or one check step: `boundaries`, `tsconfig`,
   `lintBugs`, `lintStyle`, `deadCode`, `testing`, and `prose`. `core` stands

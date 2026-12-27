@@ -458,6 +458,11 @@ Techniques: `guide.md`, "Histories", in the reference docs.
     covers `service` and `ui` workspaces, which hold no oracle tests). Own the core with laws about its decisions.
     Never mint a plumbing law, such as one about an `Effect.all` concurrency
     option, to kill a shell mutant: move the decision into the core instead.
+  - An oracle opens no database, PGlite and SQLite included
+    (`starship/oracle-purity`), and `owns` never names `src/repo/**` or
+    `src/http/**` in a `domain` or `vendor` package. Provide an in-memory Layer
+    for each port the core declares. SQL, triggers, and row security belong in a
+    contract test under `src/repo/`.
   - A method of an object that a function returns (`createEmitter().emit`) has
     no name of its own. Own it through the enclosing function
     (`src/index.ts#createEmitter`), which also brings in the sibling methods:

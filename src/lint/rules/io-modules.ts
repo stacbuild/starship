@@ -17,7 +17,7 @@ export type ModuleUse = {
   readonly typeOnly: boolean;
 };
 
-type GlobalUse = {
+export type GlobalUse = {
   readonly node: AstNode;
   readonly name: string;
 };
@@ -29,19 +29,69 @@ export type IoScan = {
 
 export type IoClass = "database" | "HTTP" | "other I/O";
 
-const DATABASE_PACKAGES: ReadonlyArray<string> = [
-  "drizzle-orm",
-  "@effect/sql",
-  "@effect/sql-*",
-  "pg",
-  "postgres",
-  "kysely",
-  "@prisma/client",
-  "@neondatabase/serverless",
-  "@planetscale/database",
-];
+const ORM_PACKAGES: ReadonlyArray<string> = ["drizzle-orm", "kysely"];
+
+const DATABASE_PACKAGES: ReadonlyArray<string> = ["@effect/sql", ...ORM_PACKAGES];
 
 const DATABASE_MODULES: ReadonlyArray<string> = ["effect/sql", "effect/unstable/sql"];
+
+const EMBEDDED_SQLITE_MODULES: ReadonlyArray<string> = [
+  "bun:sqlite",
+  "node:sqlite",
+  "sqlite",
+  "sqlite3",
+  "better-sqlite3",
+  "sql.js",
+  "wa-sqlite",
+  "@sqlite.org/sqlite-wasm",
+  "@effect/sql-sqlite-*",
+  "drizzle-orm/better-sqlite3",
+  "drizzle-orm/bun-sqlite",
+  "drizzle-orm/node-sqlite",
+  "drizzle-orm/sql-js",
+];
+
+const DATABASE_ENGINE_MODULES: ReadonlyArray<string> = [
+  "@electric-sql/pglite",
+  "@electric-sql/pglite-*",
+  "embedded-postgres",
+  "pg",
+  "pg-mem",
+  "pg-native",
+  "postgres",
+  "@effect/sql-*",
+  "@neondatabase/serverless",
+  "@planetscale/database",
+  "@prisma/client",
+  "@vercel/postgres",
+  "@libsql/client",
+  "libsql",
+  "@duckdb/*",
+  "duckdb",
+  "mysql",
+  "mysql2",
+  "mariadb",
+  "mssql",
+  "tedious",
+  "mongodb",
+  "mongoose",
+  "ioredis",
+  "redis",
+  "@redis/client",
+  "@upstash/redis",
+  "drizzle-orm/bun-sql",
+  "drizzle-orm/effect-pglite",
+  "drizzle-orm/effect-postgres",
+  "drizzle-orm/libsql",
+  "drizzle-orm/mysql2",
+  "drizzle-orm/neon-http",
+  "drizzle-orm/neon-serverless",
+  "drizzle-orm/node-postgres",
+  "drizzle-orm/pglite",
+  "drizzle-orm/planetscale-serverless",
+  "drizzle-orm/postgres-js",
+  "drizzle-orm/vercel-postgres",
+];
 
 const HTTP_PACKAGES: ReadonlyArray<string> = [
   "undici",
@@ -98,6 +148,16 @@ export const BUN_IO_MEMBERS: ReadonlySet<string> = new Set([
   "serve",
 ]);
 
+const BUN_SQL = "SQL";
+
+const BUN_DATABASE_MEMBERS: ReadonlySet<string> = new Set([
+  BUN_SQL,
+  "sql",
+  "postgres",
+  "redis",
+  "RedisClient",
+]);
+
 const TYPE_CONTEXTS: ReadonlySet<string> = new Set([
   "TSTypeAnnotation",
   "TSTypeReference",
@@ -141,8 +201,49 @@ const anyPackage = (patterns: ReadonlyArray<string>, specifier: string): boolean
 const anyModule = (patterns: ReadonlyArray<string>, specifier: string): boolean =>
   patterns.some((pattern) => matchModulePattern(pattern, specifier));
 
+export type DatabaseEngine = "embedded SQLite" | "a database engine";
+
+function moduleEngineOf(specifier: string): DatabaseEngine | undefined {
+  if (anyModule(EMBEDDED_SQLITE_MODULES, specifier)) {
+    return "embedded SQLite";
+  }
+  return anyModule(DATABASE_ENGINE_MODULES, specifier) ? "a database engine" : undefined;
+}
+
+function bunEngineOf(member: string): DatabaseEngine | undefined {
+  if (member === BUN_SQL) {
+    return "embedded SQLite";
+  }
+  return BUN_DATABASE_MEMBERS.has(member) ? "a database engine" : undefined;
+}
+
+const bunDatabaseNames = (use: Pick<ModuleUse, "specifier" | "names">): ReadonlyArray<string> =>
+  use.specifier === "bun" ? (use.names ?? []).filter((name) => BUN_DATABASE_MEMBERS.has(name)) : [];
+
+export function databaseEngineOf(
+  use: Pick<ModuleUse, "specifier" | "names">,
+): DatabaseEngine | undefined {
+  const engines = bunDatabaseNames(use).map(bunEngineOf);
+  return (
+    moduleEngineOf(use.specifier) ??
+    engines.find((engine) => engine === "a database engine") ??
+    engines[0]
+  );
+}
+
+export const isOrm = (specifier: string): boolean => anyPackage(ORM_PACKAGES, specifier);
+
+export function globalEngineOf({ name }: Pick<GlobalUse, "name">): DatabaseEngine | undefined {
+  return name.startsWith(`${BUN}.`) ? bunEngineOf(name.slice(BUN.length + 1)) : undefined;
+}
+
+const WIRING_FILE = /^src\/index\.[cm]?tsx?$/;
+
+export const isWiringFile = (fileRelative: string): boolean => WIRING_FILE.test(fileRelative);
+
 export function isDatabaseModule(sets: IoSets, specifier: string): boolean {
   return (
+    moduleEngineOf(specifier) !== undefined ||
     (sets.databasePackage !== undefined && matchPackagePattern(sets.databasePackage, specifier)) ||
     anyPackage([...DATABASE_PACKAGES, ...(sets.ormPackages ?? [])], specifier) ||
     anyModule(DATABASE_MODULES, specifier)
@@ -192,7 +293,7 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
   if (use.typeOnly) {
     return undefined;
   }
-  if (isDatabaseModule(sets, use.specifier)) {
+  if (isDatabaseModule(sets, use.specifier) || bunDatabaseNames(use).length > 0) {
     return "database";
   }
   if (isHttpModule(sets, use)) {
@@ -202,6 +303,9 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
 }
 
 export function globalIoOf(use: GlobalUse): IoClass {
+  if (globalEngineOf(use) !== undefined) {
+    return "database";
+  }
   return use.name.startsWith(`${BUN}.`) ? "other I/O" : "HTTP";
 }
 
@@ -346,7 +450,7 @@ function holderUse(node: AstNode, holder: string, member: string): GlobalUse | u
   if (GLOBAL_OBJECTS.has(holder) && HTTP_GLOBALS.has(member)) {
     return { node, name: `${holder}.${member}` };
   }
-  return holder === BUN && BUN_IO_MEMBERS.has(member)
+  return holder === BUN && (BUN_IO_MEMBERS.has(member) || BUN_DATABASE_MEMBERS.has(member))
     ? { node, name: `${BUN}.${member}` }
     : undefined;
 }

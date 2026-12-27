@@ -69,6 +69,7 @@ export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),
   testHarnesses: Schema.optionalKey(Schema.Array(PackageName)),
   contractBoundaries: Schema.optionalKey(Schema.Array(ModulePattern)),
+  allowEmbeddedSqlite: Schema.optionalKey(Schema.Array(PackageName)),
   strict: Schema.optionalKey(Schema.Array(OracleStrictRule)),
   lock: Schema.optionalKey(OracleLock),
   maxStatementChars: Schema.optionalKey(LineLimit),

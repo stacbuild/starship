@@ -48,6 +48,12 @@ export class Ledger extends Context.Service<
 >()("acme/Ledger") {}
 ```
 
+In a `domain` or `vendor` package, a service that `src/repo/` or `src/http/`
+implements is always an abstract port: declare it in the core, export the live
+Layer from the adapter (`export const ledgerLive = Layer.effect(Ledger, make)`),
+and re-export that Layer from `src/index.ts`. `starship/adapter-imports` fails
+core code that imports the adapter. Oracles provide an in-memory Layer.
+
 `starship-effect/prefer-inferred-service` flags a class that writes its shape
 as a type argument and also builds `static layer`.
 

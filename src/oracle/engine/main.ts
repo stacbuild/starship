@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
 import { createAnalyses } from "./analyses.ts";
 import type { EndedCheck, PackageCheck } from "./checks.ts";
 import { readChecks } from "./checks.ts";
@@ -7,22 +6,10 @@ import type { CheckRequest, PackageAnswer, PackageMessage } from "./package-mess
 import { createReplies } from "./replies.ts";
 import type { Runners } from "./runners.ts";
 import { startRunners } from "./runners.ts";
+import { workersFor } from "./workers.ts";
 
 const STDIN = 0;
 const INTERNAL_ERROR = 3;
-const FEWEST_WORKERS = 2;
-const MOST_WORKERS = 16;
-const CONTEXTS = "--contexts";
-
-const workersFor = (checks: ReadonlyArray<PackageCheck>): number => {
-  const given = checks.flatMap(({ args }) => {
-    const at = args.indexOf(CONTEXTS);
-    return at < 0 ? [] : [Number(args[at + 1])];
-  });
-  return given.length > 0
-    ? Math.max(...given)
-    : Math.max(FEWEST_WORKERS, Math.min(MOST_WORKERS, availableParallelism()));
-};
 
 const setTestEnvironment = ({ env }: Pick<NodeJS.Process, "env">): void => {
   env["NODE_ENV"] ??= "test";

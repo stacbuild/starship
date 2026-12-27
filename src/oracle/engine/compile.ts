@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
 import { placeEngineFiles } from "./engine-archive.ts";
 import { ENGINE_FILES, tanstackDirectory } from "./engine-files.ts";
-import { GUARDED_MODULES } from "./guards.ts";
+import { GUARDED_MODULES, builtinName } from "./guards.ts";
 import { INSTALLED, READ_NODE_ENV, findInstalledModules } from "./installed-imports.ts";
 import { GUARDED, installedModulesSource } from "./installed-modules.ts";
 import { typescriptSubset } from "./typescript-subset.ts";
@@ -15,15 +15,27 @@ const SHARED = /^(?:effect|fast-check)(?:\/|$)/;
 const FRAMEWORK_OWNER =
   /(?:@stacbuild\/starship\/oracle|@tanstack\/oracles\/dist\/esm)\/index\.js$/;
 const BUILTIN = new RegExp(`^(?:node:)?(?:${GUARDED_MODULES.join("|")})$`);
+const PGLITE = /(?:^|\/)@electric-sql\/pglite(?:$|\/dist\/)/;
+const PGLITE_ENTRY = /\/@electric-sql\/pglite\/dist\/index\.c?js$/;
+const GUARDED_PGLITE = "guarded-pglite";
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 const guardedSource = (name: string): string => {
-  const members = Object.keys(process.getBuiltinModule(`node:${name}`) ?? {});
+  const members = Object.keys(process.getBuiltinModule(builtinName(name)) ?? {});
   const named = members.filter((member) => member !== "default" && IDENTIFIER.test(member));
   return [
-    `const builtin = process.getBuiltinModule("node:${name}");`,
-    "export default builtin;",
+    `const builtin = process.getBuiltinModule("${builtinName(name)}");`,
+    `export default ${name.startsWith("bun:") ? "builtin.default" : "builtin"};`,
     `export const { ${named.join(", ")} } = builtin;`,
+  ].join("\n");
+};
+
+const guardedPgliteSource = (path: string): string => {
+  const pglite = JSON.stringify(path);
+  return [
+    `import * as pglite from ${pglite};`,
+    `export * from ${pglite};`,
+    'export const PGlite = globalThis.__oracleGuardDatabase(pglite.PGlite, "PGlite");',
   ].join("\n");
 };
 
@@ -64,12 +76,26 @@ const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
       );
       build.onResolve({ filter: BUILTIN }, ({ path, importer }) =>
         importer.includes(INSTALLED) && !importer.startsWith(own)
-          ? { path: path.replace("node:", ""), namespace: GUARDED }
+          ? {
+              path: GUARDED_MODULES.includes(path) ? path : path.replace("node:", ""),
+              namespace: GUARDED,
+            }
           : undefined,
       );
       build.onResolve({ filter: /^guarded-builtin:/ }, ({ path }) => ({
         path: path.slice(GUARDED.length + 1),
         namespace: GUARDED,
+      }));
+      build.onResolve({ filter: PGLITE }, ({ path, importer }) => {
+        const real = realpathSync(Bun.resolveSync(path, dirname(importer)));
+        return PGLITE_ENTRY.test(real) && !PGLITE_ENTRY.test(importer)
+          ? { path: real, namespace: GUARDED_PGLITE }
+          : undefined;
+      });
+      build.onLoad({ filter: /.*/, namespace: GUARDED_PGLITE }, ({ path }) => ({
+        contents: guardedPgliteSource(path),
+        loader: "js",
+        resolveDir: dirname(path),
       }));
       build.onLoad({ filter: /.*/, namespace: GUARDED }, ({ path }) => ({
         contents: guardedSource(path),
