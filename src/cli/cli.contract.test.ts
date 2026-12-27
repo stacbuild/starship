@@ -13,8 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { Result } from "effect";
+import { join, relative, resolve } from "node:path";
+import { Result, Schema } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, formatRuleExplanation } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
@@ -30,7 +30,7 @@ import {
   runSchemas,
 } from "./index.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
-import { linkStarshipSkills, starshipSkills } from "./skills.ts";
+import { syncStarshipSkills, starshipSkills } from "./skills.ts";
 
 const dirs: Array<string> = [];
 
@@ -51,6 +51,18 @@ function makeInstalledRepo(): string {
   mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
   symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
   return dir;
+}
+
+const SkillFrontMatter = Schema.Struct({ name: Schema.String, description: Schema.String });
+
+function filesUnder(dir: string): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .toSorted((a, b) => a.localeCompare(b))
+      .map((file) => [relative(dir, file), readFileSync(file, "utf8")]),
+  );
 }
 
 type WorkspaceManifest = {
@@ -76,6 +88,7 @@ function writeConfig(dir: string, config: StarshipConfigInput) {
 
 function fillStarterDocs(dir: string) {
   writeFileSync(join(dir, "AGENTS.md"), "# Acme\n\nMinimal app.\n");
+  writeFileSync(join(dir, "CLAUDE.md"), "@AGENTS.md\n");
   writeFileSync(
     join(dir, "CONTEXT-MAP.md"),
     "# Acme context map\n\n| Workspace | Kind | Owns |\n| :--- | :--- | :--- |\n| `.` | `tooling` | Root |\n",
@@ -165,7 +178,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(check.stdout).toContain("✓ prose: clean across");
   });
 
-  test("init links every Starship skill into .agents/skills and .claude/skills, keeps existing links, relinks a stale link only with --force, and never replaces a directory", () => {
+  test("init copies every Starship skill with its nested files into .agents/skills, links .claude/skills to the copies, and leaves current copies alone", () => {
     const skills = starshipSkills();
     expect(skills.map((skill) => skill.name)).toEqual([
       "log-papercut",
@@ -184,50 +197,102 @@ describe("@stacbuild/starship/cli", () => {
     for (const skill of skills) {
       const agents = join(dir, ".agents/skills", skill.name);
       const claude = join(dir, ".claude/skills", skill.name);
-      expect(lstatSync(agents).isSymbolicLink(), agents).toBe(true);
-      expect(realpathSync(agents)).toBe(realpathSync(skill.dir));
+      expect(lstatSync(agents).isDirectory(), agents).toBe(true);
+      expect(filesUnder(agents)).toEqual(filesUnder(skill.dir));
       expect(readlinkSync(claude)).toBe(`../../.agents/skills/${skill.name}`);
-      expect(existsSync(join(claude, "SKILL.md"))).toBe(true);
-      expect(first.stdout).toContain(`✓ linked .agents/skills/${skill.name} -> `);
+      expect(first.stdout).toContain(`✓ copied .agents/skills/${skill.name}\n`);
       expect(first.stdout).toContain(
         `✓ linked .claude/skills/${skill.name} -> ../../.agents/skills/${skill.name}`,
       );
     }
+    expect(
+      existsSync(join(dir, ".agents/skills/oracles-design/references/laws.md")),
+      "nested reference files",
+    ).toBe(true);
 
     const again = runInit(dir);
     expect(again.exitCode).toBe(0);
     expect(again.stdout).not.toContain("✓");
-    expect(again.stdout).toContain("- skipped .agents/skills/writing (already linked)");
+    expect(again.stdout).toContain(
+      "- skipped .agents/skills/writing (matches the installed skill)",
+    );
     expect(again.stdout).toContain("- skipped .claude/skills/writing (already linked)");
+  });
 
-    const writing = join(dir, ".agents/skills/writing");
+  test("every shipped skill has front matter that strict YAML parsers read, a description under 1,024 characters, and only relative links that resolve", () => {
+    for (const skill of starshipSkills()) {
+      const text = readFileSync(join(skill.dir, "SKILL.md"), "utf8");
+      const [, frontMatter = ""] = text.split(/^---$/m);
+      const { name, description } = Schema.decodeUnknownSync(SkillFrontMatter)(
+        Bun.YAML.parse(frontMatter),
+      );
+      expect(name).toBe(skill.name);
+      expect(description.length, skill.name).toBeLessThan(1024);
+      for (const [file, content] of Object.entries(filesUnder(skill.dir))) {
+        for (const [, target = ""] of content.matchAll(/\]\((?!https?:|#)([^)#]+)[^)]*\)/g)) {
+          const path = join(skill.dir, file, "..", target);
+          expect(existsSync(path), `${skill.name}/${file} links ${target}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("init updates a Starship copy of another version, replaces a link elsewhere only with --force, and never replaces a skill Starship does not own", () => {
+    const dir = makeTempDir();
+    runInit(dir);
+    const agents = join(dir, ".agents/skills");
+    const design = join(agents, "oracles-design");
+    writeFileSync(join(design, "SKILL.md"), "# Old oracles-design for starship 0.1.0\n");
+    rmSync(join(design, "references/laws.md"));
+    writeFileSync(join(design, "references/retired.md"), "# Retired\n");
     const other = join(dir, "other-skill");
     mkdirSync(other);
-    rmSync(writing);
-    symlinkSync(other, writing);
-    const sunsets = join(dir, ".claude/skills/sunsets");
-    rmSync(sunsets);
-    mkdirSync(sunsets);
-    writeFileSync(join(sunsets, "SKILL.md"), "# local\n");
+    rmSync(join(agents, "writing"), { recursive: true });
+    symlinkSync("../../other-skill", join(agents, "writing"));
+    const own = join(dir, ".claude/skills/sunsets");
+    rmSync(own);
+    mkdirSync(own);
+    writeFileSync(join(own, "SKILL.md"), "# local\n");
 
-    const stale = runInit(dir);
-    expect(stale.stdout).toContain(
-      "- skipped .agents/skills/writing (already exists; pass --force to relink)",
+    const synced = runInit(dir);
+    expect(synced.stdout).toContain("✓ updated .agents/skills/oracles-design\n");
+    const shipped = starshipSkills().find((skill) => skill.name === "oracles-design")?.dir ?? "";
+    expect(filesUnder(design)).toEqual(filesUnder(shipped));
+    expect(synced.stdout).toContain(
+      "- skipped .agents/skills/writing (a symlink to ../../other-skill; pass --force to replace it)",
     );
-    expect(realpathSync(writing)).toBe(realpathSync(other));
-    expect(stale.stdout).toContain(
-      "- skipped .claude/skills/sunsets (a directory; remove it to link the Starship skill)",
-    );
+    expect(realpathSync(join(agents, "writing"))).toBe(realpathSync(other));
 
     const forced = runInit(dir, { force: true });
-    expect(forced.stdout).toContain("✓ relinked .agents/skills/writing -> ");
-    expect(realpathSync(writing)).toBe(
-      realpathSync(skills.find((skill) => skill.name === "writing")?.dir ?? ""),
+    expect(forced.stdout).toContain("✓ replaced the symlink .agents/skills/writing with a copy");
+    expect(lstatSync(join(agents, "writing")).isDirectory()).toBe(true);
+    expect(existsSync(other)).toBe(true);
+    for (const result of [synced, forced]) {
+      expect(result.stdout).toContain(
+        "- skipped .claude/skills/sunsets (not a Starship skill; rename or remove it to get the Starship one)",
+      );
+    }
+    expect(readFileSync(join(own, "SKILL.md"), "utf8")).toBe("# local\n");
+  });
+
+  test("init creates CLAUDE.md with the AGENTS.md import, and never writes through a CLAUDE.md that already loads AGENTS.md", () => {
+    const fresh = makeTempDir();
+    expect(runInit(fresh).stdout).toContain("✓ created CLAUDE.md\n");
+    expect(readFileSync(join(fresh, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+
+    const linked = makeTempDir();
+    writeFileSync(join(linked, "AGENTS.md"), "# Acme\n");
+    symlinkSync("AGENTS.md", join(linked, "CLAUDE.md"));
+    expect(runInit(linked).stdout).toContain("- skipped CLAUDE.md (AGENTS.md is already loaded)");
+    expect(runInit(linked, { force: true }).exitCode).toBe(0);
+    expect(readFileSync(join(linked, "AGENTS.md"), "utf8")).toContain("# <Project Name>");
+
+    const own = makeTempDir();
+    writeFileSync(join(own, "CLAUDE.md"), "# Claude notes\n");
+    expect(runInit(own).stdout).toContain(
+      "- skipped CLAUDE.md (already exists; pass --force to overwrite)",
     );
-    expect(forced.stdout).toContain(
-      "- skipped .claude/skills/sunsets (a directory; remove it to link the Starship skill)",
-    );
-    expect(readFileSync(join(sunsets, "SKILL.md"), "utf8")).toBe("# local\n");
+    expect(readFileSync(join(own, "CLAUDE.md"), "utf8")).toBe("# Claude notes\n");
   });
 
   test("check fails loudly on expired sunset and warns when warnDue is true", () => {
@@ -759,7 +824,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("check skips the sunsets, papercuts, tsconfig, context, prose, and deadcode checks that starship.config.ts declares no pack for", () => {
     const dir = makeTempDir();
-    linkStarshipSkills(dir, true);
+    syncStarshipSkills(dir, true);
     writeConfig(dir, { workspaces: { packages: {} }, packs: [{ pack: "boundaries" }] });
     writeFileSync(join(dir, "sunsets.yaml"), "not: [valid\n");
     writeFileSync(
@@ -776,7 +841,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(runDag(dir, "text", { today: "2026-06-01" }).exitCode).toBe(0);
 
     const declared = makeTempDir();
-    linkStarshipSkills(declared, true);
+    syncStarshipSkills(declared, true);
     writeConfig(declared, {
       workspaces: { packages: {} },
       packs: [{ pack: "core" }, { pack: "sunsets" }, { pack: "papercuts" }, { pack: "context" }],
@@ -795,7 +860,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("--only=context runs the context step alone, --only=prose runs the prose step alone, and a step no pack enables is refused", () => {
     const dir = makeTempDir();
-    linkStarshipSkills(dir, true);
+    syncStarshipSkills(dir, true);
     writeConfig(dir, {
       workspaces: { packages: {} },
       packs: [{ pack: "boundaries" }, { pack: "prose" }, { pack: "context" }],
@@ -825,7 +890,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("deadcode reports a file no entry reaches, and an active sunset whose waiveLint names the rule downgrades it to a warning", () => {
     const dir = makeTempDir();
-    linkStarshipSkills(dir, true);
+    syncStarshipSkills(dir, true);
     writeConfig(dir, {
       workspaces: { packages: { acme: { kind: "tooling" } } },
       packs: [{ pack: "boundaries" }, { pack: "deadCode" }, { pack: "sunsets" }],
@@ -874,7 +939,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("check, dag, and papercut triage read the files Starship.sunsets({ file }) and Starship.papercuts({ file }) name", () => {
     const dir = makeTempDir();
-    linkStarshipSkills(dir, true);
+    syncStarshipSkills(dir, true);
     writeConfig(dir, {
       ...APPS,
       packs: [

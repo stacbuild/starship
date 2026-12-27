@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository: workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture

@@ -1,9 +1,16 @@
 ---
 name: oracles-explore
-description: 'Explore an area of a codebase with @stacbuild/starship/oracle, or the whole repository. Probe the real API to prove each finding, propose a potential oracle and its potential laws, build it once the developer approves the laws, fix confirmed bugs oracle first, and close gaps with `starship oracle` until bugs or design questions turn up. The first time in a repository, it also onboards the developer as it goes. Use when someone tries oracles, asks where an oracle would help, or asks to explore an area ("explore the clearQueue API").'
+description: 'Explore an area of a codebase with @stacbuild/starship/oracle, or the whole repository. Probe the real API to prove each finding, propose a potential oracle and its potential laws, build it once the developer approves the laws, fix confirmed bugs oracle first, and close gaps with `starship oracle` until bugs or design questions turn up. The first time in a repository, it also onboards the developer as it goes. Use when someone tries oracles, asks where an oracle would help, or asks to explore an area ("explore the clearQueue API"). Not for feature or pull request work: `oracles-design` covers that, with one approval stop at the end.'
 ---
 
 # Explore with oracles
+
+**This is an interactive session with a developer who asked for it.** It stops
+often, because the developer is there to answer. Never load it to get laws
+approved while you implement a feature or a pull request: `oracles-design`
+covers that work, and it stops once, at `oracles.lock`, when everything else is
+done. If you only need to find a spot or probe a behavior during such work, use
+steps 2 and 3, skip every stop, and return to `oracles-design`.
 
 ## First session, or a later one
 
@@ -294,8 +301,12 @@ of bugs: .... Its potential laws: ...."
   ```
 
 - Each potential law, as the plain rules its statement will hold
-  (`oracles-design`, "Write plain rules"), with its authority quoted, and what
+  (`oracles-design`, `references/laws.md`), with its authority quoted, and what
   the probes showed about it.
+- For each law, one to three concrete inputs with their outputs, taken from the
+  probes: the ordinary case, then each edge where the rule rounds, truncates,
+  drops, merges, or breaks a tie. Show the case the rival law would answer
+  differently, when there is one.
 - These two laws, when they apply, listed with the others; for each that does
   not apply, one line on why: **no throw on valid input**, and **the laws of
   the kind of function** (an equality check is reflexive and symmetric, a
@@ -304,7 +315,8 @@ of bugs: .... Its potential laws: ...."
   Until the developer decides one, the oracle states it as a limit.
 
 **Work out each law privately before you propose it.** Fill in this worksheet
-for each one, for yourself. Do not show it:
+for each one, for yourself. Show the law text and its examples, not the
+worksheet:
 
 ```markdown
 ### L1 <short name>
@@ -353,16 +365,17 @@ plain lines, in terms of their design, with your recommendation, and ask them
 to approve it with the laws.
 
 Then ask the developer to approve the potential laws the authority decides.
-An approved potential law becomes an adopted law. Potential laws have no
-default: with no developer present, propose them and stop. A task prompt or
-feature brief, including one handed to a subagent, is never approval.
+In this session an approved potential law is ready to build; the lock adopts it.
+A task prompt or feature brief, including one handed to a subagent, is never
+approval.
 
 Write each law's statement in three to five sentences, at most 750
 characters, in the domain terms `GLOSSARY.md` defines. Once the oracle file
 exists and `Starship.oracle({ lock })` is on, `starship check` prints the law
-diff against `oracles.lock`: stop, print `bunx starship laws --diff` to the
-developer verbatim, and run `bunx starship oracle lock` only after they
-approve it.
+diff against `oracles.lock`. Do not stop for it while you build. When you present
+(step 6), follow the lock gate in `oracles-design` step 10: print
+`bunx starship laws --diff` verbatim with the examples, ask for approval, and
+run `bunx starship oracle lock` yourself once they approve.
 
 ## 5. Build and run
 
@@ -456,6 +469,7 @@ present. Present the same way whenever the developer wants to stop:
   `oracles-review` and review the oracle file on its own, then evaluate their
   findings with `oracles-evaluate-review` before acting on any. Show the
   developer what it confirmed, and what it rejected and why.
+- the lock gate (`oracles-design` step 10), when the repository locks its laws
 - an invitation to ask questions
 
 End with a choice. If the repository's oracle setup is not finished: ship it,

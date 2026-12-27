@@ -1,6 +1,7 @@
 import type { RuleMeta } from "../core/index.ts";
 import { bunVersionProblem } from "../lint/index.ts";
 import type { OracleIo } from "../oracle/runner.ts";
+import { skillDirectories } from "./skills.ts";
 
 export const FORMAT_RULE_META = {
   "starship/unformatted": {
@@ -41,7 +42,8 @@ export async function checkFormat(root: string): Promise<FormatRun> {
   if (unsupported !== undefined) {
     return { exitCode: 2, files: [], problem: unsupported };
   }
-  const child = Bun.spawn([process.execPath, ...FORMAT_ARGS], {
+  const ignored = skillDirectories(root).map((dir) => `--ignore-pattern=${dir}/**`);
+  const child = Bun.spawn([process.execPath, ...FORMAT_ARGS, ...ignored], {
     cwd: root,
     env: { ...process.env, BUN_BE_BUN: "1" },
     stdin: "ignore",

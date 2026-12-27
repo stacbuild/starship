@@ -1,6 +1,6 @@
 ---
 name: log-papercut
-description: Record unexpected repository friction (confusing APIs, stale docs, broken scripts, flaky tooling, or missing guardrails) into `papercuts.yaml` instead of silently building a workaround. Use whenever you hit surprising friction during a task.
+description: Record unexpected repository friction (confusing APIs, stale docs, broken scripts, flaky tooling, or missing guardrails) into `papercuts.yaml` instead of silently building a workaround. Use whenever you hit surprising friction during a task, including Starship friction such as a `starship check` error you worked around, a misleading finding, or a skill that was wrong or hard to follow.
 ---
 
 # Log Papercut
@@ -9,6 +9,17 @@ When you encounter unexpected friction in the repository (a confusing API,
 stale doc, awkward test setup, broken script, or a gap where a lint rule or
 helper would have saved time), **do not** silently leave an inline workaround
 comment or swallow the annoyance.
+
+## Log one when any of these happened
+
+- `starship check`, `lint`, or `oracle` failed, and you got past it with a
+  workaround instead of the fix `starship explain` names.
+- A finding, a rule message, or a skill was wrong, unclear, or contradicted
+  another one.
+- You tried the same command or fix three times before it worked.
+
+Check this list once before you finish a task. One entry takes a minute, and
+`papercuts.yaml` never blocks a pull request.
 
 ## What belongs here vs. elsewhere
 

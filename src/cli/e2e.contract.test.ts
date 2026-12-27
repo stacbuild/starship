@@ -8,7 +8,7 @@ import { discoverWorkspaces, listRepoFiles } from "../dag/index.ts";
 import { apiTargets, unionTargets } from "./e2e-targets.ts";
 import { checkE2e, e2eSection } from "./e2e.ts";
 import { enabledCheckSteps, runCli } from "./index.ts";
-import { linkStarshipSkills } from "./skills.ts";
+import { syncStarshipSkills } from "./skills.ts";
 
 const dirs: Array<string> = [];
 
@@ -581,7 +581,7 @@ describe("starship check e2e", () => {
       "packages/e2e/package.json": manifest("@x/e2e", { test: "bun test --retry 2" }),
       "starship.config.ts": `export default ${JSON.stringify(config, null, 2)};\n`,
     });
-    linkStarshipSkills(dir, true);
+    syncStarshipSkills(dir, true);
     const result = runCli(["check", "--only=e2e"], dir);
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toStartWith(

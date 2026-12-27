@@ -19,8 +19,8 @@ bun add --dev --exact @stacbuild/starship
 bunx starship init
 ```
 
-`init` writes any missing `starship.config.ts`, context docs, and ledgers, and links
-the Starship skills into `.agents/skills/` and `.claude/skills/`.
+`init` writes any missing `starship.config.ts`, context docs, `CLAUDE.md`, and ledgers, and copies
+the Starship skills into `.agents/skills/`, linked from `.claude/skills/`. Commit both, and run `init` again after each upgrade.
 
 ## Quick start
 
@@ -64,13 +64,13 @@ starship/no-junk-drawer-files
 
 ## Use with a coding agent
 
-`init` links ten skills: `starship-architecture`, `starship-effect`, `writing`, `sunsets`, `log-papercut`, `oracles-explore`,
+`init` copies ten skills: `starship-architecture`, `starship-effect`, `writing`, `sunsets`, `log-papercut`, `oracles-explore`,
 `oracles-design`, `oracles-review`, `oracles-evaluate-review`, and `oracles-setup`. Paste this prompt to start:
 
 ```text
 Read AGENTS.md and the starship-architecture skill, then run `bunx starship next` and do what it prints: fix the
 setup, cluster, or rung it names, run its verify command, and run `bunx starship next` again until it exits 0. Stop
-and ask me at every human gate. Never relax a rule or edit oracles.lock to make a check pass.
+and ask me at every human gate; once I approve the laws, run `bunx starship oracle lock` yourself. Never relax a rule or edit oracles.lock to make a check pass.
 ```
 
 `starship next` ranks every finding into clusters and, once the checks pass, names the next rung of the

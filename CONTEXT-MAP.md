@@ -71,7 +71,7 @@ repository and Bun runs. [docs/reference/cli.md](docs/reference/cli.md#the-bun-e
 
 | Path | Contents |
 | :--- | :--- |
-| [skills/](skills/) | agent skills `starship init` links into host repositories |
+| [skills/](skills/) | agent skills `starship init` copies into host repositories |
 | [templates/](templates/) | starter files `starship init` copies |
 | [schemas/](schemas/) | JSON Schemas generated from the ledger Effect Schemas |
 | [tsconfig/](tsconfig/) | the strict presets behind `@stacbuild/starship/tsconfig.json` and the `@effect/tsgo` presets behind `@stacbuild/starship/effect/tsconfig.json`, which extend them |

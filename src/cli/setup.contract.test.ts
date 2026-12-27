@@ -6,16 +6,15 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   rmSync,
   symlinkSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Result } from "effect";
 import { INIT_TEMPLATE_PLACEHOLDERS } from "../context/index.ts";
+import { runFormatCheck } from "./format.ts";
 import { checkSetup, parseCheckArgs, runCheck, runCheckCommand, runCli, runInit } from "./index.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
@@ -27,11 +26,16 @@ afterEach(() => {
   }
 });
 
-function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "starship-setup-"));
+function makeBareRepo(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
   mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
   symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
+  return dir;
+}
+
+function makeRepo(): string {
+  const dir = makeBareRepo("starship-setup-");
   runInit(dir);
   writeFileSync(
     join(dir, "AGENTS.md"),
@@ -104,66 +108,134 @@ describe("setup self-check and unified check command", () => {
     expect(papercuts).not.toContain("/.bun/");
   });
 
-  test("skills link through stable node_modules path and survive .claude/skills symlinked to .agents/skills", () => {
-    const dir = makeRepo();
-    expect(readlinkSync(join(dir, ".agents/skills/writing"))).toBe(
-      "../../node_modules/@stacbuild/starship/skills/writing",
-    );
-
-    const shared = mkdtempSync(join(tmpdir(), "starship-shared-skills-"));
-    dirs.push(shared);
-    mkdirSync(join(shared, "node_modules/@stacbuild"), { recursive: true });
-    symlinkSync(PACKAGE_ROOT, join(shared, "node_modules/@stacbuild/starship"), "dir");
+  test("setup accepts copies when .claude/skills links to .agents/skills or .agents/skills links to another directory of the repository", () => {
+    const shared = makeBareRepo("starship-shared-skills-");
     mkdirSync(join(shared, ".agents/skills"), { recursive: true });
     mkdirSync(join(shared, ".claude"), { recursive: true });
     symlinkSync("../.agents/skills", join(shared, ".claude/skills"), "dir");
+    const dangling = makeBareRepo("starship-dangling-shared-");
+    mkdirSync(join(dangling, ".claude"), { recursive: true });
+    symlinkSync("../.agents/skills", join(dangling, ".claude/skills"), "dir");
+    const deep = makeBareRepo("starship-deep-skills-");
+    mkdirSync(join(deep, "tools/ai/skills"), { recursive: true });
+    mkdirSync(join(deep, ".agents"), { recursive: true });
+    symlinkSync("../tools/ai/skills", join(deep, ".agents/skills"), "dir");
 
-    expect(runInit(shared).exitCode).toBe(0);
-    expect(runInit(shared, { force: true }).exitCode).toBe(0);
-    expect(lstatSync(join(shared, ".agents/skills/writing")).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(join(shared, ".agents/skills/writing"))).toBe(
-      "../../node_modules/@stacbuild/starship/skills/writing",
-    );
-    expect(checkSetup(shared)).toMatchObject({ blocksAll: false, findings: [] });
+    for (const dir of [shared, dangling, deep]) {
+      expect(runInit(dir).exitCode).toBe(0);
+      expect(runInit(dir, { force: true }).exitCode).toBe(0);
+      expect(lstatSync(join(dir, ".agents/skills/writing")).isDirectory()).toBe(true);
+      expect(existsSync(join(dir, ".claude/skills/writing/SKILL.md"))).toBe(true);
+      expect(checkSetup(dir)).toMatchObject({ blocksAll: false, findings: [] });
+    }
+    expect(existsSync(join(deep, "tools/ai/skills/oracles-design/references/laws.md"))).toBe(true);
+    expect(readFileSync(join(deep, ".prettierignore"), "utf8")).toContain("\n/tools/ai/skills/\n");
+  });
 
-    const danglingShared = mkdtempSync(join(tmpdir(), "starship-dangling-shared-"));
-    dirs.push(danglingShared);
-    mkdirSync(join(danglingShared, "node_modules/@stacbuild"), { recursive: true });
-    symlinkSync(PACKAGE_ROOT, join(danglingShared, "node_modules/@stacbuild/starship"), "dir");
-    mkdirSync(join(danglingShared, ".claude"), { recursive: true });
-    symlinkSync("../.agents/skills", join(danglingShared, ".claude/skills"), "dir");
-    expect(runInit(danglingShared, { force: true }).exitCode).toBe(0);
-    expect(readlinkSync(join(danglingShared, ".agents/skills/writing"))).toBe(
-      "../../node_modules/@stacbuild/starship/skills/writing",
-    );
-    expect(existsSync(join(danglingShared, ".agents/skills/writing/SKILL.md"))).toBe(true);
-    expect(checkSetup(danglingShared)).toMatchObject({ blocksAll: false, findings: [] });
+  test("setup names each legacy symlink into node_modules once, and init without --force turns them into copies that survive without node_modules", () => {
+    const dir = makeRepo();
+    for (const skill of readdirSync(join(PACKAGE_ROOT, "skills"))) {
+      const path = join(dir, ".agents/skills", skill);
+      rmSync(path, { recursive: true });
+      symlinkSync(`../../node_modules/@stacbuild/starship/skills/${skill}`, path, "dir");
+    }
+    const legacy = checkSetup(dir).findings;
+    expect(legacy).toHaveLength(10);
+    expect(legacy.at(-1)).toMatchObject({
+      rule: "starship/skill-copies",
+      file: ".agents/skills/writing",
+      detail:
+        ".agents/skills/writing is a symlink into the installed package, so it is broken in a checkout without node_modules",
+    });
+    const agents = readFileSync(join(dir, "AGENTS.md"), "utf8");
 
-    const deepDir = mkdtempSync(join(tmpdir(), "starship-deep-skills-"));
-    dirs.push(deepDir);
-    mkdirSync(join(deepDir, "node_modules/@stacbuild"), { recursive: true });
-    symlinkSync(PACKAGE_ROOT, join(deepDir, "node_modules/@stacbuild/starship"), "dir");
-    mkdirSync(join(deepDir, "tools/ai/skills"), { recursive: true });
-    mkdirSync(join(deepDir, ".agents"), { recursive: true });
-    symlinkSync("../tools/ai/skills", join(deepDir, ".agents/skills"), "dir");
-    expect(runInit(deepDir).exitCode).toBe(0);
-    expect(readlinkSync(join(deepDir, ".agents/skills/writing"))).toBe(
-      "../../../node_modules/@stacbuild/starship/skills/writing",
+    rmSync(join(dir, "node_modules/@stacbuild/starship"));
+    expect(checkSetup(dir).findings).toHaveLength(10);
+    expect(runInit(dir).stdout).toContain(
+      "✓ replaced the symlink .agents/skills/writing with a copy",
     );
-    expect(existsSync(join(deepDir, ".agents/skills/writing/SKILL.md"))).toBe(true);
-    expect(checkSetup(deepDir)).toMatchObject({ blocksAll: false, findings: [] });
+    expect(checkSetup(dir).findings).toEqual([]);
+    expect(existsSync(join(dir, ".claude/skills/oracles-design/references/laws.md"))).toBe(true);
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toBe(agents);
+  });
 
-    unlinkSync(join(deepDir, ".agents/skills/writing"));
-    symlinkSync(
-      "../../node_modules/@stacbuild/starship/skills/writing",
-      join(deepDir, ".agents/skills/writing"),
-      "dir",
-    );
-    expect(checkSetup(deepDir).findings.length).toBeGreaterThan(0);
-    expect(runInit(deepDir, { force: true }).stdout).toContain(
-      "✓ relinked .agents/skills/writing -> ../../../node_modules/@stacbuild/starship/skills/writing",
-    );
-    expect(checkSetup(deepDir)).toMatchObject({ blocksAll: false, findings: [] });
+  test("setup reports missing, edited, extra, and foreign skill files, and reads CRLF checkouts as equal", () => {
+    const dir = makeRepo();
+    const agents = join(dir, ".agents/skills");
+    const writing = join(agents, "writing/SKILL.md");
+    writeFileSync(writing, readFileSync(writing, "utf8").replaceAll("\n", "\r\n"));
+    expect(checkSetup(dir).findings).toEqual([]);
+
+    writeFileSync(join(agents, "sunsets/SKILL.md"), "# starship sunsets, edited\n");
+    writeFileSync(join(agents, "oracles-design/references/extra.md"), "# Extra\n");
+    rmSync(join(agents, "oracles-setup"), { recursive: true });
+    writeFileSync(join(agents, "log-papercut/SKILL.md"), "# Ours\n");
+    expect(checkSetup(dir).findings.map(({ detail }) => detail)).toEqual([
+      ".agents/skills/log-papercut is not the Starship skill of that name; rename or remove it, then run `bunx starship init`",
+      ".agents/skills/oracles-design differs from the installed @stacbuild/starship: references/extra.md is not a file of the installed skill",
+      "missing Starship skill .agents/skills/oracles-setup",
+      ".agents/skills/sunsets differs from the installed @stacbuild/starship: SKILL.md differs",
+    ]);
+  });
+
+  test("setup asks for a CLAUDE.md that loads AGENTS.md, by import or by symlink", () => {
+    const dir = makeRepo();
+    const claude = join(dir, "CLAUDE.md");
+    const details = () => checkSetup(dir).findings.map(({ rule, detail }) => `${rule}: ${detail}`);
+    expect(details()).toEqual([]);
+    rmSync(claude);
+    expect(details()).toEqual([
+      "starship/claude-md: missing CLAUDE.md with the line `@AGENTS.md`, so Claude Code never loads AGENTS.md",
+    ]);
+    writeFileSync(claude, "# Claude notes, see docs/AGENTS.md\n");
+    expect(details()).toEqual([
+      "starship/claude-md: CLAUDE.md does not import AGENTS.md, so Claude Code never loads it; add the line `@AGENTS.md`",
+    ]);
+    writeFileSync(claude, "# Claude notes\n\n@./AGENTS.md\n");
+    expect(details()).toEqual([]);
+    rmSync(claude);
+    symlinkSync("AGENTS.md", claude);
+    expect(details()).toEqual([]);
+    rmSync(claude);
+    writeFileSync(join(dir, ".claude/CLAUDE.md"), "@../AGENTS.md\n");
+    expect(details()).toEqual([]);
+  });
+
+  test("the format step skips unformatted Markdown under .agents/skills and .claude/skills, and init keeps a plain bun fmt out of them", async () => {
+    const dir = makeRepo();
+    const unformatted = "# Vendored\n\n*  one\n*  two\n";
+    for (const file of [".agents/skills/blood/SKILL.md", ".claude/skills/local/notes/a.md"]) {
+      mkdirSync(join(dir, file, ".."), { recursive: true });
+      writeFileSync(join(dir, file), unformatted);
+    }
+    Bun.spawnSync([process.execPath, "fmt", "--no-script"], { cwd: dir });
+    expect(readFileSync(join(dir, ".agents/skills/blood/SKILL.md"), "utf8")).toBe(unformatted);
+    expect(checkSetup(dir).findings).toEqual([]);
+
+    rmSync(join(dir, ".prettierignore"));
+    const skipped = captureIo();
+    expect(await runFormatCheck(dir, skipped.io)).toBe(0);
+    writeFileSync(join(dir, "notes.md"), unformatted);
+    const own = captureIo();
+    expect(await runFormatCheck(dir, own.io)).toBe(1);
+    expect(own.stdout()).toContain("✗ format: 1 file(s) need formatting");
+    expect(own.stdout()).toContain("    notes.md\n");
+  });
+
+  test("init appends the skill directories to .prettierignore once, and writes none when bunfig.toml already ignores Markdown", () => {
+    const own = makeBareRepo("starship-ignore-own-");
+    writeFileSync(join(own, ".prettierignore"), "dist");
+    expect(runInit(own).stdout).toContain("✓ updated .prettierignore");
+    const written = readFileSync(join(own, ".prettierignore"), "utf8");
+    expect(written).toStartWith("dist\n# Agent skills");
+    expect(written).toEndWith("\n/.agents/skills/\n/.claude/skills/\n");
+    runInit(own);
+    expect(readFileSync(join(own, ".prettierignore"), "utf8")).toBe(written);
+
+    const covered = makeBareRepo("starship-ignore-covered-");
+    writeFileSync(join(covered, "bunfig.toml"), '[fmt]\nignorePatterns = ["**/*.md"]\n');
+    runInit(covered);
+    expect(existsSync(join(covered, ".prettierignore"))).toBe(false);
   });
 
   test("detects stale Oxlint configs, bunfig [lint], bad skill links, invalid oxlint rules, ledger placeholders, and scoped blocking", () => {
@@ -184,7 +256,7 @@ describe("setup self-check and unified check command", () => {
     ]);
     rmSync(join(dir, "bunfig.toml"));
 
-    unlinkSync(join(dir, ".agents/skills/writing"));
+    rmSync(join(dir, ".agents/skills/writing"), { recursive: true });
     symlinkSync(
       join(dir, "node_modules/@stacbuild/starship/skills/gone"),
       join(dir, ".agents/skills/gone"),
@@ -192,7 +264,7 @@ describe("setup self-check and unified check command", () => {
     const skillIssues = checkSetup(dir);
     expect(
       skillIssues.findings.some((f) =>
-        f.detail.includes("missing skill symlink .agents/skills/writing"),
+        f.detail.includes("missing Starship skill .agents/skills/writing"),
       ),
     ).toBe(true);
     expect(

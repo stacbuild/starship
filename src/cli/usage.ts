@@ -18,7 +18,7 @@ export const USAGE = [
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
   "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",
   "  papercut triage                       Group open papercuts by area",
-  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, starter docs and ledgers, and link Starship's skills into .agents/skills and .claude/skills",
+  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, starter docs and ledgers, and copy Starship's skills into .agents/skills, linked from .claude/skills",
   "",
   "Options:",
   "  -h, --help                            Print this usage, or the usage of the command before it",
@@ -68,11 +68,11 @@ export const COMMAND_USAGE: Readonly<Record<UsageCommand, string>> = {
   init: [
     "Usage: starship init [--force]",
     "",
-    "Write each missing starship.config.ts, starter doc, and ledger, and link Starship's skills into",
-    ".agents/skills and .claude/skills.",
+    "Write each missing starship.config.ts, starter doc, and ledger, and copy Starship's skills into",
+    ".agents/skills, linked from .claude/skills. Run it again after each upgrade.",
     "",
     "Options:",
-    "  --force             Overwrite the files that exist and relink the skills",
+    "  --force             Overwrite the files that exist and replace skill symlinks to other places",
     HELP_OPTION,
   ].join("\n"),
   lint: [

@@ -1,12 +1,5 @@
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-} from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { Result } from "effect";
 import type { RuleMeta, StarshipConfig } from "../core/index.ts";
 import {
@@ -21,15 +14,11 @@ import {
   decodeOxlintRules,
   LEGACY_OXLINT_CONFIGS,
 } from "../lint/index.ts";
+import { agentsImportProblem, CLAUDE_FILE } from "./agents-import.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkPlan } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
-import {
-  AGENTS_SKILLS_DIR,
-  CLAUDE_SKILLS_DIR,
-  skillDirsAreShared,
-  starshipSkills,
-} from "./skills.ts";
+import { skillProblems } from "./skills.ts";
 
 const LEDGER_SCHEMA_PLACEHOLDERS: ReadonlyArray<string> = [
   "__STARSHIP_SUNSETS_SCHEMA__",
@@ -79,22 +68,37 @@ export const SETUP_RULE_META = {
       fixed: "[lint] removed from bunfig.toml",
     },
   },
-  "starship/skills-links": {
-    id: "starship/skills-links",
-    why: "Linked skills in .agents/skills and .claude/skills keep coding agents aligned with the installed @stacbuild/starship version.",
+  "starship/skill-copies": {
+    id: "starship/skill-copies",
+    why: "Agents read .agents/skills and .claude/skills before anyone runs bun install, so the repository commits real copies of the skills, and each copy must match the installed @stacbuild/starship version.",
     ways: [
       {
         safety: "safe",
-        text: "Run `bunx starship init` (or `bunx starship init --force` to fix wrong targets).",
+        text: "Run `bunx starship init` and commit .agents/skills and .claude/skills. It writes missing skills, updates copies of another version, and replaces symlinks into node_modules.",
       },
       {
-        safety: "safe",
-        text: "Remove any broken symlink pointing into @stacbuild/starship/skills.",
+        safety: "care",
+        text: "Move your own edits to a Starship skill into a skill with another name, since init overwrites the copy.",
       },
     ],
     example: {
-      finding: "missing skill symlink .agents/skills/writing",
-      fixed: "bunx starship init links every shipped Starship skill",
+      finding:
+        ".agents/skills/writing is a symlink into the installed package, so it is broken in a checkout without node_modules",
+      fixed: ".agents/skills/writing/SKILL.md committed, equal to the installed skill",
+    },
+  },
+  "starship/claude-md": {
+    id: "starship/claude-md",
+    why: "Claude Code loads CLAUDE.md, so a repository whose rules live in AGENTS.md needs a CLAUDE.md that imports it.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Run `bunx starship init` to create CLAUDE.md, or add the line `@AGENTS.md` to the CLAUDE.md you have.",
+      },
+    ],
+    example: {
+      finding: "missing CLAUDE.md with the line `@AGENTS.md`, so Claude Code never loads AGENTS.md",
+      fixed: "CLAUDE.md contains @AGENTS.md",
     },
   },
   "starship/ledger-schema-placeholder": {
@@ -232,90 +236,28 @@ function bunfigLintFindings(
   return findings;
 }
 
-function skillLinkFindings(root: string): ReadonlyArray<SetupFinding> {
-  const findings: Array<SetupFinding> = [];
-  const meta = SETUP_RULE_META["starship/skills-links"];
-  const shipped = starshipSkills();
-  const shippedNames = new Set(shipped.map((skill) => skill.name));
-  const bases = skillDirsAreShared(root)
-    ? [AGENTS_SKILLS_DIR]
-    : [AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR];
+function skillFindings(root: string): ReadonlyArray<SetupFinding> {
+  return skillProblems(root).map((problem) => ({
+    rule: "starship/skill-copies",
+    ...problem,
+    blocks: "none",
+    meta: SETUP_RULE_META["starship/skill-copies"],
+  }));
+}
 
-  for (const skill of shipped) {
-    const expected = realpathSync(skill.dir);
-    for (const base of bases) {
-      const rel = `${base}/${skill.name}`;
-      const full = join(root, rel);
-      const stat = lstatSync(full, { throwIfNoEntry: false });
-      if (stat === undefined) {
-        findings.push({
-          rule: "starship/skills-links",
-          file: rel,
-          detail: `missing skill symlink ${rel}`,
+function agentsImportFindings(root: string): ReadonlyArray<SetupFinding> {
+  const detail = agentsImportProblem(root);
+  return detail === undefined
+    ? []
+    : [
+        {
+          rule: "starship/claude-md",
+          file: CLAUDE_FILE,
+          detail,
           blocks: "none",
-          meta,
-        });
-        continue;
-      }
-      if (!stat.isSymbolicLink()) {
-        findings.push({
-          rule: "starship/skills-links",
-          file: rel,
-          detail: `${rel} is not a symlink`,
-          blocks: "none",
-          meta,
-        });
-        continue;
-      }
-      let resolved: string | undefined;
-      try {
-        resolved = realpathSync(full);
-      } catch {
-        resolved = undefined;
-      }
-      if (resolved !== expected || !existsSync(join(full, "SKILL.md"))) {
-        findings.push({
-          rule: "starship/skills-links",
-          file: rel,
-          detail: `${rel} does not point to the installed @stacbuild/starship skill ${skill.name}`,
-          blocks: "none",
-          meta,
-        });
-      }
-    }
-  }
-
-  for (const base of bases) {
-    const dir = join(root, base);
-    if (!existsSync(dir)) {
-      continue;
-    }
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (shippedNames.has(entry.name)) {
-        continue;
-      }
-      const full = join(dir, entry.name);
-      const stat = lstatSync(full, { throwIfNoEntry: false });
-      if (stat?.isSymbolicLink() !== true) {
-        continue;
-      }
-      const target = readlinkSync(full).replaceAll("\\", "/");
-      if (
-        (target.includes("@stacbuild/starship/skills/") || target.includes("/starship/skills/")) &&
-        !existsSync(full)
-      ) {
-        findings.push({
-          rule: "starship/skills-links",
-          file: relative(root, full).replaceAll("\\", "/"),
-          detail: `broken Starship skill symlink ${base}/${entry.name} -> ${target}`,
-          blocks: "none",
-          meta,
-        });
-      }
-    }
-  }
-
-  return findings;
+          meta: SETUP_RULE_META["starship/claude-md"],
+        },
+      ];
 }
 
 function oxlintPackFindings(config: StarshipConfig): ReadonlyArray<SetupFinding> {
@@ -426,7 +368,7 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
   findings.push(...staleOxlintFindings(root, dirs), ...bunfigLintFindings(root, dirs));
 
   if (options.checkSkills !== false && !isSelfRepo(root)) {
-    findings.push(...skillLinkFindings(root));
+    findings.push(...skillFindings(root), ...agentsImportFindings(root));
   }
 
   findings.push(

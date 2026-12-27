@@ -47,6 +47,7 @@ import {
   typecheckFindings,
   withGuards,
 } from "./next-findings.ts";
+import { CLAUDE_FILE } from "./agents-import.ts";
 import { formatNextError, formatNextText } from "./objective-text.ts";
 import { starshipVersion } from "./package-root.ts";
 import { declaresOracle } from "./packs.ts";
@@ -132,7 +133,9 @@ const SETUP_COMMANDS: Partial<Record<SetupRuleId, (session: Session) => Readonly
           "bunx starship init",
         ],
   "starship/bun-version": () => ["bun upgrade"],
-  "starship/skills-links": () => ["bunx starship init"],
+  "starship/skill-copies": () => ["bunx starship init"],
+  "starship/claude-md": ({ root }) =>
+    existsSync(join(root, CLAUDE_FILE)) ? [] : ["bunx starship init"],
 };
 
 function parseNextArgs(args: ReadonlyArray<string>): Result.Result<NextFlags, string> {

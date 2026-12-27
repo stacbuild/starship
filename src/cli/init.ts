@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, STARSHIP_CONFIG_FILE } from "../dag/index.ts";
+import { CLAUDE_FILE, claudeLoadsAgents } from "./agents-import.ts";
+import { ignoreSkillDirectories } from "./formatter-ignore.ts";
 import { PACKAGE_ROOT, SCHEMAS_DIR } from "./package-root.ts";
 import type { CliResult } from "./result.ts";
-import { linkStarshipSkills } from "./skills.ts";
+import { syncStarshipSkills } from "./skills.ts";
 
 export type RunInitOptions = {
   readonly force?: boolean;
@@ -96,6 +98,7 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
   },
   { dest: STARSHIP_CONFIG_FILE, render: declareWorkspaces },
   { dest: "AGENTS.md", render: verbatim },
+  { dest: CLAUDE_FILE, render: verbatim },
   { dest: "CONTEXT-MAP.md", render: verbatim },
   { dest: "GLOSSARY.md", render: verbatim },
 ];
@@ -105,6 +108,10 @@ export function runInit(root: string, options: RunInitOptions = {}): CliResult {
   let created = 0;
   for (const target of TEMPLATE_TARGETS) {
     const destPath = join(root, target.dest);
+    if (target.dest === CLAUDE_FILE && claudeLoadsAgents(root)) {
+      lines.push(`- skipped ${target.dest} (AGENTS.md is already loaded)`);
+      continue;
+    }
     if (existsSync(destPath) && options.force !== true) {
       lines.push(`- skipped ${target.dest} (already exists; pass --force to overwrite)`);
       continue;
@@ -121,7 +128,7 @@ export function runInit(root: string, options: RunInitOptions = {}): CliResult {
       `✓ created ${target.dest}${rendered.note === undefined ? "" : ` (${rendered.note})`}`,
     );
   }
-  lines.push(...linkStarshipSkills(root, options.force === true));
+  lines.push(...syncStarshipSkills(root, options.force === true), ...ignoreSkillDirectories(root));
   if (created > 0) {
     lines.push(FORMAT_NOTE);
   }

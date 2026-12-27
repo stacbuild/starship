@@ -23,11 +23,23 @@ bunx starship init
 | :--- | :--- |
 | `starship.config.ts` | Every discovered workspace, declared as kind `tooling`; the seven pyramid packs (`boundaries`, `tsconfig`, `lintBugs`, `lintStyle`, `deadCode`, `testing`, `prose`); and the `sunsets`, `papercuts`, and `context` packs |
 | `AGENTS.md`, `CONTEXT-MAP.md`, `GLOSSARY.md` | Context-plane starters that `Starship.context()` checks |
+| `CLAUDE.md` | The line `@AGENTS.md`, so Claude Code loads `AGENTS.md` |
 | `sunsets.yaml`, `papercuts.yaml` | Empty ledgers with their schema comments |
 
-It also links the ten Starship skills into `.agents/skills/` and `.claude/skills/`. The links point
-into the installed package, so agents read the skills of the version you installed. Keep both
-directories out of `.gitignore` so every checkout has the links.
+It also copies the ten Starship skills into `.agents/skills/` and links each one from
+`.claude/skills/`. Commit both directories, so agents find the skills in a fresh worktree before
+`bun install` runs. `starship check` fails when a copy differs from the installed version: after
+each upgrade of `@stacbuild/starship`, run `bunx starship init` again and commit the result.
+
+The format step skips both directories. Unless `bunfig.toml` already ignores their Markdown, `init`
+also lists them in `.prettierignore`, so a plain `bun fmt` leaves the copies alone.
+
+### Upgrade from symlinked skills
+
+Starship 0.9.1 and earlier linked the skills into `node_modules`, and `starship check` now reports
+each of those links as `starship/skill-copies`. Run `bunx starship init` once, without `--force`:
+it replaces each link with a copy, adds `CLAUDE.md` when it is missing, and keeps every file you
+already have. Then commit `.agents/skills`, `.claude/skills`, and `CLAUDE.md`.
 
 Run `bun fmt` once: `starship check` fails on an unformatted file. To leave files out, list them in
 `ignorePatterns` of the `[fmt]` section in `bunfig.toml`.

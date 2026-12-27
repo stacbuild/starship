@@ -54,15 +54,16 @@ For each confirmed behavioral finding, decide which kind it is.
   generator dimension, a missing history or timing, a missing observation, an
   unreached path, a driver seam, a check that passes when it should fail, or a
   production defect against an adopted law.
-- **A law change: present it and wait.** The finding questions what is
-  promised: a new law, a narrower or revised law, a new checkpoint, an
-  obligation on a collaborator, two laws in conflict, or a rule with no
-  authority. Give the developer the candidate law and its rival, the evidence,
-  what each choice changes for callers, and your recommendation.
+- **A law change: write it, and present it at the lock gate.** The finding
+  questions what is promised: a new law, a narrower or revised law, a new
+  checkpoint, an obligation on a collaborator, two laws in conflict, or a rule
+  with no authority. Take the reading the evidence supports, finish the other
+  findings, and stop once at the end (`oracles-design` step 10) with the law
+  diff, the rival law, the evidence, and what each choice changes for callers.
 
-A finding can contain both. Fix the enforcement part, and present the law
-question. An enforcement gap reuses the adopted law, so `oracles-design` step 1
-does not stop for it. Name the law in the ledger and the evidence.
+A finding can contain both. Fix the enforcement part first. It reuses the
+adopted law, so it needs no approval. Name the law in the ledger and the
+evidence.
 
 ## 3. Plan the oracle changes for the whole review
 
