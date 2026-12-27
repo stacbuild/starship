@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/stacbuild/starship/compare/starship-v0.9.0...starship-v0.9.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **oracle:** skip unrelated oracle baselines on --source and --only ([#140](https://github.com/stacbuild/starship/issues/140)) ([2332b2c](https://github.com/stacbuild/starship/commit/2332b2cfbc62d3fe25b1956c3502dce4fc02e9cf))
+
 ## [0.9.0](https://github.com/stacbuild/starship/compare/starship-v0.8.0...starship-v0.9.0) (2026-12-27)
 
 
