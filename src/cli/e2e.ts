@@ -12,6 +12,7 @@ import type {
 import { formatCliFinding, isE2eFile, isProductionFile, isTestkitFile } from "../core/index.ts";
 import { DAG_RULE_META, ownerDir } from "../dag/index.ts";
 import { LINT_RULE_META } from "../lint/index.ts";
+import { ciRunsE2e, isCiWorkflow } from "./e2e-ci.ts";
 import type { E2eUsage, SourceFile } from "./e2e-targets.ts";
 import {
   apiTargets,
@@ -55,6 +56,21 @@ export const E2E_RULE_META = {
       fixed: "coverage.exempt no longer lists admin.ticketFairyEvent",
     },
   },
+  "starship/e2e-not-in-ci": {
+    id: "starship/e2e-not-in-ci",
+    why: "The e2e step counts the targets E2E files name and never runs a browser, so without a CI step that runs the E2E tests a broken page passes every check.",
+    ways: [
+      {
+        safety: "care",
+        text: "Add a CI step that runs the E2E workspace's tests against a running stack, such as `bun --cwd tooling/e2e run e2e` or `e2e run`.",
+      },
+    ],
+    example: {
+      finding:
+        "no step in .github/workflows/ci.yml runs the tests of E2E workspace @acme/e2e, so they pass only when someone runs them by hand",
+      fixed: "- run: bun --cwd tooling/e2e run e2e",
+    },
+  },
 } satisfies { readonly [id: string]: RuleMeta };
 
 export type E2eReport = {
@@ -64,6 +80,7 @@ export type E2eReport = {
   readonly covered: number;
   readonly exempt: number;
   readonly findings: ReadonlyArray<PolicyFinding>;
+  readonly warnings: ReadonlyArray<PolicyFinding>;
 };
 
 type Target = {
@@ -78,9 +95,11 @@ type CoverageReport = {
   readonly findings: ReadonlyArray<PolicyFinding>;
 };
 
-const Manifest = Schema.Struct({
-  scripts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-});
+const Scripts = Schema.Record(Schema.String, Schema.String);
+
+type Scripts = typeof Scripts.Type;
+
+const Manifest = Schema.Struct({ scripts: Schema.optionalKey(Scripts) });
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest));
 
@@ -106,13 +125,16 @@ function configFinding(detail: string): PolicyFinding {
   };
 }
 
-function scriptFindings(root: string, workspace: CompiledWorkspace): ReadonlyArray<PolicyFinding> {
-  const file = posix.join(workspace.dir, "package.json");
-  const scripts = Option.match(decodeManifest(readText(root, file)), {
+function scriptsOf(root: string, dir: string): Scripts {
+  return Option.match(decodeManifest(readText(root, posix.join(dir, "package.json"))), {
     onNone: () => ({}),
     onSome: (manifest) => manifest.scripts ?? {},
   });
-  return Object.entries(scripts).flatMap(([name, script]) =>
+}
+
+function scriptFindings(root: string, workspace: CompiledWorkspace): ReadonlyArray<PolicyFinding> {
+  const file = posix.join(workspace.dir, "package.json");
+  return Object.entries(scriptsOf(root, workspace.dir)).flatMap(([name, script]) =>
     [...script.matchAll(RETRY_FLAG)].flatMap((match) => {
       const flag = match[1] ?? "";
       const allowed = flag === "repeat-each" ? "1" : "0";
@@ -127,6 +149,32 @@ function scriptFindings(root: string, workspace: CompiledWorkspace): ReadonlyArr
             },
           ];
     }),
+  );
+}
+
+function ciWarnings(
+  root: string,
+  workspaces: ReadonlyArray<CompiledWorkspace>,
+  files: ReadonlyArray<string>,
+): ReadonlyArray<PolicyFinding> {
+  const workflows = files.filter(isCiWorkflow);
+  const [first] = workflows;
+  if (first === undefined) {
+    return [];
+  }
+  const texts = workflows.map((file) => readText(root, file));
+  const rootScripts = scriptsOf(root, ".");
+  return workspaces.flatMap(({ name, dir }) =>
+    ciRunsE2e(texts, rootScripts, { name, dir, scripts: scriptsOf(root, dir) })
+      ? []
+      : [
+          {
+            rule: "starship/e2e-not-in-ci",
+            file: first,
+            detail: `no step in ${workflows.join(", ")} runs the tests of E2E workspace ${name}, so they pass only when someone runs them by hand.`,
+            meta: E2E_RULE_META["starship/e2e-not-in-ci"],
+          },
+        ],
   );
 }
 
@@ -317,6 +365,7 @@ export function checkE2e(
       covered: 0,
       exempt: 0,
       findings: [],
+      warnings: [],
     };
   }
   const sources: Sources = {
@@ -332,6 +381,7 @@ export function checkE2e(
     .filter((name) => !workspaces.some((workspace) => workspace.name === name))
     .map((name) => configFinding(`Starship.e2e workspace ${name} resolves to no workspace`));
   const scripts = workspaces.flatMap((workspace) => scriptFindings(root, workspace));
+  const warnings = ciWarnings(root, workspaces, files);
   const coverage = pack.coverage;
   if (coverage === undefined || coverage === false) {
     return {
@@ -340,6 +390,7 @@ export function checkE2e(
       covered: 0,
       exempt: 0,
       findings: [...unresolved, ...scripts],
+      warnings,
     };
   }
   const usage = collectUsage(
@@ -358,6 +409,7 @@ export function checkE2e(
     covered: report.targets.filter((target) => target.covered).length,
     exempt: (coverage.exempt ?? []).length,
     findings: [...unresolved, ...scripts, ...judgeCoverage(report, coverage.exempt)],
+    warnings,
   };
 }
 
@@ -368,6 +420,18 @@ function indent(text: string): string {
     .join("\n");
 }
 
+function failureLine(finding: PolicyFinding): string {
+  return `✗ e2e ${indent(formatCliFinding(finding)).trimStart()}`;
+}
+
+function warningLines(finding: PolicyFinding): ReadonlyArray<string> {
+  return [
+    `! e2e (${finding.rule}): ${finding.detail}`,
+    ...finding.meta.ways.map((way) => `    fix:     ${way.text}`),
+    `  explain: starship explain ${finding.rule}`,
+  ];
+}
+
 export function e2eSection(report: E2eReport): Section {
   if (report.disabled !== undefined) {
     return {
@@ -375,20 +439,19 @@ export function e2eSection(report: E2eReport): Section {
       failures: 0,
     };
   }
+  const warnings = report.warnings.flatMap(warningLines);
   if (report.findings.length === 0) {
     const coverage =
       report.targets === undefined
         ? "coverage off"
-        : `${report.covered}/${report.targets} target(s) covered, ${report.exempt} exempt`;
+        : `${report.covered}/${report.targets} target(s) declared, not run (${report.exempt} exempt)`;
     return {
-      lines: [`✓ e2e: ${report.workspaces} workspace(s), no retries, ${coverage}`],
+      lines: [`✓ e2e: ${report.workspaces} workspace(s), no retries, ${coverage}`, ...warnings],
       failures: 0,
     };
   }
   return {
-    lines: report.findings.map(
-      (finding) => `✗ e2e ${indent(formatCliFinding(finding)).trimStart()}`,
-    ),
+    lines: [...report.findings.map(failureLine), ...warnings],
     failures: report.findings.length,
   };
 }

@@ -49,7 +49,8 @@ When the oracles take longer than the rest, split them off:
 | `starship check --fast` | Every step but the oracles |
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 
-`starship check --fast` also fits a pre-push hook.
+`starship check --fast` also fits a pre-push hook. A full `starship check` skips the oracles when an
+earlier step fails; pass `--keep-going` to run them anyway.
 
 ### Never cache the result
 

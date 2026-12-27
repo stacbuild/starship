@@ -96,6 +96,32 @@ describe("@stacbuild/starship/context", () => {
     expect(report.findings[0]?.detail).toContain("155 lines exceeds the 150-line cap");
   });
 
+  test("warns from 90% of the CONTEXT.md cap, fails over it, and tells the agent to move detail out instead of deleting new rules", () => {
+    const repo = makeRepo({
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n- `packages/library`\n",
+      "GLOSSARY.md": "# Glossary\n",
+      "packages/library/CONTEXT.md": "# Library\n",
+    });
+    const library = policy({ name: "@acme/library", dir: "packages/library", kind: "domain" });
+    const at = (lines: number, domainContextMaxLines?: number) => {
+      writeFileSync(join(repo, "packages/library/CONTEXT.md"), "- A rule.\n".repeat(lines));
+      return checkContext(repo, library, { domainContextMaxLines }).findings;
+    };
+
+    expect(at(269)).toEqual([]);
+    expect(at(270)).toMatchObject([
+      { level: "warn", detail: "270 of 300 lines used, close to the 300-line cap" },
+    ]);
+    expect(at(300)).toMatchObject([{ level: "warn", file: "packages/library/CONTEXT.md" }]);
+    const over = at(301);
+    expect(over).toMatchObject([{ level: "fail", detail: "301 lines exceeds the 300-line cap" }]);
+    expect(over[0]?.fix).toContain("into a companion doc");
+    expect(over[0]?.fix).toContain("Keep the rules you just added");
+    expect(at(301, 400)).toEqual([]);
+    expect(at(360, 400)).toMatchObject([{ level: "warn" }]);
+  });
+
   test("fails on broken inline, reference, and repo-escaping links while ignoring code blocks", () => {
     const repo = makeRepo({
       "AGENTS.md": [

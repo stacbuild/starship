@@ -64,26 +64,35 @@ function lockSection(checked: OracleLockCheck): Section {
     : { lines: [`✗ ${checked.message}`], failures: 1 };
 }
 
+type StepSection = Section & { readonly step: CheckStep };
+
 function sectionOf<A>(
+  step: CheckStep,
   report: A | undefined,
   render: (report: A) => Section,
-): ReadonlyArray<Section> {
-  return report === undefined ? [] : [render(report)];
+): ReadonlyArray<StepSection> {
+  return report === undefined ? [] : [{ step, ...render(report) }];
 }
 
-function stepSections(steps: StepReports): ReadonlyArray<Section> {
+function stepSections(steps: StepReports): ReadonlyArray<StepSection> {
   return [
-    ...sectionOf(steps.ledgers?.sunsets, ({ file, report }) => sunsetSection(file, report)),
-    ...sectionOf(steps.ledgers?.papercuts, ({ file, report }) => papercutSection(file, report)),
-    ...sectionOf(steps.dag, ({ report, verdicts }) =>
+    ...sectionOf("ledgers", steps.ledgers?.sunsets, ({ file, report }) =>
+      sunsetSection(file, report),
+    ),
+    ...sectionOf("ledgers", steps.ledgers?.papercuts, ({ file, report }) =>
+      papercutSection(file, report),
+    ),
+    ...sectionOf("dag", steps.dag, ({ report, verdicts }) =>
       dagSection(report, verdicts, steps.sunsetsFile),
     ),
-    ...sectionOf(steps.tsconfig, tsconfigSection),
-    ...sectionOf(steps.context, contextSection),
-    ...sectionOf(steps.prose, proseSection),
-    ...sectionOf(steps.deadcode, (report) => deadCodeSection(report, steps.sunsetsFile)),
-    ...sectionOf(steps.e2e, e2eSection),
-    ...sectionOf(steps.lock, lockSection),
+    ...sectionOf("tsconfig", steps.tsconfig, tsconfigSection),
+    ...sectionOf("context", steps.context, contextSection),
+    ...sectionOf("prose", steps.prose, proseSection),
+    ...sectionOf("deadcode", steps.deadcode, (report) =>
+      deadCodeSection(report, steps.sunsetsFile),
+    ),
+    ...sectionOf("e2e", steps.e2e, e2eSection),
+    ...sectionOf("lock", steps.lock, lockSection),
   ];
 }
 
@@ -91,6 +100,7 @@ export type FastCheckResult = CliResult & {
   readonly config: StarshipConfig | undefined;
   readonly blocksAll: boolean;
   readonly blocksLint: boolean;
+  readonly failedSteps: ReadonlyArray<CheckStep>;
 };
 
 export function runFastCheck(root: string, options: RunCheckOptions = {}): FastCheckResult {
@@ -104,6 +114,7 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: undefined,
       blocksAll: false,
       blocksLint: false,
+      failedSteps: [],
     };
   }
   const wants = new Set<CheckStep>(["setup", ...requested]);
@@ -126,6 +137,7 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: setup.config,
       blocksAll: false,
       blocksLint: setup.blocksLint,
+      failedSteps: [],
     };
   }
 
@@ -144,10 +156,14 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
       config: setup.config,
       blocksAll: true,
       blocksLint: true,
+      failedSteps: ["setup"],
     };
   }
 
-  const sections = [setupSection(setup), ...stepSections(steps)];
+  const sections: ReadonlyArray<StepSection> = [
+    { step: "setup", ...setupSection(setup) },
+    ...stepSections(steps),
+  ];
   const failures = sections.reduce((total, section) => total + section.failures, 0);
   const exitCode = setup.blocksLint ? 2 : failures === 0 ? 0 : 1;
   return {
@@ -157,6 +173,9 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
     config: setup.config,
     blocksAll: false,
     blocksLint: setup.blocksLint,
+    failedSteps: [
+      ...new Set(sections.flatMap(({ step, failures: count }) => (count > 0 ? [step] : []))),
+    ],
   };
 }
 

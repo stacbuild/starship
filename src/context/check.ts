@@ -23,6 +23,7 @@ export type CheckContextOptions = {
 const DEFAULT_AGENTS_MAX_LINES = 150;
 const DEFAULT_CONTEXT_MAP_MAX_LINES = 100;
 const DEFAULT_DOMAIN_CONTEXT_MAX_LINES = 300;
+const CAP_WARNING_SHARE = 0.9;
 const EXTERNAL_LINK_PREFIX = /^(?:https?:|mailto:|file:|tel:|#)/i;
 const README_FILE = "README.md";
 const DOCS_DIR = "docs";
@@ -252,10 +253,40 @@ function placeholderFindings(relPath: string, content: string): ReadonlyArray<Co
   );
 }
 
+type LineCap = { readonly max: number; readonly warnFrom?: number };
+
+function lineCapFindings(
+  relPath: string,
+  lines: number,
+  cap: LineCap,
+): ReadonlyArray<ContextFinding> {
+  const move = `Move detail out of ${relPath} into a companion doc it links to, or tighten its older prose`;
+  if (lines > cap.max) {
+    return [
+      {
+        level: "fail",
+        file: relPath,
+        detail: `${lines} lines exceeds the ${cap.max}-line cap`,
+        fix: `${move}. Keep the rules you just added: never delete or revert them to get under the cap.`,
+      },
+    ];
+  }
+  return cap.warnFrom === undefined || lines < cap.warnFrom
+    ? []
+    : [
+        {
+          level: "warn",
+          file: relPath,
+          detail: `${lines} of ${cap.max} lines used, close to the ${cap.max}-line cap`,
+          fix: `${move}, before the next rule you add hits the cap.`,
+        },
+      ];
+}
+
 function checkMarkdownFile(
   root: string,
   relPath: string,
-  maxLines: number | undefined,
+  cap: LineCap | undefined,
   findings: Array<ContextFinding>,
 ): string | undefined {
   const fullPath = join(root, relPath);
@@ -280,16 +311,11 @@ function checkMarkdownFile(
     return content;
   }
 
-  if (maxLines !== undefined && lines > maxLines) {
-    findings.push({
-      level: "fail",
-      file: relPath,
-      detail: `${lines} lines exceeds the ${maxLines}-line cap`,
-      fix: `Tighten ${relPath} or move detailed rationale into linked on-demand docs.`,
-    });
-  }
-
-  findings.push(...linkFindings(root, relPath, content), ...placeholderFindings(relPath, content));
+  findings.push(
+    ...(cap === undefined ? [] : lineCapFindings(relPath, lines, cap)),
+    ...linkFindings(root, relPath, content),
+    ...placeholderFindings(relPath, content),
+  );
   return content;
 }
 
@@ -327,18 +353,20 @@ export function checkContext(
   const contextMapMax = options.contextMapMaxLines ?? DEFAULT_CONTEXT_MAP_MAX_LINES;
   const domainMax = options.domainContextMaxLines ?? DEFAULT_DOMAIN_CONTEXT_MAX_LINES;
 
+  const domainCap = { max: domainMax, warnFrom: Math.floor(domainMax * CAP_WARNING_SHARE) };
+
   const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", "GLOSSARY.md"];
   const findings: Array<ContextFinding> = [];
 
-  checkMarkdownFile(root, "AGENTS.md", agentsMax, findings);
-  const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", contextMapMax, findings);
+  checkMarkdownFile(root, "AGENTS.md", { max: agentsMax }, findings);
+  const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", { max: contextMapMax }, findings);
   checkMarkdownFile(root, "GLOSSARY.md", undefined, findings);
 
   for (const workspace of policy.workspaces.filter(needsContextDoc)) {
     const dir = workspace.dir.replaceAll("\\", "/");
     const contextRel = dir === "." ? "CONTEXT.md" : `${dir}/CONTEXT.md`;
     checkedFiles.push(contextRel);
-    checkMarkdownFile(root, contextRel, domainMax, findings);
+    checkMarkdownFile(root, contextRel, domainCap, findings);
 
     if (
       contextMap !== undefined &&

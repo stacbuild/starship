@@ -578,7 +578,13 @@ path (`:param` and `$param` match one segment, and the query string is ignored);
 when a literal matches its path; a union tag, when a string literal equals it. `exempt` lists
 target ids left out on purpose, each with its `why`; an entry whose target is gone or already
 covered fails as `starship/e2e-stale-exempt`. Without `coverage`, or with `coverage: false`, the
-step checks the scripts only.
+step skips the targets.
+
+The step reads files and never runs a browser, so a pass prints
+`80/80 target(s) declared, not run (0 exempt)`. It also warns with `starship/e2e-not-in-ci`, without
+failing, when the repository has CI workflow files (`.github/workflows/`, `.source/workflows/`, or
+`.depot/workflows/`) and none of their steps runs the E2E tests. A step counts when it calls `e2e run`,
+a test script of the E2E workspace, or a root `package.json` script that reaches one.
 
 ```ts
 Starship.e2e({

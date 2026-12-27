@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 108 rules, grouped below by the export that reports them.
+Starship ships 109 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -16,7 +16,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 11 |
+| `@stacbuild/starship/cli` | 12 |
 
 ## `@stacbuild/starship/core`
 
@@ -1736,6 +1736,21 @@ Example:
 ```text
 finding: coverage.exempt lists admin.ticketFairyEvent, which an E2E test now covers
 fixed:   coverage.exempt no longer lists admin.ticketFairyEvent
+```
+
+### `starship/e2e-not-in-ci`
+
+The e2e step counts the targets E2E files name and never runs a browser, so without a CI step that runs the E2E tests a broken page passes every check.
+
+Fixes:
+
+- `[care]` Add a CI step that runs the E2E workspace's tests against a running stack, such as `bun --cwd tooling/e2e run e2e` or `e2e run`.
+
+Example:
+
+```text
+finding: no step in .github/workflows/ci.yml runs the tests of E2E workspace @acme/e2e, so they pass only when someone runs them by hand
+fixed:   - run: bun --cwd tooling/e2e run e2e
 ```
 
 ### `starship/type-error`

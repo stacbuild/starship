@@ -10,6 +10,8 @@ import {
   LINT_FLAGS,
   lintTargetsOf,
   listFilesArgsOf,
+  passSummary,
+  printsPassSummary,
   runnableTestFiles,
   runStarshipLint,
   unlintedTestProblems,
@@ -207,6 +209,41 @@ describe("starship-lint runner", () => {
     );
     chmodSync(bun, 0o755);
     expect(await runStarshipLint(["."], dir, bun)).toBe(2);
+  });
+});
+
+describe("pass summary", () => {
+  test("counts the linted files on one line", () => {
+    expect(passSummary("/repo/a.ts\n/repo/b.ts\n")).toBe(
+      "✓ starship lint: 2 file(s) linted, no errors\n",
+    );
+  });
+
+  test("prints beside text reports and never beside a machine report or printed information", () => {
+    for (const args of [
+      [],
+      ["src"],
+      ["--quiet", "--fix"],
+      ["--format=pretty"],
+      ["-f", "stylish"],
+      ["--", "--rules"],
+    ]) {
+      expect({ args, prints: printsPassSummary(args) }).toEqual({ args, prints: true });
+    }
+    for (const args of [
+      ["--format=json", "--output-file=lint.json"],
+      ["--format", "github"],
+      ["-f", "json"],
+      ["-fjson"],
+      ["-f=sarif"],
+      ["--list-files"],
+      ["--rules"],
+      ["--explain=no-console"],
+      ["--print-config=a.ts"],
+      ["--silent"],
+    ]) {
+      expect({ args, prints: printsPassSummary(args) }).toEqual({ args, prints: false });
+    }
   });
 });
 

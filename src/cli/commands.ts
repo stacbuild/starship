@@ -49,9 +49,12 @@ import { generateLintConfig } from "./lint-config.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
 import { oracleLockOf, sqlitePackagesOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
+import { didYouMean } from "./rule-suggestions.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
 import { runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
+import type { UsageCommand } from "./usage.ts";
+import { COMMAND_USAGE, USAGE, wantsHelp } from "./usage.ts";
 
 const SCHEMA_TARGETS: ReadonlyArray<{
   readonly name: string;
@@ -170,14 +173,13 @@ export function runExplain(root: string, ruleId?: string): CliResult {
       stderr: warning,
     };
   }
-  const meta = sources
-    .flatMap((source) => source.rules)
-    .find((candidate) => candidate.id === ruleId);
+  const rules = sources.flatMap((source) => source.rules);
+  const meta = rules.find((candidate) => candidate.id === ruleId);
   return meta === undefined
     ? {
         exitCode: 1,
         stdout: "",
-        stderr: `${warning}Unknown rule: ${ruleId}. Run \`starship explain\` to list every rule.\n`,
+        stderr: `${warning}Unknown rule: ${ruleId}.${didYouMean(ruleId, rules)} Run \`starship explain\` to list every rule.\n`,
       }
     : { exitCode: 0, stdout: `${formatRuleExplanation(meta)}\n`, stderr: warning };
 }
@@ -211,6 +213,10 @@ export function runSchemas(options: { readonly check?: boolean } = {}): CliResul
 }
 
 export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<number> {
+  if (wantsHelp(args)) {
+    process.stdout.write(`${COMMAND_USAGE.lint}\n`);
+    return Promise.resolve(0);
+  }
   const root = findRepoRoot(cwd);
   if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
     return runStarshipLint(args, cwd);
@@ -312,31 +318,6 @@ export async function runOracleCommand(
   return result.exitCode;
 }
 
-const USAGE = [
-  "Usage: starship <command>",
-  "",
-  "Commands:",
-  "  check [--only <steps> | --fast] [--skip-commands] [--warn-due]",
-  "                                        Verify Starship setup and run every enabled check end to end (`--fast` runs all but oracle)",
-  "                                        Steps: setup, ledgers, dag, tsconfig, context, prose, deadcode, e2e, lock, typecheck, format, lint, oracle",
-  "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
-  "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
-  "  laws [--diff] [--brief | --full | --json] [--package <name>]",
-  "                                        Print every oracle law by layer, package, and oracle file with its lock status (`--diff` prints only pending changes)",
-  "  next [--json]                         Print the one next objective toward Full Starship (exit 0 when there is none)",
-  "  typecheck                             Type check every workspace: `effect-tsgo tsrs` with Starship.effect(), `bun check` without",
-  "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
-  "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
-  "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
-  "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",
-  "  papercut triage                       Group open papercuts by area",
-  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, starter docs and ledgers, and link Starship's skills into .agents/skills and .claude/skills",
-  "",
-  "Options:",
-  "  -h, --help                            Print this usage",
-  "  -V, --version                         Print the @stacbuild/starship version",
-].join("\n");
-
 export type CheckCommandDeps = {
   readonly io?: OracleIo;
   readonly runTypecheckStep?: (root: string) => Promise<number>;
@@ -356,14 +337,14 @@ export async function runCheckCommand(
   const io = deps.io ?? processIo;
   const parsed = parseCheckArgs(args);
   if (Result.isFailure(parsed)) {
-    io.stderr(`${parsed.failure}\n\n${USAGE}\n`);
+    io.stderr(`${parsed.failure}\n\n${COMMAND_USAGE.check}\n`);
     return 1;
   }
   if (parsed.success.help) {
-    io.stdout(`${USAGE}\n`);
+    io.stdout(`${COMMAND_USAGE.check}\n`);
     return 0;
   }
-  const { fast, only, skipCommands, warnDue: warnFlag } = parsed.success;
+  const { fast, only, skipCommands, keepGoing, warnDue: warnFlag } = parsed.success;
   const warnDue = shouldWarnDue(warnFlag);
   const root = findRepoRoot(cwd);
 
@@ -404,28 +385,39 @@ export async function runCheckCommand(
 
   let maxExit = fastResult.exitCode;
   let streamed = false;
+  const failedSteps = new Set<CheckStep>(fastResult.failedSteps);
+  const record = (step: CheckStep, exitCode: number): void => {
+    streamed = true;
+    maxExit = Math.max(maxExit, exitCode);
+    if (exitCode !== 0) {
+      failedSteps.add(step);
+    }
+  };
 
   if (runs("typecheck")) {
-    streamed = true;
-    maxExit = Math.max(maxExit, await runTypecheckStep(root));
+    record("typecheck", await runTypecheckStep(root));
   }
   if (runs("format")) {
-    streamed = true;
-    maxExit = Math.max(maxExit, await runFormatStep(root));
+    record("format", await runFormatStep(root));
   }
   if (runs("lint")) {
     if (fastResult.blocksLint) {
       io.stdout("- skipped lint (setup failed)\n");
     } else {
-      streamed = true;
       io.stdout("\n$ starship lint\n");
-      maxExit = Math.max(maxExit, await runLintStep(root));
+      record("lint", await runLintStep(root));
     }
   }
   if (runs("oracle")) {
-    streamed = true;
-    io.stdout("\n$ starship oracle\n");
-    maxExit = Math.max(maxExit, await runOracleStep(root));
+    if (failedSteps.size > 0 && !keepGoing) {
+      streamed = true;
+      io.stdout(
+        `- skipped oracle (${[...failedSteps].join(", ")} failed; pass --keep-going to run it anyway)\n`,
+      );
+    } else {
+      io.stdout("\n$ starship oracle\n");
+      record("oracle", await runOracleStep(root));
+    }
   }
   if (streamed) {
     io.stdout(maxExit === 0 ? "\n✓ check: passed\n" : `\n✗ check: failed (exit ${maxExit})\n`);
@@ -445,6 +437,23 @@ function validateFlags(
   return undefined;
 }
 
+function usageError(problem: string, usage: string): CliResult {
+  return { exitCode: 1, stdout: "", stderr: `${problem}\n\n${usage}\n` };
+}
+
+function usageCommandOf(args: ReadonlyArray<string>): UsageCommand | undefined {
+  const [command, subcommand] = args;
+  if (command === "oracle") {
+    return subcommand === "lock" ? "oracle lock" : undefined;
+  }
+  if (command === "papercut") {
+    return "papercut triage";
+  }
+  return command === "init" || command === "dag" || command === "explain" || command === "schemas"
+    ? command
+    : undefined;
+}
+
 export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
   const command = args[0];
   if (command === undefined || command === "--help" || command === "-h") {
@@ -454,15 +463,19 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     const bad = validateFlags(args.slice(1), new Set());
     return bad === undefined
       ? { exitCode: 0, stdout: `${starshipVersion()}\n`, stderr: "" }
-      : { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+      : usageError(bad, USAGE);
+  }
+  const usageCommand = usageCommandOf(args);
+  if (usageCommand !== undefined && wantsHelp(args)) {
+    return { exitCode: 0, stdout: `${COMMAND_USAGE[usageCommand]}\n`, stderr: "" };
   }
   if (command === "check") {
     const parsed = parseCheckArgs(args.slice(1));
     if (Result.isFailure(parsed)) {
-      return { exitCode: 1, stdout: "", stderr: `${parsed.failure}\n\n${USAGE}\n` };
+      return usageError(parsed.failure, COMMAND_USAGE.check);
     }
     if (parsed.success.help) {
-      return { exitCode: 0, stdout: `${USAGE}\n`, stderr: "" };
+      return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
     }
     const { only, skipCommands, warnDue: warnFlag } = parsed.success;
     return runCheck(findRepoRoot(cwd), {
@@ -476,11 +489,7 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     const rest = args.slice(1);
     const bad = validateFlags(rest, new Set(["--json", "--mermaid"]));
     if (bad !== undefined || rest.length > 1) {
-      return {
-        exitCode: 1,
-        stdout: "",
-        stderr: `${bad ?? "Pass at most one of --json or --mermaid"}\n\n${USAGE}\n`,
-      };
+      return usageError(bad ?? "Pass at most one of --json or --mermaid", COMMAND_USAGE.dag);
     }
     const format: DagFormat =
       rest[0] === "--json" ? "json" : rest[0] === "--mermaid" ? "mermaid" : "text";
@@ -489,7 +498,7 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
   if (command === "explain") {
     const rest = args.slice(1);
     if (rest.length > 1 || rest.some((arg) => arg.startsWith("-"))) {
-      return { exitCode: 1, stdout: "", stderr: `Pass at most one rule id\n\n${USAGE}\n` };
+      return usageError("Pass at most one rule id", COMMAND_USAGE.explain);
     }
     return runExplain(findRepoRoot(cwd), rest[0]);
   }
@@ -500,7 +509,7 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     const rest = args.slice(1);
     const bad = validateFlags(rest, new Set(["--check"]));
     if (bad !== undefined) {
-      return { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+      return usageError(bad, COMMAND_USAGE.schemas);
     }
     return runSchemas({ check: rest.includes("--check") });
   }
@@ -508,14 +517,14 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     const rest = args.slice(2);
     const bad = validateFlags(rest, new Set());
     if (bad !== undefined) {
-      return { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+      return usageError(bad, COMMAND_USAGE["papercut triage"]);
     }
     return runPapercutTriage(findRepoRoot(cwd));
   }
   if (command === "oracle" && args[1] === "lock") {
     const bad = validateFlags(args.slice(2), new Set());
     if (bad !== undefined) {
-      return { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+      return usageError(bad, COMMAND_USAGE["oracle lock"]);
     }
     return runOracleLock(findRepoRoot(cwd));
   }
@@ -523,13 +532,9 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     const rest = args.slice(1);
     const bad = validateFlags(rest, new Set(["--force"]));
     if (bad !== undefined) {
-      return { exitCode: 1, stdout: "", stderr: `${bad}\n\n${USAGE}\n` };
+      return usageError(bad, COMMAND_USAGE.init);
     }
     return runInit(cwd, { force: rest.includes("--force") });
   }
-  return {
-    exitCode: 1,
-    stdout: "",
-    stderr: `Unknown command: ${args.join(" ")}\n\n${USAGE}\n`,
-  };
+  return usageError(`Unknown command: ${args.join(" ")}`, USAGE);
 }
