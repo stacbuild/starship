@@ -18,12 +18,20 @@ import {
   selects,
 } from "./scope.ts";
 
+const BanException = Schema.Struct({
+  packages: Schema.Array(Schema.String),
+  from: Selectors,
+});
+
 const ExternalBan = Schema.Struct({
   packages: Schema.Array(Schema.String),
   from: Selectors,
   allowTests: Schema.optionalKey(Schema.Boolean),
   why: Schema.String,
+  except: Schema.optionalKey(Schema.Array(BanException)),
 });
+
+type ExternalBan = typeof ExternalBan.Type;
 
 const ExternalImportsOptions = Schema.Struct({
   ...ScopeFields,
@@ -37,7 +45,7 @@ export const externalImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Ban host-listed external packages (exact names, scope globs such as @scope/*, or modules such as node:* and bun:test) in workspaces a starship.config.ts selector picks by name or kind.",
+        "Ban UI and HTTP server frameworks in domain, vendor, platform, and shared workspaces, and host-listed external packages (exact names, scope globs such as @scope/*, or modules such as node:* and bun:test) in workspaces a starship.config.ts selector picks by name or kind.",
     },
     schema: [
       {
@@ -62,10 +70,18 @@ export const externalImports: RuleDefinition = {
       return {};
     }
     const inTest = isTestSupportFile(file);
-    const bans = options.bans.filter(
-      (ban) =>
-        !(ban.allowTests === true && inTest) &&
-        ban.from.some((selector) => selects(selector, current)),
+    const picks = ({ from }: Pick<ExternalBan, "from">): boolean =>
+      from.some((selector) => selects(selector, current));
+    const bans = options.bans.flatMap((ban) =>
+      (ban.allowTests === true && inTest) || !picks(ban)
+        ? []
+        : [
+            {
+              why: ban.why,
+              packages: ban.packages,
+              allowed: (ban.except ?? []).filter(picks).flatMap(({ packages }) => packages),
+            },
+          ],
     );
     if (bans.length === 0) {
       return {};
@@ -74,9 +90,9 @@ export const externalImports: RuleDefinition = {
       if (isRelativeSpecifier(specifier)) {
         return;
       }
-      const ban = bans.find((candidate) =>
-        candidate.packages.some((pattern) => matchPackagePattern(pattern, specifier)),
-      );
+      const names = (patterns: ReadonlyArray<string>): boolean =>
+        patterns.some((pattern) => matchPackagePattern(pattern, specifier));
+      const ban = bans.find(({ packages, allowed }) => names(packages) && !names(allowed));
       if (ban !== undefined) {
         context.report({
           node,

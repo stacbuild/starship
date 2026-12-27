@@ -37,6 +37,7 @@ const BUILTIN_ENV_MODULES: ReadonlyArray<EnvModule> = [
   { source: "node:process", imports: new Set(["env"]) },
   { source: "process", imports: new Set(["env"]) },
   { source: "bun", imports: new Set(["env"]) },
+  { source: "cloudflare:workers", imports: new Set(["env"]) },
 ];
 
 const EnvModuleOption = Schema.Struct({
@@ -96,7 +97,7 @@ export const noAmbientEnv: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow ambient environment reads (process.env, Bun.env, Deno.env, import.meta.env, and host-declared env modules) outside the workspaces the ambientEnv pack allows, the repo-relative paths in allowPaths, and tests when allowTests is set.",
+        "Disallow ambient environment reads (process.env, Bun.env, Deno.env, import.meta.env, env from cloudflare:workers, and host-declared env modules) outside the workspaces the ambientEnv pack allows, the repo-relative paths in allowPaths, and tests when allowTests is set.",
     },
     schema: [
       {

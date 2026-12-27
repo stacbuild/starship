@@ -11,12 +11,16 @@ import type {
   StarshipKind,
   ThinShellPack,
 } from "../../core/index.ts";
-import { SHELL_KINDS } from "../../core/index.ts";
+import { DEFAULT_MAX_STATEMENT_CHARS, SHELL_KINDS } from "../../core/index.ts";
 import type { WorkspaceGuard } from "../guards.ts";
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
 import type { IoPackages } from "../rules/file-anatomy.ts";
+import {
+  DEFAULT_MAX_FUNCTION_LINES,
+  DEFAULT_MAX_JSX_FUNCTION_LINES,
+} from "../rules/function-lines.ts";
 import {
   DEFAULT_ADAPTER_MAX_BRANCHES,
   DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
@@ -25,14 +29,14 @@ import { DEFAULT_SERVICE_MAX_COMPLEXITY, DEFAULT_UI_MAX_COMPLEXITY } from "../ru
 import { TEST_SUPPORT_FILES } from "../test-files.ts";
 import type { LintWorkspace } from "../workspaces.ts";
 import { resolvablePackageOptions } from "../workspaces.ts";
+import { fileBudgets } from "./file-budgets.ts";
+import { externalImportsRule } from "./frameworks.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
 
 export const EFFECT_PLUGIN_NAME = "starship-effect";
 export const ORACLE_PLUGIN_NAME = "oracle";
 
 const DEFAULT_SHELL_MAX_DEPTH = 2;
-
-const DEFAULT_SHELL_MAX_LINES_PER_FUNCTION = 60;
 
 export const DEFAULT_DETERMINISTIC_KINDS: ReadonlyArray<StarshipKind> = ["domain", "shared"];
 
@@ -99,7 +103,7 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-service-constructor-imports": ["error", { ...scope, deterministicKinds }],
     "starship-effect/no-effect-run": ["error", { ...scope, hosts }],
     "starship-effect/no-vendor-transport":
-      pack.banVendorTransport === true ? ["error", scope] : "off",
+      pack.banVendorTransport === false ? "off" : ["error", scope],
     "starship-effect/no-ambient-time-or-random": ["error", { ...scope, deterministicKinds, hosts }],
     "starship-effect/no-raw-crypto": ["error", { ...scope, hosts }],
     "starship-effect/no-raw-fetch": ["error", { ...scope, hosts }],
@@ -118,7 +122,7 @@ function oracleRules(
   e2eWorkspaces: ReadonlyArray<string>,
 ): RuleTable {
   const harnesses = pack.testHarnesses;
-  const maxChars = pack.maxStatementChars;
+  const maxChars = pack.maxStatementChars ?? DEFAULT_MAX_STATEMENT_CHARS;
   const { maxWords, allowTerms } = pack;
   return {
     "oracle/no-direct-tanstack": "error",
@@ -136,8 +140,8 @@ function oracleRules(
         harnesses: harnesses === undefined ? undefined : [...harnesses],
       }),
     ],
-    "oracle/law-concise": maxChars === undefined ? "off" : ["error", { maxChars }],
-    "oracle/no-fake-attribution": pack.banFakeAttribution === true ? "error" : "off",
+    "oracle/law-concise": maxChars === false ? "off" : ["error", { maxChars }],
+    "oracle/no-fake-attribution": pack.banFakeAttribution === false ? "off" : "error",
     "oracle/law-readability":
       maxWords === undefined && allowTerms === undefined
         ? "error"
@@ -150,9 +154,7 @@ function oracleRules(
           ],
     "oracle/no-redundant-callee-law": "error",
     "oracle/no-sibling-law-sprawl":
-      maxChars === undefined
-        ? "error"
-        : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
+      maxChars === false ? "error" : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }
@@ -160,6 +162,7 @@ function oracleRules(
 function fileSizeRule(
   pack: FileSizePack,
   root: string,
+  policy: CompiledPolicy,
   io: IoPackages,
   guards: ReadonlyArray<WorkspaceGuard>,
 ): RuleEntry {
@@ -167,7 +170,10 @@ function fileSizeRule(
     "error",
     {
       root,
-      budgets: pack.budgets.map((budget) => ({ max: budget.max, paths: [...budget.paths] })),
+      budgets: fileBudgets(pack, policy).map((budget) => ({
+        max: budget.max,
+        paths: [...budget.paths],
+      })),
       io: { db: [...io.db], http: [...io.http] },
       guards: [...guards],
     },
@@ -235,12 +241,12 @@ function thinShellOverrides(
           ],
           rules: {
             "max-depth": ["error", pack.maxDepth ?? DEFAULT_SHELL_MAX_DEPTH],
-            "max-lines-per-function": [
+            "max-lines-per-function": "off",
+            "starship/max-lines-per-function": [
               "error",
               {
-                max: pack.maxLinesPerFunction ?? DEFAULT_SHELL_MAX_LINES_PER_FUNCTION,
-                skipBlankLines: true,
-                skipComments: true,
+                max: pack.maxLinesPerFunction ?? DEFAULT_MAX_FUNCTION_LINES,
+                maxJsx: pack.maxLinesPerJsxFunction ?? DEFAULT_MAX_JSX_FUNCTION_LINES,
               },
             ],
           },
@@ -262,25 +268,6 @@ function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
       })),
     }),
   ];
-}
-
-function externalImportsRule(bans: ReadonlyArray<ExternalImportBan>, scope: RuleScope): RuleEntry {
-  return bans.length === 0
-    ? "off"
-    : [
-        "error",
-        {
-          ...scope,
-          bans: bans.map((ban) =>
-            definedFields({
-              packages: [...ban.packages],
-              from: [selectorOption(ban.from)],
-              allowTests: ban.allowTests,
-              why: ban.why,
-            }),
-          ),
-        },
-      ];
 }
 
 type IoSetOptions = {
@@ -414,11 +401,13 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
   const ambientEnv = packOf(config, "ambientEnv");
   const fileSize = packOf(config, "fileSize");
   const thinShell = packOf(config, "thinShell");
+  const externalImports = packOf(config, "externalImports");
   const none: RuleTable = {};
   const tables: ReadonlyArray<RuleTable> = [
     {
       "starship/external-imports": externalImportsRule(
-        [...(packOf(config, "externalImports")?.bans ?? []), ...options.externalImports],
+        [...(externalImports?.bans ?? []), ...options.externalImports],
+        externalImports?.allowFrameworks ?? [],
         scope,
       ),
       "starship/no-ambient-env":
@@ -426,7 +415,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       "starship/file-size":
         fileSize === undefined
           ? "off"
-          : fileSizeRule(fileSize, root, ioPackagesOf(config, policy), options.guards),
+          : fileSizeRule(fileSize, root, policy, ioPackagesOf(config, policy), options.guards),
     },
     thinShellRules(
       thinShell,

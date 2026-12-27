@@ -158,15 +158,10 @@ export default Starship.define({
     Starship.sunsets(),
     Starship.oxlint({
       ignorePatterns: ["**/routeTree.gen.ts"],
-      overrides: [
-        {
-          files: ["apps/api/src/index.ts"],
-          rules: { "typescript/consistent-type-definitions": "off" },
-        },
-      ],
+      overrides: [{ files: ["apps/api/src/legacy.ts"], rules: { "no-console": "off" } }],
     }),
     Starship.externalImports([
-      { packages: ["hono"], from: { kind: ["domain", "shared"] }, why: "HTTP routing belongs in services." },
+      { packages: ["moment"], from: { kind: ["domain", "shared"] }, why: "Effect DateTime owns dates." },
     ]),
   ],
 });

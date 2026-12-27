@@ -196,27 +196,16 @@ unowned, with a trigger and an owner. `starship oracle` leaves those paths out
 while the entry exists. Ask the developer before adding one, and shrink its
 paths as oracles take the code over.
 
-**Law lock.** Turn on the lock and the two law rules in the same pack:
-
-```ts
-Starship.oracle({
-  testHarnesses: ["@your/testing"],
-  lock: {},
-  maxStatementChars: 750,
-  banFakeAttribution: true,
-}),
-```
-
-With `lock`, `starship check` compares every law (its `id`, package,
+**Law lock.** `Starship.oracle()` turns on the lock. `starship check` compares every law (its `id`, package,
 `statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
 with a word diff while they differ. `lock.exclude` takes package-name globs
 whose laws stay out of the lock. Do not write the lock now: step 7 writes it
 once a person approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
-The rules. With `Starship.oracle()` and the plugin, all but
-`oracle/law-concise` and `oracle/no-fake-attribution` are errors; those two are
-opt-in:
+The rules. With `Starship.oracle()` and the plugin, all of these are errors.
+Leave `lock`, `maxStatementChars`, and `banFakeAttribution` unset: `false` turns
+one off, and only the developer decides that.
 
 | Rule | Applies to | Rejects |
 | :--- | :--- | :--- |
@@ -227,8 +216,8 @@ opt-in:
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
-| `oracle/law-concise` | oracle files, opt-in through `maxStatementChars` | a `law.statement` longer than that many characters |
-| `oracle/no-fake-attribution` | oracle files, opt-in through `banFakeAttribution: true` | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
+| `oracle/law-concise` | oracle files | a `law.statement` longer than 750 characters, or than `maxStatementChars` |
+| `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 | `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb, a code formula, or an internal camelCase name outside `allowTerms` |
 | `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports |
 | `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same file of at most 120 non-blank lines, under the same 700-character limit |

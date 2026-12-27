@@ -52,7 +52,7 @@ enabled step in order:
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
 | `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
-| `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
+| `lock` | `Starship.oracle()` without `lock: false` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
 | `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills` and `.claude/skills` |
 | `lint` | always | `starship lint` |
@@ -495,7 +495,7 @@ starship oracle lock
 
 Writes every law (`id`, package, `statement`, and `limits`) of every oracle file into the file
 `Starship.oracle({ lock })` names, default `oracles.lock`, and prints how many it locked. It fails
-when the config sets no `lock`, or when an oracle file cannot be read. Run it only with explicit
+when the config has no `Starship.oracle()` or sets `lock: false`, or when an oracle file cannot be read. Run it only with explicit
 human approval. An agent runs it itself once that approval is given: `starship check` compares the oracle files with this file, so a lock run approves
 every law change since the last one. See [CI](../guides/ci.md#the-oracle-lock).
 
@@ -517,13 +517,13 @@ the same holds for changed `limits`. A removed law prints its locked statement u
 
 | Option | Effect |
 | :--- | :--- |
-| `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ. Fails when the config sets no `Starship.oracle({ lock })`. |
+| `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ. Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
 | `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
 | `--full` | Also print each law's `limits`, `owns` entries, and `file:line`. |
 | `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
 | `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. |
 
-Without a `lock` in `Starship.oracle()`, every law prints with no badge and the header says
+With `Starship.oracle({ lock: false })`, every law prints with no badge and the header says
 `no lock file`. Laws of packages the lock's `exclude` names are left out, as they are from the lock.
 
 When you present law changes for approval, run `bunx starship laws --diff` and show its output to

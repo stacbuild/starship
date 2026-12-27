@@ -1,5 +1,6 @@
 import type { RuleMeta } from "../core/index.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
+import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
 
 export const LINT_RULE_META = {
   "starship/no-module-mock": {
@@ -118,13 +119,17 @@ export const LINT_RULE_META = {
   },
   "starship/external-imports": {
     id: "starship/external-imports",
-    why: "Some external packages belong to one layer, such as HTTP frameworks in services; the host bans them where they would couple a package to a transport.",
+    why: "UI and HTTP server frameworks (React, TanStack, Vue, Hono, Express, Fastify, Inngest, and others) belong to service and ui packages, so every config bans them in domain, vendor, platform, and shared packages, where they would couple rules to a transport or a renderer. Starship.externalImports() adds the host's own bans.",
     ways: [
       {
         safety: "care",
         text: "Move the code that needs the package into a service or ui package.",
       },
       { safety: "care", text: "Declare a port in this package and let the service implement it." },
+      {
+        safety: "person",
+        text: "Ask the owner to except a package from the framework ban with Starship.externalImports([], { allowFrameworks: [{ packages, from, why }] }).",
+      },
     ],
     example: {
       finding: '@acme/orders (domain) must not import "hono"',
@@ -195,58 +200,29 @@ export const LINT_RULE_META = {
         "src/orders/pricing.ts holds the pure rules, src/orders/repo.ts the queries, and src/orders/service.ts the Layer",
     },
   },
-  "starship/thin-shell": {
-    id: "starship/thin-shell",
-    why: "Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.",
+  "starship/consistent-type-definitions": {
+    id: "starship/consistent-type-definitions",
+    why: "Starship standardizes on `type` over `interface`: a type alias cannot merge declarations or be reopened from another file, it composes unions, intersections, and mapped types with one syntax, and it matches the types Effect Schema derives (`typeof X.Type`), so every shape reads the same way. An interface inside `declare global` or `declare module` passes, since TypeScript merges only interfaces there.",
     ways: [
       {
-        safety: "care",
-        text: "Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.",
+        safety: "safe",
+        text: "Rewrite `interface X { ... }` as `type X = { ... }`, and `interface X extends A, B { ... }` as `type X = A & B & { ... }`; `starship lint --fix` does both.",
+      },
+      {
+        safety: "safe",
+        text: "Derive the type from its schema with `type X = typeof X.Type` when an Effect Schema already describes the shape.",
       },
       {
         safety: "care",
-        text: "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.",
-      },
-      {
-        safety: "care",
-        text: "Flatten the nesting that is left: return early, and map over data instead of branching inside loops.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.",
+        text: "Move an interface that augments a global or a library type into a `declare global` or `declare module` block.",
       },
     ],
     example: {
-      finding:
-        "`syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).",
-      fixed:
-        "packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.",
+      finding: "interface Order { readonly id: string }",
+      fixed: "type Order = { readonly id: string }",
     },
   },
-  "starship/no-pure-modules-in-shell": {
-    id: "starship/no-pure-modules-in-shell",
-    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a relative module it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.",
-    ways: [
-      {
-        safety: "care",
-        text: "Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically.",
-      },
-      {
-        safety: "care",
-        text: "Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to add a browser adapter package to Starship.thinShell({ browserPackages }), or record a sunset waiveLint entry while the move lands.",
-      },
-    ],
-    example: {
-      finding:
-        "apps/worker/src/jobs-policy.ts is a pure module in @acme/worker (service): it exports `retryDelay` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.",
-      fixed:
-        "packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it, and apps/worker imports it from @acme/jobs",
-    },
-  },
+  ...SHELL_LINT_RULE_META,
   "starship/io-imports": {
     id: "starship/io-imports",
     why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all. Type-only imports carry no I/O and pass.",
@@ -276,7 +252,7 @@ export const LINT_RULE_META = {
   },
   "starship/adapter-imports": {
     id: "starship/adapter-imports",
-    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database; an abstract port lets an oracle provide an in-memory Layer instead.",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.",
     ways: [
       {
         safety: "safe",
@@ -285,6 +261,10 @@ export const LINT_RULE_META = {
       {
         safety: "care",
         text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.",
+      },
+      {
+        safety: "care",
+        text: "Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.",
       },
       {
         safety: "care",
@@ -472,28 +452,3 @@ export const LINT_RULE_META = {
 } satisfies { readonly [id: string]: RuleMeta };
 
 export type LintRuleId = keyof typeof LINT_RULE_META;
-
-export const PRESET_RULE_META = {
-  "typescript/consistent-type-definitions": {
-    id: "typescript/consistent-type-definitions",
-    why: "Starship standardizes on `type` over `interface`: a type alias cannot merge declarations or be reopened from another file, it composes unions, intersections, and mapped types with one syntax, and it matches the types Effect Schema derives (`typeof X.Type`), so every shape reads the same way.",
-    ways: [
-      {
-        safety: "safe",
-        text: "Rewrite `interface X { ... }` as `type X = { ... }`, and `interface X extends A, B { ... }` as `type X = A & B & { ... }`.",
-      },
-      {
-        safety: "safe",
-        text: "Derive the type from its schema with `type X = typeof X.Type` when an Effect Schema already describes the shape.",
-      },
-      {
-        safety: "care",
-        text: "Replace declaration merging or module augmentation with an explicit intersection type, and keep `interface` only where a library requires augmentation.",
-      },
-    ],
-    example: {
-      finding: "interface Order { readonly id: string }",
-      fixed: "type Order = { readonly id: string }",
-    },
-  },
-} satisfies { readonly [id: string]: RuleMeta };

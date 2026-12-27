@@ -59,6 +59,8 @@ function floatingRepo(packs: string): string {
   });
 }
 
+const FRAMEWORK_BAN = { from: [{ kind: ["domain", "vendor", "platform", "shared"] }] };
+
 describe("generated Oxlint config from starship.config.ts", () => {
   test("applies overrides, wildcard ignores, sunset waivers, UI hooks, and externalImports from root and nested workspaces", async () => {
     const tsconfig = JSON.stringify({
@@ -225,22 +227,19 @@ describe("generated Oxlint config from starship.config.ts", () => {
     const built = toOxlintConfig(config, { root: dir });
     expect(built.rules?.["starship/external-imports"]).toMatchObject([
       "warn",
-      { bans: [{ packages: ["react"], why: "shared stays pure" }] },
+      { bans: [{ packages: ["react"], why: "shared stays pure" }, FRAMEWORK_BAN] },
     ]);
     expect(built.rules?.["starship/no-ambient-env"]).toMatchObject([
       "warn",
       { envModules: [{ source: "cloudflare:workers", imports: ["env"] }] },
     ]);
-    expect(built.rules?.["typescript/consistent-type-definitions"]).toEqual(["warn", "type"]);
+    expect(built.rules?.["starship/consistent-type-definitions"]).toBe("warn");
     const userOverride = built.overrides?.find((item) => item.files.includes("packages/model/**"));
     expect(userOverride?.rules?.["starship/external-imports"]).toMatchObject([
       "warn",
-      { bans: [{ packages: ["react"], why: "shared stays pure" }] },
+      { bans: [{ packages: ["react"], why: "shared stays pure" }, FRAMEWORK_BAN] },
     ]);
-    expect(userOverride?.rules?.["typescript/consistent-type-definitions"]).toEqual([
-      "warn",
-      "type",
-    ]);
+    expect(userOverride?.rules?.["starship/consistent-type-definitions"]).toBe("warn");
   });
 
   test("fallback lint config without starship.config.ts ignores node_modules and cleans up ephemeral caches", async () => {

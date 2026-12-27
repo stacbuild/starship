@@ -812,7 +812,7 @@ describe("starship lint plugin rules", () => {
   );
 
   test(
-    "leaves external-imports and no-ambient-env off, and boundary-imports silent on external packages, until starship.config.ts and the host configure them",
+    "leaves no-ambient-env off, and external-imports and boundary-imports silent on an ORM, until starship.config.ts and the host configure them",
     linted(
       {
         config: starshipConfig(CORE_ONLY({ "@example/orders": { kind: "domain" } })),
@@ -821,10 +821,9 @@ describe("starship lint plugin rules", () => {
           "package.json": ROOT("packages/*"),
           "packages/orders/package.json": pkg("@example/orders"),
           "packages/orders/index.ts": [
-            'import React from "react";',
             'import { drizzle } from "drizzle-orm";',
             'import { env } from "node:process";',
-            "export const value = [React, drizzle, env, process.env.CI];",
+            "export const value = [drizzle, env, process.env.CI];",
             "",
           ].join("\n"),
         },
@@ -871,7 +870,7 @@ describe("starship lint plugin rules", () => {
           "packages/orders/react.ts": 'export { useState } from "react";\n',
           "packages/orders/router.ts":
             'export const load = () => import("@tanstack/react-router");\n',
-          "packages/orders/dom.ts": 'export { render } from "react-dom";\n',
+          "packages/orders/form.ts": 'export { useForm } from "react-hook-form";\n',
           "packages/orders/orders.test.ts": 'export { useState } from "react";\n',
           "packages/stripe/package.json": pkg("@example/stripe"),
           "packages/stripe/react.ts": 'export { useState } from "react";\n',
@@ -895,7 +894,7 @@ describe("starship lint plugin rules", () => {
           expect(hits.get(file), `expected one external-imports violation in ${file}`).toBe(1);
         }
         for (const file of [
-          "packages/orders/dom.ts",
+          "packages/orders/form.ts",
           "packages/model/model.test.ts",
           "apps/api/react.ts",
         ]) {
@@ -1279,7 +1278,7 @@ describe("starship lint plugin rules", () => {
   ].join("\n");
 
   test(
-    "flags each interface declaration, and a host override keeps interface in a file that merges a global declaration",
+    "flags an interface outside declare global, and a host override of the native rule keeps interface in its files",
     linted(
       {
         config: starshipConfig(CORE_ONLY({}), {
@@ -1297,8 +1296,10 @@ describe("starship lint plugin rules", () => {
         },
       },
       (diags) => {
-        const hits = ruleHits(diags, "typescript(consistent-type-definitions)");
-        expect(Object.fromEntries(hits)).toEqual({ "src/orders.ts": 2 });
+        expect(hitsFrom(diags, "starship(consistent-type-definitions)")).toEqual({
+          "src/orders.ts": 1,
+        });
+        expect(hitsFrom(diags, "typescript(consistent-type-definitions)")).toEqual({});
       },
     ),
   );

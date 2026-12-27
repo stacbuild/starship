@@ -288,13 +288,13 @@ describe("thin-shell", () => {
   };
 
   test(
-    "Oxlint's own max-depth and max-lines-per-function run on shell production files only, and count neither blank nor comment lines",
+    "Oxlint's own max-depth and starship/max-lines-per-function run on shell production files only, and count neither blank nor comment lines",
     linted(shellProject(limited), (diags) => {
       expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({
         "apps/api/src/deep.ts": 1,
         "apps/web/src/deep.tsx": 1,
       });
-      expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
+      expect(hitsFrom(diags, "starship(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
       });
     }),
@@ -304,7 +304,7 @@ describe("thin-shell", () => {
     "max-depth and max-lines-per-function take the pack's limits",
     linted(shellProject(limited, { maxDepth: 3, maxLinesPerFunction: 20 }), (diags) => {
       expect(hitsFrom(diags, "eslint(max-depth)")).toEqual({});
-      expect(hitsFrom(diags, "eslint(max-lines-per-function)")).toEqual({
+      expect(hitsFrom(diags, "starship(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
         "apps/api/src/fits.ts": 1,
       });
@@ -547,7 +547,7 @@ describe("thin-shell scope", () => {
       (diags) => {
         for (const code of [
           "eslint(max-depth)",
-          "eslint(max-lines-per-function)",
+          "starship(max-lines-per-function)",
           "starship(thin-shell)",
           "starship(no-pure-modules-in-shell)",
         ]) {

@@ -170,6 +170,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/no-pure-modules-in-shell",
       "max-depth",
       "max-lines-per-function",
+      "starship/max-lines-per-function",
       "starship/adapter-branches",
       "starship/no-junk-drawer-files",
       "starship/tsconfig-missing",
@@ -1064,7 +1065,7 @@ oracleProperty({
 const LADDER_LAW = {
   statement: [
     "The ladder puts every rung in one list, in order:",
-    "- On, when the config sets its guard.",
+    "- On, if config or default sets its guard.",
     "- Missing, when the repository needs an absent guard.",
     "- Skipped, with a reason, otherwise.",
     "Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
@@ -1076,7 +1077,7 @@ const LADDER_LAW = {
     "- Its snippet has no comments and takes repo sizes.",
   ].join("\n"),
   authority:
-    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists).",
+    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists); starship#136 (vendor transport, the oracle lock, and law hygiene are on unless the config sets them to false).",
   limits:
     "One to 24 repositories per history, each with one to four workspaces over a seven-entry dependency pool; why texts and skip reasons are judged as present, not by wording; every config declares one fixed tooling workspace that the e2e pack and strict rules name.",
 } satisfies OracleLaw;
@@ -1117,9 +1118,9 @@ type Scenario = {
   readonly packs: PackFlags;
   readonly ban: number;
   readonly strict: number;
-  readonly lock: boolean;
-  readonly maxChars: boolean;
-  readonly banFake: boolean;
+  readonly lock: number;
+  readonly maxChars: number;
+  readonly banFake: number;
   readonly workspaces: ReadonlyArray<WorkspacePlan>;
   readonly rootEffect: boolean;
   readonly maxCodeLines: number;
@@ -1210,19 +1211,25 @@ const signalsOf = (scenario: Scenario): RepoSignals => ({
 
 const when = (flag: boolean, pack: Pack): ReadonlyArray<Pack> => (flag ? [pack] : []);
 
+const UNSET = 0;
+
+const OFF = 1;
+
+const SET = 2;
+
 const oracleOptions = ({ strict, lock, maxChars, banFake }: Scenario): Omit<OraclePack, "pack"> => {
   const options: Draft<Omit<OraclePack, "pack">> = {};
   if (strict !== 0) {
     options.strict = strict === 1 ? [] : [{ packages: [E2E_WORKSPACE] }];
   }
-  if (lock) {
-    options.lock = {};
+  if (lock !== UNSET) {
+    options.lock = lock === OFF ? false : {};
   }
-  if (maxChars) {
-    options.maxStatementChars = 750;
+  if (maxChars !== UNSET) {
+    options.maxStatementChars = maxChars === OFF ? false : 750;
   }
-  if (banFake) {
-    options.banFakeAttribution = true;
+  if (banFake !== UNSET) {
+    options.banFakeAttribution = banFake !== OFF;
   }
   return options;
 };
@@ -1243,7 +1250,10 @@ const configOf = (scenario: Scenario): StarshipConfig => {
       ...when(packs.papercuts, Starship.papercuts()),
       ...when(packs.database, Starship.database({ package: "@acme/db" })),
       ...when(packs.ambientEnv, Starship.ambientEnv()),
-      ...when(packs.effect, Starship.effect(ban === 0 ? {} : { banVendorTransport: ban === 2 })),
+      ...when(
+        packs.effect,
+        Starship.effect(ban === UNSET ? {} : { banVendorTransport: ban !== OFF }),
+      ),
       ...when(packs.fileSize, Starship.fileSize({ budgets: [{ max: 500, paths: ["src/**"] }] })),
       ...when(packs.thinShell, Starship.thinShell()),
       ...when(packs.oracle, Starship.oracle(oracleOptions(scenario))),
@@ -1449,7 +1459,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "starship-effect",
       LINT,
       {
-        on: packs.effect && scenario.ban === 2,
+        on: packs.effect && scenario.ban !== OFF,
         applies: effectUsed && workspaces.some(({ kind }) => kind === "vendor"),
       },
       inOptions("effect", "banVendorTransport: true,"),
@@ -1503,7 +1513,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "specs",
       "oracles-review",
       "starship check --only lock",
-      { on: packs.oracle && scenario.lock },
+      { on: packs.oracle && scenario.lock !== OFF },
       inOptions("oracle", "lock: {},"),
     ),
     rung(
@@ -1511,7 +1521,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "specs",
       "oracles-design",
       LINT,
-      { on: packs.oracle && scenario.maxChars && scenario.banFake },
+      { on: packs.oracle && scenario.maxChars !== OFF && scenario.banFake !== OFF },
       inOptions("oracle", "maxStatementChars: 750, banFakeAttribution: true,"),
     ),
     rung(
@@ -1685,9 +1695,9 @@ const scenarioArbitrary: fc.Arbitrary<Scenario> = fc.record({
   }),
   ban: fc.nat({ max: 2 }),
   strict: fc.nat({ max: 2 }),
-  lock: likely,
-  maxChars: likely,
-  banFake: likely,
+  lock: fc.nat({ max: 2 }),
+  maxChars: fc.nat({ max: 2 }),
+  banFake: fc.nat({ max: 2 }),
   workspaces: fc.array(workspaceArbitrary, { minLength: 1, maxLength: WORKSPACE_NAMES.length }),
   rootEffect: fc.boolean(),
   maxCodeLines: fc.nat({ max: 600 }),
@@ -1727,11 +1737,11 @@ const space = (kind: WorkspaceKind, overrides: Partial<WorkspacePlan> = {}): Wor
 const FULL: Scenario = {
   core: true,
   packs: ALL_PACKS,
-  ban: 2,
+  ban: SET,
   strict: 2,
-  lock: true,
-  maxChars: true,
-  banFake: true,
+  lock: SET,
+  maxChars: SET,
+  banFake: SET,
   workspaces: [
     space("ui", { ui: true, deps: [DEP.react, DEP.effect, DEP.drizzle], uses: [1] }),
     space("vendor", { deps: [DEP.pg], oracleFiles: 1 }),
@@ -1791,7 +1801,7 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
   deadCode: pyramid({ deadCode: false }),
   testing: pyramid({ testing: false }),
   effect: without({ effect: false }),
-  "effect-transport": without({}, { ban: 1 }),
+  "effect-transport": without({}, { ban: OFF }),
   fileSize: without({ fileSize: false }),
   thinShell: without(
     { thinShell: false },
@@ -1819,8 +1829,8 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
       ],
     },
   ),
-  "oracle-lock": without({}, { lock: false }),
-  "oracle-law-hygiene": without({}, { banFake: false }),
+  "oracle-lock": without({}, { lock: OFF }),
+  "oracle-law-hygiene": without({}, { banFake: OFF }),
   e2e: without({ e2e: false }),
   prose: pyramid({ prose: false }),
   context: without({ context: false }),
@@ -1829,7 +1839,10 @@ const FIRST_MISSING: Readonly<Record<RungId, Scenario>> = {
 const STARSHIP_SHAPED: Scenario = {
   ...FULL,
   packs: { ...ALL_PACKS, database: false, ambientEnv: false, thinShell: false, e2e: false },
-  ban: 0,
+  ban: UNSET,
+  lock: UNSET,
+  maxChars: UNSET,
+  banFake: UNSET,
   workspaces: [space("tooling", { deps: [DEP.effect], oracleFiles: 2 })],
   install: false,
 };

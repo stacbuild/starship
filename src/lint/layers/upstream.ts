@@ -239,8 +239,8 @@ export const STYLE_RULES: ReadonlySet<string> = new Set([
   "quality/no-object-parameters",
   "quality/no-reduce-accumulator-copy",
   "react/display-name",
+  "starship/consistent-type-definitions",
   "starship/no-junk-drawer-files",
-  "typescript/consistent-type-definitions",
   "typescript/consistent-type-imports",
   "unicorn/catch-error-name",
   "unicorn/consistent-empty-array-spread",
@@ -296,6 +296,7 @@ export const TESTING_RULES: ReadonlySet<string> = new Set([
 export const REPLACED_RULES: ReadonlyMap<string, string> = new Map([
   ["@typescript-eslint/await-thenable", "typescript/await-thenable"],
   ["@typescript-eslint/no-floating-promises", "typescript/no-floating-promises"],
+  ["typescript/consistent-type-definitions", "starship/consistent-type-definitions"],
 ]);
 
 function isTestRelaxationOverride(override: OxlintOverride): boolean {

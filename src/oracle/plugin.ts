@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { Option, Schema } from "effect";
-import { evaluateTestPlacement, StarshipKind } from "../core/index.ts";
+import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement, StarshipKind } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import {
   bare,
@@ -1423,8 +1423,6 @@ function lawText(call: AstNode, field: string): { node: AstNode; text: string } 
   const text = staticText(value.value, constLookup);
   return text === undefined ? undefined : { node: value.value, text };
 }
-
-export const DEFAULT_MAX_STATEMENT_CHARS = 750;
 
 const ConciseOptions = Schema.Struct({ maxChars: Schema.optionalKey(Schema.Int) });
 

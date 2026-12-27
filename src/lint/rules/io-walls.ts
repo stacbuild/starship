@@ -10,6 +10,7 @@ import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.t
 import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
 import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
 import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
+import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
@@ -204,18 +205,50 @@ export const ioImports: RuleDefinition = {
 
 const isCoreOrOracle = (file: string): boolean => isProductionFile(file) || isOracleFile(file);
 
-function adapterReached(
+type ReachedAdapter = { readonly adapter: string; readonly barrel?: string };
+
+function ownTargets(
   { options, workspace }: Walled,
   file: string,
   specifier: string,
-): string | undefined {
+): ReadonlyArray<string> {
   return repositoryTargets(options, file, specifier)
     .flatMap((target) => repoRelative(options.root, target) ?? [])
-    .find(
-      (target) =>
-        owningWorkspace(options.workspaces, target) === workspace &&
-        adapterOf(packageRelative(workspace, target)) !== undefined,
-    );
+    .filter((target) => owningWorkspace(options.workspaces, target) === workspace);
+}
+
+const adapterIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): string | undefined =>
+  targets.find((target) => adapterOf(packageRelative(workspace, target)) !== undefined);
+
+function adapterBehind(walled: Walled, barrel: string): string | undefined {
+  const file = resolve(walled.options.root, barrel);
+  return adapterIn(
+    walled,
+    (scanOf(file)?.modules ?? []).flatMap(({ typeOnly, specifier }) =>
+      typeOnly ? [] : ownTargets(walled, file, specifier),
+    ),
+  );
+}
+
+function adapterReached(
+  walled: Walled,
+  file: string,
+  specifier: string,
+): ReachedAdapter | undefined {
+  const targets = ownTargets(walled, file, specifier);
+  const adapter = adapterIn(walled, targets);
+  if (adapter !== undefined) {
+    return { adapter };
+  }
+  const barrel = targets.find((target) => isWiringFile(packageRelative(walled.workspace, target)));
+  const behind = barrel === undefined ? undefined : adapterBehind(walled, barrel);
+  return barrel === undefined || behind === undefined ? undefined : { adapter: behind, barrel };
+}
+
+function reachedDetail({ rel, workspace }: Walled, { adapter, barrel }: ReachedAdapter): string {
+  return barrel === undefined
+    ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts and the adapters do.`
+    : `${rel} imports its own package's entry ${barrel}, which loads the adapter ${adapter}; in ${describeWorkspace(workspace)} core and oracle files import the module that declares the value instead.`;
 }
 
 export const adapterImports: RuleDefinition = {
@@ -223,7 +256,7 @@ export const adapterImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring file src/index.ts may value-import src/repo/** or src/http/**. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
+        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring file src/index.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -232,7 +265,7 @@ export const adapterImports: RuleDefinition = {
     if (walled === undefined) {
       return {};
     }
-    const { fileRelative, rel, workspace } = walled;
+    const { fileRelative } = walled;
     const isAdapter = isProductionFile(fileRelative) && adapterOf(fileRelative) !== undefined;
     if (isAdapter || isWiringFile(fileRelative)) {
       return {};
@@ -241,12 +274,12 @@ export const adapterImports: RuleDefinition = {
     return {
       Program(node) {
         for (const use of scanIo(node).modules.filter(({ typeOnly }) => !typeOnly)) {
-          const adapter = adapterReached(walled, file, use.specifier);
-          if (adapter !== undefined) {
+          const reached = adapterReached(walled, file, use.specifier);
+          if (reached !== undefined) {
             context.report({
               node: use.node,
               message: formatOxlintMessage(
-                `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts and the adapters do.`,
+                reachedDetail(walled, reached),
                 LINT_RULE_META["starship/adapter-imports"],
               ),
             });

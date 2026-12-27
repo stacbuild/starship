@@ -759,7 +759,6 @@ describe("starship next", () => {
       "ui",
       "database",
       "ambientEnv",
-      "effect-transport",
       "thinShell",
       "e2e",
     ]);

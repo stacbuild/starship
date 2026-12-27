@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import type { JsPlugin, OxlintConfig, OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { isOffLevel, levelOf, mergeRuleEntry } from "../rule-entries.ts";
+import { hostOverrideRules, hostRules } from "./host-rules.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
 import { KIND_AWARE_RULES } from "./packs.ts";
 import { UPSTREAM_ENV, UPSTREAM_IGNORE_PATTERNS, UPSTREAM_JS_PLUGINS } from "./upstream.ts";
@@ -16,6 +17,8 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/dist/**",
   "**/.turbo/**",
   "**/.source/**",
+  "**/.alchemy/**",
+  "**/.tanstack/**",
 ];
 
 export const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([
@@ -80,7 +83,7 @@ function mergeOverride(override: OxlintOverride, rules: ReadonlyMap<string, Rule
     : {
         ...override,
         rules: Object.fromEntries(
-          Object.entries(override.rules).map(([name, entry]) => [
+          Object.entries(hostOverrideRules(override.rules)).map(([name, entry]) => [
             name,
             mergeRuleEntry(rules.get(name), entry),
           ]),
@@ -120,7 +123,9 @@ export function composeLayers(options: ComposeOptions): OxlintConfig {
   const rules = new Map<string, RuleEntry>(
     options.layers.flatMap((layer) => Object.entries(layer.rules)),
   );
-  for (const [name, entry] of (options.rules ?? []).flatMap((table) => Object.entries(table))) {
+  for (const [name, entry] of (options.rules ?? []).flatMap((table) =>
+    Object.entries(hostRules(table)),
+  )) {
     const scope = KIND_AWARE_RULES.includes(name) ? options.scope : undefined;
     rules.set(name, mergeRuleEntry(rules.get(name), entry, scope));
   }

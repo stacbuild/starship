@@ -18,7 +18,7 @@ import {
 } from "../dag/index.ts";
 import { DEADCODE_RULE_META } from "../deadcode/index.ts";
 import { EFFECT_RULE_META } from "../effect/index.ts";
-import { hasExplicitConfig, LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
+import { hasExplicitConfig, LINT_RULE_META } from "../lint/index.ts";
 import { runStarshipLint } from "../lint/runner.ts";
 import { ORACLE_RULE_META } from "../oracle/lint.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
@@ -105,7 +105,7 @@ export function runOracleLock(root: string): CliResult {
       exitCode: 1,
       stdout: "",
       stderr:
-        "starship oracle lock: starship.config.ts sets no Starship.oracle({ lock }), so starship check would never read the lock file. Add `lock: {}` to Starship.oracle first.\n",
+        "starship oracle lock: starship.config.ts has no Starship.oracle() pack with a lock, so starship check would never read the lock file. Add Starship.oracle(), or remove `lock: false` from it, first.\n",
     };
   }
   const written = writeOracleLock(root, lockWorkspaces(root), lock);
@@ -139,7 +139,6 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
     { title: "@stacbuild/starship/context", rules: Object.values(PROSE_RULE_META) },
     { title: "@stacbuild/starship/deadcode", rules: Object.values(DEADCODE_RULE_META) },
     { title: "@stacbuild/starship/lint", rules: Object.values(LINT_RULE_META) },
-    { title: "@stacbuild/starship/lint preset", rules: Object.values(PRESET_RULE_META) },
     { title: "@stacbuild/starship/effect", rules: Object.values(EFFECT_RULE_META) },
     { title: "@stacbuild/starship/oracle", rules: Object.values(ORACLE_RULE_META) },
     {

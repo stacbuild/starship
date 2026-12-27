@@ -29,7 +29,7 @@ export type OracleLintOptions = {
   readonly requireOracleTests?: RequireOracleTestsOptions;
   readonly envPrefix?: string;
   readonly testHarnesses?: ReadonlyArray<string>;
-  readonly maxStatementChars?: number;
+  readonly maxStatementChars?: number | false;
   readonly banFakeAttribution?: boolean;
   readonly maxWords?: number;
   readonly allowTerms?: ReadonlyArray<string>;
@@ -58,8 +58,8 @@ export const ORACLE_RULES = {
   "oracle/replayable-seed": "error",
   "oracle/probe-form": "error",
   "oracle/require-oracle-tests": "error",
-  "oracle/law-concise": "off",
-  "oracle/no-fake-attribution": "off",
+  "oracle/law-concise": "error",
+  "oracle/no-fake-attribution": "error",
   "oracle/law-readability": "error",
   "oracle/no-redundant-callee-law": "error",
   "oracle/no-sibling-law-sprawl": "error",
@@ -136,15 +136,17 @@ export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRul
       options.testHarnesses,
     );
   }
-  if (options.maxStatementChars !== undefined) {
+  if (options.maxStatementChars === false) {
+    rules["oracle/law-concise"] = "off";
+  } else if (options.maxStatementChars !== undefined) {
     rules["oracle/law-concise"] = ["error", { maxChars: options.maxStatementChars }];
     rules["oracle/no-sibling-law-sprawl"] = [
       "error",
       { maxCombinedChars: Math.max(0, options.maxStatementChars - 50) },
     ];
   }
-  if (options.banFakeAttribution === true) {
-    rules["oracle/no-fake-attribution"] = "error";
+  if (options.banFakeAttribution === false) {
+    rules["oracle/no-fake-attribution"] = "off";
   }
   return rules;
 }

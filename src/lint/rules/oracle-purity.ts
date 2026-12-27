@@ -1,7 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { Schema } from "effect";
-import { parseSync } from "oxc-parser";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
@@ -11,6 +9,7 @@ import { propertyName, stringLiteralValue } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
 import type { DatabaseEngine, GlobalUse, IoScan, ModuleUse } from "./io-modules.ts";
 import { adapterOf, databaseEngineOf, globalEngineOf, isOrm, scanIo } from "./io-modules.ts";
+import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
@@ -42,36 +41,9 @@ type Oracle = {
 
 type Reached = { readonly what: string; readonly through: ReadonlyArray<string> };
 
-type KnownScan = { readonly stamp: string; readonly scan: IoScan | undefined };
-
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(PurityOptions));
 
-const SCRIPT = /(?<!\.d)\.[cm]?[jt]sx?$/;
-
 const ADAPTER_KINDS: ReadonlySet<StarshipKind> = new Set(["domain", "vendor"]);
-
-const knownScans = new Map<string, KnownScan>();
-
-function parseScan(path: string): IoScan | undefined {
-  const parsed = parseSync(path, readFileSync(path, "utf8"), { preserveParens: false });
-  const program: unknown = parsed.program;
-  return isAstNode(program) ? scanIo(program) : undefined;
-}
-
-function scanOf(path: string): IoScan | undefined {
-  const stats = SCRIPT.test(path) ? statSync(path, { throwIfNoEntry: false }) : undefined;
-  if (stats?.isFile() !== true) {
-    return undefined;
-  }
-  const stamp = `${stats.mtimeMs}:${stats.size}`;
-  const known = knownScans.get(path);
-  if (known?.stamp === stamp) {
-    return known.scan;
-  }
-  const scan = parseScan(path);
-  knownScans.set(path, { stamp, scan });
-  return scan;
-}
 
 function engineImpurity(
   { options, workspace }: Oracle,
