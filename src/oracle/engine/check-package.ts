@@ -224,7 +224,7 @@ const logBaseline = (
 
 export const checkPackage = async (
   options: GapOptions,
-  { root, oracleFiles: listed, isExhaustive, allowsSqlite }: PackageCheck,
+  { root, oracleFiles: listed, isExhaustive, isSubset, allowsSqlite }: PackageCheck,
   client: PackageClient,
 ): Promise<CheckOutput> => {
   const { pkg, out, only } = options;
@@ -304,12 +304,11 @@ export const checkPackage = async (
 
   let running: Promise<void> | undefined;
   let began = 0;
-  if (needsProgram) {
+  const isWhole = only === undefined && options.sample === undefined && !isSubset;
+  if (needsProgram && isWhole) {
     await open([...oracleFiles]);
     running = start();
-    const isWhole =
-      only === undefined && options.sample === undefined && options.sources !== undefined;
-    if (isWhole && !isExhaustive) {
+    if (!isExhaustive) {
       const certain = wholeFileOwners(asked);
       began = performance.now();
       trials.search(mutants, ({ source, position }) => certain.at(source, position).owners);

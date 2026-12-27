@@ -275,12 +275,12 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--strict-ownership` | Also fail on any mutant in a function no oracle owns, in every package. Without it, only strict packages fail on unowned code (see below). |
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
-| `--only <id,id>` | Run only these mutants: a partial run. |
+| `--only <id,id>` | Run only these mutants, with only the oracle files that own their code: a partial run. |
 | `--seed <n>` | The campaign seed (default 1). |
 | `--contexts <n>` | Worker threads, shared by all packages (default: one per CPU core, from 2 to 16). |
 | `--test-timeout <ms>` | The time limit of each test, for the baseline and every mutant (default 65000). |
 | `--env-prefix <name>` | The replay variables' prefix, as `configureOracles` sets it (default `ORACLE`). |
-| `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). |
+| `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). Only the oracle files that own code in these files run, including those that reach it through calls. |
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
 | `--no-cache` | Judge every package, also one that [did not change](#results-kept-between-runs) since it last passed. |

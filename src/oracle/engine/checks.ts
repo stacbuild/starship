@@ -4,6 +4,7 @@ export type PackageCheck = {
   readonly args: ReadonlyArray<string>;
   readonly oracleFiles: ReadonlyArray<string>;
   readonly isExhaustive: boolean;
+  readonly isSubset: boolean;
   readonly allowsSqlite: boolean;
 };
 
@@ -31,6 +32,8 @@ const isPackageCheck = (value: unknown): value is PackageCheck =>
   isTextList(value.oracleFiles) &&
   "isExhaustive" in value &&
   typeof value.isExhaustive === "boolean" &&
+  "isSubset" in value &&
+  typeof value.isSubset === "boolean" &&
   "allowsSqlite" in value &&
   typeof value.allowsSqlite === "boolean";
 
