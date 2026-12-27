@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.1](https://github.com/stacbuild/starship/compare/starship-v0.10.0...starship-v0.10.1) (2026-12-27)
+
+
+### Features
+
+* **laws:** human-readable terminal and HTML law diffs for oracles.lock review ([#158](https://github.com/stacbuild/starship/issues/158)) ([9d13962](https://github.com/stacbuild/starship/commit/9d1396292c1a6523058410b208f5bdeb6d34f6d2))
+* **oracle:** add fast static ownership check and per-subpath exports cache keying ([#161](https://github.com/stacbuild/starship/issues/161)) ([155db19](https://github.com/stacbuild/starship/commit/155db19996c0750f84e30c786705abe4fdeebfff))
+* **testing:** ship @stacbuild/starship/testing Bun Effect harness with optional templated Postgres ([#159](https://github.com/stacbuild/starship/issues/159)) ([a0ad61a](https://github.com/stacbuild/starship/commit/a0ad61a6018d3f67127488c8b00dc47a207bcbb2))
+
 ## [0.10.0](https://github.com/stacbuild/starship/compare/starship-v0.9.1...starship-v0.10.0) (2026-12-27)
 
 
