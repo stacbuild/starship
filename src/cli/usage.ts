@@ -1,0 +1,119 @@
+import { CHECK_STEPS } from "./check-args.ts";
+
+export const USAGE = [
+  "Usage: starship <command>",
+  "",
+  "Commands:",
+  "  check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]",
+  "                                        Verify Starship setup and run every enabled check end to end (`--fast` runs all but oracle)",
+  `                                        Steps: ${CHECK_STEPS.join(", ")}`,
+  "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
+  "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
+  "  laws [--diff] [--brief | --full | --json] [--package <name>]",
+  "                                        Print every oracle law by layer, package, and oracle file with its lock status (`--diff` prints only pending changes)",
+  "  next [--json]                         Print the one next objective toward Full Starship (exit 0 when there is none)",
+  "  typecheck                             Type check every workspace: `effect-tsgo tsrs` with Starship.effect(), `bun check` without",
+  "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
+  "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
+  "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
+  "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",
+  "  papercut triage                       Group open papercuts by area",
+  "  init [--force]                        Scaffold starship.config.ts for the discovered workspaces, starter docs and ledgers, and link Starship's skills into .agents/skills and .claude/skills",
+  "",
+  "Options:",
+  "  -h, --help                            Print this usage, or the usage of the command before it",
+  "  -V, --version                         Print the @stacbuild/starship version",
+].join("\n");
+
+export type UsageCommand =
+  "check" | "dag" | "explain" | "init" | "lint" | "oracle lock" | "papercut triage" | "schemas";
+
+const HELP_OPTION = "  -h, --help          Print this usage";
+
+export const COMMAND_USAGE: Readonly<Record<UsageCommand, string>> = {
+  check: [
+    "Usage: starship check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]",
+    "",
+    "Verify the Starship setup and run every check starship.config.ts enables. The oracle step runs",
+    "last, and only when every step before it passed.",
+    "",
+    "Options:",
+    "  --fast              Run every step but oracle",
+    "  --only <steps>      Run setup plus these comma-separated steps:",
+    `                      ${CHECK_STEPS.join(", ")}`,
+    "  --keep-going        Run the oracle step even when an earlier step failed",
+    "  --skip-commands     Do not run the command triggers of the sunsets ledger",
+    "  --warn-due          Warn about a due sunset instead of failing",
+    HELP_OPTION,
+  ].join("\n"),
+  dag: [
+    "Usage: starship dag [--json | --mermaid]",
+    "",
+    "Print the workspace dependency graph, and exit 1 when an edge breaks a rule.",
+    "",
+    "Options:",
+    "  --json              Print the report as JSON",
+    "  --mermaid           Print a Mermaid graph",
+    HELP_OPTION,
+  ].join("\n"),
+  explain: [
+    "Usage: starship explain [rule-id]",
+    "",
+    "Print why a rule exists, its fixes ranked [safe], [care], and [person], and an example.",
+    "Without a rule id, list every rule.",
+    "",
+    "Options:",
+    HELP_OPTION,
+  ].join("\n"),
+  init: [
+    "Usage: starship init [--force]",
+    "",
+    "Write each missing starship.config.ts, starter doc, and ledger, and link Starship's skills into",
+    ".agents/skills and .claude/skills.",
+    "",
+    "Options:",
+    "  --force             Overwrite the files that exist and relink the skills",
+    HELP_OPTION,
+  ].join("\n"),
+  lint: [
+    "Usage: starship lint [bun lint arguments...]",
+    "",
+    "Run bun lint with the Oxlint config compiled from starship.config.ts, and check that every",
+    "configured rule and every test file is linted. Files and flags go to bun lint: run",
+    "`bun lint --help --all` to list its flags.",
+    "",
+    "Options:",
+    HELP_OPTION,
+  ].join("\n"),
+  "oracle lock": [
+    "Usage: starship oracle lock",
+    "",
+    "Write every oracle law into the Starship.oracle({ lock }) file. Run it only with explicit user",
+    "approval: it approves every law change since the last lock. `starship laws --diff` prints them.",
+    "",
+    "Options:",
+    HELP_OPTION,
+  ].join("\n"),
+  "papercut triage": [
+    "Usage: starship papercut triage",
+    "",
+    "Print the open papercuts grouped by area.",
+    "",
+    "Options:",
+    HELP_OPTION,
+  ].join("\n"),
+  schemas: [
+    "Usage: starship schemas [--check]",
+    "",
+    "Write the JSON Schemas of sunsets.yaml and papercuts.yaml.",
+    "",
+    "Options:",
+    "  --check             Write nothing, and exit 1 when a schema file is out of date",
+    HELP_OPTION,
+  ].join("\n"),
+};
+
+export function wantsHelp(args: ReadonlyArray<string>): boolean {
+  const end = args.indexOf("--");
+  return (end === -1 ? args : args.slice(0, end)).some((arg) => arg === "--help" || arg === "-h");
+}

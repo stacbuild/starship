@@ -301,6 +301,7 @@ describe("setup self-check and unified check command", () => {
       fast: true,
       only: undefined,
       skipCommands: false,
+      keepGoing: false,
       warnDue: false,
     });
     expect(Result.getOrUndefined(parseCheckArgs(["--only", "dag,lint", "--warn-due"]))).toEqual({
@@ -308,12 +309,14 @@ describe("setup self-check and unified check command", () => {
       fast: false,
       only: ["dag", "lint"],
       skipCommands: false,
+      keepGoing: false,
       warnDue: true,
     });
     expect(Result.getOrUndefined(parseCheckArgs(["--only=setup,context"]))?.only).toEqual([
       "setup",
       "context",
     ]);
+    expect(Result.getOrUndefined(parseCheckArgs(["--keep-going"]))?.keepGoing).toBe(true);
     expect(Result.isFailure(parseCheckArgs(["--fast", "--only=dag"]))).toBe(true);
     expect(Result.isFailure(parseCheckArgs(["--only=bogus"]))).toBe(true);
     expect(Result.isFailure(parseCheckArgs(["--only=dag,"]))).toBe(true);
@@ -399,7 +402,7 @@ describe("setup self-check and unified check command", () => {
     calls.length = 0;
     writeFileSync(join(dir, "oxlint.config.ts"), "export default {};\n");
     const ioNonBlocking = captureIo();
-    const maxExit = await runCheckCommand([], dir, {
+    const maxExit = await runCheckCommand(["--keep-going"], dir, {
       io: ioNonBlocking.io,
       today: "2026-06-01",
       bunVersion: "1.5.0",
@@ -433,5 +436,56 @@ describe("setup self-check and unified check command", () => {
     });
     expect(disabled).toBe(1);
     expect(ioDisabled.stderr()).toContain('step "lock" is not enabled by starship.config.ts');
+  });
+
+  test("runCheckCommand skips the oracle step and names the failed steps when the lock or a static step fails, and --keep-going runs it", async () => {
+    const dir = makeRepo();
+    writeFileSync(
+      join(dir, "starship.config.ts"),
+      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle({ lock: {} })] });\n',
+    );
+    writeFileSync(join(dir, "oracles.lock"), "gone-law: [\n");
+    const run = async (args: ReadonlyArray<string>, lint: number) => {
+      const captured = captureIo();
+      const calls: Array<string> = [];
+      const step = (name: string, exitCode: number) => async () => {
+        calls.push(name);
+        return exitCode;
+      };
+      const exitCode = await runCheckCommand(args, dir, {
+        io: captured.io,
+        today: "2026-06-01",
+        bunVersion: "1.5.0",
+        runTypecheckStep: step("typecheck", 0),
+        runFormatStep: step("format", 0),
+        runLintStep: step("lint", lint),
+        runOracleStep: step("oracle", 0),
+      });
+      return { exitCode, calls, stdout: captured.stdout() };
+    };
+
+    const unlocked = await run([], 1);
+    expect(unlocked.exitCode).toBe(1);
+    expect(unlocked.calls).toEqual(["typecheck", "format", "lint"]);
+    expect(unlocked.stdout).toContain(
+      "- skipped oracle (lock, lint failed; pass --keep-going to run it anyway)\n",
+    );
+    expect(unlocked.stdout).toContain("✗ check: failed (exit 1)");
+    expect(unlocked.stdout).not.toContain("$ starship oracle");
+
+    const kept = await run(["--keep-going"], 1);
+    expect(kept.exitCode).toBe(1);
+    expect(kept.calls).toEqual(["typecheck", "format", "lint", "oracle"]);
+    expect(kept.stdout).not.toContain("skipped oracle");
+
+    const fast = await run(["--fast"], 0);
+    expect(fast.exitCode).toBe(1);
+    expect(fast.stdout).not.toContain("skipped oracle");
+
+    const only = await run(["--only=lock,oracle"], 0);
+    expect(only.exitCode).toBe(1);
+    expect(only.calls).toEqual([]);
+    expect(only.stdout).toContain("- skipped oracle (lock failed;");
+    expect((await run(["--only=oracle"], 0)).calls).toEqual(["oracle"]);
   });
 });

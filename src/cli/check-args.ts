@@ -41,6 +41,7 @@ export type ParsedCheckArgs = {
   readonly fast: boolean;
   readonly only: ReadonlyArray<CheckStep> | undefined;
   readonly skipCommands: boolean;
+  readonly keepGoing: boolean;
   readonly warnDue: boolean;
 };
 
@@ -58,6 +59,7 @@ export function parseCheckArgs(
   let help = false;
   let fast = false;
   let skipCommands = false;
+  let keepGoing = false;
   let warnDue = false;
   let only: Array<CheckStep> | undefined;
 
@@ -72,6 +74,8 @@ export function parseCheckArgs(
       fast = true;
     } else if (arg === "--skip-commands") {
       skipCommands = true;
+    } else if (arg === "--keep-going") {
+      keepGoing = true;
     } else if (arg === "--warn-due") {
       warnDue = true;
     } else if (arg === "--only" || arg.startsWith("--only=")) {
@@ -105,5 +109,5 @@ export function parseCheckArgs(
   if (fast && only !== undefined) {
     return Result.fail("Pass either --fast or --only, not both");
   }
-  return Result.succeed({ help, fast, only, skipCommands, warnDue });
+  return Result.succeed({ help, fast, only, skipCommands, keepGoing, warnDue });
 }

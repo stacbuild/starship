@@ -368,6 +368,29 @@ export function unlintedTestProblems(
   ];
 }
 
+const TEXT_FORMATS: ReadonlySet<string> = new Set(["pretty", "stylish", "agent"]);
+
+const FORMAT_FLAG = /^(?:--format(?:=|$)|-f=?)(.*)$/;
+
+const PRINT_FLAG =
+  /^(?:--(?:rules|explain|init|print-config|list-files|doctor|inspect-config|version|env-info|help-all|silent)(?:=.*)?|-v)$/;
+
+export function printsPassSummary(args: ReadonlyArray<string>): boolean {
+  const end = args.indexOf("--");
+  const flags = end === -1 ? args : args.slice(0, end);
+  return flags.every((arg, at) => {
+    const format = FORMAT_FLAG.exec(arg)?.[1];
+    return format === undefined
+      ? !PRINT_FLAG.test(arg)
+      : TEXT_FORMATS.has(format.length > 0 ? format : (flags[at + 1] ?? ""));
+  });
+}
+
+export function passSummary(listedFiles: string): string {
+  const count = listedFiles.split("\n").filter((line) => line.trim().length > 0).length;
+  return `✓ starship lint: ${count} file(s) linted, no errors\n`;
+}
+
 function tail(text: string): string {
   return text.trim().split("\n").slice(-3).join(" | ");
 }
@@ -461,6 +484,9 @@ export async function runStarshipLint(
           : [`bun lint --list-files exited ${listedStatus}: ${tail(listedErrors)}`]),
     ];
     if (problems.length === 0) {
+      if (status === 0 && listedStatus === 0 && printsPassSummary(args)) {
+        process.stdout.write(passSummary(listedFiles));
+      }
       return status;
     }
     process.stderr.write(

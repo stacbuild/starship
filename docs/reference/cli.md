@@ -26,15 +26,15 @@ starship <command> [options]
 
 | Global option | Effect |
 | :--- | :--- |
-| `-h`, `--help` | Print the usage and exit 0. `starship` with no command does the same. |
+| `-h`, `--help` | Print the usage and exit 0. After a command, print the usage of that command. `starship` with no command prints the full usage. |
 | `-V`, `--version` | Print the installed `@stacbuild/starship` version. |
 
-An unknown command or flag prints the usage and exits 1.
+An unknown command or flag prints the usage and exits 1; `next` exits 2.
 
 ## check
 
 ```text
-starship check [--only <steps> | --fast] [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
@@ -47,10 +47,10 @@ enabled step in order:
 | `ledgers` | `Starship.sunsets()`, `Starship.papercuts()` | The sunsets and papercuts ledgers |
 | `dag` | `Starship.boundaries()` or `Starship.core()` | The workspace DAG, custom rules on manifest edges, and shadowed zones |
 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | Every tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace resolves and meets the strict floor |
-| `context` | `Starship.context()` | Context-plane files, line caps, links, and template placeholders |
+| `context` | `Starship.context()` | Context-plane files, line caps (with a warning from 90% of the `CONTEXT.md` cap), links, and template placeholders |
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
 | `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
-| `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag |
+| `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle({ lock })` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
 | `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml` |
@@ -66,13 +66,21 @@ git repository, a walk of the tree). The `context` step does not run the prose r
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
 setup errors, on a refusal by `typecheck`, `lint`, or `oracle`, and on a file `bun fmt` cannot parse, and `3` on an internal oracle gap-check error. A blocking
-config failure skips the remaining steps and exits `2`; a Bun-version failure skips `lint`, fails
-`typecheck` and `format`, and still runs the other steps.
+config failure skips the remaining steps and exits `2`; a Bun-version failure skips `lint` and
+`oracle`, fails `typecheck` and `format`, and still runs the other steps.
+
+`oracle` is the slowest step, so it runs last and only when every selected step before it passed. After a
+failure, such as an oracle law that differs from the lock file, `starship check` names the failed steps:
+
+```text
+- skipped oracle (lock, lint failed; pass --keep-going to run it anyway)
+```
 
 | Option | Effect |
 | :--- | :--- |
 | `--fast` | Run every step but `oracle`, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
 | `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--keep-going` | Run the `oracle` step even when an earlier step failed. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
 
@@ -183,7 +191,8 @@ starship explain [rule-id]
 ```
 
 With a rule id, prints the rule's reason, its fixes ranked `[safe]`, `[care]`, and `[person]`, and
-an example; an unknown id exits 1. Without one, lists every rule by module, including the custom
+an example. An unknown id exits 1 and names the closest rules: `starship explain starship/max-file-lines`
+suggests `starship/file-size`. Without an id, lists every rule by module, including the custom
 rules `Starship.rules([...])` declares. The [rules reference](rules.md) holds the same text.
 
 ```text
@@ -253,6 +262,8 @@ Two checks run beside the lint:
 - Every test file `bun test` would run under the targets must appear in `bun lint --list-files`.
 
 When either check finds a problem, `starship lint` prints it and exits 2 even if the lint passed.
+A passing run ends with `✓ starship lint: 345 file(s) linted, no errors`. A run with a machine format,
+such as `--format=json`, or with a flag that prints information, such as `--list-files`, leaves that line out.
 `--no-inline-config` makes Oxlint ignore every `oxlint-disable` comment: turn a rule off only
 through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset `waiveLint` entry.
 

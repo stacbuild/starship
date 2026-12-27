@@ -137,6 +137,32 @@ const findingsOf = (report: ReturnType<typeof checkE2e>): ReadonlyArray<string> 
 const targetIds = (...source: ReadonlyArray<string>): ReadonlyArray<string> =>
   apiTargets([{ file: "api.ts", source: lines(...source) }]).map(({ id, path }) => `${id} ${path}`);
 
+const JOURNEYS = { e2e: "bun src/run.ts", typecheck: "bun check" };
+
+const ciWarnings = (
+  files: Readonly<Record<string, string>>,
+  rootScripts: Readonly<Record<string, string>> = {},
+  scripts: Readonly<Record<string, string>> = JOURNEYS,
+): ReadonlyArray<string> =>
+  checked(
+    {
+      ...BASE_FILES,
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        scripts: rootScripts,
+      }),
+      "packages/e2e/package.json": manifest("@x/e2e", scripts),
+      ...files,
+    },
+    { workspaces: ["@x/e2e"], coverage: false },
+  ).warnings.map((finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`);
+
+const github = (...run: ReadonlyArray<string>) => ({
+  ".github/workflows/ci.yml": lines("jobs:", "  verify:", "    steps:", ...run),
+});
+
 describe("starship check e2e", () => {
   test("e2e-scripts rejects --retry, --retries, --rerun-each, and --repeat-each in an E2E workspace's scripts unless they run each test once", () => {
     const report = checked(
@@ -178,6 +204,7 @@ describe("starship check e2e", () => {
         covered: 0,
         exempt: 0,
         findings: [],
+        warnings: [],
       });
       expect(e2eSection(report)).toEqual({
         lines: ["✓ e2e: 1 workspace(s), no retries, coverage off"],
@@ -241,7 +268,7 @@ describe("starship check e2e", () => {
     );
     expect(report.findings).toEqual([]);
     expect(e2eSection(report)).toEqual({
-      lines: ["✓ e2e: 1 workspace(s), no retries, 2/3 target(s) covered, 1 exempt"],
+      lines: ["✓ e2e: 1 workspace(s), no retries, 2/3 target(s) declared, not run (1 exempt)"],
       failures: 0,
     });
   });
@@ -477,6 +504,71 @@ describe("starship check e2e", () => {
     ]);
     expect(report).toMatchObject({ targets: 0, covered: 0 });
     expect(e2eSection(report).failures).toBe(3);
+  });
+
+  test("warns without failing when CI workflow files exist and none runs the E2E workspace's tests", () => {
+    const report = checked(
+      {
+        ...BASE_FILES,
+        "packages/e2e/package.json": manifest("@x/e2e", JOURNEYS),
+        ...github("      - run: bunx starship check --fast"),
+        ".source/workflows/verify.ts": 'export const run = "bunx turbo run test";\n',
+      },
+      { workspaces: ["@x/e2e"], coverage: false },
+    );
+    expect(report.findings).toEqual([]);
+    const section = e2eSection(report);
+    expect(section.failures).toBe(0);
+    expect(section.lines[0]).toBe("✓ e2e: 1 workspace(s), no retries, coverage off");
+    expect(section.lines[1]).toStartWith(
+      "! e2e (starship/e2e-not-in-ci): no step in .github/workflows/ci.yml, .source/workflows/verify.ts runs the tests of E2E workspace @x/e2e",
+    );
+    expect(ciWarnings({})).toEqual([]);
+    expect(ciWarnings({ ".github/dependabot.yml": "version: 2\n" })).toEqual([]);
+  });
+
+  test("a CI step that runs the E2E tests directly, through a root script, or from the workspace directory silences the warning", () => {
+    const root = {
+      e2e: "bun --cwd packages/e2e run e2e",
+      verify: "bun run check && bun run e2e",
+    };
+    for (const step of [
+      ["      - run: bunx e2e run"],
+      ["      - run: bun --cwd packages/e2e run e2e"],
+      ["      - run: bun run e2e"],
+      ["      - run: bun run verify"],
+      ["      - run: bunx turbo run e2e"],
+      ["      - run: bunx turbo run build e2e --filter='!@x/web'"],
+      ["      - run: bunx turbo run e2e --filter=@x/e2e"],
+      ["      - run: bun run --filter '*' e2e"],
+      ["      - uses: ./.github/actions/e2e"],
+      ["      - working-directory: packages/e2e", "        run: bun run e2e"],
+      ["      - run: |", "          cd packages/e2e", "          bun run e2e"],
+    ]) {
+      expect({ step, warnings: ciWarnings(github(...step), root) }).toEqual({ step, warnings: [] });
+    }
+    expect(
+      ciWarnings({ ".source/workflows/verify.ts": 'export const run = "bun run verify";\n' }, root),
+    ).toEqual([]);
+    expect(ciWarnings(github("      - run: bunx turbo run test"), {}, { test: "e2e run" })).toEqual(
+      [],
+    );
+  });
+
+  test("a comment, a typecheck, an excluded filter, an artifact path, or a script nobody calls is no E2E step", () => {
+    const root = { e2e: "bun --cwd packages/e2e run e2e", verify: "bun run check" };
+    for (const step of [
+      ["      # - run: bun run e2e"],
+      ["      - run: bun run verify # not bun run e2e"],
+      ["      - run: bun --cwd packages/e2e run typecheck"],
+      ["      - run: bunx turbo run e2e --filter='!@x/e2e'"],
+      ["      - run: bunx turbo run e2e --filter=@x/web"],
+      ["      - name: Upload the e2e report", "        path: packages/e2e/report"],
+      ["      - run: bun run e2e:typecheck"],
+      ["      - run: echo packages/e2e run"],
+    ]) {
+      expect({ step, count: ciWarnings(github(...step), root).length }).toEqual({ step, count: 1 });
+    }
   });
 
   test("starship check runs the e2e step only when Starship.e2e() is declared", () => {

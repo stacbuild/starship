@@ -142,12 +142,16 @@ export function contextSection(context: ContextReport): Section {
   if (context.findings.length === 0) {
     return { lines: [`✓ context: ${context.checkedFiles.length} file(s) valid`], failures: 0 };
   }
+  const failures = context.findings.filter((finding) => finding.level === "fail").length;
   return {
-    lines: context.findings.flatMap((finding) => [
-      `${finding.level === "fail" ? "✗" : "!"} context [${finding.file}]: ${finding.detail}`,
-      ...(finding.fix === undefined ? [] : [`    fix:     ${finding.fix}`]),
-    ]),
-    failures: context.findings.filter((finding) => finding.level === "fail").length,
+    lines: [
+      ...(failures === 0 ? [`✓ context: ${context.checkedFiles.length} file(s) valid`] : []),
+      ...context.findings.flatMap((finding) => [
+        `${finding.level === "fail" ? "✗" : "!"} context [${finding.file}]: ${finding.detail}`,
+        ...(finding.fix === undefined ? [] : [`    fix:     ${finding.fix}`]),
+      ]),
+    ],
+    failures,
   };
 }
 
