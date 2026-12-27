@@ -47,6 +47,7 @@ leading `/`, no drive letter, and no `..` segment. A path may be a file, a direc
   once;
 - a workspace declares `db` without `Starship.database()` in `packs`;
 - `db` sits on a kind other than `domain` or `vendor`, `ui` on a kind other than `ui`, or `wire` on a kind other than `shared`;
+- `targets` sits on a kind other than `shared` or `ui`, is empty, or names an unknown runtime;
 - a zone name repeats, or `allowZones` or `denyZones` names an undeclared zone;
 - a custom rule id repeats, starts with `starship/`, or denies an empty list;
 - an `externalImports` ban lists no package, or a package or module pattern is malformed;
@@ -63,9 +64,12 @@ type WorkspaceDecl = {
   readonly db?: string;
   readonly ui?: { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> };
   readonly wire?: boolean;
+  readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
   readonly allowedPaths?: [RelativePath, ...RelativePath[]];
 };
+
+type RuntimeTarget = "node" | "workerd" | "browser" | "hermes";
 
 type ZoneRule = {
   readonly name: string;
@@ -80,8 +84,9 @@ type ZoneRule = {
 | :--- | :--- |
 | `kind` | The workspace's layer. Dependencies point down: `service` -> `domain` or `vendor` -> `platform` -> `shared`, and `ui` -> `shared`. Only `tooling` depends on a `service` or `ui`. `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
-| `ui` | On kind `ui`, for a frontend with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared`. A `ui` without it is browser-only and imports only `shared` packages. |
+| `ui` | On kind `ui`, for a frontend with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared`. A `ui` without it runs only on the client, in a browser or a mobile app, and imports only `shared` packages. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
+| `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
@@ -111,6 +116,34 @@ export default Starship.define({
   packs: [Starship.core()],
 });
 ```
+
+## Runtime targets
+
+A package that web and mobile apps share passes every type check and still crashes on a phone when
+Hermes lacks an API it calls. Declare where the package runs:
+
+```ts
+"@acme/model": { kind: "shared", targets: ["browser", "hermes"] },
+"@acme/mobile": { kind: "ui", targets: ["hermes"] },
+```
+
+`starship/runtime-targets` then rejects a global or a static API that any declared runtime lacks.
+
+| Target | Means | Examples it lacks |
+| :--- | :--- | :--- |
+| `hermes` | Hermes with the globals React Native adds | `Intl.Segmenter`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.ListFormat`, `Temporal`, `Array.fromAsync`, `crypto`, `WebAssembly`, `ReadableStream`, `document`, `Buffer` |
+| `browser` | A browser page | `Buffer`, `process`, `setImmediate`, `__dirname`, `HTMLRewriter` |
+| `node` | Node.js | `document`, `DOMParser`, `Worker`, `requestAnimationFrame`, `HTMLRewriter` |
+| `workerd` | Cloudflare Workers | `document`, `DOMParser`, `Worker`, `requestAnimationFrame`, `__dirname` |
+
+- The rule reads production files. Tests, testkits, and files under `ui.serverPaths` pass.
+- A type, a `typeof` check, `process.env`, and a value imported under the same name pass. A use
+  behind a `typeof` check still fails: take the capability as a parameter instead.
+- A polyfill that patches the global still fails. Import the implementation as a value.
+- The rule sees `Intl.Segmenter`, `globalThis.Intl.Segmenter`, and `const { Segmenter } = Intl`. It
+  does not see instance methods, such as `Array.prototype.toSorted`, or option values.
+- In `shared` packages, `starship/io-imports` reports `document`, `window`, `navigator`, storage,
+  and `XMLHttpRequest`, with or without `targets` (see [ioWalls](#iowalls)).
 
 ## Precedence
 
@@ -522,14 +555,24 @@ An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
   `drizzle-orm`, `@effect/sql`, `@effect/sql-*`, `effect/sql`, `effect/unstable/sql`, `pg`,
   `postgres`, `kysely`, `@prisma/client`, `@neondatabase/serverless`, `@planetscale/database`,
   PGlite, the MySQL, SQL Server, MongoDB, Redis, DuckDB, and libSQL clients, the SQLite modules
-  (`bun:sqlite`, `node:sqlite`, `better-sqlite3`), and the globals `Bun.SQL`, `Bun.sql`,
+  (`bun:sqlite`, `node:sqlite`, `better-sqlite3`, and the native `expo-sqlite`,
+  `react-native-sqlite-storage`, `react-native-quick-sqlite`, `react-native-nitro-sqlite`,
+  `@op-engineering/op-sqlite`, and `nitro-sqlite`), and the globals `Bun.SQL`, `Bun.sql`,
   `Bun.postgres`, `Bun.redis`, and `Bun.RedisClient`.
 - **HTTP set:** `effect/http`, `effect/unstable/http`, the HTTP modules of `@effect/platform*`,
-  `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `node:http`, `node:https`,
+  `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `expo/fetch`, `nitro-networking`,
+  `node:http`, `node:https`,
   `node:http2`, `httpPackages`, and the `HttpApiClient` module of `effect/http-api`,
   `effect/unstable/httpapi`, and `@effect/platform*` (as a subpath or a named import). The other
   HTTP API declarations (`HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `HttpApiError`,
   `HttpApiSchema`) are not transport, so a `shared` wire package may import them.
+- **Native set**, banned in `shared` packages: `react-native-*`, `@react-native-*/*`,
+  `@react-navigation/*`, `expo`, `expo-*`, `@expo/*`, `nitro-ui-*`, and similar packages.
+  `starship/external-imports` bans the frameworks `react-native`, `expo-router`, and
+  `@effect/atom-react` there.
+- **Browser state**, banned in `shared` packages: `document`, `window`, `navigator`, `location`,
+  `history`, `localStorage`, `sessionStorage`, `indexedDB`, `caches`, and `cookieStore`. A `typeof`
+  check passes.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
@@ -662,7 +705,7 @@ production files only (test files and testkits are exempt):
 | `maxLinesPerJsxFunction` | `100` | Lines per function that returns JSX, such as a component. |
 | `budgets` | none | `{ maxComplexity, paths }` entries with repository-relative paths. The last budget that matches a file replaces its kind's cap, and a budget may name paths of other kinds. |
 | `checkUiBrowserPureModules` | `true` | Checks every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. Set `false` to limit `ui` checks to `ui.serverPaths`. |
-| `browserPackages` | `[]` | Extra browser, WebGL, WASM, or DOM adapter package patterns that count as shell modules in `ui` workspaces. |
+| `browserPackages` | `[]` | Extra browser, WebGL, WASM, DOM, or native adapter package patterns that count as shell modules in `ui` workspaces. React Native, Expo, and Nitro UI packages count without an entry. |
 
 **Cognitive complexity** follows SonarSource. `if`, `switch` (once, not per `case`), each loop,
 `catch`, and `?:` add 1 plus their nesting depth, and nest their body. `else if`, `else`, each run of
@@ -691,7 +734,7 @@ relative path, by its own package name, or by a `#` subpath import, has a shell 
 
 - a value import of `node:*` or a bare Node builtin such as `crypto`, `bun:*`, `cloudflare:*`,
   a UI or browser adapter library (`react`, `react-dom`, `@tanstack/*`, `three`, `lowlight`,
-  `@effect/wa-sqlite`, etc.), a package matching `browserPackages`, a `.wasm`/media/style asset
+  `@effect/wa-sqlite`, etc.), a native module (`react-native`, `expo-*`, `react-native-*`, etc.), a package matching `browserPackages`, a `.wasm`/media/style asset
   import, an `effect/http*` or `effect/ui` module, or a module of the database or HTTP set of
   [ioWalls](#iowalls);
 - a value import of `Effect`, `Layer`, `Context`, `ManagedRuntime`, `Config`, `Logger`, `Metric`,

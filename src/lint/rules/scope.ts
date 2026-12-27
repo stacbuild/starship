@@ -1,7 +1,11 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { RuleSelector } from "../../core/index.ts";
-import { RuleSelector as RuleSelectorSchema, StarshipKind } from "../../core/index.ts";
+import {
+  RuleSelector as RuleSelectorSchema,
+  RuntimeTarget,
+  StarshipKind,
+} from "../../core/index.ts";
 import { Option, Predicate, Schema } from "effect";
 
 const ScopedWorkspace = Schema.Struct({
@@ -10,6 +14,7 @@ const ScopedWorkspace = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  targets: Schema.optionalKey(Schema.Array(RuntimeTarget)),
 });
 
 type ScopedWorkspace = typeof ScopedWorkspace.Type;

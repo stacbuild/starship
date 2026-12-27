@@ -27,7 +27,13 @@ import type {
   ThinShellPack,
   TsconfigPack,
 } from "./packs.ts";
-import { ISOLATED_KINDS, SHELL_KINDS, STRICT_KINDS, WorkspacesConfig } from "./schema.ts";
+import {
+  ISOLATED_KINDS,
+  SHELL_KINDS,
+  STRICT_KINDS,
+  TARGETED_KINDS,
+  WorkspacesConfig,
+} from "./schema.ts";
 import type { StarshipKind, WorkspaceDecl, ZoneRule } from "./schema.ts";
 
 const StarshipConfigShape = Schema.Struct({
@@ -58,6 +64,9 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
     ...(decl.wire === undefined || decl.kind === "shared"
       ? []
       : [`"${key}": "wire" is allowed only on kind "shared", not "${decl.kind}"`]),
+    ...(decl.targets === undefined || TARGETED_KINDS.includes(decl.kind)
+      ? []
+      : [`"${key}": "targets" is allowed only on kind "shared" or "ui", not "${decl.kind}"`]),
     ...zoneProblems(key, decl.zones ?? []),
   ];
 }

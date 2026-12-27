@@ -22,14 +22,8 @@ import { childNodes, FUNCTION_TYPES, isAstNode, walkAst } from "./branches.ts";
 import type { TopLevelValues } from "./exported-functions.ts";
 import { programBody, topLevelValues } from "./exported-functions.ts";
 import type { IoSets, ModuleUse } from "./io-modules.ts";
-import {
-  inTypeContext,
-  isBinding,
-  isReference,
-  moduleIoOf,
-  scanIo,
-  scopeNames,
-} from "./io-modules.ts";
+import { inTypeContext, isBinding, isReference, scopeNames } from "./bindings.ts";
+import { moduleIoOf, NATIVE_PACKAGES, scanIo } from "./io-modules.ts";
 import type { ResolvablePackage } from "./resolve.ts";
 import { fileCandidates, resolveModuleTargets, subpathImportTargets } from "./resolve.ts";
 import { isRelativeSpecifier } from "./scope.ts";
@@ -51,6 +45,7 @@ const UI_PACKAGES: ReadonlyArray<string> = [
   "react-router",
   "@effect/atom-react",
   "@effect/platform-browser",
+  ...NATIVE_PACKAGES,
 ];
 
 const BROWSER_ADAPTER_PACKAGES: ReadonlyArray<string> = [

@@ -109,7 +109,7 @@ one entry, every entry matches a workspace, and no `package.json` carries a
 
 ```text
 kind: "service"   Deployable backend composition roots ONLY (APIs, workers, jobs)
-kind: "ui"        Browser frontends ONLY (ui: { serverPaths, allowServer } adds a thin server)
+kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer } adds a thin server)
 kind: "domain"    Transport-neutral server domains (Effect services + oracle files + CONTEXT.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
 kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)

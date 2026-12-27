@@ -5,15 +5,8 @@ import type { AstNode } from "./ast.ts";
 import { memberAccess, unwrapTypeWrappers } from "./ast.ts";
 import { isAstNode, walkAst } from "./branches.ts";
 import type { IoClass, IoSets } from "./io-modules.ts";
-import {
-  adapterOf,
-  globalIoOf,
-  inTypeContext,
-  isBinding,
-  isReference,
-  moduleIoOf,
-  scanIo,
-} from "./io-modules.ts";
+import { inTypeContext, isBinding, isReference } from "./bindings.ts";
+import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
 import { packageRelative } from "./scope.ts";
 
 export type IoPackages = {
@@ -23,7 +16,7 @@ export type IoPackages = {
 
 type DeclarationKind = "service" | "function" | "value" | "type" | "group";
 
-type AdapterIo = Exclude<IoClass, "other I/O">;
+type AdapterIo = Extract<IoClass, "database" | "HTTP">;
 
 type Declaration = {
   readonly names: ReadonlyArray<string>;

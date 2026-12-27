@@ -39,21 +39,21 @@ import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 const LAW = {
   statement: [
     "A valid config becomes plain data that keeps every option.",
-    "Any of these throws a schema error:",
+    "These throw a schema error:",
     "- Neither core nor boundaries.",
     "- A repeated pack, rule id, or zone, or an unknown key.",
     "- A database slice outside domain and vendor, or lacking its pack.",
-    "- A ui boundary outside ui, or a wire flag outside shared.",
+    "- A ui boundary outside ui, a wire flag outside shared, or targets outside both.",
     "- A zone naming an undeclared zone.",
-    "- A malformed name, path, pattern, or allowed term, or an empty needed list.",
+    "- A malformed name, path, pattern, target, or allowed term, or an empty needed list.",
     "- A strict rule selecting nothing, or anything but platform and tooling.",
-    "- A statement limit, word limit, budget, or cap below 1.",
+    "- A limit, budget, or cap below 1.",
     "- A custom rule taking a starship id or denying nothing.",
     "- An external ban or framework exception with no package.",
     "- An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
@@ -70,11 +70,14 @@ type UiPlan = {
   readonly allowServer: boolean;
 };
 
+type TargetsPlan = "absent" | "mobile" | "every";
+
 type MemberPlan = {
   readonly kind: StarshipKind;
   readonly db: boolean;
   readonly ui: UiPlan | null;
   readonly wire: boolean | null;
+  readonly targets: TargetsPlan;
   readonly zones: boolean;
   readonly allowedPaths: boolean;
 };
@@ -124,6 +127,10 @@ const CORRUPTIONS = [
   "ui-on-service",
   "wire-on-domain",
   "wire-on-service",
+  "targets-on-domain",
+  "targets-on-service",
+  "targets-empty",
+  "target-unknown",
   "db-without-database",
   "duplicate-zone",
   "dangling-allow-zone",
@@ -195,6 +202,8 @@ type Decision =
   | { readonly accepted: true; readonly config: StarshipConfig }
   | { readonly accepted: false; readonly schemaError: boolean };
 
+const targetsArbitrary: fc.Arbitrary<TargetsPlan> = fc.constantFrom("absent", "mobile", "every");
+
 const layoutFields = { zones: fc.boolean(), allowedPaths: fc.boolean() };
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
@@ -203,6 +212,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     db: fc.constant(false),
     ui: fc.option(fc.record({ allowServer: fc.boolean() }), { nil: null }),
     wire: fc.constant(null),
+    targets: targetsArbitrary,
     ...layoutFields,
   }),
   fc.record({
@@ -210,6 +220,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     db: fc.boolean(),
     ui: fc.constant(null),
     wire: fc.constant(null),
+    targets: fc.constant("absent"),
     ...layoutFields,
   }),
   fc.record({
@@ -217,6 +228,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     db: fc.constant(false),
     ui: fc.constant(null),
     wire: fc.option(fc.boolean(), { nil: null }),
+    targets: targetsArbitrary,
     ...layoutFields,
   }),
   fc.record({
@@ -224,6 +236,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     db: fc.constant(false),
     ui: fc.constant(null),
     wire: fc.constant(null),
+    targets: fc.constant("absent"),
     ...layoutFields,
   }),
 );
@@ -493,13 +506,22 @@ const ALLOWED_PATHS: NonNullable<WorkspaceDecl["allowedPaths"]> = [
   "./src/handlers/**",
 ];
 
+const TARGETS: Readonly<
+  Record<Exclude<TargetsPlan, "absent">, NonNullable<WorkspaceDecl["targets"]>>
+> = {
+  mobile: ["browser", "hermes"],
+  every: ["node", "workerd", "browser", "hermes"],
+};
+
 const declarationOf = (member: MemberPlan, index: number): WorkspaceDecl => {
   const withDb: WorkspaceDecl = member.db
     ? { kind: member.kind, db: `slice${index}` }
     : { kind: member.kind };
   const withUi = member.ui === null ? withDb : { ...withDb, ui: uiOf(member.ui) };
   const withWire = member.wire === null ? withUi : { ...withUi, wire: member.wire };
-  const withZones = member.zones ? { ...withWire, zones: ZONES } : withWire;
+  const withTargets =
+    member.targets === "absent" ? withWire : { ...withWire, targets: TARGETS[member.targets] };
+  const withZones = member.zones ? { ...withTargets, zones: ZONES } : withTargets;
   return member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
 };
 
@@ -815,6 +837,14 @@ const corruptedInput = (
       return withPackage({ kind: "domain", wire: true });
     case "wire-on-service":
       return withPackage({ kind: "service", wire: false });
+    case "targets-on-domain":
+      return withPackage({ kind: "domain", targets: ["hermes"] });
+    case "targets-on-service":
+      return withPackage({ kind: "service", targets: ["workerd"] });
+    case "targets-empty":
+      return withPackage(withEmpty({ kind: "shared", targets: TARGETS.every }, "targets"));
+    case "target-unknown":
+      return withPackage(withUnknownTarget({ kind: "shared" }));
     case "db-without-database":
       return {
         ...withPackage({ kind: "vendor", db: "bad" }),
@@ -1024,6 +1054,11 @@ const withEmpty = <T extends object>(value: T, key: keyof T): T => {
   return emptied;
 };
 
+const withUnknownTarget = <T extends object>(value: T): T => {
+  const targeted = { ...value, targets: ["browser", "chakra"] };
+  return targeted;
+};
+
 const withFalse = <T extends object>(value: T, key: keyof T): T => {
   const turnedOff = { ...value, [key]: false };
   return turnedOff;
@@ -1105,14 +1140,78 @@ const NO_PACKS: PackPlan = {
 };
 
 const EVERY_KIND: ReadonlyArray<MemberPlan> = [
-  { kind: "ui", db: false, ui: { allowServer: true }, wire: null, zones: true, allowedPaths: true },
-  { kind: "ui", db: false, ui: null, wire: null, zones: false, allowedPaths: false },
-  { kind: "service", db: false, ui: null, wire: null, zones: false, allowedPaths: true },
-  { kind: "domain", db: true, ui: null, wire: null, zones: true, allowedPaths: false },
-  { kind: "vendor", db: true, ui: null, wire: null, zones: false, allowedPaths: true },
-  { kind: "platform", db: false, ui: null, wire: null, zones: false, allowedPaths: false },
-  { kind: "shared", db: false, ui: null, wire: true, zones: true, allowedPaths: true },
-  { kind: "tooling", db: false, ui: null, wire: null, zones: false, allowedPaths: false },
+  {
+    kind: "ui",
+    db: false,
+    ui: { allowServer: true },
+    wire: null,
+    targets: "mobile",
+    zones: true,
+    allowedPaths: true,
+  },
+  {
+    kind: "ui",
+    db: false,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+  },
+  {
+    kind: "service",
+    db: false,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: true,
+  },
+  {
+    kind: "domain",
+    db: true,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: true,
+    allowedPaths: false,
+  },
+  {
+    kind: "vendor",
+    db: true,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: true,
+  },
+  {
+    kind: "platform",
+    db: false,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+  },
+  {
+    kind: "shared",
+    db: false,
+    ui: null,
+    wire: true,
+    targets: "every",
+    zones: true,
+    allowedPaths: true,
+  },
+  {
+    kind: "tooling",
+    db: false,
+    ui: null,
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+  },
 ];
 
 oracleProperty({
@@ -1158,7 +1257,15 @@ oracleProperty({
         enters: [STATE_MINIMAL],
         build: () => ({
           members: [
-            { kind: "shared", db: false, ui: null, wire: null, zones: false, allowedPaths: false },
+            {
+              kind: "shared",
+              db: false,
+              ui: null,
+              wire: null,
+              targets: "absent",
+              zones: false,
+              allowedPaths: false,
+            },
           ],
           globs: false,
           core: true,
@@ -1171,7 +1278,15 @@ oracleProperty({
         enters: [STATE_BOUNDARIES],
         build: () => ({
           members: [
-            { kind: "shared", db: false, ui: null, wire: null, zones: false, allowedPaths: false },
+            {
+              kind: "shared",
+              db: false,
+              ui: null,
+              wire: null,
+              targets: "absent",
+              zones: false,
+              allowedPaths: false,
+            },
           ],
           globs: false,
           core: false,

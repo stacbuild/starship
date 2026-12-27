@@ -65,11 +65,11 @@ check enforces only coverage and acyclicity. Give each workspace its real kind:
 | Kind | Holds |
 | :--- | :--- |
 | `service` | Deployable backend composition roots: APIs, workers, jobs |
-| `ui` | Browser frontends, with an optional thin server under `ui.serverPaths` |
+| `ui` | Web and mobile frontends, with an optional thin server under `ui.serverPaths` |
 | `domain` | Transport-neutral business services, with an optional `db` slice |
 | `vendor` | External API clients and live adapters; with a `db` slice, a stateful vendor |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability |
-| `shared` | Browser-safe pure values, schemas, and wire contracts |
+| `shared` | Browser-safe and mobile-safe pure values, schemas, and wire contracts |
 | `tooling` | Dev, test, lint, CI, and release tooling that never ships |
 
 ### Monorepo

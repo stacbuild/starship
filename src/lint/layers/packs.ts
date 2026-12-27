@@ -62,6 +62,7 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/e2e-no-internal-imports",
   "starship/thin-shell",
   "starship/no-pure-modules-in-shell",
+  "starship/runtime-targets",
 ];
 
 export type ExternalImportBan = {
@@ -428,6 +429,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       options.guards,
     ),
     ioWallsRules(config, policy, scope, options.discovered, options.guards),
+    { "starship/runtime-targets": ["error", scope] },
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
     oracle === undefined

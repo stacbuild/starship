@@ -1,17 +1,19 @@
 import { resolve } from "node:path";
-import type { StarshipKind } from "../../core/index.ts";
+import type { RuleMeta, StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
-import { LINT_RULE_META } from "../meta.ts";
+import { LINT_RULE_META, MOVE_TO_UI } from "../meta.ts";
 import { isOracleFile, isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
 import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
+import { globalReferences } from "./global-references.ts";
 import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
 import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
+import { BROWSER_STATE } from "./runtime-apis.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -148,7 +150,11 @@ export function evaluateAdapterLocks(
   return { adapter, passesB1, passesB2, passes: passesB1 && passesB2 };
 }
 
-function ioImportProblem(walled: Walled, io: IoClass, what: string): string | undefined {
+function ioImportProblem(
+  walled: Walled,
+  io: IoClass | "browser state",
+  what: string,
+): string | undefined {
   const { workspace, rel, fileRelative } = walled;
   if (workspace.kind === "shared") {
     return `${describeWorkspace(workspace)} must not reach ${io} (${what} in ${rel}): a shared package stays free of I/O.`;
@@ -163,12 +169,19 @@ function ioImportProblem(walled: Walled, io: IoClass, what: string): string | un
   return undefined;
 }
 
+function ioImportMeta(io: IoClass | "browser state"): RuleMeta {
+  const meta = LINT_RULE_META["starship/io-imports"];
+  return io === "browser state" || io === "a native module"
+    ? { ...meta, ways: [MOVE_TO_UI] }
+    : meta;
+}
+
 export const ioImports: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, or Cloudflare module at all. Type-only imports pass.",
+        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Type-only imports and typeof checks pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -177,12 +190,12 @@ export const ioImports: RuleDefinition = {
     if (walled === undefined) {
       return {};
     }
-    const report = (node: AstNode, io: IoClass, what: string): void => {
+    const report = (node: AstNode, io: IoClass | "browser state", what: string): void => {
       const detail = ioImportProblem(walled, io, what);
       if (detail !== undefined) {
         context.report({
           node,
-          message: formatOxlintMessage(detail, LINT_RULE_META["starship/io-imports"]),
+          message: formatOxlintMessage(detail, ioImportMeta(io)),
         });
       }
     };
@@ -197,6 +210,10 @@ export const ioImports: RuleDefinition = {
         }
         for (const use of scan.globals) {
           report(use.node, globalIoOf(use), `\`${use.name}\``);
+        }
+        const browserState = walled.workspace.kind === "shared" ? BROWSER_STATE : new Set<string>();
+        for (const { node: use, name } of globalReferences(node, browserState)) {
+          report(use, "browser state", `\`${name}\``);
         }
       },
     };

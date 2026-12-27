@@ -19,7 +19,7 @@ the modules.
 | Export | Purpose |
 | :--- | :--- |
 | `@stacbuild/starship` | The same module as `/core`, so `starship.config.ts` imports `Starship` from the package root. |
-| `@stacbuild/starship/core` | The `starship.config.ts` Effect Schema and the `Starship` builders (`Starship.ioWalls` and `Starship.e2e` included), the seven kinds with `STRICT_KINDS` and `SHELL_KINDS`, the packs (`IoWallsPack`, `AdapterBudget`, `E2ePack`, `E2eCoverageConfig`, and the rest) and `packLayers`, `compilePolicy`, the dependency, import, zone, shadowed-zone, allowed-path, workspace, tsconfig-floor, and strict-ownership evaluators, the package and module patterns (`PackagePattern`, `matchPackagePattern`, `ModulePattern`, `matchModulePattern`, `exportTargets`), the test-file grammar (below), and `RuleMeta` with its Oxlint and CLI formatters. It imports no Bun or Node API. |
+| `@stacbuild/starship/core` | The `starship.config.ts` Effect Schema and the `Starship` builders (`Starship.ioWalls` and `Starship.e2e` included), the seven kinds with `STRICT_KINDS` and `SHELL_KINDS`, `RuntimeTarget`, the packs (`IoWallsPack`, `AdapterBudget`, `E2ePack`, `E2eCoverageConfig`, and the rest) and `packLayers`, `compilePolicy`, the dependency, import, zone, shadowed-zone, allowed-path, workspace, tsconfig-floor, and strict-ownership evaluators, the package and module patterns (`PackagePattern`, `matchPackagePattern`, `ModulePattern`, `matchModulePattern`, `exportTargets`), the test-file grammar (below), and `RuleMeta` with its Oxlint and CLI formatters. It imports no Bun or Node API. |
 
 Every other reader (the DAG check, lint, and the oracle runner) judges through these
 evaluators, so a rule means the same thing in `starship check` and in `starship lint`. See the

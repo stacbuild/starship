@@ -1,6 +1,11 @@
-import type { RuleMeta } from "../core/index.ts";
+import type { FixWay, RuleMeta } from "../core/index.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
+
+export const MOVE_TO_UI: FixWay = {
+  safety: "care",
+  text: "Move native modules and browser state into the ui workspace of the app that has them, and pass their values or an interface into the shared function.",
+};
 
 export const LINT_RULE_META = {
   "starship/no-module-mock": {
@@ -228,7 +233,7 @@ export const LINT_RULE_META = {
   ...SHELL_LINT_RULE_META,
   "starship/io-imports": {
     id: "starship/io-imports",
-    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all. Type-only imports carry no I/O and pass.",
+    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
     ways: [
       {
         safety: "safe",
@@ -242,6 +247,7 @@ export const LINT_RULE_META = {
         safety: "care",
         text: "Move I/O out of a shared package into the platform, domain, or vendor package that owns it, or return pure { sql, params } query plans from shared for a thin worker executor.",
       },
+      MOVE_TO_UI,
       {
         safety: "person",
         text: "Ask the owner for a sunset waiveLint entry while the move lands.",
@@ -251,6 +257,33 @@ export const LINT_RULE_META = {
       finding: 'packages/accounts/src/accounts.ts imports DbClient from "@acme/db"',
       fixed:
         "packages/accounts/src/repo/accounts.ts owns the DbClient queries and exports the live Layer of the port that src/accounts.ts declares",
+    },
+  },
+  "starship/runtime-targets": {
+    id: "starship/runtime-targets",
+    why: "A shared package compiles against one set of type libraries and runs on several engines, so a missing API passes every type check and throws on the device. The targets of a workspace in starship.config.ts name its runtimes, and its code may use only what all of them provide. hermes means Hermes with the globals React Native adds.",
+    ways: [
+      {
+        safety: "care",
+        text: "Take the capability as a parameter or an interface, and let the ui or service workspace of each app pass its own implementation.",
+      },
+      {
+        safety: "care",
+        text: "Import a portable implementation as a value, such as Segmenter from @formatjs/intl-segmenter, instead of using the global. A polyfill that patches the global still fails this rule.",
+      },
+      {
+        safety: "care",
+        text: "Replace the API with one every target provides, such as DateTime from effect instead of Temporal.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to remove a runtime the package never runs on from its targets, or to record a sunset waiveLint entry while the move lands.",
+      },
+    ],
+    example: {
+      finding: 'new Intl.Segmenter() in @acme/model, which declares targets: ["browser", "hermes"]',
+      fixed:
+        "export const clip = (segment: (text: string) => Iterable<string>, text: string) => ..., and each app passes its own segment",
     },
   },
   "starship/adapter-imports": {

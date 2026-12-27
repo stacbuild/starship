@@ -2,6 +2,7 @@ import type { FrameworkException, StarshipKind } from "../../core/index.ts";
 import type { RuleEntry, RuleOptionValue } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
+import { UI_FRAMEWORK_PACKAGES } from "../rules/ui-frameworks.ts";
 import type { ExternalImportBan } from "./packs.ts";
 
 const FRAMEWORK_FREE_KINDS: ReadonlyArray<StarshipKind> = [
@@ -9,29 +10,6 @@ const FRAMEWORK_FREE_KINDS: ReadonlyArray<StarshipKind> = [
   "vendor",
   "platform",
   "shared",
-];
-
-const UI_FRAMEWORK_PACKAGES: ReadonlyArray<string> = [
-  "react",
-  "react-dom",
-  "react-native",
-  "react-router",
-  "react-router-dom",
-  "@react-router/*",
-  "@remix-run/*",
-  "@tanstack/*",
-  "next",
-  "expo-router",
-  "preact",
-  "vue",
-  "vue-router",
-  "nuxt",
-  "svelte",
-  "@sveltejs/*",
-  "solid-js",
-  "@solidjs/*",
-  "@angular/*",
-  "astro",
 ];
 
 const HTTP_FRAMEWORK_PACKAGES: ReadonlyArray<string> = [
