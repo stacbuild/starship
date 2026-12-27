@@ -34,7 +34,8 @@
   },
   "bin": {
     "starship": "./src/cli/cli.ts",
-    "starship-lint": "./src/cli/bin-lint.ts"
+    "starship-lint": "./src/cli/bin-lint.ts",
+    "starship-test": "./src/testing/cli.ts"
   },
   "exports": {
     ".": "./src/core/index.ts",
@@ -71,6 +72,9 @@
     "./context": "./src/context/index.ts",
     "./papercut": "./src/papercut/index.ts",
     "./sunset": "./src/sunset/index.ts",
+    "./testing": "./src/testing/index.ts",
+    "./testing/guard": "./src/testing/guard.ts",
+    "./testing/postgres": "./src/testing/postgres/index.ts",
     "./cli": "./src/cli/index.ts",
     "./package.json": "./package.json"
   },

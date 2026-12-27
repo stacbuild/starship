@@ -57,8 +57,9 @@ inverted pyramid, from weakest (prose) to strongest:
 Starship is a **standalone, thin governance and enforcement layer** built as
 one package, `@stacbuild/starship`, with independent modules (manifesto, templates, YAML/JSON schemas,
 workspace DAG verifier, lint plugin, oracle contract checks, skills, and CLI). Starship enforces rules and boundaries; each host repository
-keeps its own folder layout and runtime tools (test runner, Postgres/Neon
-harness, E2E browser/device runner, preview deploys, and CI platform).
+keeps its own folder layout and runtime tools (test command, database
+provider, E2E browser/device runner, preview deploys, and CI platform). The
+Bun test harness in `@stacbuild/starship/testing` is optional.
 
 ---
 
@@ -548,8 +549,9 @@ that cannot rename every file in one PR stages the rest with a sunset
    - `starship/contract-boundary` requires each contract file in a `service`,
      `ui`, `domain`, `vendor`, or `shared` workspace to value-import a boundary
      module (the database or HTTP set, `node:fs`, `node:child_process`,
-     `node:net`, Bun I/O, `cloudflare:test`, `miniflare`, `wrangler`, or a
-     harness listed in `Starship.oracle({ contractBoundaries })`), directly
+     `node:net`, Bun I/O, `cloudflare:test`, `miniflare`, `wrangler`,
+     `@stacbuild/starship/testing/postgres`, or a harness listed in
+     `Starship.oracle({ contractBoundaries })`), directly
      or through one testkit it imports. A contract file with no boundary is
      an oracle in disguise: its rules belong in laws. `platform` and
      `tooling` are exempt, since their boundary is an SDK, a host runtime,

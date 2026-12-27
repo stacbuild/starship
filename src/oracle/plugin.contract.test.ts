@@ -310,7 +310,15 @@ describe("oracle Oxlint plugin", () => {
       expect(messages).toHaveLength(11);
     });
 
-    test("knows @effect/vitest by default, and other test harnesses only when configured", () => {
+    test("always knows Starship's own harness, @effect/vitest by default, and other test harnesses only when configured", () => {
+      const own = lines(
+        'import { it } from "@stacbuild/starship/testing";',
+        'it.effect("own harness", () => undefined);',
+      );
+      expect(lint("no-unit-test", ORACLE_FILE, own)).toHaveLength(1);
+      expect(
+        lint("no-unit-test", ORACLE_FILE, own, [{ harnesses: ["@acme/testing"] }]),
+      ).toHaveLength(1);
       const source = lines(
         'import { it as effect } from "@effect/vitest";',
         'import { it } from "@acme/testing";',

@@ -22,6 +22,7 @@ into zones, one per module under `src/`.
 | [`src/oracle`](src/oracle/) | `core` | oracle runtime facade, gap runner, the Bun engine that runs the gap check ([below](#oracle-engine)), law lock and its static law reader (`law-calls.ts`), the `starship laws` view (`laws.ts` and `law-html.ts` on the model in `law-view.ts`), the rule diff it shares with the lock check (`law-diff.ts`, printed by `law-rows.ts`), oracle Oxlint rules (test-kind placement, the plain-rule check of `readability.ts`, and the package-wide call graph and law index behind `oracle/no-redundant-callee-law` and `oracle/no-sibling-law-sprawl` included) |
 | [`src/papercut`](src/papercut/) | nothing | `papercuts.yaml` schema, check, and triage |
 | [`src/sunset`](src/sunset/) | nothing | `sunsets.yaml` schema, trigger evaluation, lint and ownership waivers, quarantines |
+| [`src/testing`](src/testing/) | `core` | `it.effect` on `bun:test` (`it.ts`), the preloaded real-time guard (`guard.ts`), the `starship-test` binary (`cli.ts`, `test-run.ts`) with its process group and limits (`run-within.ts`), and `postgres/`: finding and starting the one server (`binaries.ts`, `data-folder.ts`, `start-lock.ts`, `server.ts`), runs and their locks (`run.ts`), and databases copied from templates (`database.ts`). Only `--postgres` loads `postgres/`; `samples/` holds the test files its contract tests run in a child `bun test` |
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`), the type check (`typecheck.ts`) and format check (`format.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), skill links, and command output |
 
 `effect` and `oracle` read the workspace table from plain JSON rule options.
@@ -87,9 +88,8 @@ repository and Bun runs. [docs/reference/cli.md](docs/reference/cli.md#the-bun-e
 - `*.oracle.test.ts`: self-oracles in `src/core`, `src/dag`, `src/deadcode`,
   and `src/sunset`, run by `bun run oracle`. Strict ownership covers
   `src/core`; [oracles.lock](oracles.lock) records every law.
-- `*.testkit.ts`: shared fixtures the tests import, such as
-  `src/oracle/runner.testkit.ts`. `bun test` never runs them and
-  `starship oracle` never mutates them.
+- `*.testkit.ts`: shared fixtures, such as `src/oracle/runner.testkit.ts`.
+  `bun test` never runs them and `starship oracle` never mutates them.
 
 ## Context plane files
 

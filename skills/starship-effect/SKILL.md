@@ -171,6 +171,15 @@ package without it.
   `crypto.getRandomValues`, and the `node:crypto` generators with
   `SecureRandom` from `effect/crypto`.
 
+## Effect tests
+
+Write a contract test's Effects with `it.effect` from
+`@stacbuild/starship/testing`, never `@effect/vitest`, which `bun test` cannot
+run. The test starts with a `TestClock` at 0: fork the effect that sleeps, then
+call `TestClock.adjust`. Take a database per test from
+`@stacbuild/starship/testing/postgres` with `database(template)`, and run the
+package's tests with `starship-test --postgres`.
+
 ## Rule index
 
 Every finding names its rule. Run `starship explain <rule-id>` for why the rule

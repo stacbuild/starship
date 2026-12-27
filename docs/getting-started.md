@@ -235,7 +235,7 @@ its kind (`*.oracle.test.ts`, `*.contract.test.ts`, or `*.e2e.test.ts`, with sha
 `*.testkit.ts`) and sits where its workspace kind allows it, and every `shared`, `domain`, and
 `vendor` package becomes strict-owned. Rename the test files in the same PR, and stage the rest
 with a sunset (see the [config reference](reference/config.md#test-kinds)). Keep oracle and E2E
-files out of the ordinary test run with
+files out of the ordinary test run: [`starship-test`](guides/test-with-bun.md) does, and so does
 `bun test --path-ignore-patterns='**/*.oracle.test.*' --path-ignore-patterns='**/*.e2e.test.*'`.
 Oracles need no other package. After you add `Starship.oracle()` to `packs`, run `starship oracle`:
 
@@ -251,7 +251,7 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
 | Concern | Starship owns | The host repository owns |
 | :--- | :--- | :--- |
 | Layout and boundaries | The config schema and packs, the DAG check, `starship dag`, `starship explain`, per-kind lint rules, and zones | The directory layout and the kinds it declares |
-| Tests and oracles | The test-kind grammar and placement, test-integrity and anti-tautology lint rules, the I/O walls, the oracle runtime and `oracle/*` rules, `starship oracle`, and the oracle lock | Running `bun test`, test databases, and writing the oracle and contract tests |
+| Tests and oracles | The test-kind grammar and placement, test-integrity and anti-tautology lint rules, the I/O walls, the oracle runtime and `oracle/*` rules, `starship oracle`, the oracle lock, and the [Bun test harness](guides/test-with-bun.md) with its optional test databases | Choosing its test command, installing PostgreSQL, and writing the oracle and contract tests |
 | E2E and post-deploy checks | The E2E lint rules and coverage check of `Starship.e2e()`, and the verification layers and bans in the [manifesto](manifesto.md) | E2E suites, PR previews, and post-deploy canaries |
 | TypeScript, format, and dead code | The strict tsconfig presets, the tsconfig floor check, the type check, the format check, and the dead-code check | Its tsconfigs beyond the floor, its `[fmt]` settings, entry points, and the code it deletes |
 | Context, prose, and ledgers | Context checks, the prose check, ledger schemas, starter templates, and skills | Its docs, vocabulary, active sunsets, and papercuts |
