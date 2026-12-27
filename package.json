@@ -46,7 +46,7 @@
     "./lint/plugin": "./src/lint/plugin.ts",
     "./lint/runner": "./src/lint/runner.ts",
     "./lint/test-files": "./src/lint/test-files.ts",
-    "./lint/default-config": "./src/lint/oxlint.config.ts",
+    "./lint/default-config": "./src/lint/default/oxlint.config.ts",
     "./effect": "./src/effect/index.ts",
     "./effect/plugin": "./src/effect/plugin.ts",
     "./effect/tsconfig.json": "./tsconfig/effect.json",

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Pack, StarshipConfig } from "../core/index.ts";
 import { CORE_RULE_META, Starship } from "../core/index.ts";
 import type { TsconfigFinding } from "./index.ts";
-import { checkTsconfigs } from "./index.ts";
+import { checkTsconfigs, typecheckProjects } from "./index.ts";
 
 const dirs: Array<string> = [];
 
@@ -245,5 +245,21 @@ describe("checkTsconfigs", () => {
     expect(given.findings[0]?.detail).toBe(
       'packages/app/tsconfig.test.json: packages/app/tsconfig.json extends "@acme/tsconfig/base.json", which does not resolve',
     );
+  });
+
+  test("skips node_modules/ in a single-package git repository that does not ignore it", () => {
+    const repo = makeRepo({
+      ".gitignore": "dist\n",
+      "package.json": pkg("@x/app"),
+      "tsconfig.json": FLOOR,
+      "src/index.ts": "export {};\n",
+      "node_modules/some-pkg/tsconfig.json": json({ extends: "../missing.json" }),
+      "vendored/node_modules/some-pkg/tsconfig.json": json({ extends: "../missing.json" }),
+    });
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: repo }).exitCode).toBe(0);
+
+    const config = configOf(["@x/app"]);
+    expect(checkTsconfigs(repo, config)).toEqual({ checked: ["tsconfig.json"], findings: [] });
+    expect(typecheckProjects(repo, config)).toEqual(["tsconfig.json"]);
   });
 });

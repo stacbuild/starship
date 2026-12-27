@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Schema } from "effect";
 import {
   bunVersionProblem,
   doctorArgsOf,
@@ -18,7 +20,10 @@ import {
   unloadableConfig,
 } from "./runner.ts";
 
-const DEFAULT_CONFIG = join(import.meta.dir, "oxlint.config.ts");
+const PACKAGE_ROOT = join(import.meta.dir, "../..");
+const DEFAULT_CONFIG = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/lint/default-config"),
+);
 const dirs: Array<string> = [];
 
 function project(files: Readonly<Record<string, string>>): string {
@@ -74,6 +79,31 @@ function parseDiagnostics(jsonText: string): Array<LintDiagnostic> {
     }
   }
   return [];
+}
+
+const DoctorConfig = Schema.Struct({
+  path: Schema.NullOr(Schema.String),
+  kind: Schema.String,
+  nested: Schema.Array(Schema.String),
+  ignored: Schema.NullOr(Schema.String),
+});
+
+const decodeDoctor = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ config: DoctorConfig })),
+);
+
+async function doctorConfig(args: ReadonlyArray<string>): Promise<typeof DoctorConfig.Type> {
+  const child = Bun.spawn(
+    [process.execPath, "lint", "--no-script", "--doctor", "--format=json", ...args],
+    { cwd: PACKAGE_ROOT, stdout: "pipe", stderr: "pipe" },
+  );
+  const [report, errors, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect({ exitCode, errors }).toEqual({ exitCode: 0, errors: "" });
+  return decodeDoctor(report).config;
 }
 
 afterEach(() => {
@@ -160,6 +190,15 @@ describe("starship-lint runner", () => {
       expect(timerFiles.has(file), `expected timer violation in ${file}`).toBe(true);
     }
     expect(timerFiles.has("work.ts")).toBe(false);
+  });
+
+  test("keeps the default config out of nested lookup, and loads it as an Oxlint config with -c", async () => {
+    expect(await doctorConfig([])).toMatchObject({ path: null, nested: [] });
+    expect(await doctorConfig(["-c", DEFAULT_CONFIG, "src/lint"])).toMatchObject({
+      kind: "oxlint",
+      nested: [],
+      ignored: null,
+    });
   });
 
   test("fails when the config asks for a rule bun lint skips", async () => {

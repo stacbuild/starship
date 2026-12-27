@@ -218,7 +218,8 @@ starship typecheck
 
 Checks the types of every declared workspace from the repository root, up to four projects at a time.
 A project is each tracked `tsconfig.json` in a declared workspace, nested ones included, and each
-tsconfig its `references` name. `Starship.tsconfig({ exclude })` leaves a tsconfig out. A solution
+tsconfig its `references` name. `Starship.tsconfig({ exclude })` leaves a tsconfig out, and
+`node_modules/` is always out, even when `.gitignore` does not list it. A solution
 tsconfig (`"files": []`) adds only its references.
 
 | `packs` | Checker |

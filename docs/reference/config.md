@@ -237,7 +237,7 @@ The first rung, with no options. It is the only pyramid pack `Starship.define` a
 ### tsconfig
 
 Turns on the `tsconfig` step. It checks every tracked `tsconfig.json` and `tsconfig.*.json` under a
-declared workspace, nested ones included, minus `exclude`:
+declared workspace, nested ones included, minus `exclude` and `node_modules/`:
 
 | Rule | Reports |
 | :--- | :--- |

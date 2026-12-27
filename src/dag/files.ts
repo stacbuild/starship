@@ -3,6 +3,10 @@ import { join, relative } from "node:path";
 
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 
+function inSkippedDir(file: string): boolean {
+  return file.split("/").some((segment) => SKIPPED_DIRS.has(segment));
+}
+
 function gitFiles(root: string): ReadonlyArray<string> | undefined {
   if (!existsSync(join(root, ".git"))) {
     return undefined;
@@ -15,7 +19,9 @@ function gitFiles(root: string): ReadonlyArray<string> | undefined {
     ? git.stdout
         .toString("utf8")
         .split("\0")
-        .filter((entry) => entry.length > 0 && existsSync(join(root, entry)))
+        .filter(
+          (entry) => entry.length > 0 && !inSkippedDir(entry) && existsSync(join(root, entry)),
+        )
         .map((entry) => entry.replaceAll("\\", "/"))
     : undefined;
 }
