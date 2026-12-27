@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/stacbuild/starship/compare/starship-v0.8.0...starship-v0.9.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lint:** keep adapters out of the core and databases out of oracles ([#137](https://github.com/stacbuild/starship/issues/137))
+
+### Features
+
+* **lint:** keep adapters out of the core and databases out of oracles ([#137](https://github.com/stacbuild/starship/issues/137)) ([56d2572](https://github.com/stacbuild/starship/commit/56d257258ac1761643619b441b814e955b4b7583))
+
 ## [0.8.0](https://github.com/stacbuild/starship/compare/starship-v0.7.1...starship-v0.8.0) (2026-12-26)
 
 
