@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Result } from "effect";
@@ -133,24 +133,59 @@ describe("starship laws", () => {
     expect(
       order.every((at, index) => at > 0 && (index === 0 || at > (order[index - 1] ?? 0))),
     ).toBe(true);
-    expect(text).toContain("    refunds\n      • refund-cap  [2 owns]  [CHANGED]\n");
     expect(text).toContain(
-      "      • ship-once  [1 owns]  [NEW]\n          For every paid order, it ships once.\n",
+      [
+        "    refunds",
+        "      orders-refund-cap  [CHANGED]  259/750 chars (+1)",
+        "      rules: 1 edited",
+        "       1 edit  - For every paid order, a refund returns the paid amount at most once and never",
+        `${" ".repeat(75)}^^^^`,
+        "",
+      ].join("\n"),
     );
     expect(text).toContain(
-      "    (no longer in an oracle file)\n      • old-rule  [REMOVED]\n          For every order, the old rule held.\n",
+      [
+        "      limits     unchanged (pass --full to print)",
+        "      owns       src/refunds.ts#refund",
+        "                 src/refunds.ts#cap",
+        "      at         packages/orders/src/refunds.oracle.test.ts:2",
+        "",
+      ].join("\n"),
     );
     expect(text).toContain(
-      "          words:  the paid amount at [-most-] {+least+} once and never",
+      [
+        "      orders-ship-once  [NEW]  36/750 chars",
+        "       1       + For every paid order, it ships once.",
+        "      limits     none",
+        "",
+      ].join("\n"),
     );
     expect(text).toContain(
-      "      • retry  [1 owns]  [CHANGED]\n          For every failed call, the client retries twice.\n          limits:\n          - (none)\n          + Network faults only.\n",
+      [
+        "    (no longer in an oracle file)",
+        "      orders-old-rule  [REMOVED]  35 chars",
+        "               - For every order, the old rule held.",
+        "      limits     none",
+        "",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      [
+        "      stripe-retry  [CHANGED]  48/750 chars",
+        "      rules      unchanged (pass --full to print)",
+        "      limits     1 new",
+        "       1 new   + Network faults only.",
+        "      owns       src/http/client.ts#retry",
+        "",
+      ].join("\n"),
     );
     expect(text).toContain("      • routes  [1 owns]\n");
     expect(text).toContain("      • builds  [0 owns]\n");
-    expect(text.replaceAll(/\n {12}(?=\S)/g, " ")).toContain(`          + ${LONG}\n`);
+    expect(text.replaceAll(/\n {17}(?=\w)/g, " ").replaceAll(/\n +\^+/g, "")).toContain(
+      `               + ${LONG}`.slice(0, 90),
+    );
     expect(
-      lines.filter((line) => line.startsWith("          ")).every((line) => line.length <= 96),
+      lines.filter((line) => line.startsWith("      ")).every((line) => line.length <= 96),
     ).toBe(true);
     expect(text).not.toContain("...");
     expect(text.trimEnd().split("\n").at(-1)).toBe(
@@ -178,31 +213,27 @@ describe("starship laws", () => {
     const text = laws(dir, "--diff").stdout;
     expect(text).toContain(
       [
-        "          The old rule:",
-        "",
-        "          - held for every order and held for every order and held for every order and held for",
-        "            every order and held for every order and stopped.",
-        "",
-      ].join("\n"),
-    );
-    expect(text).toContain(
-      [
-        "      • calls  [1 owns]  [NEW]",
-        "          Calls:",
-        "",
-        "          - the client waits and the client waits and the client waits and the client waits and",
-        "            the client waits and retries.",
-        "          - end.",
+        "               - The old rule:",
+        "               - • held for every order and held for every order and held for every order and",
+        "                   held for every order and held for every order and stopped.",
         "",
       ].join("\n"),
     );
     expect(text).toContain(
       [
-        "          - For every failed call, the client retries twice.",
-        "          + A failed call:",
-        "            - the client waits and the client waits and the client waits and the client waits",
-        "              and the client waits and retries.",
-        "            - fails.",
+        "      stripe-calls  [NEW]  130/750 chars",
+        "       1       + Calls:",
+        "       2       + • the client waits and the client waits and the client waits and the client",
+        "                   waits and the client waits and retries.",
+        "       3       + • end.",
+        "",
+      ].join("\n"),
+    );
+    expect(text).toContain(
+      [
+        "      rules: 3 new, 1 gone",
+        "         gone  - For every failed call, the client retries twice.",
+        "       1 new   + A failed call:",
         "",
       ].join("\n"),
     );
@@ -246,10 +277,19 @@ describe("starship laws", () => {
     const out = laws(repo(CONFIG, LOCK), "--full", "--package", "@acme/orders");
     expect(out.stdout).not.toContain("@acme/stripe");
     expect(out.stdout).toContain(
-      "          limits: Partial refunds are outside the law.\n          owns:   src/refunds.ts#refund\n                  src/refunds.ts#cap\n          at:     packages/orders/src/refunds.oracle.test.ts:2\n",
+      "      limits     Partial refunds are outside the law.\n      owns       src/refunds.ts#refund\n                 src/refunds.ts#cap\n      at         packages/orders/src/refunds.oracle.test.ts:2\n",
     );
     expect(out.stdout).toContain(
-      "          owns:   src/ship.ts\n          at:     packages/orders/src/refunds.oracle.test.ts:3\n",
+      "      owns       src/ship.ts\n      at         packages/orders/src/refunds.oracle.test.ts:3\n",
+    );
+    expect(out.stdout).toContain(
+      "--package hides 1 more pending law(s), which `bunx starship oracle lock` would lock too.\n",
+    );
+    expect(laws(repo(CONFIG, LOCK), "--full", "--package", "kit").stdout).toContain(
+      "          owns:   (none)\n          at:     packages/kit/src/kit.oracle.test.ts:2\n",
+    );
+    expect(laws(repo(CONFIG, LOCK), "--diff", "--full").stdout).toContain(
+      "       1         For every failed call, the client retries twice.\n      limits     1 new\n",
     );
     expect(laws(repo(CONFIG, LOCK), "--brief", "--package=stripe").stdout).toContain(
       "      • retry  [1 owns]  [CHANGED]",
@@ -293,6 +333,83 @@ describe("starship laws", () => {
     });
   });
 
+  test("--color colors the same text the plain output prints, --no-color wins over a terminal, and marks replace color", () => {
+    const dir = repo(CONFIG, LOCK);
+    const plain = laws(dir, "--diff").stdout;
+    const color = laws(dir, "--diff", "--color").stdout;
+    expect(plain).not.toContain("\u001B");
+    expect(color).toContain("\u001B[1;31mmost\u001B[0m");
+    expect(color).toContain("\u001B[1;32mleast\u001B[0m");
+    expect(color).toContain("\u001B[1morders-refund-cap\u001B[0m  \u001B[33;1m[CHANGED]\u001B[0m");
+    const withoutMarks = plain
+      .split("\n")
+      .filter((line) => !/^ +[\^~][\^~ ]*$|^\^ marks/.test(line));
+    expect(
+      Bun.stripANSI(color)
+        .split("\n")
+        .map((line) => line.trimEnd()),
+    ).toEqual(withoutMarks);
+
+    const terminal = { color: true };
+    expect(runCli(["laws", "--diff"], dir, terminal).stdout).toBe(color);
+    expect(runCli(["laws", "--diff", "--no-color"], dir, terminal).stdout).toBe(plain);
+    expect(runCli(["laws", "--diff", "--json"], dir, terminal).stdout).not.toContain("\u001B");
+  });
+
+  test("--html prints one escaped page without scripts or remote files that holds every pending law", () => {
+    const dir = repo(CONFIG, LOCK);
+    writeFileSync(
+      join(dir, "packages/kit/src/kit.oracle.test.ts"),
+      `${IMPORT}\n${lawCall("kit-builds", [], "For every <kit> & part, it builds.")}\n`,
+    );
+    const out = runCli(["laws", "--diff", "--html"], dir, { color: true });
+    expect(out.exitCode).toBe(0);
+    const page = out.stdout;
+    expect(page).toStartWith("<!doctype html>\n");
+    expect(page).not.toMatch(/<script|<link|https?:/);
+    expect(page).not.toContain("\u001B");
+    expect(page).toContain("default-src 'none'");
+    expect(page).toContain("light-dark(");
+    expect(page).toContain('<del class="loud">most</del>');
+    expect(page).toContain('<ins class="loud">least</ins>');
+    expect(page).toContain('id="orders-old-rule"');
+    expect(page).toContain("&lt;");
+    expect(page).toContain("&amp;");
+    expect(page).not.toContain("<kit>");
+    expect(page).toContain("Partial refunds are outside the law.");
+    expect(page).toContain("packages/orders/src/refunds.oracle.test.ts:2");
+    expect(page).toContain("src/refunds.ts#cap");
+    expect(page).not.toContain('id="api-routes"');
+    expect(page).toContain("Approve 5 pending law(s)");
+
+    const some = laws(dir, "--diff", "--html", "--package", "stripe").stdout;
+    expect(some).toContain("This page leaves out 4 more pending law(s)");
+    expect(laws(dir, "--diff", "--html", "--package", "api").stdout).toContain(
+      "No law differs from <code>oracles.lock</code>.",
+    );
+  });
+
+  test("--out writes the page beside the caller, prints one line, and refuses the lock file", () => {
+    const dir = repo(CONFIG, LOCK);
+    const cwd = join(dir, "packages/orders");
+    const out = runCli(["laws", "--diff", "--html", "--out", "review/laws.html"], cwd);
+    const path = join(cwd, "review/laws.html");
+    expect(out).toEqual({
+      exitCode: 0,
+      stdout: `✓ wrote the review page of 4 pending law(s) to ${path}\n`,
+      stderr: "",
+    });
+    expect(readFileSync(path, "utf8")).toBe(laws(dir, "--diff", "--html").stdout);
+
+    const refused = laws(dir, "--diff", "--html", "--out=oracles.lock");
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("--out names the lock file");
+    expect(readFileSync(join(dir, "oracles.lock"), "utf8")).toBe(LOCK);
+    expect(laws(dir, "--diff", "--html", "--out", "package.json/x.html").stderr).toContain(
+      "starship laws: cannot write ",
+    );
+  });
+
   test("with lock: false it lists laws as unlocked and refuses --diff", () => {
     const config: StarshipConfigInput = {
       ...CONFIG,
@@ -323,11 +440,29 @@ describe("starship laws", () => {
     expect(Result.isFailure(parseLawsArgs(["--package"]))).toBe(true);
     expect(Result.isFailure(parseLawsArgs(["--package", "--diff"]))).toBe(true);
     expect(Result.isFailure(parseLawsArgs(["--wat"]))).toBe(true);
+    expect(parseLawsArgs(["--diff", "--html", "--full"])).toEqual(
+      Result.fail("--html shows every field; drop --brief, --full, and --json"),
+    );
+    expect(parseLawsArgs(["--html"])).toEqual(
+      Result.fail("--html shows the pending laws; pass it with --diff"),
+    );
+    expect(parseLawsArgs(["--diff", "--out", "x.html"])).toEqual(
+      Result.fail("--out names the file of the --html page; pass it with --html"),
+    );
+    expect(parseLawsArgs(["--diff", "--html", "--out", "--full"])).toEqual(
+      Result.fail("--out needs a file"),
+    );
+    expect(parseLawsArgs(["--color", "--no-color"])).toEqual(
+      Result.fail("Pass at most one of --color or --no-color"),
+    );
     expect(parseLawsArgs(["--package", "a, b", "--package=c", "--diff", "-h"])).toEqual(
       Result.succeed({
         help: true,
         diff: true,
         json: false,
+        html: false,
+        out: undefined,
+        color: undefined,
         detail: "statement",
         packages: ["a", "b", "c"],
       }),

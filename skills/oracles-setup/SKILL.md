@@ -473,8 +473,9 @@ on. Do not rewrite production or the oracle to make it go away.
 **Lock the laws last.** Once the oracle passes with no gap and everything else
 is green, `starship check --keep-going` fails only on the `lock` step (without
 the flag, that failure skips the oracles). Follow the lock gate in
-`oracles-design` step 10: print `bunx starship laws --diff` verbatim with
-concrete examples, and ask for approval. Once a person approves, run
+`oracles-design` step 10: print `bunx starship laws --diff` verbatim, or show
+the page of `bunx starship laws --diff --html --out <file>`, with concrete
+examples, and ask for approval. Once a person approves, run
 `bunx starship oracle lock` yourself from the repository root, and commit
 `oracles.lock` with the oracle file.
 

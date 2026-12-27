@@ -5,8 +5,14 @@ import { parseSync } from "oxc-parser";
 import { isAstNode } from "./ast.ts";
 import type { LawFields } from "./law-calls.ts";
 import { constLookupOf, lawFields, lawOwnsOf, lineOf, oraclePropertyCalls } from "./law-calls.ts";
+import type { TextChange } from "./law-diff.ts";
+import { changeOf, countRules, isRowChanged, UNCHANGED_TEXT } from "./law-diff.ts";
+import { rowLines } from "./law-rows.ts";
+import { wrapWords } from "./law-wrap.ts";
 import { discoverOracleFiles } from "./package-files.ts";
 import { normalizeLawText } from "./static-text.ts";
+
+export { wrapLawText, wrapWords } from "./law-wrap.ts";
 
 export const DEFAULT_ORACLE_LOCK_FILE = "oracles.lock";
 
@@ -73,10 +79,6 @@ const LOCK_HEADER: ReadonlyArray<string> = [
 const WRAP_WIDTH = 88;
 
 const BLOCK_INDENT = "    ";
-
-const BULLET = "- ";
-
-const BULLET_CONTINUATION = "  ";
 
 const LINE_BREAK_MARK = "\u23ce";
 
@@ -197,38 +199,6 @@ export function extractOracleLaws(
 
 function yamlKey(id: string): string {
   return PLAIN_KEY.test(id) && !YAML_WORDS.has(id) ? id : JSON.stringify(id);
-}
-
-export function wrapWords(text: string, width: number): ReadonlyArray<string> {
-  const lines: Array<string> = [];
-  let current = "";
-  for (const word of text.split(" ")) {
-    if (current.length === 0) {
-      current = word;
-    } else if (current.length + 1 + word.length <= width) {
-      current = `${current} ${word}`;
-    } else {
-      lines.push(current);
-      current = word;
-    }
-  }
-  if (current.length > 0) {
-    lines.push(current);
-  }
-  return lines;
-}
-
-export function wrapLawText(text: string, width: number): ReadonlyArray<string> {
-  return text.split("\n").flatMap((line) => {
-    if (line.length === 0) {
-      return [""];
-    }
-    return line.startsWith(BULLET)
-      ? wrapWords(line.slice(BULLET.length), width - BULLET.length).map(
-          (part, index) => `${index === 0 ? BULLET : BULLET_CONTINUATION}${part}`,
-        )
-      : wrapWords(line, width);
-  });
 }
 
 function blockLine(line: string): string {
@@ -383,33 +353,34 @@ export function wordHunks(before: string, after: string, context = 4): ReadonlyA
   return current === undefined ? hunks : [...hunks, current.join(" ")];
 }
 
-function detailLines(name: string, text: string): ReadonlyArray<string> {
-  const [first = "", ...rest] = text.split("\n");
-  return [
-    `      ${name}: ${first}`,
-    ...rest.map((line) => (line.length === 0 ? "" : `        ${line}`)),
-  ];
+function ruleCount(law: LockedLaw): string {
+  return `${changeOf("", law.statement).rows.length} rule(s), ${law.statement.length} chars`;
 }
 
-function lawLines(law: LockedLaw): ReadonlyArray<string> {
-  return [
-    ...detailLines("statement", law.statement),
-    ...(law.limits === undefined ? [] : detailLines("limits", law.limits)),
-  ];
+function changeTag(name: string, { rows, state }: TextChange): ReadonlyArray<string> {
+  return state === "same"
+    ? []
+    : [`${name}: ${state === "layout" ? UNCHANGED_TEXT.layout : countRules(rows)}`];
 }
 
-function changeLines(change: OracleLockChange): ReadonlyArray<string> {
-  const { before, after } = change;
+function changedRows({ rows, state }: TextChange): ReadonlyArray<string> {
+  return state === "changed"
+    ? rows.filter(isRowChanged).flatMap((row) => rowLines(row, { color: false, labels: true }))
+    : [];
+}
+
+function changeLines(place: string, { before, after }: OracleLockChange): ReadonlyArray<string> {
+  const statement = changeOf(before.statement, after.statement);
+  const limits = changeOf(before.limits, after.limits);
   return [
+    `  ~ changed ${after.id} (${place})`,
     ...(before.package === after.package
       ? []
-      : [`      package: [-${before.package}-] {+${after.package}+}`]),
-    ...(before.statement === after.statement
-      ? []
-      : [`      statement: ${wordDiff(before.statement, after.statement)}`]),
-    ...((before.limits ?? "") === (after.limits ?? "")
-      ? []
-      : [`      limits: ${wordDiff(before.limits ?? "", after.limits ?? "")}`]),
+      : [`      package: ${before.package} -> ${after.package}`]),
+    ...changeTag("      rules", statement),
+    ...changedRows(statement),
+    ...changeTag("      limits", limits),
+    ...changedRows(limits),
   ];
 }
 
@@ -428,14 +399,11 @@ export function renderOracleLockDiff(
   };
   return [
     `${file}: ${diff.added.length} added, ${diff.changed.length} changed, ${diff.removed.length} removed law(s)`,
-    ...diff.added.flatMap((law) => [`  + added ${law.id} (${place(law)})`, ...lawLines(law)]),
-    ...diff.changed.flatMap((change) => [
-      `  ~ changed ${change.after.id} (${place(change.after)})`,
-      ...changeLines(change),
-    ]),
-    ...diff.removed.flatMap((law) => [`  - removed ${law.id} (${law.package})`, ...lawLines(law)]),
+    ...diff.added.map((law) => `  + added ${law.id} (${place(law)}) [${ruleCount(law)}]`),
+    ...diff.changed.flatMap((change) => changeLines(place(change.after), change)),
+    ...diff.removed.map((law) => `  - removed ${law.id} (${law.package}) [${ruleCount(law)}]`),
     oracleLockDirective(file),
-    `For review, \`${ORACLE_LAWS_DIFF_COMMAND}\` prints the same changes grouped by layer, package, and oracle file, with each statement in full.`,
+    `For review, \`${ORACLE_LAWS_DIFF_COMMAND}\` prints every pending law in full, and \`${ORACLE_LAWS_DIFF_COMMAND} --html --out <file>\` writes them as a page.`,
   ].join("\n");
 }
 

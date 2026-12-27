@@ -8,7 +8,7 @@ import type {
   StarshipConfig,
   TsconfigPack,
 } from "../core/index.ts";
-import { packLayers } from "../core/index.ts";
+import { DEFAULT_MAX_STATEMENT_CHARS, packLayers } from "../core/index.ts";
 import type { OracleLockOptions } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE } from "../oracle/lock.ts";
 import { DEFAULT_PAPERCUTS_FILE } from "../papercut/index.ts";
@@ -90,6 +90,11 @@ export function sunsetsFileOf(config: StarshipConfig | undefined): string | unde
 
 export function sqlitePackagesOf(config: StarshipConfig): ReadonlyArray<string> {
   return packOf(config, "oracle")?.allowEmbeddedSqlite ?? [];
+}
+
+export function maxStatementCharsOf(config: StarshipConfig): number | undefined {
+  const cap = packOf(config, "oracle")?.maxStatementChars ?? DEFAULT_MAX_STATEMENT_CHARS;
+  return cap === false ? undefined : cap;
 }
 
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {

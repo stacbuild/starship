@@ -175,7 +175,9 @@ the failing `lock` step skips the oracles.
 If the laws match `oracles.lock`, there is no gate: finish the task. Otherwise:
 
 1. **Print the laws.** Run `bunx starship laws --diff` and print its output
-   verbatim, without summarizing or trimming it. In a repository without
+   verbatim, without summarizing or trimming it. When the person can see HTML,
+   run `bunx starship laws --diff --html --out <file>` with a temporary file and
+   show that page instead. Never build your own diff page. In a repository without
    `Starship.oracle({ lock })`, print `bunx starship laws` for the packages you
    changed.
 2. **Show examples.** For each subtle or lossy rule (rounding, truncation,

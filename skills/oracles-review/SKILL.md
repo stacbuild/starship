@@ -45,7 +45,7 @@ one is not ready.
 | **Unproven refactor** | A refactor of owned code without the refactor evidence in `oracles-design` step 7. A refactor needs no RED. |
 | **Re-asking an adopted law** | Stopping for approval to strengthen enforcement of a law that is already adopted. |
 | **Early stop** | Feature or pull request work that stopped for law approval before the oracle, the gap check, and the rest of the task were done, or that asked a person to run `starship oracle lock`. The one stop is the lock gate (`oracles-design` step 10). |
-| **Skipped gate** | An `oracles.lock` that changed without a person's approval of the `starship laws --diff` output, or a summary shown in place of that output. A proposed law that waits at the gate is not a finding. |
+| **Skipped gate** | An `oracles.lock` that changed without a person's approval of the `starship laws --diff` output (as text or as its `--html` page), or a summary or a hand-built page shown in place of that output. A proposed law that waits at the gate is not a finding. |
 | **Hidden loss** | A law that rounds, truncates, drops, merges, or breaks a tie, presented without a concrete input and its output. |
 | **Model hacking** | A model rule changed to match production output without an authority. Production output is evidence, not authority. |
 | **Unreachable claim** | A claim about a state no constructed history enters, or a reach count nobody measured. Also a state a law depends on that sits in `measured`, where nothing requires it. |

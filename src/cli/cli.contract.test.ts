@@ -706,7 +706,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(changed.exitCode).toBe(1);
     expect(changed.stdout).toContain("✗ oracles.lock: 0 added, 1 changed, 0 removed law(s)");
     expect(changed.stdout).toContain(
-      "statement: For every order, a refund pays [-once.-] {+twice.+}",
+      `       1 edit  - For every order, a refund pays once.\n${" ".repeat(48)}^^^^\n               + For every order, a refund pays twice.\n${" ".repeat(48)}^^^^^\n`,
     );
     expect(changed.stdout).toContain(directive);
 
