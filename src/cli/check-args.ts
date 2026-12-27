@@ -44,6 +44,7 @@ export type ParsedCheckArgs = {
   readonly skipCommands: boolean;
   readonly keepGoing: boolean;
   readonly warnDue: boolean;
+  readonly since: string | undefined;
 };
 
 export function shouldWarnDue(warnFlag: boolean): boolean {
@@ -63,6 +64,7 @@ export function parseCheckArgs(
   let keepGoing = false;
   let warnDue = false;
   let only: Array<CheckStep> | undefined;
+  let since: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -79,6 +81,11 @@ export function parseCheckArgs(
       keepGoing = true;
     } else if (arg === "--warn-due") {
       warnDue = true;
+    } else if (arg === "--since" || arg.startsWith("--since=")) {
+      since = arg === "--since" ? args[++i] : arg.slice("--since=".length);
+      if (since === undefined || since.trim().length === 0 || since.startsWith("-")) {
+        return Result.fail("--since requires a commit");
+      }
     } else if (arg === "--only" || arg.startsWith("--only=")) {
       const raw = arg === "--only" ? args[++i] : arg.slice("--only=".length);
       if (raw === undefined || raw.trim().length === 0) {
@@ -110,5 +117,5 @@ export function parseCheckArgs(
   if (fast && only !== undefined) {
     return Result.fail("Pass either --fast or --only, not both");
   }
-  return Result.succeed({ help, fast, only, skipCommands, keepGoing, warnDue });
+  return Result.succeed({ help, fast, only, skipCommands, keepGoing, warnDue, since });
 }

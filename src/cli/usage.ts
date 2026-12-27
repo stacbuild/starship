@@ -4,8 +4,8 @@ export const USAGE = [
   "Usage: starship <command>",
   "",
   "Commands:",
-  "  check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]",
-  "                                        Verify Starship setup and run every enabled check end to end (`--fast` runs all but oracle)",
+  "  check [--only <steps> | --fast] [--since <commit>] [--keep-going] [--skip-commands] [--warn-due]",
+  "                                        Verify Starship setup and run every enabled check end to end (`--fast` runs all but oracle; `--since` labels each finding [new] or [inherited])",
   `                                        Steps: ${CHECK_STEPS.join(", ")}`,
   "  dag [--json | --mermaid]              Print the workspace dependency graph and fail on DAG violations",
   "  explain [rule-id]                     Explain why a rule exists and how to fix it; list every rule without an id",
@@ -32,7 +32,8 @@ const HELP_OPTION = "  -h, --help          Print this usage";
 
 export const COMMAND_USAGE: Readonly<Record<UsageCommand, string>> = {
   check: [
-    "Usage: starship check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]",
+    "Usage: starship check [--only <steps> | --fast] [--since <commit>] [--keep-going]",
+    "                      [--skip-commands] [--warn-due]",
     "",
     "Verify the Starship setup and run every check starship.config.ts enables. The oracle step runs",
     "last, and only when every step before it passed.",
@@ -42,6 +43,8 @@ export const COMMAND_USAGE: Readonly<Record<UsageCommand, string>> = {
     "                      oracle owns in a strict package fails without a test run",
     "  --only <steps>      Run setup plus these comma-separated steps:",
     `                      ${CHECK_STEPS.join(", ")}`,
+    "  --since <commit>    Label each finding [new] or [inherited] by the findings of this commit, which",
+    "                      Starship checks in a temporary worktree. Exit 0 when no finding is new",
     "  --keep-going        Run the oracle step even when an earlier step failed",
     "  --skip-commands     Do not run the command triggers of the sunsets ledger",
     "  --warn-due          Warn about a due sunset instead of failing",

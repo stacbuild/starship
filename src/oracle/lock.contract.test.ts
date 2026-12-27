@@ -402,12 +402,13 @@ describe("checkOracleLock and writeOracleLock", () => {
       Result.succeed({ file: "oracles.lock", count: 1 }),
     );
     expect(readFileSync(join(root, "oracles.lock"), "utf8")).toBe(
-      formatOracleLock(laws(root, [ORDERS])),
+      formatOracleLock(Result.getOrThrow(extractOracleLaws(root, [ORDERS]))),
     );
     expect(checkOracleLock(root, [ORDERS])).toEqual({
       status: "locked",
       file: "oracles.lock",
       count: 1,
+      bodyDrift: [],
     });
 
     rmSync(join(root, "packages/orders/src/refund.oracle.test.ts"));
@@ -512,6 +513,7 @@ describe("checkOracleLock and writeOracleLock", () => {
       status: "locked",
       file: "oracles.lock",
       count: 0,
+      bodyDrift: [],
     });
     expect(existsSync(join(root, "oracles.lock"))).toBe(false);
 
@@ -560,6 +562,7 @@ describe("checkOracleLock and writeOracleLock", () => {
       status: "locked",
       file: "ops/laws.lock",
       count: 1,
+      bodyDrift: [],
     });
   });
 });

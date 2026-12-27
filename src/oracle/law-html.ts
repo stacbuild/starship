@@ -7,11 +7,12 @@ import {
   layerName,
   packageBefore,
   pendingOf,
+  placeOf,
   reviewLaw,
   statementSize,
   summarizeLaws,
 } from "./law-view.ts";
-import { ORACLE_LOCK_COMMAND } from "./lock.ts";
+import { BODY_DRIFT_CHANGE, ORACLE_LOCK_COMMAND } from "./lock.ts";
 
 const POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
@@ -109,10 +110,7 @@ function sourceHtml(view: LawView): string {
     view.owns.length === 0
       ? `<span class="dim">no entries resolved statically</span>`
       : view.owns.map((name) => `<div>${esc(name)}</div>`).join("");
-  return (
-    entry("Owns", owns, view.owns.length > 0) +
-    entry("At", esc(`${view.file}:${view.line ?? 1}`), true)
-  );
+  return entry("Owns", owns, view.owns.length > 0) + entry("At", esc(placeOf(view)), true);
 }
 
 function lawHtml(view: LawView, cap: number | undefined): string {
@@ -180,6 +178,17 @@ function approvalHtml(
   return `<section class="approve"><h2>Approve ${pending.length} pending law(s)</h2>${elsewhere}<p>Reply that you approve these laws, and the agent runs <code>${ORACLE_LOCK_COMMAND}</code>. To refuse one rule, name the law and the rule number, for example <code>${esc(first.id)} 1</code>.</p><p class="dim">This page changes nothing. Never edit <code>${lockFile}</code> by hand.</p></section>`;
 }
 
+function bodyDriftHtml(views: ReadonlyArray<LawView>): string {
+  const drifted = views.filter((view) => view.bodyChanged);
+  const items = drifted.map(
+    (view) =>
+      `<li><b>${esc(view.id)}</b> <code>${esc(placeOf(view))}</code> <span class="dim">${esc(view.package)}</span></li>`,
+  );
+  return drifted.length === 0
+    ? ""
+    : `<section class="approve" id="body-drift"><h2>${drifted.length} oracle body change(s) without a law-text diff</h2><p>For each law below, ${BODY_DRIFT_CHANGE}. Ask what the oracle now expects before you approve. This notice fails nothing, and <code>${ORACLE_LOCK_COMMAND}</code> clears it.</p><ul>${items.join("")}</ul></section>`;
+}
+
 const CONTROLS = `<div class="toolbar">
 <p class="dim">Solid marks show added or dropped words. Dotted underlines show moved words and fillers. An <b>edit</b> adds, moves, or swaps words. A <b>trim</b> drops repeated words or changes fillers.</p>
 <label class="toggle"><input id="changes-only" type="checkbox" autocomplete="off"> Changes only</label>
@@ -189,12 +198,14 @@ const CONTROLS = `<div class="toolbar">
 export function renderLawsHtml(report: LawsReport): string {
   const summary = summarizeLaws(report.views);
   const pending = report.views.filter(isPending);
+  const drifted = report.views.filter((view) => view.bodyChanged).length;
   const repo = esc(report.repo);
   const counts = [
     ...(summary.added === 0 ? [] : [`<span class="c-add">${summary.added} new</span>`]),
     ...(summary.changed === 0 ? [] : [`<span class="c-chg">${summary.changed} changed</span>`]),
     ...(summary.removed === 0 ? [] : [`<span class="c-cut">${summary.removed} removed</span>`]),
     `${summary.locked} locked`,
+    ...(drifted === 0 ? [] : [`<a href="#body-drift">${drifted} oracle body change(s)</a>`]),
   ].join(" · ");
   return `<!doctype html>
 <html lang="en">
@@ -214,6 +225,7 @@ ${summary.changed === 0 ? "" : CONTROLS}
 </header>
 <main>
 ${sectionsHtml(pending, report.maxStatementChars)}
+${bodyDriftHtml(report.views)}
 ${approvalHtml(report, pending, esc(report.lockFile ?? "oracles.lock"))}
 </main>
 </body>

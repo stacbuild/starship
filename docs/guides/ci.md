@@ -119,6 +119,10 @@ for each and takes longer in total. With Turborepo, make it
 that, run `starship oracle --no-cache` on `main` every night: it judges every package again.
 `TURBO_FORCE=true` does the same.
 
+Run CI without `--since`: `starship check --since <commit>` exits 0 while
+[inherited findings](../reference/cli.md#new-and-inherited-findings) remain. It is for agents and people
+who work on top of a commit that already has findings.
+
 ## The oracle lock
 
 `oracles.lock` is the human-reviewed copy of every oracle law. With `Starship.oracle()` in `packs`,
@@ -126,6 +130,10 @@ unless it sets `lock: false`, `starship check` compares each law's `id`, package
 `statement`, and `limits` with the lock, and prints the changed rules of every changed law, and the id
 of every added or removed law, when they differ. While no oracle file declares a law, `starship check` passes without the lock
 file, so a repository needs no lock before it writes its first oracle.
+
+An oracle can also change what it accepts while its law text stays the same. The `lock` step and
+`starship laws --diff` print a [notice](../reference/cli.md#oracle-body-changes) for each such law, which
+fails nothing.
 
 A changed law changes what the code must do, so a person approves it:
 

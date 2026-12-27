@@ -27,6 +27,7 @@ import { ORACLE_USAGE, oracleDocsDir, parseOracleArgs, runOracle } from "../orac
 import { DEFAULT_PAPERCUTS_FILE, papercutsJsonSchema } from "../papercut/index.ts";
 import { DEFAULT_SUNSETS_FILE, sunsetsJsonSchema } from "../sunset/index.ts";
 import { Result } from "effect";
+import { resolveCommit } from "./baseline.ts";
 import type { CheckStep } from "./check.ts";
 import {
   CHECK_STEPS,
@@ -40,9 +41,11 @@ import {
   runPapercutTriage,
   shouldWarnDue,
   SYNC_CHECK_STEPS,
+  todayIsoDate,
 } from "./check.ts";
+import { runCheckSince } from "./check-since.ts";
 import { E2E_RULE_META } from "./e2e.ts";
-import { FORMAT_RULE_META, runFormatCheck } from "./format.ts";
+import { checkFormat, FORMAT_RULE_META, runFormatCheck } from "./format.ts";
 import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
@@ -52,7 +55,8 @@ import type { CliResult } from "./result.ts";
 import { didYouMean } from "./rule-suggestions.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
-import { runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
+import { lintReportOf, oracleReportOf } from "./tool-reports.ts";
+import { checkTypes, runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
 import type { UsageCommand } from "./usage.ts";
 import { COMMAND_USAGE, USAGE, wantsHelp } from "./usage.ts";
 
@@ -344,9 +348,14 @@ export async function runCheckCommand(
     io.stdout(`${COMMAND_USAGE.check}\n`);
     return 0;
   }
-  const { fast, only, skipCommands, keepGoing, warnDue: warnFlag } = parsed.success;
+  const { fast, only, skipCommands, keepGoing, since, warnDue: warnFlag } = parsed.success;
   const warnDue = shouldWarnDue(warnFlag);
   const root = findRepoRoot(cwd);
+  const commit = since === undefined ? undefined : resolveCommit(root, since);
+  if (commit !== undefined && Result.isFailure(commit)) {
+    io.stderr(`starship check: ${commit.failure}\n`);
+    return 2;
+  }
 
   const selected: ReadonlyArray<CheckStep> =
     only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
@@ -355,8 +364,8 @@ export async function runCheckCommand(
     selected.some((candidate) => candidate === step),
   );
 
-  const fastResult = runFastCheck(root, {
-    today: deps.today,
+  const options = {
+    today: deps.today ?? todayIsoDate(),
     runCommands: !skipCommands,
     warnDue,
     steps: selected,
@@ -365,7 +374,35 @@ export async function runCheckCommand(
     checkLint: wantsBunTools || explicitSetup,
     checkSkills: deps.checkSkills,
     bunVersion: deps.bunVersion,
-  });
+  };
+  const fastResult = runFastCheck(root, options);
+  const { config, evaluated } = fastResult;
+  if (commit !== undefined && config !== undefined && evaluated !== undefined) {
+    const enabled = enabledCheckSteps(config);
+    const rules = new Set(
+      ruleSources(config).flatMap((source) => source.rules.map(({ id }) => id)),
+    );
+    return runCheckSince({
+      root,
+      commit: commit.success,
+      config,
+      evaluated,
+      blocksLint: fastResult.blocksLint,
+      runs: (step) => selected.includes(step) && enabled.has(step),
+      keepGoing,
+      options,
+      tools: {
+        checkTypes,
+        checkFormat,
+        runLintReport: (dir) => lintReportOf(runLint, dir),
+        runOwnershipReport: (dir) =>
+          oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
+        runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
+      },
+      explains: (rule) => rules.has(rule),
+      io,
+    });
+  }
   if (fastResult.stdout.length > 0) {
     io.stdout(fastResult.stdout);
   }
@@ -491,7 +528,10 @@ export function runCli(
     if (parsed.success.help) {
       return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
     }
-    const { only, skipCommands, warnDue: warnFlag } = parsed.success;
+    const { only, since, skipCommands, warnDue: warnFlag } = parsed.success;
+    if (since !== undefined) {
+      return usageError("runCli cannot run --since; call runCheckCommand", COMMAND_USAGE.check);
+    }
     return runCheck(findRepoRoot(cwd), {
       runCommands: !skipCommands,
       warnDue: shouldWarnDue(warnFlag),

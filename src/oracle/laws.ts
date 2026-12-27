@@ -10,12 +10,18 @@ import {
   packageBefore,
   packageSlug,
   pendingOf,
+  placeOf,
   reviewLaw,
   statementSize,
   summarizeLaws,
 } from "./law-view.ts";
 import { wrapLawText, wrapWords } from "./law-wrap.ts";
-import { ORACLE_LOCK_COMMAND, oracleLockDirective } from "./lock.ts";
+import {
+  BODY_DRIFT_ACTION,
+  BODY_DRIFT_CHANGE,
+  ORACLE_LOCK_COMMAND,
+  oracleLockDirective,
+} from "./lock.ts";
 
 export type LawsDetail = "brief" | "statement" | "full";
 
@@ -61,10 +67,6 @@ function displayId(view: LawView): string {
   return view.id.startsWith(prefix) && view.id.length > prefix.length
     ? view.id.slice(prefix.length)
     : view.id;
-}
-
-function placeOf(view: LawView): string {
-  return `${view.file ?? ""}:${view.line ?? 1}`;
 }
 
 function bulletLine(view: LawView, paint: Paint): string {
@@ -241,11 +243,26 @@ function legendLines(shown: ReadonlyArray<LawView>, style: LawsStyle): ReadonlyA
     : [""];
 }
 
+function bodyDriftLines(views: ReadonlyArray<LawView>, color: boolean): ReadonlyArray<string> {
+  const drifted = views.filter((view) => view.bodyChanged);
+  const paint = painter(color);
+  return drifted.length === 0
+    ? []
+    : [
+        "",
+        paint(`! ${drifted.length} law(s) with unchanged text: ${BODY_DRIFT_CHANGE}`, "move"),
+        ...drifted.map((view) => `    ${paint(view.id, "bold")}  ${placeOf(view)}`),
+        ...wrapped(BODY_DRIFT_ACTION, "    "),
+      ];
+}
+
 export function renderLawsText(report: LawsReport, style: LawsStyle): string {
   const summary = summarizeLaws(report.views);
   const pending = pendingOf(summary);
+  const drift = bodyDriftLines(report.views, style.color);
   if (report.pendingOnly && pending === 0) {
-    return `✓ ${report.lockFile ?? "oracles.lock"}: ${summary.locked} law(s) locked, 0 pending\n`;
+    const locked = `✓ ${report.lockFile ?? "oracles.lock"}: ${summary.locked} law(s) locked, 0 pending`;
+    return `${[locked, ...drift].join("\n")}\n`;
   }
   const shown = report.pendingOnly ? report.views.filter(isPending) : report.views;
   const lines = [
@@ -260,7 +277,7 @@ export function renderLawsText(report: LawsReport, style: LawsStyle): string {
       oracleLockDirective(report.lockFile),
     );
   }
-  return `${lines.join("\n").trimEnd()}\n`;
+  return `${[lines.join("\n").trimEnd(), ...drift].join("\n")}\n`;
 }
 
 function hiddenPending({ pendingElsewhere }: LawsReport): ReadonlyArray<string> {
@@ -323,6 +340,9 @@ export function renderLawsJson(report: LawsReport): string {
       lockFile: report.lockFile ?? null,
       summary: summarizeLaws(report.views),
       laws: shown.map(jsonLaw),
+      bodyDrift: report.views
+        .filter((view) => view.bodyChanged)
+        .map(({ id, package: pkg, file, line }) => ({ id, package: pkg, file, line })),
     },
     null,
     2,

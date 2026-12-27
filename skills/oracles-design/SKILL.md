@@ -172,7 +172,13 @@ the `lock` step. Until then, `starship next` stops at this gate before it shows
 lint or oracle findings, so use `starship check --keep-going`: without the flag,
 the failing `lock` step skips the oracles.
 
-If the laws match `oracles.lock`, there is no gate: finish the task. Otherwise:
+If the laws match `oracles.lock`, there is no gate: finish the task. When
+`starship check` or `starship laws --diff` says an oracle body changed without a
+law-text diff, name each such law in the pull request and say what it expected
+before and expects now. The notice fails nothing, so do not ask for a new lock
+only to clear it.
+
+When a law differs:
 
 1. **Print the laws.** Run `bunx starship laws --diff` and print its output
    verbatim, without summarizing or trimming it. When the person can see HTML,

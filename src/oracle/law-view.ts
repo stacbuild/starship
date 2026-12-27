@@ -3,7 +3,7 @@ import type { StarshipKind } from "../core/index.ts";
 import { changeOf } from "./law-diff.ts";
 import type { TextChange } from "./law-diff.ts";
 import type { LockedLaw, OracleLawRecord, OracleLockDiff } from "./lock.ts";
-import { diffOracleLock } from "./lock.ts";
+import { diffOracleLock, lawBodyDrift } from "./lock.ts";
 
 export type LawStatus = "locked" | "added" | "changed" | "removed" | "unlocked";
 
@@ -19,6 +19,7 @@ export type LawView = {
   readonly limits: string | undefined;
   readonly before: LockedLaw | undefined;
   readonly owns: ReadonlyArray<string>;
+  readonly bodyChanged: boolean;
 };
 
 type LawsInput = {
@@ -83,6 +84,7 @@ function statusOf(id: string, diff: OracleLockDiff | undefined): LawStatus {
 export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
   const diff = input.locked === undefined ? undefined : diffOracleLock(input.locked, input.laws);
   const changed = new Map((diff?.changed ?? []).map((change) => [change.after.id, change.before]));
+  const drifted = new Set(lawBodyDrift(input.locked ?? [], input.laws).map((law) => law.id));
   const current = input.laws.map((law): LawView => ({
     id: law.id,
     package: law.package,
@@ -95,6 +97,7 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
     limits: law.limits,
     before: changed.get(law.id),
     owns: law.owns,
+    bodyChanged: drifted.has(law.id),
   }));
   const removed = (diff?.removed ?? []).map((law): LawView => ({
     id: law.id,
@@ -108,6 +111,7 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
     limits: law.limits,
     before: undefined,
     owns: [],
+    bodyChanged: false,
   }));
   return [...current, ...removed].toSorted(byPlace);
 }
@@ -130,6 +134,10 @@ function byPlace(a: LawView, b: LawView): number {
 
 export function isPending(view: LawView): boolean {
   return view.status === "added" || view.status === "changed" || view.status === "removed";
+}
+
+export function placeOf(view: LawView): string {
+  return `${view.file ?? ""}:${view.line ?? 1}`;
 }
 
 export function summarizeLaws(views: ReadonlyArray<LawView>): LawsSummary {
