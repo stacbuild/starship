@@ -20,7 +20,8 @@ export const LAWS_USAGE = [
   "Print every oracle law grouped by layer, package, and oracle file, with its status against the lock file.",
   "",
   "Options:",
-  "  --diff              Print only the laws that differ from the lock file: new, changed, and removed",
+  "  --diff              Print only the laws that differ from the lock file: new, changed, and removed,",
+  "                      and name each law whose oracle body changed while its text did not",
   "  --html              With --diff, print a self-contained HTML page to review the pending laws in",
   "  --out <file>        Write the --html page to this file and print one line instead",
   "  --brief             Print one line per law, without statements",
@@ -182,21 +183,27 @@ function failed(message: string): CliResult {
   return { exitCode: 1, stdout: "", stderr: `${message}\n` };
 }
 
-function writePage(page: string, path: string, pending: number, lockPath: string): CliResult {
+type Page = { readonly html: string; readonly pending: number; readonly bodyDrift: number };
+
+function writePage(page: Page, path: string, lockPath: string): CliResult {
   if (path === lockPath) {
     return failed(`starship laws: --out names the lock file ${path}; pick another file`);
   }
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, page);
+    writeFileSync(path, page.html);
   } catch (error) {
     return failed(
       `starship laws: cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  const drift =
+    page.bodyDrift === 0
+      ? ""
+      : ` and ${page.bodyDrift} oracle body change(s) without a law-text diff`;
   return {
     exitCode: 0,
-    stdout: `✓ wrote the review page of ${pending} pending law(s) to ${path}\n`,
+    stdout: `✓ wrote the review page of ${page.pending} pending law(s)${drift} to ${path}\n`,
     stderr: "",
   };
 }
@@ -275,9 +282,12 @@ export function runLaws(
   };
   if (options.html && options.out !== undefined) {
     return writePage(
-      renderLawsHtml(report),
+      {
+        html: renderLawsHtml(report),
+        pending,
+        bodyDrift: shown.filter((view) => view.bodyChanged).length,
+      },
       resolve(cwd, options.out),
-      pending,
       resolve(root, lockFile ?? DEFAULT_ORACLE_LOCK_FILE),
     );
   }

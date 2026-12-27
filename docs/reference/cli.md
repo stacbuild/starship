@@ -34,7 +34,7 @@ An unknown command or flag prints the usage and exits 1; `next` exits 2.
 ## check
 
 ```text
-starship check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--since <commit>] [--keep-going] [--skip-commands] [--warn-due]
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
@@ -82,6 +82,7 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 | :--- | :--- |
 | `--fast` | Run every step but `oracle`, with `ownership` in it, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
 | `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `ownership`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--since <commit>` | Label each finding `[new]` or `[inherited]` by the findings of this commit: see [New and inherited findings](#new-and-inherited-findings). |
 | `--keep-going` | Run the `oracle` step even when an earlier step failed. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
@@ -89,6 +90,52 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 `starship check` also behaves as if `--warn-due` were passed when `STARSHIP_WARN_DUE_SUNSETS=1`,
 or when `GITHUB_REF` is `refs/heads/main` and `GITHUB_EVENT_NAME` is `push` or
 `workflow_dispatch`, so a sunset that falls due never blocks a hotfix deploy from `main`.
+
+### New and inherited findings
+
+`starship check --since <commit>` compares the working tree, uncommitted files included, with a
+commit. A finding the commit already has is `[inherited]`, and every other finding is `[new]`:
+
+```text
+$ starship check --fast --since 1a2b3c4
+Comparing with 1a2b3c4 feat: share the order card
+✓ setup: valid
+✗ lint: 1 new, 2 inherited
+  [new] packages/orders/src/refund.ts:12 (typescript/no-explicit-any): Unexpected `any`. ...
+  [inherited] packages/model/src/card.ts:4 (typescript/no-explicit-any): Unexpected `any`. ...
+  [inherited] packages/model/src/card.ts:9 (typescript/no-explicit-any): Unexpected `any`. ...
+- deadcode: 0 new, 1 inherited
+  [inherited] packages/model/src/card.ts (starship/unused-export): ...
+
+✗ check: 1 new, 3 inherited since 1a2b3c4 (exit 1)
+```
+
+Pass the commit you branched from. When the base branch has moved on, that is
+`$(git merge-base origin/main HEAD)`.
+
+| Exit | Meaning |
+| :--- | :--- |
+| `0` | No finding is new. Inherited findings remain, and `starship check` without `--since` still fails on them, so CI runs it without `--since`. |
+| `1` | At least one finding is new. An unknown argument exits `1` too. |
+| `2` | The commit does not resolve or cannot be checked out, setup fails, or a step did not finish in the working tree, so its findings are incomplete. |
+
+- **The commit's own check.** When a step has findings, Starship checks the commit in a temporary git
+  worktree and runs only the steps that have findings. It never touches your working tree, and it
+  removes the worktree when the check ends, fails, or gets `SIGINT` or `SIGTERM`.
+- **Packages.** The worktree links to your installed packages, and its workspace packages point at its
+  own sources. When `bun.lock` or `patches/` differs from the commit, `bun install --frozen-lockfile
+  --ignore-scripts` installs the commit's packages there instead. When that install fails, the check
+  says so and uses your installed packages.
+- **What makes a finding the same.** The step, rule, file, and message agree, apart from line numbers and
+  counts, and the text of its line exists in the commit's version of the file. A moved or indented line
+  stays inherited. A finding on a line you edited, or in a file you renamed, is new.
+- **The config of each side.** The commit is checked with its own `starship.config.ts`, so the findings of
+  a rule you turned on since then are new. When the setup of the commit fails, every finding is new.
+- **The `oracle` step** runs when no earlier finding is new, or with `--keep-going`.
+
+A lead agent that splits work across parallel agents branches them from a commit where
+`starship check` passes whenever it can. When that commit still has findings, each agent runs
+`starship check --fast --since <commit>` and fixes only its `[new]` findings.
 
 ## next
 
@@ -523,11 +570,32 @@ whole runs judge every mutant, also after a first rejection and also when it cha
 starship oracle lock
 ```
 
-Writes every law (`id`, package, `statement`, and `limits`) of every oracle file into the file
+Writes every law (`id`, package, `statement`, `limits`, and `bodyHash`) of every oracle file into the file
 `Starship.oracle({ lock })` names, default `oracles.lock`, and prints how many it locked. It fails
 when the config has no `Starship.oracle()` or sets `lock: false`, or when an oracle file cannot be read. Run it only with explicit
 human approval. An agent runs it itself once that approval is given: `starship check` compares the oracle files with this file, so a lock run approves
 every law change since the last one. See [CI](../guides/ci.md#the-oracle-lock).
+
+### Oracle body changes
+
+`bodyHash` identifies the body of an oracle: its model, assertions, and fixed examples. It covers
+the `oracleProperty` call and every declaration the call reaches in the oracle file and in the
+`*.testkit.ts` files of the same package. It leaves out the `law`, `id`, and `owns` of the call, types,
+comments, and layout, and it never follows an import into production code.
+
+When a law keeps its text and its body differs from the stored hash, the `lock` step prints a notice:
+
+```text
+✓ oracles.lock: 205 law(s) locked
+! lock [packages/orders/src/refund.oracle.test.ts:12]: law refund-cap: the oracle body (its model, assertions, or fixed examples) changed since the lock, without a law-text diff
+```
+
+`starship laws --diff` lists the same laws, as text, in the `--html` page, and as `bodyDrift` in
+`--json`. The notice never fails a check. The next approved `starship oracle lock` clears it.
+
+`bodyHash` is optional. A lock without it stays valid and prints no notice; the next
+`starship oracle lock` adds it. Starship 0.10.1 and older reject a lock that has it, so upgrade every
+checkout before you lock.
 
 ## laws
 
@@ -576,12 +644,12 @@ fillers. Control characters in a law print as `\u{1B}`.
 
 | Option | Effect |
 | :--- | :--- |
-| `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ. Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
+| `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ, then each law with an [oracle body change](#oracle-body-changes). Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
 | `--html` | With `--diff`, print the pending laws as one HTML page with no scripts and no remote files, in the light or dark theme of the reader. The page holds every field, so it takes no `--brief`, `--full`, or `--json`. |
 | `--out <file>` | Write the `--html` page to this file, relative to the current directory, and print one line with its path. It refuses the lock file. |
 | `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
 | `--full` | Also print the `limits`, `owns` entries, and `file:line` of locked laws, and the unchanged `statement` or `limits` of changed laws. |
-| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
+| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws, bodyDrift }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
 | `--color`, `--no-color` | Color the text, or never color it. By default the text has color when stdout is a terminal that shows it and `NO_COLOR` is unset. |
 | `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. When it hides pending laws, the output counts them, since `starship oracle lock` locks those too. |
 

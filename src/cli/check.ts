@@ -2,6 +2,7 @@ import { Result } from "effect";
 import { checkDag, formatDag, loadStarshipConfig } from "../dag/index.ts";
 import type { DagFormat } from "../dag/index.ts";
 import type { OracleLockCheck } from "../oracle/lock.ts";
+import { BODY_DRIFT_ACTION, BODY_DRIFT_CHANGE } from "../oracle/lock.ts";
 import { checkPapercuts, DEFAULT_PAPERCUTS_FILE, triagePapercuts } from "../papercut/index.ts";
 import { checkSunsets, DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
 import type { StarshipConfig } from "../core/index.ts";
@@ -13,6 +14,7 @@ import { e2eSection } from "./e2e.ts";
 import { checkPlan } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import type { Section } from "./sections.ts";
+import type { SetupReport } from "./setup.ts";
 import {
   contextSection,
   dagLines,
@@ -54,17 +56,30 @@ type RunDagOptions = {
   readonly runCommands?: boolean;
 };
 
-function todayIsoDate(): string {
+export function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function lockSection(checked: OracleLockCheck): Section {
-  return checked.status === "locked"
-    ? { lines: [`✓ ${checked.file}: ${checked.count} law(s) locked`], failures: 0 }
-    : { lines: [`✗ ${checked.message}`], failures: 1 };
+function bodyDriftLines(checked: OracleLockCheck): ReadonlyArray<string> {
+  const drifted = checked.status === "invalid" ? [] : checked.bodyDrift;
+  return drifted.length === 0
+    ? []
+    : [
+        ...drifted.map(
+          (law) => `! lock [${law.file}:${law.line}]: law ${law.id}: ${BODY_DRIFT_CHANGE}`,
+        ),
+        `    action:  ${BODY_DRIFT_ACTION}`,
+      ];
 }
 
-type StepSection = Section & { readonly step: CheckStep };
+function lockSection(checked: OracleLockCheck): Section {
+  const drift = bodyDriftLines(checked);
+  return checked.status === "locked"
+    ? { lines: [`✓ ${checked.file}: ${checked.count} law(s) locked`, ...drift], failures: 0 }
+    : { lines: [`✗ ${checked.message}`, ...drift], failures: 1 };
+}
+
+export type StepSection = Section & { readonly step: CheckStep };
 
 function sectionOf<A>(
   step: CheckStep,
@@ -101,6 +116,13 @@ export type FastCheckResult = CliResult & {
   readonly blocksAll: boolean;
   readonly blocksLint: boolean;
   readonly failedSteps: ReadonlyArray<CheckStep>;
+  readonly evaluated?: SyncEvaluation;
+};
+
+export type SyncEvaluation = {
+  readonly setup: SetupReport;
+  readonly steps: StepReports;
+  readonly sections: ReadonlyArray<StepSection>;
 };
 
 export function runFastCheck(root: string, options: RunCheckOptions = {}): FastCheckResult {
@@ -176,6 +198,7 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
     failedSteps: [
       ...new Set(sections.flatMap(({ step, failures: count }) => (count > 0 ? [step] : []))),
     ],
+    evaluated: { setup, steps, sections },
   };
 }
 

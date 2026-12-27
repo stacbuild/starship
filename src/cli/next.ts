@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Result, Schema } from "effect";
 import type {
@@ -23,8 +22,6 @@ import {
   rungStates,
 } from "../core/index.ts";
 import { STARSHIP_CONFIG_FILE } from "../dag/index.ts";
-import type { LintReport } from "../lint/index.ts";
-import { decodeLintReport } from "../lint/index.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import type { CheckStep } from "./check-args.ts";
 import {
@@ -42,7 +39,6 @@ import {
   lintRunFinding,
   lockFindings,
   oracleFindings,
-  OracleRunJson,
   stepFindings,
   typecheckFindings,
   withGuards,
@@ -54,10 +50,12 @@ import { declaresOracle } from "./packs.ts";
 import { repoSignals, rootDependencies } from "./repo-signals.ts";
 import type { SetupFinding, SetupRuleId } from "./setup.ts";
 import { checkSetup, SETUP_RULE_META } from "./setup.ts";
+import type { ToolRun } from "./tool-reports.ts";
+import { decodeLint, decodeOracle, lintReportOf, oracleReportOf } from "./tool-reports.ts";
 import type { TypecheckRun } from "./typecheck.ts";
 import { checkTypes } from "./typecheck.ts";
 
-export type NextRun = { readonly exitCode: number; readonly report: string };
+export type NextRun = ToolRun;
 
 export type NextCommandDeps = {
   readonly io?: OracleIo;
@@ -117,10 +115,6 @@ const LINT_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture", "sta
 const SETUP_ORDER: ReadonlyArray<string> = ["starship/config", ...Object.keys(SETUP_RULE_META)];
 
 const NOT_ENABLED = "not enabled by starship.config.ts";
-
-const EMPTY_LINT: LintReport = { diagnostics: [] };
-
-const decodeOracleJson = Schema.decodeUnknownResult(Schema.fromJsonString(OracleRunJson));
 
 const SETUP_COMMANDS: Partial<Record<SetupRuleId, (session: Session) => ReadonlyArray<string>>> = {
   "starship/config": ({ root }) =>
@@ -225,17 +219,6 @@ function remainingOf(clusters: ReadonlyArray<FindingCluster>): Remaining {
     clusters: clusters.length,
     findings: clusters.reduce((total, cluster) => total + cluster.findings, 0),
   };
-}
-
-function decodeLint(report: string): Result.Result<LintReport, string> {
-  return report.trim() === "" ? Result.succeed(EMPTY_LINT) : decodeLintReport(report);
-}
-
-function decodeOracle(report: string): Result.Result<OracleRunJson, string> {
-  return Result.mapError(
-    decodeOracleJson(report),
-    (error) => `the starship oracle JSON report does not decode: ${error.message}`,
-  );
 }
 
 async function evaluate(session: Session): Promise<Result.Result<NextReport, string>> {
@@ -362,10 +345,7 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
 
   if (declaresOracle(config)) {
     const oracleRun = await session.runOracleReport(root);
-    const oracle =
-      oracleRun.report.trim() === ""
-        ? Result.succeed<OracleRunJson>({ exitCode: oracleRun.exitCode, packages: [] })
-        : decodeOracle(oracleRun.report);
+    const oracle = decodeOracle(oracleRun);
     if (Result.isFailure(oracle)) {
       return Result.fail(oracle.failure);
     }
@@ -392,30 +372,6 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
       reason: "every enabled step ran",
     }),
   );
-}
-
-async function lintReportOf(root: string): Promise<NextRun> {
-  const dir = mkdtempSync(join(tmpdir(), "starship-next-"));
-  const file = join(dir, "lint.json");
-  try {
-    const exitCode = await runLint(["--format=json", `--output-file=${file}`], root);
-    return { exitCode, report: existsSync(file) ? readFileSync(file, "utf8") : "" };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-function oracleReportOf(io: OracleIo): (root: string) => Promise<NextRun> {
-  return async (root) => {
-    const out: Array<string> = [];
-    const exitCode = await runOracleCommand(["--json"], root, {
-      stdout: (text) => {
-        out.push(text);
-      },
-      stderr: io.stderr,
-    });
-    return { exitCode, report: out.join("") };
-  };
 }
 
 function encode(output: NextOutput): string {
@@ -461,8 +417,9 @@ export async function runNextCommand(
       bunVersion: deps.bunVersion,
       checkTypes: deps.checkTypes ?? checkTypes,
       checkFormat: deps.checkFormat ?? checkFormat,
-      runLintReport: deps.runLintReport ?? lintReportOf,
-      runOracleReport: deps.runOracleReport ?? oracleReportOf(io),
+      runLintReport: deps.runLintReport ?? ((root) => lintReportOf(runLint, root)),
+      runOracleReport:
+        deps.runOracleReport ?? ((root) => oracleReportOf(runOracleCommand, [], root, io.stderr)),
     });
     if (Result.isFailure(result)) {
       return fail(io, json, result.failure);

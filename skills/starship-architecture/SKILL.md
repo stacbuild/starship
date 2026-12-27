@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code. Use when adding a package, directory, file, test, export, or type, when splitting a large file, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code, and split work across parallel agents. Use when adding a package, directory, file, test, export, or type, when splitting a large file, when a lead agent branches subagents from a shared commit, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -259,6 +259,18 @@ the toolchain; the test-kind bans (`starship/no-module-mock`,
 a value both sides need into a production module. Test files and testkits are
 exempt from `fileSize` budgets, `allowedPaths`, and
 `starship/no-junk-drawer-files`.
+
+## Split work across parallel agents
+
+- Branch every subagent from a commit where `starship check` passes whenever
+  possible. Finish or delete unused shared components and broken doc links in the
+  foundation commit first, so every finding a subagent sees is its own.
+- When the shared commit still has findings, put its SHA in each brief. The
+  subagent runs `bunx starship check --fast --since <commit>`, which labels each
+  finding `[new]` or `[inherited]` and exits 0 when none is new. It fixes the
+  `[new]` findings and leaves the `[inherited]` ones to the lead agent.
+- After merging the slices, the lead agent runs `bunx starship check` without
+  `--since`. CI does too.
 
 ## Rule index
 

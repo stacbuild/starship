@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Result } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
-import { parseLawsArgs, runCli } from "./index.ts";
+import { parseLawsArgs, runCheck, runCli } from "./index.ts";
 
 const dirs: Array<string> = [];
 
@@ -472,5 +472,93 @@ describe("starship laws", () => {
     const unknown = laws(dir, "--package", "nope");
     expect(unknown.exitCode).toBe(1);
     expect(unknown.stderr).toBe("starship laws: no workspace matches --package nope\n");
+  });
+});
+
+const checkLock = (dir: string) => runCheck(dir, { steps: ["lock"], checkSkills: false });
+
+describe("oracle body drift", () => {
+  const FILE = "packages/kit/src/kit.oracle.test.ts";
+  const ID = "kit-builds";
+  const oracle = (back: number, statement = "For every kit, it builds."): string =>
+    [
+      IMPORT,
+      `const EXAMPLES = [{ paid: 10, back: ${back} }];`,
+      `oracleProperty({ id: "${ID}", law: { statement: ${JSON.stringify(statement)} }, examples: EXAMPLES });`,
+      "",
+    ].join("\n");
+  const CHANGED = "changed since the lock, without a law-text diff";
+
+  function locked(): string {
+    const dir = repo({
+      ...CONFIG,
+      packs: [
+        { pack: "core" },
+        { pack: "oracle", lock: {}, strict: [{ packages: ["@acme/kit"], exclude: ["src/io"] }] },
+      ],
+    });
+    writeFileSync(join(dir, FILE), oracle(10));
+    expect(runCli(["oracle", "lock"], dir).exitCode).toBe(0);
+    return dir;
+  }
+
+  test("laws --diff, its page, and the lock step name the law and its place, and exit 0", () => {
+    const dir = locked();
+    writeFileSync(join(dir, FILE), oracle(12));
+
+    const text = laws(dir, "--diff");
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toStartWith("✓ oracles.lock: 5 law(s) locked, 0 pending\n\n! 1 law(s)");
+    expect(text.stdout).toContain(CHANGED);
+    expect(text.stdout).toContain(`    ${ID}  ${FILE}:3\n`);
+
+    const page = laws(dir, "--diff", "--html");
+    expect(page.exitCode).toBe(0);
+    expect(page.stdout).toContain('<section class="approve" id="body-drift">');
+    expect(page.stdout).toContain(CHANGED);
+    expect(page.stdout).toContain(`<b>${ID}</b> <code>${FILE}:3</code>`);
+    expect(laws(dir, "--diff", "--html", "--out", "review.html").stdout).toContain(
+      "0 pending law(s) and 1 oracle body change(s) without a law-text diff to ",
+    );
+
+    const json = laws(dir, "--diff", "--json").stdout;
+    expect(JSON.parse(json)).toMatchObject({
+      laws: [],
+      bodyDrift: [{ id: ID, package: "@acme/kit", file: FILE, line: 3 }],
+    });
+
+    const step = checkLock(dir);
+    expect(step.exitCode).toBe(0);
+    expect(step.stdout).toContain("✓ oracles.lock: 5 law(s) locked\n");
+    expect(step.stdout).toContain(`! lock [${FILE}:3]: law ${ID}: `);
+    expect(step.stdout).toContain(CHANGED);
+  });
+
+  test("says nothing for an unchanged body, a lock without hashes, or a law whose text changed", () => {
+    const dir = locked();
+    const lock = readFileSync(join(dir, "oracles.lock"), "utf8");
+    const silent = () => {
+      for (const { stdout } of [
+        laws(dir, "--diff"),
+        laws(dir, "--diff", "--html"),
+        checkLock(dir),
+      ]) {
+        expect(stdout).not.toContain(CHANGED);
+      }
+    };
+    writeFileSync(
+      join(dir, FILE),
+      oracle(10).replace("[{ paid: 10,", "[\n  // why\n  { paid: 10,"),
+    );
+    silent();
+
+    writeFileSync(join(dir, FILE), oracle(12, "For every kit, it builds twice."));
+    silent();
+    expect(checkLock(dir).exitCode).toBe(1);
+
+    writeFileSync(join(dir, FILE), oracle(12));
+    writeFileSync(join(dir, "oracles.lock"), lock.replaceAll(/ {2}bodyHash: .*\n/g, ""));
+    silent();
+    expect(checkLock(dir).exitCode).toBe(0);
   });
 });

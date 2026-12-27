@@ -3,12 +3,15 @@ import { join } from "node:path";
 import { Result, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { isAstNode } from "./ast.ts";
+import type { LawBodies } from "./law-body.ts";
+import { isBodyChanged, lawBodies } from "./law-body.ts";
 import type { LawFields } from "./law-calls.ts";
 import { constLookupOf, lawFields, lawOwnsOf, lineOf, oraclePropertyCalls } from "./law-calls.ts";
 import type { TextChange } from "./law-diff.ts";
 import { changeOf, countRules, isRowChanged, UNCHANGED_TEXT } from "./law-diff.ts";
 import { rowLines } from "./law-rows.ts";
 import { wrapWords } from "./law-wrap.ts";
+import { programLoader } from "./module-links.ts";
 import { discoverOracleFiles } from "./package-files.ts";
 import { normalizeLawText } from "./static-text.ts";
 
@@ -25,9 +28,11 @@ export type LockedLaw = {
   readonly package: string;
   readonly statement: string;
   readonly limits?: string;
+  readonly bodyHash?: string;
 };
 
 export type OracleLawRecord = LockedLaw & {
+  readonly bodyHash: string;
   readonly file: string;
   readonly line: number;
   readonly owns: ReadonlyArray<string>;
@@ -55,7 +60,12 @@ export type OracleLockDiff = {
 };
 
 export type OracleLockCheck =
-  | { readonly status: "locked"; readonly file: string; readonly count: number }
+  | {
+      readonly status: "locked";
+      readonly file: string;
+      readonly count: number;
+      readonly bodyDrift: ReadonlyArray<OracleLawRecord>;
+    }
   | {
       readonly status: "invalid";
       readonly file: string;
@@ -67,6 +77,7 @@ export type OracleLockCheck =
       readonly file: string;
       readonly missing: boolean;
       readonly diff: OracleLockDiff;
+      readonly bodyDrift: ReadonlyArray<OracleLawRecord>;
       readonly message: string;
     };
 
@@ -100,6 +111,7 @@ const LockEntry = Schema.Struct({
   package: Schema.String,
   statement: Schema.String,
   limits: Schema.optionalKey(Schema.String),
+  bodyHash: Schema.optionalKey(Schema.String),
 });
 
 const LockFile = Schema.Record(Schema.String, LockEntry);
@@ -109,7 +121,7 @@ const decodeLockFile = Schema.decodeUnknownResult(LockFile, { onExcessProperty: 
 function lockedLaw(
   pkg: string,
   fields: LawFields,
-  where: { readonly file: string; readonly line: number; readonly owns: ReadonlyArray<string> },
+  where: Pick<OracleLawRecord, "file" | "line" | "owns" | "bodyHash">,
 ): OracleLawRecord {
   const statement = normalizeLawText(fields.statement);
   const limits = fields.limits === undefined ? "" : normalizeLawText(fields.limits);
@@ -122,6 +134,7 @@ function lawsInFile(
   pkg: string,
   file: string,
   text: string,
+  bodies: { readonly path: string; readonly hashOf: LawBodies["hashOf"] },
 ): Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>> {
   const parsed = parseSync(file, text);
   const program: unknown = parsed.program;
@@ -141,7 +154,14 @@ function lawsInFile(
         `${file}:${line}: ${fields.failure}. Write it as a string, a template, a + concatenation, an array .join(), or a top-level const of those.`,
       );
     } else {
-      laws.push(lockedLaw(pkg, fields.success, { file, line, owns: lawOwnsOf(call, lookup) }));
+      laws.push(
+        lockedLaw(pkg, fields.success, {
+          file,
+          line,
+          owns: lawOwnsOf(call, lookup),
+          bodyHash: bodies.hashOf(bodies.path, program, call),
+        }),
+      );
     }
   }
   return problems.length > 0 ? Result.fail(problems) : Result.succeed(laws);
@@ -176,6 +196,7 @@ export function extractOracleLaws(
 ): Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>> {
   const laws: Array<OracleLawRecord> = [];
   const problems: Array<string> = [];
+  const { hashOf } = lawBodies(programLoader());
   const governed = workspaces
     .filter((workspace) => !excluded(workspace.name, exclude))
     .toSorted((a, b) => a.name.localeCompare(b.name));
@@ -183,7 +204,8 @@ export function extractOracleLaws(
     const dir = join(root, workspace.dir);
     for (const relativeFile of discoverOracleFiles(dir)) {
       const file = join(workspace.dir, relativeFile).replaceAll("\\", "/");
-      const found = lawsInFile(workspace.name, file, readFileSync(join(dir, relativeFile), "utf8"));
+      const path = join(dir, relativeFile);
+      const found = lawsInFile(workspace.name, file, readFileSync(path, "utf8"), { path, hashOf });
       if (Result.isFailure(found)) {
         problems.push(...found.failure);
       } else {
@@ -229,9 +251,13 @@ function plainLaw(law: LockedLaw): LockedLaw {
     : { id: law.id, package: law.package, statement, limits };
 }
 
+function withBodyHash(law: LockedLaw): LockedLaw {
+  return law.bodyHash === undefined ? plainLaw(law) : { ...plainLaw(law), bodyHash: law.bodyHash };
+}
+
 export function formatOracleLock(laws: ReadonlyArray<LockedLaw>): string {
   const lines: Array<string> = [...LOCK_HEADER];
-  const sorted = laws.map(plainLaw).toSorted(byPackageThenId);
+  const sorted = laws.map(withBodyHash).toSorted(byPackageThenId);
   if (sorted.length === 0) {
     lines.push("", "{}");
   }
@@ -247,6 +273,7 @@ export function formatOracleLock(laws: ReadonlyArray<LockedLaw>): string {
       `  package: ${JSON.stringify(law.package)}`,
       ...textField("statement", law.statement),
       ...(law.limits === undefined ? [] : textField("limits", law.limits)),
+      ...(law.bodyHash === undefined ? [] : [`  bodyHash: ${JSON.stringify(law.bodyHash)}`]),
     );
   }
   return `${lines.join("\n")}\n`;
@@ -272,13 +299,7 @@ export function parseOracleLock(text: string): Result.Result<ReadonlyArray<Locke
   }
   return Result.succeed(
     Object.entries(decoded.success)
-      .map(([id, entry]) =>
-        plainLaw(
-          entry.limits === undefined
-            ? { id, package: entry.package, statement: entry.statement }
-            : { id, package: entry.package, statement: entry.statement, limits: entry.limits },
-        ),
-      )
+      .map(([id, entry]) => withBodyHash({ id, ...entry }))
       .toSorted(byPackageThenId),
   );
 }
@@ -308,6 +329,21 @@ export function diffOracleLock(
     removed: removed.toSorted(byPackageThenId),
     changed: changed.toSorted((a, b) => byPackageThenId(a.after, b.after)),
   };
+}
+
+export function lawBodyDrift(
+  locked: ReadonlyArray<LockedLaw>,
+  laws: ReadonlyArray<OracleLawRecord>,
+): ReadonlyArray<OracleLawRecord> {
+  const before = new Map(locked.map((law) => [law.id, law]));
+  return laws.filter((law) => {
+    const previous = before.get(law.id);
+    return (
+      previous !== undefined &&
+      sameLaw(plainLaw(previous), plainLaw(law)) &&
+      isBodyChanged(previous.bodyHash, law.bodyHash)
+    );
+  });
 }
 
 function lockWords(text: string): ReadonlyArray<string> {
@@ -384,6 +420,11 @@ function changeLines(place: string, { before, after }: OracleLockChange): Readon
   ];
 }
 
+export const BODY_DRIFT_CHANGE =
+  "the oracle body (its model, assertions, or fixed examples) changed since the lock, without a law-text diff";
+
+export const BODY_DRIFT_ACTION = `Tell the reviewer what each oracle now expects. This notice fails nothing, and \`${ORACLE_LOCK_COMMAND}\`, run with explicit user approval, clears it.`;
+
 export function oracleLockDirective(file: string): string {
   return `Oracle laws differ from \`${file}\`. Do not edit \`${file}\` or run \`${ORACLE_LOCK_COMMAND}\` without explicit user approval. Show this diff to the user first.`;
 }
@@ -442,8 +483,9 @@ export function checkOracleLock(
     };
   }
   const diff = diffOracleLock(locked.success, laws);
+  const bodyDrift = lawBodyDrift(locked.success, laws);
   if (isEmptyDiff(diff)) {
-    return { status: "locked", file, count: laws.length };
+    return { status: "locked", file, count: laws.length, bodyDrift };
   }
   const where = new Map(laws.map((law) => [law.id, `${law.file}:${law.line}`]));
   const rendered = renderOracleLockDiff(file, diff, where);
@@ -452,6 +494,7 @@ export function checkOracleLock(
     file,
     missing,
     diff,
+    bodyDrift,
     message: missing ? `${file} is missing.\n${rendered}` : rendered,
   };
 }
