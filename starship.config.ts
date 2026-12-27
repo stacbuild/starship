@@ -61,9 +61,6 @@ export default Starship.define({
     Starship.prose({ exclude: ["actions/oracle-cache/bundle/**"] }),
     Starship.effect(),
     Starship.oracle({
-      lock: { file: "oracles.lock" },
-      maxStatementChars: 750,
-      banFakeAttribution: true,
       strict: [
         {
           packages: ["@stacbuild/starship"],
@@ -76,7 +73,6 @@ export default Starship.define({
     Starship.context(),
     Starship.fileSize({
       budgets: [
-        { max: 500, paths: ["src/**"] },
         { max: 700, paths: ["src/cli/commands.ts", "src/oracle/lock.ts"] },
         { max: 900, paths: ["src/effect/plugin.ts"] },
         { max: 1500, paths: ["src/oracle/plugin.ts"] },

@@ -12,8 +12,10 @@ import type {
   EffectPack,
   ExternalImportsPack,
   FileSizePack,
+  FrameworkException,
   IoWallsPack,
   LintBugsPack,
+  OracleLock,
   OraclePack,
   OxlintPack,
   Pack,
@@ -47,11 +49,11 @@ const LAW = {
     "- A strict rule selecting nothing, or anything but platform and tooling.",
     "- A statement limit, word limit, budget, or cap below 1.",
     "- A custom rule taking a starship id or denying nothing.",
-    "- An external import ban with no package.",
+    "- An external ban or framework exception with no package.",
     "- An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
@@ -61,6 +63,8 @@ type PackMode = "absent" | "bare" | "full";
 type E2eMode = PackMode | "uncovered" | "disabled";
 
 type IoWallsMode = PackMode | "branches";
+
+type OracleMode = PackMode | "disabled";
 
 type UiPlan = {
   readonly allowServer: boolean;
@@ -86,7 +90,7 @@ type PackPlan = {
   readonly database: PackMode;
   readonly effect: PackMode;
   readonly ambientEnv: PackMode;
-  readonly oracle: PackMode;
+  readonly oracle: OracleMode;
   readonly sunsets: PackMode;
   readonly papercuts: PackMode;
   readonly context: PackMode;
@@ -154,6 +158,7 @@ const CORRUPTIONS = [
   "ui-complexity-below-one",
   "max-depth-below-one",
   "max-lines-below-one",
+  "max-jsx-lines-below-one",
   "adapter-cap-below-one",
   "e2e-without-workspaces",
   "e2e-disabled-empty-why",
@@ -168,6 +173,9 @@ const CORRUPTIONS = [
   "reserved-rule-id",
   "empty-deny",
   "empty-external-packages",
+  "empty-framework-exceptions",
+  "empty-framework-packages",
+  "framework-exception-empty-why",
   "excess-key",
   "excess-key-in-pack",
   "excess-key-in-selector",
@@ -237,15 +245,15 @@ const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
     database: modeArbitrary,
     effect: modeArbitrary,
     ambientEnv: modeArbitrary,
-    oracle: modeArbitrary,
+    oracle: fc.constantFrom("absent", "bare", "disabled", "full"),
     sunsets: modeArbitrary,
     papercuts: modeArbitrary,
     context: modeArbitrary,
-    fileSize: fc.constantFrom("absent", "full"),
+    fileSize: modeArbitrary,
     thinShell: modeArbitrary,
     rules: fc.constantFrom("absent", "full"),
     oxlint: modeArbitrary,
-    externalImports: fc.constantFrom("absent", "full"),
+    externalImports: modeArbitrary,
     ioWalls: fc.constantFrom("absent", "bare", "branches", "full"),
     e2e: fc.constantFrom("absent", "bare", "uncovered", "disabled", "full"),
   }),
@@ -347,6 +355,12 @@ const ORACLE_FULL = {
   allowTerms: ["rUSD", "gRPC"],
 } satisfies Omit<OraclePack, "pack">;
 
+const ORACLE_DISABLED = {
+  lock: false,
+  maxStatementChars: false,
+  banFakeAttribution: false,
+} satisfies Omit<OraclePack, "pack">;
+
 const SUNSETS_FULL = { file: "ops/sunsets.yaml" } satisfies Omit<SunsetsPack, "pack">;
 
 const PAPERCUTS_FULL = { file: "ops/papercuts.yaml" } satisfies Omit<PapercutsPack, "pack">;
@@ -369,6 +383,7 @@ const THIN_SHELL_FULL = {
   uiMaxComplexity: 7,
   maxDepth: 3,
   maxLinesPerFunction: 80,
+  maxLinesPerJsxFunction: 120,
   budgets: [
     { maxComplexity: 4, paths: ["packages/*/src/shell"] },
     { maxComplexity: 1, paths: ["packages/*/src/shell/http.ts", "./apps/"] },
@@ -407,10 +422,23 @@ const EXTERNAL_IMPORTS_FULL: ExternalImportsPack["bans"] = [
   },
 ];
 
+const ALLOW_FRAMEWORKS_FULL = {
+  allowFrameworks: [
+    { packages: ["react", "@tanstack/*"], from: { kind: ["platform"] }, why: "Mail templates." },
+    { packages: ["hono"], from: memberName(0), why: "It wraps the server." },
+  ],
+} satisfies Omit<ExternalImportsPack, "pack" | "bans">;
+
 const IO_WALLS_FULL = {
   httpPackages: ["@acme/http", "@vendor/*"],
   adapters: { maxBranches: 6, maxFileBranches: 12 },
 } satisfies Omit<IoWallsPack, "pack">;
+
+const FRAMEWORK_EXCEPTION: FrameworkException = {
+  packages: ["react"],
+  from: memberName(0),
+  why: "Keep it.",
+};
 
 const IO_WALLS_BRANCHES = {
   adapters: { maxBranches: 6 },
@@ -527,7 +555,7 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       ? null
       : packs.oracle === "bare"
         ? { pack: "oracle" }
-        : { pack: "oracle", ...ORACLE_FULL },
+        : { pack: "oracle", ...(packs.oracle === "disabled" ? ORACLE_DISABLED : ORACLE_FULL) },
     packs.sunsets === "absent"
       ? null
       : packs.sunsets === "bare"
@@ -543,7 +571,11 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       : packs.context === "bare"
         ? { pack: "context" }
         : { pack: "context", ...CONTEXT_FULL },
-    packs.fileSize === "absent" ? null : { pack: "fileSize", ...FILE_SIZE_FULL },
+    packs.fileSize === "absent"
+      ? null
+      : packs.fileSize === "bare"
+        ? { pack: "fileSize" }
+        : { pack: "fileSize", ...FILE_SIZE_FULL },
     packs.thinShell === "absent"
       ? null
       : packs.thinShell === "bare"
@@ -557,7 +589,9 @@ const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
         : { pack: "oxlint", ...OXLINT_FULL },
     packs.externalImports === "absent"
       ? null
-      : { pack: "externalImports", bans: EXTERNAL_IMPORTS_FULL },
+      : packs.externalImports === "bare"
+        ? { pack: "externalImports", bans: EXTERNAL_IMPORTS_FULL }
+        : { pack: "externalImports", bans: EXTERNAL_IMPORTS_FULL, ...ALLOW_FRAMEWORKS_FULL },
     packs.ioWalls === "absent"
       ? null
       : packs.ioWalls === "bare"
@@ -619,7 +653,7 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       ? null
       : packs.oracle === "bare"
         ? Starship.oracle()
-        : Starship.oracle(ORACLE_FULL),
+        : Starship.oracle(packs.oracle === "disabled" ? ORACLE_DISABLED : ORACLE_FULL),
     packs.sunsets === "absent"
       ? null
       : packs.sunsets === "bare"
@@ -635,7 +669,11 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       : packs.context === "bare"
         ? Starship.context()
         : Starship.context(CONTEXT_FULL),
-    packs.fileSize === "absent" ? null : Starship.fileSize(FILE_SIZE_FULL),
+    packs.fileSize === "absent"
+      ? null
+      : packs.fileSize === "bare"
+        ? Starship.fileSize()
+        : Starship.fileSize(FILE_SIZE_FULL),
     packs.thinShell === "absent"
       ? null
       : packs.thinShell === "bare"
@@ -647,7 +685,11 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
       : packs.oxlint === "bare"
         ? Starship.oxlint()
         : Starship.oxlint(OXLINT_FULL),
-    packs.externalImports === "absent" ? null : Starship.externalImports(EXTERNAL_IMPORTS_FULL),
+    packs.externalImports === "absent"
+      ? null
+      : packs.externalImports === "bare"
+        ? Starship.externalImports(EXTERNAL_IMPORTS_FULL)
+        : Starship.externalImports(EXTERNAL_IMPORTS_FULL, ALLOW_FRAMEWORKS_FULL),
     packs.ioWalls === "absent"
       ? null
       : packs.ioWalls === "bare"
@@ -707,12 +749,14 @@ const corruptedInput = (
   const spoil = (text: string): string =>
     corruption?.endsWith("-start") === true ? `/${text}` : `${text}\0`;
   const withoutRules = packs.filter((pack) => pack.pack !== "rules");
-  const withBudget = (budget: FileSizePack["budgets"][number]): StarshipConfigInput =>
+  const withBudget = (budget: NonNullable<FileSizePack["budgets"]>[number]): StarshipConfigInput =>
     withPack(Starship.fileSize({ budgets: [budget] }));
   const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput =>
     withPack(Starship.thinShell(options));
   const withOracle = (options: Omit<OraclePack, "pack">, base = input): StarshipConfigInput =>
     withPack(Starship.oracle(options), base);
+  const withFrameworkException = (exception: FrameworkException): StarshipConfigInput =>
+    withPack(Starship.externalImports([], { allowFrameworks: [exception] }));
   const withE2e = (
     options: Omit<E2eEnabledPack, "pack"> | Omit<E2eDisabledPack, "pack">,
     base = input,
@@ -858,7 +902,7 @@ const corruptedInput = (
     case "statement-limit-below-one":
       return withOracle({ maxStatementChars: 0 });
     case "lock-exclude-empty":
-      return withOracle({ lock: withEmpty({ exclude: ["@acme/*"] }, "exclude") });
+      return withOracle({ lock: withEmpty<OracleLock>({ exclude: ["@acme/*"] }, "exclude") });
     case "file-budget-below-one":
       return withBudget({ max: 0, paths: ["src"] });
     case "file-budget-without-paths":
@@ -877,6 +921,8 @@ const corruptedInput = (
       return withThinShell({ maxDepth: 0 });
     case "max-lines-below-one":
       return withThinShell({ maxLinesPerFunction: 0 });
+    case "max-jsx-lines-below-one":
+      return withThinShell({ maxLinesPerJsxFunction: 0 });
     case "adapter-cap-below-one":
       return {
         ...input,
@@ -938,6 +984,14 @@ const corruptedInput = (
           ]),
         ],
       };
+    case "empty-framework-exceptions":
+      return withPack(
+        Starship.externalImports([], withEmpty(ALLOW_FRAMEWORKS_FULL, "allowFrameworks")),
+      );
+    case "empty-framework-packages":
+      return withFrameworkException(withEmpty(FRAMEWORK_EXCEPTION, "packages"));
+    case "framework-exception-empty-why":
+      return withFrameworkException({ ...FRAMEWORK_EXCEPTION, why: "" });
     case "excess-key-in-coverage":
       return withE2e({
         workspaces: [E2E_WORKSPACE],
@@ -995,6 +1049,8 @@ const STATE_FULL = "accepted-every-pack-with-every-option";
 const STATE_MINIMAL = "accepted-core-only";
 const STATE_BOUNDARIES = "accepted-boundaries-only";
 const STATE_THIN_SHELL_BARE = "accepted-thin-shell-without-options";
+const STATE_ORACLE_DISABLED = "accepted-oracle-defaults-turned-off";
+const STATE_FILE_SIZE_BARE = "accepted-file-size-without-budgets";
 const STATE_E2E_BARE = "accepted-e2e-without-coverage";
 const STATE_E2E_UNCOVERED = "accepted-e2e-with-coverage-off";
 const STATE_E2E_DISABLED = "accepted-e2e-disabled-with-why";
@@ -1078,6 +1134,8 @@ oracleProperty({
       STATE_MINIMAL,
       STATE_BOUNDARIES,
       STATE_THIN_SHELL_BARE,
+      STATE_ORACLE_DISABLED,
+      STATE_FILE_SIZE_BARE,
       STATE_E2E_BARE,
       STATE_E2E_UNCOVERED,
       STATE_E2E_DISABLED,
@@ -1129,6 +1187,17 @@ oracleProperty({
           globs: false,
           core: true,
           packs: { ...NO_PACKS, database: "bare", thinShell: "bare" },
+          corruption: null,
+        }),
+      },
+      {
+        name: "oracle defaults turned off and file sizes without budgets decode unchanged",
+        enters: [STATE_ORACLE_DISABLED, STATE_FILE_SIZE_BARE],
+        build: () => ({
+          members: EVERY_KIND,
+          globs: false,
+          core: true,
+          packs: { ...NO_PACKS, database: "bare", oracle: "disabled", fileSize: "bare" },
           corruption: null,
         }),
       },
@@ -1184,6 +1253,12 @@ oracleProperty({
             : [];
     if (history.corruption === null && history.packs.thinShell === "bare") {
       hit.push(STATE_THIN_SHELL_BARE);
+    }
+    if (history.corruption === null && history.packs.oracle === "disabled") {
+      hit.push(STATE_ORACLE_DISABLED);
+    }
+    if (history.corruption === null && history.packs.fileSize === "bare") {
+      hit.push(STATE_FILE_SIZE_BARE);
     }
     if (history.corruption !== null) {
       hit.push(corruptionState(history.corruption));

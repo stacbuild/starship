@@ -93,8 +93,9 @@ export function sqlitePackagesOf(config: StarshipConfig): ReadonlyArray<string> 
 }
 
 export function oracleLockOf(config: StarshipConfig | undefined): OracleLockOptions | undefined {
-  const lock = config === undefined ? undefined : packOf(config, "oracle")?.lock;
-  return lock === undefined
+  const oracle = config === undefined ? undefined : packOf(config, "oracle");
+  const lock = oracle?.lock ?? {};
+  return oracle === undefined || lock === false
     ? undefined
     : { file: lock.file ?? DEFAULT_ORACLE_LOCK_FILE, exclude: lock.exclude ?? [] };
 }

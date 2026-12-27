@@ -174,7 +174,7 @@ next-rung-ladder:
   package: "@stacbuild/starship"
   statement: |-
     The ladder puts every rung in one list, in order:
-    - On, when the config sets its guard.
+    - On, if config or default sets its guard.
     - Missing, when the repository needs an absent guard.
     - Skipped, with a reason, otherwise.
     Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
@@ -233,7 +233,7 @@ starship-config-decode:
     - A strict rule selecting nothing, or anything but platform and tooling.
     - A statement limit, word limit, budget, or cap below 1.
     - A custom rule taking a starship id or denying nothing.
-    - An external import ban with no package.
+    - An external ban or framework exception with no package.
     - An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact

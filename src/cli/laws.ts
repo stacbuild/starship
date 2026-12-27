@@ -137,7 +137,7 @@ export function runLaws(args: ReadonlyArray<string>, root: string): CliResult {
   const lock = oracleLockOf(loaded.success);
   if (options.diff && lock === undefined) {
     return failed(
-      "starship laws --diff: starship.config.ts sets no Starship.oracle({ lock }), so there is no lock file to compare the laws with.",
+      "starship laws --diff: starship.config.ts has no Starship.oracle() pack with a lock, so there is no lock file to compare the laws with.",
     );
   }
   const lockFile = lock === undefined ? undefined : (lock.file ?? DEFAULT_ORACLE_LOCK_FILE);

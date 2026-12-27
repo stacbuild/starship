@@ -7,6 +7,8 @@ import {
   e2eNoPlaywright,
   e2eNoRetries,
 } from "./rules/e2e.ts";
+import { consistentTypeDefinitions } from "./rules/type-definitions.ts";
+import { maxLinesPerFunction } from "./rules/function-lines.ts";
 import { noAmbientEnv } from "./rules/env.ts";
 import { externalImports } from "./rules/external-imports.ts";
 import { noJunkDrawerFiles } from "./rules/file-names.ts";
@@ -70,6 +72,8 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-junk-drawer-files": noJunkDrawerFiles,
     "file-size": fileSize,
     "thin-shell": thinShell,
+    "max-lines-per-function": maxLinesPerFunction,
+    "consistent-type-definitions": consistentTypeDefinitions,
     "no-pure-modules-in-shell": noPureModulesInShell,
     "io-imports": ioImports,
     "adapter-imports": adapterImports,

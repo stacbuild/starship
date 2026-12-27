@@ -16,7 +16,7 @@ export {
   STARSHIP_PLUGIN_SPECIFIER,
   toOxlintConfig,
 } from "./config.ts";
-export { LINT_RULE_META, type LintRuleId, PRESET_RULE_META } from "./meta.ts";
+export { LINT_RULE_META, type LintRuleId } from "./meta.ts";
 export type { OxlintConfig, OxlintOverride, RuleEntry, RuleLevel } from "./oxlint-types.ts";
 export { kindMove, withKindMove } from "./kind-moves.ts";
 export type { StarshipLintPlugin } from "./plugin.ts";

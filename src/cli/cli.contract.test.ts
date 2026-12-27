@@ -19,7 +19,7 @@ import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, formatRuleExplanation } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
 import { EFFECT_RULE_META } from "../effect/index.ts";
-import { LINT_RULE_META, PRESET_RULE_META } from "../lint/index.ts";
+import { LINT_RULE_META } from "../lint/index.ts";
 import {
   runCheck,
   runCli,
@@ -550,7 +550,7 @@ describe("@stacbuild/starship/cli", () => {
       LINT_RULE_META["starship/no-junk-drawer-files"],
       EFFECT_RULE_META["starship-effect/prefer-inferred-service"],
       EFFECT_RULE_META["starship-effect/one-http-api-group"],
-      PRESET_RULE_META["typescript/consistent-type-definitions"],
+      LINT_RULE_META["starship/consistent-type-definitions"],
     ]) {
       const explained = runCli(["explain", meta.id], dir);
       expect(explained.exitCode, meta.id).toBe(0);
@@ -569,7 +569,6 @@ describe("@stacbuild/starship/cli", () => {
       "@stacbuild/starship/core:",
       "@stacbuild/starship/dag:",
       "@stacbuild/starship/lint:",
-      "@stacbuild/starship/lint preset:",
       "@stacbuild/starship/effect:",
       "@stacbuild/starship/oracle:",
       "starship.config.ts:",
@@ -581,7 +580,7 @@ describe("@stacbuild/starship/cli", () => {
       "starship-effect/no-effect-run",
       "starship-effect/prefer-inferred-service",
       "starship/file-size",
-      "typescript/consistent-type-definitions",
+      "starship/consistent-type-definitions",
       "oracle/require-oracle-tests",
       "starship/ui-server-paths",
       "acme/no-wire-in-model",
@@ -594,7 +593,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(unknown.stderr).toContain("Unknown rule: starship/nope");
     expect(unknown.stderr).not.toContain("Did you mean");
     for (const [asked, meant] of [
-      ["starship/max-file-lines", "starship/file-size"],
+      ["starship/max-file-lines", "starship/max-lines-per-function or starship/file-size"],
       ["file-size", "starship/file-size"],
       ["starship/file-sise", "starship/file-size"],
       ["starship/no-mocks", "starship/no-module-mock"],
@@ -727,11 +726,11 @@ describe("@stacbuild/starship/cli", () => {
     runInit(unlocked);
     writeConfig(unlocked, {
       ...withLock,
-      packs: [{ pack: "core" }, { pack: "oracle", strict: [{ kind: ["tooling"] }] }],
+      packs: [{ pack: "core" }, { pack: "oracle", lock: false, strict: [{ kind: ["tooling"] }] }],
     });
     const unset = runCli(["oracle", "lock"], unlocked);
     expect(unset.exitCode).toBe(1);
-    expect(unset.stderr).toContain("sets no Starship.oracle({ lock })");
+    expect(unset.stderr).toContain("has no Starship.oracle() pack with a lock");
     expect(existsSync(join(unlocked, "oracles.lock"))).toBe(false);
     expect(runCheck(unlocked, { today: "2026-06-01" }).stdout).not.toContain("oracles.lock");
   });

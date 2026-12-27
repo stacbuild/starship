@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 111 rules, grouped below by the export that reports them.
+Starship ships 112 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,8 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 28 |
-| `@stacbuild/starship/lint preset` | 1 |
+| `@stacbuild/starship/lint` | 30 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 14 |
@@ -801,12 +800,13 @@ fixed:   createServerFn().inputValidator(Schema.toStandardSchemaV1(Schema.String
 
 ### `starship/external-imports`
 
-Some external packages belong to one layer, such as HTTP frameworks in services; the host bans them where they would couple a package to a transport.
+UI and HTTP server frameworks (React, TanStack, Vue, Hono, Express, Fastify, Inngest, and others) belong to service and ui packages, so every config bans them in domain, vendor, platform, and shared packages, where they would couple rules to a transport or a renderer. Starship.externalImports() adds the host's own bans.
 
 Fixes:
 
 - `[care]` Move the code that needs the package into a service or ui package.
 - `[care]` Declare a port in this package and let the service implement it.
+- `[person]` Ask the owner to except a package from the framework ban with Starship.externalImports(\[\], { allowFrameworks: \[{ packages, from, why }\] }).
 
 Example:
 
@@ -865,6 +865,23 @@ finding: src/orders.ts has 612 lines of code, over its 350-line budget.
 fixed:   src/orders/pricing.ts holds the pure rules, src/orders/repo.ts the queries, and src/orders/service.ts the Layer
 ```
 
+### `starship/consistent-type-definitions`
+
+Starship standardizes on `type` over `interface`: a type alias cannot merge declarations or be reopened from another file, it composes unions, intersections, and mapped types with one syntax, and it matches the types Effect Schema derives (`typeof X.Type`), so every shape reads the same way. An interface inside `declare global` or `declare module` passes, since TypeScript merges only interfaces there.
+
+Fixes:
+
+- `[safe]` Rewrite `interface X { ... }` as `type X = { ... }`, and `interface X extends A, B { ... }` as `type X = A & B & { ... }`; `starship lint --fix` does both.
+- `[safe]` Derive the type from its schema with `type X = typeof X.Type` when an Effect Schema already describes the shape.
+- `[care]` Move an interface that augments a global or a library type into a `declare global` or `declare module` block.
+
+Example:
+
+```text
+finding: interface Order { readonly id: string }
+fixed:   type Order = { readonly id: string }
+```
+
 ### `starship/thin-shell`
 
 Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
@@ -881,6 +898,23 @@ Example:
 ```text
 finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
 fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
+```
+
+### `starship/max-lines-per-function`
+
+A service or ui function past one screen mixes wiring with decisions no oracle owns. Starship.thinShell() caps each function at 60 lines of code, and at 100 for a function that returns JSX, since markup is long without being complex. Blank and comment-only lines do not count.
+
+Fixes:
+
+- `[care]` Extract each decision into a pure function in a domain, vendor, or shared package, and each I/O step into a named function.
+- `[care]` Split a component along its visible sections into focused subcomponents, and move state and effects into a hook.
+- `[person]` Ask the owner to change maxLinesPerFunction or maxLinesPerJsxFunction in Starship.thinShell(), or to record a sunset waiveLint entry while the split lands.
+
+Example:
+
+```text
+finding: `OrderPage` has 131 lines of code, over the 100-line cap for a function that returns JSX.
+fixed:   OrderPage renders OrderHeader, OrderLines, and OrderTotals
 ```
 
 ### `starship/no-pure-modules-in-shell`
@@ -920,12 +954,13 @@ fixed:   packages/accounts/src/repo/accounts.ts owns the DbClient queries and ex
 
 ### `starship/adapter-imports`
 
-Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database; an abstract port lets an oracle provide an in-memory Layer instead.
+Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.
 
 Fixes:
 
 - `[safe]` Change an import used only for types to `import type`.
 - `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.
+- `[care]` Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.
 - `[care]` Move a constant or a pure function the core needs out of the adapter, and import it from both sides.
 - `[person]` Ask the owner for a sunset waiveLint entry while the ports move.
 
@@ -1132,25 +1167,6 @@ Example:
 ```text
 finding: import { expect, test } from "@playwright/test"
 fixed:   import { expect } from "e2e"; import { test } from "@e2e-dev/web"
-```
-
-## `@stacbuild/starship/lint preset`
-
-### `typescript/consistent-type-definitions`
-
-Starship standardizes on `type` over `interface`: a type alias cannot merge declarations or be reopened from another file, it composes unions, intersections, and mapped types with one syntax, and it matches the types Effect Schema derives (`typeof X.Type`), so every shape reads the same way.
-
-Fixes:
-
-- `[safe]` Rewrite `interface X { ... }` as `type X = { ... }`, and `interface X extends A, B { ... }` as `type X = A & B & { ... }`.
-- `[safe]` Derive the type from its schema with `type X = typeof X.Type` when an Effect Schema already describes the shape.
-- `[care]` Replace declaration merging or module augmentation with an explicit intersection type, and keep `interface` only where a library requires augmentation.
-
-Example:
-
-```text
-finding: interface Order { readonly id: string }
-fixed:   type Order = { readonly id: string }
 ```
 
 ## `@stacbuild/starship/effect`

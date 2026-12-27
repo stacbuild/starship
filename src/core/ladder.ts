@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { packLayers } from "./layers.ts";
 import type { PackLayers } from "./layers.ts";
 import type { PyramidLayer, RungConfig } from "./objective.ts";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "./packs.ts";
 import type { EffectPack, OraclePack } from "./packs.ts";
 import { SHELL_KINDS, STRICT_KINDS } from "./schema.ts";
 import type { StarshipKind } from "./schema.ts";
@@ -330,7 +331,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     why: "Vendor packages still reach HTTP transports directly instead of through an Effect service.",
     skill: "starship-effect",
     verify: LINT,
-    on: ({ effect }) => effect?.banVendorTransport === true,
+    on: ({ effect }) => effect !== undefined && effect.banVendorTransport !== false,
     applies: {
       when: (facts) =>
         usesEffect(facts) && facts.signals.workspaces.some(({ kind }) => kind === "vendor"),
@@ -403,7 +404,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     why: "Oracle laws can change without review until oracles.lock records the approved ones.",
     skill: "oracles-review",
     verify: "starship check --only lock",
-    on: ({ oracle }) => oracle?.lock !== undefined,
+    on: ({ oracle }) => oracle !== undefined && oracle.lock !== false,
     edit: inOracle("lock: {},"),
   },
   {
@@ -413,8 +414,10 @@ const RUNGS: ReadonlyArray<Rung> = [
     skill: "oracles-design",
     verify: LINT,
     on: ({ oracle }) =>
-      oracle?.maxStatementChars !== undefined && oracle.banFakeAttribution === true,
-    edit: inOracle("maxStatementChars: 750, banFakeAttribution: true,"),
+      oracle !== undefined &&
+      oracle.maxStatementChars !== false &&
+      oracle.banFakeAttribution !== false,
+    edit: inOracle(`maxStatementChars: ${DEFAULT_MAX_STATEMENT_CHARS}, banFakeAttribution: true,`),
   },
   {
     id: "e2e",

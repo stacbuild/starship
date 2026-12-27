@@ -56,7 +56,7 @@ const CONFIG = Starship.define({
   packs: [
     Starship.core(),
     Starship.database({ package: "@x/db" }),
-    Starship.effect({ hosts: ["@x/db"], banVendorTransport: true }),
+    Starship.effect({ hosts: ["@x/db"] }),
     Starship.oracle({ testHarnesses: ["@x/testing"] }),
   ],
 });
@@ -149,9 +149,27 @@ describe("starship.config.ts to Oxlint option parity", () => {
       sorted(Object.keys(ORACLE_RULES).filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))),
     );
     expect(rules["oracle/no-unit-test"]).toEqual(["error", { harnesses: ["@x/testing"] }]);
-    expect(rules["oracle/law-concise"]).toBe("off");
+    expect(rules["oracle/law-concise"]).toEqual(["error", { maxChars: 750 }]);
     expect(rules["oracle/law-readability"]).toBe("error");
-    expect(rules["oracle/no-fake-attribution"]).toBe("off");
+    expect(rules["oracle/no-fake-attribution"]).toBe("error");
+    expect(rules["starship-effect/no-vendor-transport"]).toMatchObject(["error", { root }]);
+
+    const optedOut = Starship.define({
+      workspaces: { packages: {} },
+      packs: [
+        Starship.core(),
+        Starship.effect({ banVendorTransport: false }),
+        Starship.oracle({ maxStatementChars: false, banFakeAttribution: false }),
+      ],
+    });
+    const quiet =
+      toOxlintConfig(optedOut, {
+        root,
+        jsPlugins: [createEffectJsPlugin(), createOracleJsPlugin()],
+      }).rules ?? {};
+    expect(quiet["oracle/law-concise"]).toBe("off");
+    expect(quiet["oracle/no-fake-attribution"]).toBe("off");
+    expect(quiet["starship-effect/no-vendor-transport"]).toBe("off");
 
     const strict = Starship.define({
       workspaces: { packages: {} },
@@ -159,7 +177,6 @@ describe("starship.config.ts to Oxlint option parity", () => {
         Starship.core(),
         Starship.oracle({
           maxStatementChars: 600,
-          banFakeAttribution: true,
           maxWords: 24,
           allowTerms: ["rEUR"],
         }),

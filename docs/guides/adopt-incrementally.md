@@ -21,14 +21,14 @@ commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBug
 | 10 | `deadCode` | `Starship.deadCode()` or `Starship.core()` | never |
 | 11 | `testing` | `Starship.testing()` or `Starship.core()` | never |
 | 12 | `effect` | `Starship.effect()` is in `packs` | no `package.json` lists `effect` |
-| 13 | `effect-transport` | `Starship.effect({ banVendorTransport: true })` | no `vendor` workspace, or no Effect |
+| 13 | `effect-transport` | `Starship.effect()` is in `packs` without `banVendorTransport: false` | no `vendor` workspace, or no Effect |
 | 14 | `fileSize` | `Starship.fileSize()` is in `packs` | never |
 | 15 | `thinShell` | `Starship.thinShell()` is in `packs` | no workspace is kind `service` or `ui` |
 | 16 | `oracle` | `Starship.oracle()` is in `packs` | never |
 | 17 | `oracle-first-law` | a workspace other than a `service` or `ui` holds a `*.oracle.test.*` file | never |
 | 18 | `oracle-strict` | `strict` is non-empty, or a `shared`, `domain`, or `vendor` workspace exists | never |
-| 19 | `oracle-lock` | `Starship.oracle({ lock })` is set | never |
-| 20 | `oracle-law-hygiene` | `maxStatementChars` is set and `banFakeAttribution` is `true` | never |
+| 19 | `oracle-lock` | `Starship.oracle()` is in `packs` without `lock: false` | never |
+| 20 | `oracle-law-hygiene` | `Starship.oracle()` sets neither `maxStatementChars` nor `banFakeAttribution` to `false` | never |
 | 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `service` or `ui` workspace |
 | 22 | `prose` | `Starship.prose()` or `Starship.core()` | never |
 | 23 | `context` | `Starship.context()` is in `packs` | never |
@@ -46,10 +46,10 @@ verifies it. The `fileSize` snippet sizes its budget from today's largest file, 
 passes the moment it lands. The `thinShell` snippet takes the default caps, so its findings are the
 decisions that still have to leave the shells.
 
-An agent loops `bunx starship next` until it exits 0 and stops at every `HumanGate`. The
-`oracle-lock` rung adds `lock: {}`, and the next run stops at the lock gate. There the agent prints
-`bunx starship laws --diff` verbatim and asks for approval. Once a human approves, the agent runs
-`bunx starship oracle lock` itself and resumes the loop. The [CLI reference](../reference/cli.md#next)
+An agent loops `bunx starship next` until it exits 0 and stops at every `HumanGate`. The `oracle`
+rung turns the lock on, so once an oracle states a law, `next` stops at the lock gate. There the
+agent prints `bunx starship laws --diff` verbatim and asks for approval. Once a human approves, the
+agent runs `bunx starship oracle lock` itself and resumes the loop. The [CLI reference](../reference/cli.md#next)
 documents the objectives, the ranking, and `--json`.
 
 ## 1. Start with the foundation
@@ -199,14 +199,17 @@ the Effect plugin automatically, and `starship typecheck` moves from `bun check`
 which also reports the Effect diagnostics. Install it with `bun add --dev --exact @effect/tsgo`. Name the packages that run Effects or own the runtime in `hosts`,
 and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
 
-Once a `vendor` workspace exists, set `Starship.effect({ banVendorTransport: true })`, so vendor
-clients depend on `HttpClient.HttpClient` instead of a transport package.
+Vendor clients depend on `HttpClient.HttpClient` instead of a transport package
+(`starship-effect/no-vendor-transport`). While existing clients move, set
+`Starship.effect({ banVendorTransport: false })`.
 
 ## 10. fileSize and thinShell
 
-`Starship.fileSize({ budgets })` caps lines of code per file. Start its budget just above today's
-largest file, then lower it as you split. The last budget whose paths match a file wins, so list
-the general budget first and the exceptions after it.
+`Starship.fileSize()` caps lines of code per file: 350 in `service` and `ui` workspaces, 50 in their
+`src/index.ts`, and 500 in every other workspace. For files over their cap, add a budget with
+`Starship.fileSize({ budgets })` just above today's largest file, then lower it as you split. The
+last budget whose paths match a file wins, so list a general budget first and its exceptions after
+it.
 
 `Starship.thinShell()` needs no option. In every `service` and `ui` workspace it caps each
 function's cognitive complexity, nesting depth, and length, and rejects pure modules, which belong
@@ -241,9 +244,11 @@ The pack also turns on two rules that reach past oracle files:
 Then tighten in this order:
 
 1. `strict` rules for the `platform` and `tooling` packages whose code every oracle must own.
-2. `lock: {}`. The agent finishes the oracles first, shows you `starship laws --diff` with examples,
-   and runs `starship oracle lock` once you approve.
-3. `maxStatementChars` and `banFakeAttribution`, which keep new laws short and honest.
+2. The first lock. The agent finishes the oracles first, shows you `starship laws --diff` with
+   examples, and runs `starship oracle lock` once you approve. Until then, `lock: false` keeps the
+   `lock` step out of `starship check`.
+3. The law rules, if you turned them off to adopt the pack: remove `maxStatementChars: false` and
+   `banFakeAttribution: false`, so new laws stay short and honest.
 4. `Starship.e2e({ workspaces })` once an E2E workspace exists, first with `coverage: false`, then
    with the API and route targets it must reach.
 

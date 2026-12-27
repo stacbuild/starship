@@ -11,7 +11,7 @@ export function styleLayer(options?: StyleLayerOptions): LintLayer {
   return {
     rules: {
       ...pickRules(STYLE_RULES),
-      "typescript/consistent-type-definitions": ["error", "type"],
+      "starship/consistent-type-definitions": "error",
       "starship/no-junk-drawer-files":
         options === undefined
           ? "error"

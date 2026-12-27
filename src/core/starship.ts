@@ -218,7 +218,7 @@ export const Starship = {
     pack: "context",
     ...options,
   }),
-  fileSize: (options: Omit<FileSizePack, "pack">): FileSizePack => ({
+  fileSize: (options: Omit<FileSizePack, "pack"> = {}): FileSizePack => ({
     pack: "fileSize",
     ...options,
   }),
@@ -231,10 +231,10 @@ export const Starship = {
     pack: "oxlint",
     ...options,
   }),
-  externalImports: (bans: ExternalImportsPack["bans"]): ExternalImportsPack => ({
-    pack: "externalImports",
-    bans,
-  }),
+  externalImports: (
+    bans: ExternalImportsPack["bans"],
+    options: Omit<ExternalImportsPack, "pack" | "bans"> = {},
+  ): ExternalImportsPack => ({ pack: "externalImports", bans, ...options }),
   ioWalls: (options: Omit<IoWallsPack, "pack"> = {}): IoWallsPack => ({
     pack: "ioWalls",
     ...options,

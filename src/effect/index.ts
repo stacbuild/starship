@@ -25,7 +25,7 @@ export const EFFECT_RULES = {
   "starship-effect/prefer-effect-match": "error",
   "starship-effect/no-schema-class": "error",
   "starship-effect/no-effect-run": "error",
-  "starship-effect/no-vendor-transport": "off",
+  "starship-effect/no-vendor-transport": "error",
   "starship-effect/no-ambient-time-or-random": "error",
   "starship-effect/prefer-inferred-service": "error",
   "starship-effect/one-http-api-group": "error",

@@ -5,7 +5,8 @@ import { Schema } from "effect";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
-import type { AstComment, RuleDefinition } from "./ast.ts";
+import type { RuleDefinition } from "./ast.ts";
+import { codeLineNumbers } from "./code-lines.ts";
 import { anatomyDiagnosis, fileAnatomy } from "./file-anatomy.ts";
 import { cachedOptions, isLintedFile, owningWorkspace, repoRelative } from "./scope.ts";
 
@@ -56,8 +57,6 @@ function wayFor(kind: StarshipKind | undefined): Way {
   }
 }
 
-const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/;
-
 const budgetOf = (
   budgets: ReadonlyArray<FileBudgetOption>,
   rel: string,
@@ -65,25 +64,6 @@ const budgetOf = (
   budgets.findLast((budget) =>
     budget.paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
   );
-
-function blankComment(lines: Array<string>, comment: AstComment): void {
-  const { start, end } = comment.loc;
-  for (let line = start.line; line <= end.line; line++) {
-    const text = lines[line - 1] ?? "";
-    const from = line === start.line ? start.column : 0;
-    const to = line === end.line ? end.column : text.length;
-    lines[line - 1] =
-      `${text.slice(0, from)}${" ".repeat(Math.max(0, to - from))}${text.slice(to)}`;
-  }
-}
-
-function codeLineNumbers(text: string, comments: ReadonlyArray<AstComment>): ReadonlyArray<number> {
-  const lines = text.split(LINE_BREAK);
-  for (const comment of comments) {
-    blankComment(lines, comment);
-  }
-  return lines.flatMap((line, index) => (line.trim() === "" ? [] : [index + 1]));
-}
 
 export const fileSize: RuleDefinition = {
   meta: {

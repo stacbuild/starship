@@ -338,8 +338,8 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
   });
 });
 
-describe("starship lint with the opt-in oracle law rules", () => {
-  test("law-concise and no-fake-attribution stay off by default and report through bun lint once configured", () => {
+describe("starship lint with the oracle law rules", () => {
+  test("no-fake-attribution and a 750-character law-concise run by default, false turns each off, and maxStatementChars moves the cap", () => {
     const law = lines(
       'import { oracleProperty } from "@stacbuild/starship/oracle";',
       'const WHO = "Ada (GitHub ada)";',
@@ -363,13 +363,22 @@ describe("starship lint with the opt-in oracle law rules", () => {
       }),
       "src/refund.oracle.test.ts": law,
     };
-    const off = scratchProject({ ...files, "oxlint.config.ts": configured({}) });
+    const off = scratchProject({
+      ...files,
+      "oxlint.config.ts": configured({ maxStatementChars: false, banFakeAttribution: false }),
+    });
     linkModules(off);
     expect([...oracleCodes(lintJson(off), "src/refund.oracle.test.ts")]).toEqual([]);
 
+    const byDefault = scratchProject({ ...files, "oxlint.config.ts": configured({}) });
+    linkModules(byDefault);
+    expect([...oracleCodes(lintJson(byDefault), "src/refund.oracle.test.ts")]).toEqual([
+      "oracle(no-fake-attribution)",
+    ]);
+
     const on = scratchProject({
       ...files,
-      "oxlint.config.ts": configured({ maxStatementChars: 40, banFakeAttribution: true }),
+      "oxlint.config.ts": configured({ maxStatementChars: 40 }),
     });
     linkModules(on);
     const diagnostics = lintJson(on).filter(

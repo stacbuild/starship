@@ -293,10 +293,10 @@ describe("starship laws", () => {
     });
   });
 
-  test("without a lock pack it lists laws as unlocked and refuses --diff", () => {
+  test("with lock: false it lists laws as unlocked and refuses --diff", () => {
     const config: StarshipConfigInput = {
       ...CONFIG,
-      packs: [{ pack: "core" }, { pack: "oracle" }],
+      packs: [{ pack: "core" }, { pack: "oracle", lock: false }],
     };
     const dir = repo(config);
     const out = laws(dir, "--brief", "--package", "orders");
@@ -314,7 +314,7 @@ describe("starship laws", () => {
     );
     const refused = laws(dir, "--diff");
     expect(refused.exitCode).toBe(1);
-    expect(refused.stderr).toContain("sets no Starship.oracle({ lock })");
+    expect(refused.stderr).toContain("has no Starship.oracle() pack with a lock");
   });
 
   test("rejects unknown arguments, conflicting views, a missing package name, and a package no workspace matches", () => {

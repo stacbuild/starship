@@ -58,10 +58,10 @@ Inside one workspace:
   that only one place uses.
 - Use `type`, not `interface`: `type Order = { readonly id: string }`, and
   `type Refund = Order & { readonly reason: string }` to extend
-  (`typescript/consistent-type-definitions`). Only a global augmentation that
-  TypeScript merges, such as `declare global { namespace Cloudflare { interface
-  Env { ... } } }`, keeps `interface`, with the rule off for that exact file in
-  `Starship.oxlint({ overrides })` in `starship.config.ts`.
+  (`starship/consistent-type-definitions`). Only an augmentation that
+  TypeScript merges keeps `interface`, and the rule exempts it: an `interface`
+  inside `declare global` or `declare module "..."`, such as `declare global {
+  namespace Cloudflare { interface Env { ... } } }`.
 
 ## Export only what a caller imports
 
@@ -78,8 +78,10 @@ importer (`starship check`, `deadcode` step):
 
 ## Split along a real seam
 
-When a file passes its `fileSize` budget (`starship/file-size`), work down
-this list:
+`Starship.fileSize()` allows 350 lines of code per file in `service` and `ui`
+workspaces, 50 in their `src/index.ts`, and 500 elsewhere, unless `budgets`
+names the path. When a file passes its budget (`starship/file-size`), work
+down this list:
 
 1. Move I/O out of the file: queries and row mapping to `src/repo/`, HTTP
    calls and response decoding to `src/http/`, and each `Context.Service` into
@@ -105,7 +107,7 @@ rules hold the walls on production files of every `domain`, `vendor`, and
 | Lock | Rule | Fails |
 | :--- | :--- | :--- |
 | A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import. |
-| Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts`. |
+| Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts`. An import of the package's own `src/index.ts`, by path or by package name, counts when that file re-exports an adapter: import the module that declares the value. |
 | B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
 
@@ -177,7 +179,8 @@ No oracle owns a `service` or `ui` file, so no decision may stay there.
   and labeled jumps cost 1. The finding lists each increment by line. In `.tsx`
   components, split conditional UI sections into focused subcomponents and
   extract pure view-model rules into `shared`.
-- `max-depth` allows 2 nested blocks, and `max-lines-per-function` 60 lines.
+- `max-depth` allows 2 nested blocks. `starship/max-lines-per-function` allows
+  60 lines, or 100 in a function that returns JSX.
 - `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`
   or `ui` workspace that exports functions while reaching no I/O, Effect
   service, `platform` package, browser adapter library, runtime global, or UI.
@@ -270,9 +273,11 @@ id lists every rule.
 - `starship/unstrict-oracles`
 - `starship/dead-file`, `starship/unused-export`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`,
-  `starship/no-pure-modules-in-shell`
+  `starship/max-lines-per-function`, `starship/no-pure-modules-in-shell`
+- `starship/external-imports` (UI and HTTP server frameworks stay in `service`
+  and `ui`; `Starship.externalImports([], { allowFrameworks })` lists exceptions)
 - `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`,
   `starship/adapter-branches`
 - `oracle/require-oracle-tests`, `starship/no-test-imports`,
   `starship/contract-boundary`, `starship/oracle-purity`
-- `typescript/consistent-type-definitions`
+- `starship/consistent-type-definitions`

@@ -65,14 +65,16 @@ export const OracleLock = Schema.Struct({
 
 export type OracleLock = typeof OracleLock.Type;
 
+export const DEFAULT_MAX_STATEMENT_CHARS = 750;
+
 export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),
   testHarnesses: Schema.optionalKey(Schema.Array(PackageName)),
   contractBoundaries: Schema.optionalKey(Schema.Array(ModulePattern)),
   allowEmbeddedSqlite: Schema.optionalKey(Schema.Array(PackageName)),
   strict: Schema.optionalKey(Schema.Array(OracleStrictRule)),
-  lock: Schema.optionalKey(OracleLock),
-  maxStatementChars: Schema.optionalKey(LineLimit),
+  lock: Schema.optionalKey(Schema.Union([Schema.Literal(false), OracleLock])),
+  maxStatementChars: Schema.optionalKey(Schema.Union([Schema.Literal(false), LineLimit])),
   banFakeAttribution: Schema.optionalKey(Schema.Boolean),
   maxWords: Schema.optionalKey(LineLimit),
   allowTerms: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
@@ -168,7 +170,7 @@ export type FileBudget = typeof FileBudget.Type;
 
 export const FileSizePack = Schema.Struct({
   pack: Schema.Literal("fileSize"),
-  budgets: Schema.NonEmptyArray(FileBudget),
+  budgets: Schema.optionalKey(Schema.NonEmptyArray(FileBudget)),
 });
 
 export type FileSizePack = typeof FileSizePack.Type;
@@ -186,6 +188,7 @@ export const ThinShellPack = Schema.Struct({
   uiMaxComplexity: Schema.optionalKey(LineLimit),
   maxDepth: Schema.optionalKey(LineLimit),
   maxLinesPerFunction: Schema.optionalKey(LineLimit),
+  maxLinesPerJsxFunction: Schema.optionalKey(LineLimit),
   budgets: Schema.optionalKey(Schema.NonEmptyArray(ThinShellBudget)),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
   browserPackages: Schema.optionalKey(Schema.Array(PackagePattern)),
@@ -227,9 +230,18 @@ export const ExternalImportBanConfig = Schema.Struct({
 
 export type ExternalImportBanConfig = typeof ExternalImportBanConfig.Type;
 
+export const FrameworkException = Schema.Struct({
+  packages: Schema.NonEmptyArray(PackagePattern),
+  from: RuleSelector,
+  why: Schema.NonEmptyString,
+});
+
+export type FrameworkException = typeof FrameworkException.Type;
+
 export const ExternalImportsPack = Schema.Struct({
   pack: Schema.Literal("externalImports"),
   bans: Schema.Array(ExternalImportBanConfig),
+  allowFrameworks: Schema.optionalKey(Schema.NonEmptyArray(FrameworkException)),
 });
 
 export type ExternalImportsPack = typeof ExternalImportsPack.Type;

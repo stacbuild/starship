@@ -150,20 +150,26 @@ is ready for.
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInShells?: ReadonlyArray<PackageName> }` |
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
 | `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector>; allowPaths?: ReadonlyArray<RelativePath> }` |
-| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
+| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: false \| { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: false \| number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
 | `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<PackagePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
 | `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage } \| { disabled: true; why: string }` |
-| `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
-| `Starship.fileSize(options)` | `{ budgets: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
+| `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; maxLinesPerJsxFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
+| `Starship.fileSize(options?)` | `{ budgets?: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
 | `Starship.sunsets(options?)` | `{ file?: RelativePath }` |
 | `Starship.papercuts(options?)` | `{ file?: RelativePath }` |
 | `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainContextMaxLines?: number }` |
 | `Starship.rules(rules)` | `[CustomRule, ...CustomRule[]]` |
 | `Starship.oxlint(options?)` | `{ ignorePatterns?: ReadonlyArray<RelativePath>; rules?: Record<string, RuleEntry>; overrides?: ReadonlyArray<OxlintOverride> }` |
-| `Starship.externalImports(bans)` | `ReadonlyArray<{ packages: [PackagePattern, ...PackagePattern[]]; from: RuleSelector; why: string; allowTests?: boolean }>` |
+| `Starship.externalImports(bans, options?)` | `ReadonlyArray<{ packages: [PackagePattern, ...PackagePattern[]]; from: RuleSelector; why: string; allowTests?: boolean }>` and `{ allowFrameworks?: [FrameworkException, ...FrameworkException[]] }` |
 
 ```ts
 type RuleSelector = PackageName | { readonly kind: [Kind, ...Kind[]] };
+
+type FrameworkException = {
+  readonly packages: [PackagePattern, ...PackagePattern[]];
+  readonly from: RuleSelector;
+  readonly why: string;
+};
 
 type RelaxableFlag =
   | "noUncheckedIndexedAccess"
@@ -202,7 +208,7 @@ The seven pyramid packs each own one rung of the policy: a disjoint set of lint 
 | `boundaries` | The `dag` step (kind matrix, cycles, isolation, coverage, db rules, UI server paths, custom rules on manifest edges, shadowed zones) and the lint rules `starship/boundary-imports`, `import-zone`, `allowed-paths`, and `no-quarantined-imports` | none |
 | `tsconfig` | The `tsconfig` step | `relax: []`, `exclude: []` |
 | `lintBugs` | The bug lint rules: correctness, soundness bans (`no-explicit-any`, `no-non-null-assertion`, `no-unsafe-*`), `eqeqeq`, React correctness and the hook rules, and every rule that needs type information | `typeAware: true` |
-| `lintStyle` | The style lint rules, including `typescript/consistent-type-definitions` and `starship/no-junk-drawer-files`. None needs type information. | none |
+| `lintStyle` | The style lint rules, including `starship/consistent-type-definitions` and `starship/no-junk-drawer-files`. None needs type information. | none |
 | `deadCode` | The `deadcode` step | `entry: []`, `ignore: []`, `exports: true`, `types: true`, `packageExports: "public"` |
 | `testing` | The test-integrity and anti-tautology rules in the test-file and testkit overrides | `testBlocks: []` |
 | `prose` | The `prose` step and the lint rule `starship/no-prose-comments` | `exclude: []`, `comments: true` |
@@ -335,16 +341,17 @@ diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `hosts` | `[]` | Packages that may run Effects (`no-effect-run`), open database connections, and call raw `node:crypto`, `crypto.subtle`, or `fetch`; a `platform` host may also use ambient time and randomness. |
-| `banVendorTransport` | `false` | Turns on `starship-effect/no-vendor-transport`: vendor clients depend on `HttpClient.HttpClient`. |
+| `banVendorTransport` | `true` | `starship-effect/no-vendor-transport`: vendor clients depend on `HttpClient.HttpClient`. Set `false` to turn it off. |
 | `deterministicKinds` | `["domain", "shared"]` | Kinds that may not import live layers or use ambient time and randomness. Every `vendor`, and every `platform` outside `hosts`, also bans ambient time and randomness. |
 
 ### ambientEnv
 
 Turns on `starship/no-ambient-env`: no `process.env`, `Bun.env`, `Deno.env`, or
-`import.meta.env` reads outside the workspaces `allow` selects, the repo-relative file paths or
+`import.meta.env` reads, and no `env` import from `node:process`, `bun`, or `cloudflare:workers`,
+outside the workspaces `allow` selects, the repo-relative file paths or
 globs `allowPaths` lists, and tests. Use `allowPaths` for narrow single-file exceptions such as a
 shipped standalone script instead of allowing a whole workspace. `envModules` adds modules whose
-named imports count as ambient reads, such as `{ source: "cloudflare:workers", imports: ["env"] }`.
+named imports count as ambient reads, such as `{ source: "$env/dynamic/private", imports: ["env"] }`.
 
 ### oracle
 
@@ -356,13 +363,13 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `contractBoundaries` | `[]` | Module patterns that count as a real boundary for `starship/contract-boundary`, such as a Postgres test harness (`@acme/testing/postgres`). `starship/oracle-purity` keeps the same modules out of oracle files. |
 | `allowEmbeddedSqlite` | `[]` | Packages whose oracles may open embedded SQLite, for lint and for `starship oracle`. List only a package whose product is a client-side SQLite store. See [Oracles without a database](#oracles-without-a-database). |
 | `strict` | `[]` | Rules that make `starship oracle` fail the `platform` and `tooling` packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. `shared`, `domain`, and `vendor` packages are strict by kind; see [Strict ownership](#strict-ownership). |
-| `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
-| `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
-| `banFakeAttribution` | `false` | Turns on `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. |
+| `lock` | `{}` | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Set `false` to turn the lock off. |
+| `maxStatementChars` | `750` | `oracle/law-concise`: each `law.statement` has at most this many characters. Set `false` to turn it off. |
+| `banFakeAttribution` | `true` | `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. Set `false` to turn it off. |
 | `maxWords` | `20` | Words per sentence or bullet that `oracle/law-readability` allows. |
 | `allowTerms` | `[]` | Public protocol or product names, such as `rUSD`, that `oracle/law-readability` accepts besides its built-in list. |
 
-Three rules on laws are errors whenever `Starship.oracle()` is in `packs`:
+Three more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 
 - `oracle/law-readability`: each sentence or bullet of a `law.statement` has at most 20 words,
   uses the active voice, and holds no semicolon, "For every" preamble, code formula, or internal
@@ -482,7 +489,7 @@ workspaces; `Starship.ioWalls(...)` only tunes them.
 | Rule | Lock | Reports |
 | :--- | :--- | :--- |
 | `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
-| `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories. `src/index.ts`, contract tests, and testkits pass. |
+| `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories, directly or through the package's own `src/index.ts` when that file re-exports an adapter. `src/index.ts` itself, contract tests, and testkits pass. |
 | `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
 
@@ -614,14 +621,15 @@ production files only (test files and testkits are exempt):
 | `starship/thin-shell` | A function over its cognitive complexity cap, with each increment by line. |
 | `starship/no-pure-modules-in-shell` | A module that exports functions but reaches nothing a shell is for. |
 | `max-depth` (Oxlint) | Blocks nested deeper than `maxDepth`. |
-| `max-lines-per-function` (Oxlint) | A function over `maxLinesPerFunction` lines, without blank and comment lines. |
+| `starship/max-lines-per-function` | A function over its line cap, without blank and comment lines. A function called where it is written is not checked. |
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `serviceMaxComplexity` | `6` | Cognitive complexity per function in a `service`. |
 | `uiMaxComplexity` | `8` | Cognitive complexity per function in a `ui`. |
 | `maxDepth` | `2` | Nested blocks per function. |
-| `maxLinesPerFunction` | `60` | Lines per function. |
+| `maxLinesPerFunction` | `60` | Lines per function that returns no JSX. |
+| `maxLinesPerJsxFunction` | `100` | Lines per function that returns JSX, such as a component. |
 | `budgets` | none | `{ maxComplexity, paths }` entries with repository-relative paths. The last budget that matches a file replaces its kind's cap, and a budget may name paths of other kinds. |
 | `checkUiBrowserPureModules` | `true` | Checks every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. Set `false` to limit `ui` checks to `ui.serverPaths`. |
 | `browserPackages` | `[]` | Extra browser, WebGL, WASM, or DOM adapter package patterns that count as shell modules in `ui` workspaces. |
@@ -633,9 +641,16 @@ Two points differ from SonarSource: a nested function scores on its own, with it
 and nothing added to the function around it, and recursion adds no increment. The code of a file
 outside every function, class field initializers included, scores as one unit against the same cap.
 
-**Host limits.** `max-depth` and `max-lines-per-function` apply to the production files of `service`
-and `ui` workspaces only. Their tests, testkits, and nested workspaces of another kind keep the
-values `Starship.oxlint({ rules })` sets.
+**JSX.** A function returns JSX when any `return` or arrow body gives an element or a fragment:
+directly, in one side of `?:`, `&&`, or `||`, in an array or a `.map()`, through `createPortal`, or
+through a local variable or function that holds one. Its file extension does not matter, and a
+nested handler counts against its own cap.
+
+**Host limits.** `max-depth` and `starship/max-lines-per-function` apply to the production files of
+`service` and `ui` workspaces only. Their tests, testkits, and nested workspaces of another kind
+keep the `max-depth` and `max-lines-per-function` values `Starship.oxlint({ rules })` sets. An
+override or a sunset waiver that names Oxlint's `max-lines-per-function` replaces the Starship rule
+in its files.
 
 **Pure modules.** The rule checks every `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, and `.cjs` file of a
 `service` or `ui` workspace (or only `ui.serverPaths` when `checkUiBrowserPureModules: false`). A
@@ -672,10 +687,18 @@ The adapter directories of `domain` and `vendor` packages need no budget: Lock B
 
 ### fileSize
 
-Turns on `starship/file-size`. Each file under `paths` other than a test file or testkit has at
-most `max` lines of code;
-blank and comment-only lines do not count. Paths are repository-relative, and the last budget
-whose paths match a file wins, so list the general budget first and its exceptions after it.
+Turns on `starship/file-size`: each file other than a test file or testkit stays within its budget
+of lines of code. Blank and comment-only lines do not count. `Starship.fileSize()` needs no option:
+
+| Files | Lines |
+| :--- | :--- |
+| `src/**` of a `service` or `ui` workspace | 350 |
+| `src/index.ts` and `src/index.tsx` of a `service` or `ui` workspace | 50 |
+| `src/**` of every other workspace | 500 |
+
+`budgets` adds `{ max, paths }` entries after these, with repository-relative paths. The last budget
+whose paths match a file wins, so list a general budget first and its exceptions after it.
+
 A finding names the seam it sees in the file: two or more `Context.Service` classes, database or
 HTTP I/O mixed with pure logic (with the `src/repo/` or `src/http/` file to move the I/O into), or
 groups of top-level declarations that never reference each other.
@@ -769,30 +792,43 @@ and preserving pack options when changing only severity), and file overrides thr
 
 ```ts
 Starship.oxlint({
-  ignorePatterns: ["**/.tanstack/**", "**/routeTree.gen.ts"],
+  ignorePatterns: ["**/routeTree.gen.ts"],
   rules: {
     "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
   },
   overrides: [
     {
-      files: ["apps/api/src/index.ts"],
-      rules: { "typescript/consistent-type-definitions": "off" },
+      files: ["apps/api/src/legacy.ts"],
+      rules: { "starship/consistent-type-definitions": "off" },
     },
   ],
 }),
 ```
 
+`starship/consistent-type-definitions` replaces `typescript/consistent-type-definitions`, and
+exempts an `interface` inside `declare global` or `declare module`. An entry for the old name still
+works: a severity applies to the Starship rule, and `["error", "interface"]` turns the Starship rule
+off and Oxlint's on.
+
 ### externalImports
 
-Bans external packages from selected workspaces (`starship/external-imports`). `packages` takes
-package patterns, as [custom rules](#rules) do, and `why` must not be empty:
+`starship/external-imports` runs in every config. It bans UI and HTTP server frameworks from
+`domain`, `vendor`, `platform`, and `shared` workspaces, tests and type imports included:
+
+- **UI:** `react`, `react-dom`, `react-native`, `react-router`, `react-router-dom`,
+  `@react-router/*`, `@remix-run/*`, `@tanstack/*`, `next`, `expo-router`, `preact`, `vue`,
+  `vue-router`, `nuxt`, `svelte`, `@sveltejs/*`, `solid-js`, `@solidjs/*`, `@angular/*`, and `astro`.
+- **HTTP servers and jobs:** `hono`, `@hono/*`, `express`, `fastify`, `@fastify/*`, `koa`, `@koa/*`, `@hapi/hapi`, `@nestjs/*`, `elysia`, `@elysiajs/*`, `h3`, `nitro`, `nitropack`, `polka`, `restify`, `itty-router`, `@trpc/server`, `inngest`, and `@inngest/*`.
+
+`Starship.externalImports(bans)` adds your own bans. `packages` takes package patterns, as
+[custom rules](#rules) do, and `why` must not be empty:
 
 ```ts
 Starship.externalImports([
   {
-    packages: ["react", "@tanstack/*"],
+    packages: ["@sentry/*"],
     from: { kind: ["domain", "vendor"] },
-    why: "domain and vendor packages stay transport-neutral",
+    why: "the platform package owns error reporting",
   },
   {
     packages: ["node:*", "bun:*"],
@@ -801,6 +837,17 @@ Starship.externalImports([
     allowTests: true,
   },
 ]),
+```
+
+`allowFrameworks` lifts the built-in ban for the packages and workspaces an entry names. Your own
+bans still apply there:
+
+```ts
+Starship.externalImports([], {
+  allowFrameworks: [
+    { packages: ["react"], from: "@acme/email", why: "React Email renders the messages." },
+  ],
+}),
 ```
 
 ## Programmatic `toOxlintConfig`
@@ -835,8 +882,8 @@ type ToOxlintOptions = {
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
 | `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
-| `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`, `**/.source/**`). |
-| `externalImports` | External packages a selected workspace never imports (`starship/external-imports`). |
+| `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`, `**/.source/**`, `**/.alchemy/**`, `**/.tanstack/**`). |
+| `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 
 When `Starship.sunsets({ file })` names another ledger, `starship lint` reads that file
 automatically. Callers using `toOxlintConfig` directly pass that path as the second argument of

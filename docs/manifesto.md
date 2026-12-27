@@ -118,7 +118,8 @@ kind: "tooling"   Dev, test, lint, CI, infrastructure, and release tooling ONLY
 
 Packs add policy as plain data: `Starship.core()` (the kind matrix,
 acyclicity, domain and vendor isolation, shared browser safety, the raw
-`fetch` ban in domains, zero prose comments, and test integrity),
+`fetch` ban in domains, the UI and HTTP server framework ban below the shells,
+zero prose comments, and test integrity),
 `Starship.database({ package, schemaPrefix, runtimeSubpath, allowedSubpaths,
 banOrmInShells })`, `Starship.effect({ hosts, banVendorTransport,
 deterministicKinds })`, `Starship.ambientEnv({ envModules, allow })`,
@@ -127,7 +128,7 @@ maxStatementChars, banFakeAttribution, maxWords, allowTerms })`, `Starship.ioWal
 adapters })` to tune the I/O walls, `Starship.e2e({ workspaces, allowImports,
 coverage })` for a declared E2E workspace, `Starship.sunsets({ file })`,
 `Starship.papercuts({ file })`, `Starship.context()`,
-`Starship.fileSize({ budgets })` for per-path line budgets,
+`Starship.fileSize({ budgets })` for line budgets by kind and by path,
 `Starship.thinShell()` for the complexity, depth, and length caps and the
 pure-module ban in `service` and `ui` workspaces, and
 `Starship.rules([...])` for the repository's own deny rules by package name or
@@ -255,7 +256,7 @@ builders outside services, ui packages, tooling, the effect pack's `hosts`, and 
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
 randomness; `no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
-`one-http-api-group`; `http-api-error-reporter-ignore`; and the opt-in `no-vendor-transport`) wired into
+`one-http-api-group`; `http-api-error-reporter-ignore`; and `no-vendor-transport`, which `banVendorTransport: false` turns off) wired into
 [`@stacbuild/starship/lint`](reference/exports.md#lint).
 
 ---
@@ -339,8 +340,9 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     checks stay allowed).
   - **Cohesive files:** `no-junk-drawer-files` bans grab-bag module names
     (`types`, `helpers`, `utils`, `common`, `misc`, `shared`, `stuff`) and
-    numbered part splits, and `file-size` holds each path to the line budget
-    the `fileSize` pack gives it, counting only lines that hold code. The
+    numbered part splits, and `file-size` holds each file to a line budget by
+    kind (350 in shells, 50 in their entry files, 500 elsewhere) or to the one
+    the `fileSize` pack gives its path, counting only lines that hold code. The
     `starship-architecture` skill shows where the split goes: by domain noun,
     or pure logic apart from I/O adapters.
   - **Two-way I/O walls:** I/O lives only in adapters, and adapters hold only
@@ -357,7 +359,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       module at all. `import type` carries no I/O and always passes.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
       `vendor` package, only the adapters and `src/index.ts` value-import
-      `src/repo/**` or `src/http/**`. The core declares an abstract port, the
+      `src/repo/**` or `src/http/**`, and no core or oracle file reaches them
+      through its own `src/index.ts`. The core declares an abstract port, the
       adapter exports its live `Layer`, and `src/index.ts` re-exports that
       `Layer` for the shell to provide. Every test file but a contract test or
       a testkit is held too, so an oracle provides an in-memory `Layer`.
@@ -376,8 +379,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
   - **Thin shells:** no oracle owns a `service` or `ui` workspace, so
     `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
     caps each function's cognitive complexity (6 in `service`, 8 in `ui`),
-    Oxlint's `max-depth` and `max-lines-per-function` cap its nesting (2) and
-    length (60), and `starship/no-pure-modules-in-shell` sends a module that
+    Oxlint's `max-depth` caps its nesting (2), `starship/max-lines-per-function`
+    caps its length (60 lines, or 100 when it returns JSX), and `starship/no-pure-modules-in-shell` sends a module that
     exports functions but reaches no I/O, Effect service, `platform` package,
     runtime global, or UI to a package where strict ownership covers it.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
@@ -390,9 +393,9 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 **Modules that enforce Pillar 3:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (Oxlint type-aware runner
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
-`no-junk-drawer-files`, `file-size`, the I/O walls (`io-imports`,
+`no-junk-drawer-files`, `consistent-type-definitions`, `file-size`, the I/O walls (`io-imports`,
 `adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
-`no-pure-modules-in-shell`, and sunset quarantine)
+`max-lines-per-function`, `no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
 (Effect lint rules and `@effect/tsgo`), [`@stacbuild/starship/tsconfig`](reference/exports.md#tsconfig)
@@ -478,10 +481,9 @@ that cannot rename every file in one PR stages the rest with a sunset
    - **Laws:** each `oracleProperty` states one human-approved law (its `law`:
      a statement in plain rules, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
-     changes one. `Starship.oracle({ maxStatementChars })` turns on
-     `oracle/law-concise`, which keeps each statement short enough to review
-     at a glance, and `Starship.oracle({ banFakeAttribution: true })` turns on
-     `oracle/no-fake-attribution`, which rejects a person's approval stamp
+     changes one. `oracle/law-concise` keeps each statement short enough to
+     review at a glance (750 characters, or `maxStatementChars`), and
+     `oracle/no-fake-attribution` rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
      cannot prove who approved a law. `oracle/law-readability`
      holds statements to short active sentences and bullets.
@@ -489,7 +491,7 @@ that cannot rename every file in one PR stages the rest with a sunset
      another law's code already calls anywhere in the package, and
      `oracle/no-sibling-law-sprawl` rejects several short laws over one
      harness or one small module.
-   - **The law lock:** with `Starship.oracle({ lock: {} })`, `oracles.lock`
+   - **The law lock:** with `Starship.oracle()`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle
      file's laws differ from it, and `starship laws --diff` prints the

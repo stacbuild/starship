@@ -8,6 +8,8 @@ export type SourceLocation = {
   readonly end: SourcePosition;
 };
 
+export type SourceRange = readonly [number, number];
+
 export type AstComment = {
   readonly type: "Line" | "Block" | "Shebang";
   readonly value: string;
@@ -62,6 +64,9 @@ export type AstNode = {
   readonly quasis?: ReadonlyArray<{
     readonly value?: { readonly raw?: string; readonly cooked?: string | null };
   }>;
+  readonly extends?: ReadonlyArray<AstNode | null>;
+  readonly typeParameters?: AstNode | null;
+  readonly range?: SourceRange;
   readonly loc?: SourceLocation;
 };
 
@@ -70,10 +75,17 @@ export type RuleSourceCode = {
   getAllComments(): ReadonlyArray<AstComment>;
 };
 
+type RuleFix = { readonly range: SourceRange; readonly text: string };
+
+type RuleFixer = {
+  replaceTextRange(range: SourceRange, text: string): RuleFix;
+};
+
 export type RuleReport = {
   readonly node?: AstNode;
   readonly loc?: SourceLocation;
   readonly message: string;
+  readonly fix?: (fixer: RuleFixer) => RuleFix;
 };
 
 export type RuleContext = {
@@ -89,6 +101,7 @@ export type RuleListener = (node: AstNode) => void;
 export type RuleDefinition = {
   readonly meta: {
     readonly type: "problem" | "suggestion";
+    readonly fixable?: "code";
     readonly docs: {
       readonly description: string;
     };

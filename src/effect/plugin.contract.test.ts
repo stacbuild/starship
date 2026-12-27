@@ -211,7 +211,7 @@ describe("@stacbuild/starship/effect", () => {
     for (const [id, meta] of Object.entries(EFFECT_RULE_META)) {
       expect(meta.id).toBe(id);
     }
-    expect(EFFECT_RULES["starship-effect/no-vendor-transport"]).toBe("off");
+    expect(EFFECT_RULES["starship-effect/no-vendor-transport"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/prefer-inferred-service"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/one-http-api-group"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/http-api-error-reporter-ignore"]).toBe("error");

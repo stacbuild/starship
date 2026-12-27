@@ -412,7 +412,7 @@ describe("setup self-check and unified check command", () => {
     const dir = makeRepo();
     writeFileSync(
       join(dir, "starship.config.ts"),
-      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle(), Starship.sunsets(), Starship.papercuts(), Starship.context()] });\n',
+      'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oracle({ lock: false }), Starship.sunsets(), Starship.papercuts(), Starship.context()] });\n',
     );
 
     const calls: Array<string> = [];

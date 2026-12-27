@@ -247,6 +247,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/no-pure-modules-in-shell",
       "max-depth",
       "max-lines-per-function",
+      "starship/max-lines-per-function",
       "starship/adapter-branches",
       "starship/no-junk-drawer-files",
       "starship/tsconfig-missing",

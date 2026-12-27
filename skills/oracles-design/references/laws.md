@@ -23,15 +23,13 @@ the prose lives in the oracle's own strings and names, never in a comment:
   - `limits` is what the property does not establish, each limit with its
     reason about the code ("`slugify` drops every character outside ASCII"),
     never about who has not decided yet.
-  - `oracle/law-readability` checks the plain rules in every repository with
-    `Starship.oracle()`. Two more rules are opt-in through the
-    oracle pack in `starship.config.ts`: `oracle/law-concise` caps each
-    `statement` once `Starship.oracle({ maxStatementChars: 750 })` sets a
-    limit, and `oracle/no-fake-attribution` rejects a person's approval
-    stamp in `authority`, such as `Decision by <name> (GitHub <login>)`, once
-    `Starship.oracle({ banFakeAttribution: true })` turns it on. Without
-    them, hold the same limits by hand: a reviewer of `oracles.lock` needs
-    them either way.
+  - Three rules check this in every repository with `Starship.oracle()`:
+    `oracle/law-readability` checks the plain rules, `oracle/law-concise` caps
+    each `statement` at 750 characters (or `maxStatementChars`), and
+    `oracle/no-fake-attribution` rejects a person's approval stamp in
+    `authority`, such as `Decision by <name> (GitHub <login>)`. Where the
+    config turns one off, hold the same limit by hand: a reviewer of
+    `oracles.lock` needs it either way.
 - **Write the file in literate order:** the `law` first, then the `model`,
   the `histories`, the `driver`, and the `check`, then the `calibrations`.
   Properties may share one model, grammar, and driver, declared above them in
