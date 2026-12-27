@@ -27,6 +27,7 @@ const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<Pac
     args: ["--package", root, `--${name}`],
     oracleFiles: [],
     isExhaustive: false,
+    isSubset: false,
     allowsSqlite: false,
   }));
 

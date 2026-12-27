@@ -414,6 +414,39 @@ describe("a result kept between runs", () => {
   );
 
   test(
+    "answers a --source run only for the same sources, until an oracle file that reaches them changes",
+    async () => {
+      const root = packageOf({
+        "src/adult.ts": lines(
+          'import { atLeast } from "./limit.ts";',
+          "export function isAdult(age: number): boolean {",
+          "  return atLeast(age, 18);",
+          "}",
+        ),
+        "src/limit.ts": lines(
+          "export function atLeast(value: number, limit: number): boolean {",
+          "  return value >= limit;",
+          "}",
+        ),
+      });
+      const adult = { sources: ["src/adult.ts"] };
+      const limit = { sources: ["src/limit.ts"] };
+
+      for (const settings of [limit, adult, {}]) {
+        expect([await reuses(root, settings), await reuses(root, settings)]).toEqual([false, true]);
+      }
+      expect(await reuses(root, limit)).toBe(true);
+
+      writeFiles(root, { "src/adult.oracle.test.ts": `${READS_FILES}\n` });
+      expect([await reuses(root, limit), await reuses(root, limit)]).toEqual([false, true]);
+
+      writeFiles(root, { "data/limit.txt": "21" });
+      expect(await reuses(root, limit)).toBe(false);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
     "never replaces a run that asks to judge every mutant or only some",
     async () => {
       const root = packageOf();

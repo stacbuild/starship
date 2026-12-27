@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { PackageCheck } from "./engine/checks.ts";
 import type { EngineReply } from "./engine/run.ts";
 import { runOnEngine } from "./engine/run.ts";
@@ -5,11 +6,12 @@ import type { Environment } from "./environment.ts";
 import type { DependencyContext } from "./installed-packages.ts";
 import { dependencyContext } from "./installed-packages.ts";
 import type { ResultSource } from "./kept-results.ts";
-import { keepResult, now, restoreResult } from "./kept-results.ts";
+import { keepResult, restoreResult, startAfter } from "./kept-results.ts";
 import type { OracleCache } from "./oracle-cache.ts";
 import { oracleCache } from "./oracle-cache.ts";
 import type { PackageInputs } from "./package-inputs.ts";
 import { inputsOf } from "./package-inputs.ts";
+import { SCHEMA_MISTAKES } from "./schema-mistakes.ts";
 import type { SignalRelay } from "./signals.ts";
 import { describeError } from "./streams.ts";
 
@@ -22,6 +24,7 @@ export type PreparedCheck = {
   readonly sources: ReadonlyArray<string>;
   readonly args: ReadonlyArray<string>;
   readonly allowsSqlite: boolean;
+  readonly isSubset: boolean;
 };
 
 export type Answer = {
@@ -115,7 +118,7 @@ const answerAll = async (
   settings: AnswerSettings,
 ): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
   const { bun, env, signals, tell, isExhaustive } = settings;
-  const startedAt = now();
+  const startedAt = startAfter(checks.map((check) => join(check.directory, SCHEMA_MISTAKES)));
   const context = dependencyContext([root]);
   const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings, context)));
   tellSource(lookups, tell);
@@ -124,12 +127,13 @@ const answerAll = async (
   const replies = runOnEngine({
     build: { root, bun, cache, signals, tell, context },
     checks: asked.map(
-      ({ check: { directory, args, oracleFiles, allowsSqlite } }): PackageCheck => ({
+      ({ check: { directory, args, oracleFiles, allowsSqlite, isSubset } }): PackageCheck => ({
         root,
         directory,
         args,
         oracleFiles,
         isExhaustive,
+        isSubset,
         allowsSqlite,
       }),
     ),

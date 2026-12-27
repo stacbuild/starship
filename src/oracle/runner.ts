@@ -521,7 +521,7 @@ function entryFailures(entry: BaselineEntry, owned: boolean): ReadonlyArray<Orac
   if ((entry.failed ?? 0) > 0 || entry.failure !== undefined) {
     return lawFailures(entry);
   }
-  if (!owned || (entry.passed ?? 0) > 0) {
+  if ((entry.passed ?? 0) > 0) {
     return [];
   }
   const skipped = entry.skipped ?? 0;
@@ -912,6 +912,7 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
       sources,
       args: gapsArgs(options, target, loaded, out),
       allowsSqlite: target.name !== null && options.sqlitePackages?.includes(target.name) === true,
+      isSubset: options.sources !== undefined,
     },
   };
 }

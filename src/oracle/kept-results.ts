@@ -86,7 +86,10 @@ const encodeKept = Schema.encodeSync(Kept);
 const decodePrior = Schema.decodeUnknownOption(PriorRecord);
 const encodePrior = Schema.encodeSync(PriorRecord);
 
-export const now = (): number => performance.timeOrigin + performance.now();
+const changedAt = (path: string): number => statSync(path, { throwIfNoEntry: false })?.ctimeMs ?? 0;
+
+export const startAfter = (written: ReadonlyArray<string>): number =>
+  Math.max(performance.timeOrigin + performance.now(), ...written.map(changedAt));
 
 const resultKey = ({ key }: PackageInputs): string => sha256(RESULTS, key);
 
@@ -224,9 +227,6 @@ export const restoreResult = async (
   return { kind: "hit", source: isRemote ? "the remote cache" : "this machine" };
 };
 
-const changedSince = (path: string, startedAt: number): boolean =>
-  (statSync(path, { throwIfNoEntry: false })?.ctimeMs ?? 0) >= startedAt;
-
 const cleanDaily = (cache: OracleCache): void => {
   const stamp = join(folderOf(cache), CLEANED);
   const cleanedAt = statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -250,7 +250,7 @@ export const keepResult = (
 ): void => {
   const known = new Set(inputs.files);
   const others = read.filter((path) => !known.has(path));
-  if ([...inputs.files, ...others].some((path) => changedSince(path, startedAt))) {
+  if ([...inputs.files, ...others].some((path) => changedAt(path) > startedAt)) {
     return;
   }
   const top = realpathSync(place.root);
