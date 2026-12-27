@@ -271,7 +271,34 @@ export const LINT_RULE_META = {
     example: {
       finding: 'packages/accounts/src/accounts.ts imports DbClient from "@acme/db"',
       fixed:
-        "packages/accounts/src/repo/accounts.ts owns the DbClient queries, and src/accounts.ts re-exports the service",
+        "packages/accounts/src/repo/accounts.ts owns the DbClient queries and exports the live Layer of the port that src/accounts.ts declares",
+    },
+  },
+  "starship/adapter-imports": {
+    id: "starship/adapter-imports",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database; an abstract port lets an oracle provide an in-memory Layer instead.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Change an import used only for types to `import type`.",
+      },
+      {
+        safety: "care",
+        text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.",
+      },
+      {
+        safety: "care",
+        text: "Move a constant or a pure function the core needs out of the adapter, and import it from both sides.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunset waiveLint entry while the ports move.",
+      },
+    ],
+    example: {
+      finding: 'packages/orders/src/checkout.ts imports "./repo/orders.ts"',
+      fixed:
+        "src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, and src/index.ts re-exports both",
     },
   },
   "starship/adapter-io": {
@@ -411,6 +438,34 @@ export const LINT_RULE_META = {
     example: {
       finding: 'src/orders.ts imports "./orders.testkit.ts"',
       fixed: "src/orders.testkit.ts imports src/orders.ts, never the reverse",
+    },
+  },
+  "starship/oracle-purity": {
+    id: "starship/oracle-purity",
+    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code.",
+    ways: [
+      {
+        safety: "care",
+        text: "Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.",
+      },
+      {
+        safety: "care",
+        text: "Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.",
+      },
+      {
+        safety: "care",
+        text: "Check SQL, triggers, and row security in a *.contract.test.* file against a real database.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.",
+      },
+    ],
+    example: {
+      finding:
+        'src/orders.oracle.test.ts reaches a database engine ("@electric-sql/pglite") through packages/db/src/memory.testkit.ts',
+      fixed:
+        "src/orders.oracle.test.ts provides an in-memory Layer for the Orders port, and src/repo/orders.contract.test.ts opens Postgres",
     },
   },
   ...E2E_LINT_RULE_META,

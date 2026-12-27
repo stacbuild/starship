@@ -21,6 +21,7 @@ export type PreparedCheck = {
   readonly oracleFiles: ReadonlyArray<string>;
   readonly sources: ReadonlyArray<string>;
   readonly args: ReadonlyArray<string>;
+  readonly allowsSqlite: boolean;
 };
 
 export type Answer = {
@@ -52,6 +53,7 @@ export type Answers = {
 };
 
 const UNDECIDING: ReadonlySet<string> = new Set(["--package", "--source", "--out", "--contexts"]);
+const ALLOWS_SQLITE = "allowEmbeddedSqlite";
 const REUSED: Answer = {
   reply: { kind: "ended", code: 0, stdout: "", stderr: "" },
   isReused: true,
@@ -75,7 +77,7 @@ const lookUp = async (
     root: check.root,
     directory: check.directory,
     judged: [...check.oracleFiles, ...check.sources],
-    settings: decidingArgs(check.args),
+    settings: [...decidingArgs(check.args), ...(check.allowsSqlite ? [ALLOWS_SQLITE] : [])],
     env: settings.env,
     context,
   });
@@ -121,13 +123,16 @@ const answerAll = async (
   const asked = lookups.filter(({ source }) => source === undefined);
   const replies = runOnEngine({
     build: { root, bun, cache, signals, tell, context },
-    checks: asked.map(({ check: { directory, args, oracleFiles } }): PackageCheck => ({
-      root,
-      directory,
-      args,
-      oracleFiles,
-      isExhaustive,
-    })),
+    checks: asked.map(
+      ({ check: { directory, args, oracleFiles, allowsSqlite } }): PackageCheck => ({
+        root,
+        directory,
+        args,
+        oracleFiles,
+        isExhaustive,
+        allowsSqlite,
+      }),
+    ),
     env,
   });
   const answers = new Map(checks.map((check) => [check, Promise.resolve(REUSED)]));

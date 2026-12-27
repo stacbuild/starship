@@ -49,10 +49,12 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship-effect/no-http-api-below-shell",
   "oracle/require-oracle-tests",
   "starship/io-imports",
+  "starship/adapter-imports",
   "starship/adapter-io",
   "starship/adapter-branches",
   "starship/contract-boundary",
   "starship/no-test-imports",
+  "starship/oracle-purity",
   "starship/e2e-no-internal-imports",
   "starship/thin-shell",
   "starship/no-pure-modules-in-shell",
@@ -299,6 +301,7 @@ function ioWallsRules(
   config: StarshipConfig,
   policy: CompiledPolicy,
   scope: RuleScope,
+  discovered: ReadonlyArray<LintWorkspace>,
   guards: ReadonlyArray<WorkspaceGuard>,
 ): RuleTable {
   const ioWalls = packOf(config, "ioWalls");
@@ -311,6 +314,10 @@ function ioWallsRules(
   const options: RuleEntry = ["error", fields];
   return {
     "starship/io-imports": options,
+    "starship/adapter-imports": [
+      "error",
+      { ...scope, packages: resolvablePackageOptions(discovered) },
+    ],
     "starship/adapter-io": options,
     "starship/adapter-branches": ["error", { ...fields, guards: [...guards] }],
   };
@@ -330,17 +337,25 @@ function testKindRules(
   scope: RuleScope,
   discovered: ReadonlyArray<LintWorkspace>,
 ): RuleTable {
+  const { contractBoundaries = [], allowEmbeddedSqlite = [] } = packOf(config, "oracle") ?? {};
+  const packages = resolvablePackageOptions(discovered);
   return {
-    "starship/no-test-imports": [
+    "starship/no-test-imports": ["error", { ...scope, packages }],
+    "starship/oracle-purity": [
       "error",
-      { ...scope, packages: resolvablePackageOptions(discovered) },
+      {
+        ...scope,
+        packages,
+        contractBoundaries: [...contractBoundaries],
+        allowEmbeddedSqlite: [...allowEmbeddedSqlite],
+      },
     ],
     "starship/contract-boundary": [
       "error",
       definedFields({
         ...scope,
         ...ioSetOptions(config, policy),
-        contractBoundaries: [...(packOf(config, "oracle")?.contractBoundaries ?? [])],
+        contractBoundaries: [...contractBoundaries],
       }),
     ],
   };
@@ -420,7 +435,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       options.discovered,
       options.guards,
     ),
-    ioWallsRules(config, policy, scope, options.guards),
+    ioWallsRules(config, policy, scope, options.discovered, options.guards),
     testKindRules(config, policy, scope, options.discovered),
     effect === undefined ? none : effectRules(effect, scope),
     oracle === undefined

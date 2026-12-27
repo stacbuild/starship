@@ -34,6 +34,7 @@ export type RunOracleOptions = {
   readonly allowGaps?: boolean;
   readonly strictOwnership?: boolean;
   readonly strictPackages?: ReadonlyMap<string, StrictOwnership>;
+  readonly sqlitePackages?: ReadonlyArray<string>;
   readonly authored?: string;
   readonly only?: string;
   readonly seed?: string;
@@ -910,6 +911,7 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
       oracleFiles,
       sources,
       args: gapsArgs(options, target, loaded, out),
+      allowsSqlite: target.name !== null && options.sqlitePackages?.includes(target.name) === true,
     },
   };
 }

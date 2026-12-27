@@ -11,12 +11,156 @@ import {
   lines,
   run,
   scratchDirs,
+  writeFiles,
 } from "./runner.testkit.ts";
 
 const scratch = scratchDirs();
 
 afterEach(() => {
   scratch.dispose();
+});
+
+type AdultInDatabase = {
+  readonly head?: string;
+  readonly call: string;
+};
+
+const adultInDatabase = ({ head = "", call }: AdultInDatabase): string =>
+  `${head}\n${adultOracle().replace(
+    '    observe("adult", isAdult(age));',
+    `    ${call};\n    observe("adult", isAdult(age));`,
+  )}`;
+
+const adultPackage = (root: string, oracle: string): string =>
+  fixturePackage(join(root, "adult"), "@fixture/adult", {
+    "src/adult.ts": ADULT,
+    "src/adult.oracle.test.ts": oracle,
+  });
+
+const IN_MEMORY_SQLITE: ReadonlyArray<AdultInDatabase & { readonly name: string }> = [
+  {
+    name: "bun:sqlite",
+    head: 'import { Database } from "bun:sqlite";',
+    call: 'new Database(":memory:").query("select 1").get()',
+  },
+  {
+    name: "node:sqlite",
+    head: 'import { DatabaseSync } from "node:sqlite";',
+    call: 'new DatabaseSync(":memory:").close()',
+  },
+  { name: "Bun.SQL", call: 'void new Bun.SQL("sqlite://:memory:")' },
+];
+
+const DESERIALIZED = {
+  name: "bun:sqlite",
+  head: 'import { Database } from "bun:sqlite";',
+  call: "void Database.deserialize(new Uint8Array(0))",
+};
+
+const OPENED: ReadonlyArray<AdultInDatabase & { readonly name: string }> = [
+  { name: "Bun.SQL", call: 'void new Bun.SQL("postgres://localhost:9/orders")' },
+  {
+    name: "Bun.SQL",
+    head: 'import { SQL } from "bun";',
+    call: 'void new SQL("postgres://localhost:9/orders")',
+  },
+  { name: "Bun.sql", call: "void Bun.sql`select 1`" },
+  { name: "Bun.sql", call: 'void Bun.sql.unsafe("select 1")' },
+  { name: "Bun.redis", call: 'void Bun.redis.get("order")' },
+  { name: "Bun.RedisClient", call: 'void new Bun.RedisClient("redis://localhost:9")' },
+];
+
+const LOOKED_UP: ReadonlyArray<AdultInDatabase & { readonly name: string }> = [
+  {
+    name: "dns.lookup",
+    head: 'import { lookup } from "node:dns";',
+    call: 'lookup("localhost", () => undefined)',
+  },
+  {
+    name: "dns/promises.resolve4",
+    head: 'import { resolve4 } from "node:dns/promises";',
+    call: 'void resolve4("localhost")',
+  },
+  { name: "Bun.dns.lookup", call: 'void Bun.dns.lookup("localhost")' },
+];
+
+describe("runOracle keeps databases and DNS out of an oracle", () => {
+  test.each([...OPENED, ...IN_MEMORY_SQLITE, DESERIALIZED, ...LOOKED_UP])(
+    "refuses $call with exit code 2",
+    async ({ name, ...body }) => {
+      const root = scratch.make();
+      const pkg = adultPackage(root, adultInDatabase(body));
+      const result = await run(root, { cwd: pkg, io: capture().io });
+      expect(result.exitCode).toBe(2);
+      const [refused, fix] = result.packages[0]?.problems ?? [];
+      expect(refused).toStartWith("refused: ");
+      expect(refused).toContain(`(${name})`);
+      expect(fix).toContain("*.contract.test.ts");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "refuses PGlite, which runs Postgres in the process",
+    async () => {
+      const root = scratch.make();
+      const pkg = adultPackage(
+        root,
+        adultInDatabase({
+          head: 'import { PGlite } from "@electric-sql/pglite";',
+          call: "void new PGlite()",
+        }),
+      );
+      writeFiles(join(pkg, "node_modules/@electric-sql/pglite"), {
+        "package.json": JSON.stringify({
+          name: "@electric-sql/pglite",
+          version: "0.4.0",
+          type: "module",
+          exports: "./dist/index.js",
+        }),
+        "dist/index.js": "export class PGlite {}\n",
+      });
+      const result = await run(root, { cwd: pkg, io: capture().io });
+      expect(result.exitCode).toBe(2);
+      expect(result.packages[0]?.problems[0]).toContain("opens a database (PGlite)");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test.each(IN_MEMORY_SQLITE)(
+    "lets a package that allowEmbeddedSqlite lists run $call",
+    async (body) => {
+      const root = scratch.make();
+      const pkg = adultPackage(root, adultInDatabase(body));
+      const result = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        sqlitePackages: ["@fixture/adult"],
+      });
+      expect(result.packages[0]?.problems).toEqual([]);
+      expect(result.exitCode).toBe(0);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
+    "still refuses Postgres in a package that allowEmbeddedSqlite lists",
+    async () => {
+      const root = scratch.make();
+      const pkg = adultPackage(
+        root,
+        adultInDatabase({ call: 'void new Bun.SQL("postgres://localhost:9/orders")' }),
+      );
+      const result = await run(root, {
+        cwd: pkg,
+        io: capture().io,
+        sqlitePackages: ["@fixture/adult"],
+      });
+      expect(result.exitCode).toBe(2);
+      expect(result.packages[0]?.problems[0]).toContain("opens a database (Bun.SQL)");
+    },
+    E2E_TIMEOUT_MS,
+  );
 });
 
 describe("runOracle refuses a package or fails its oracle before judging mutants", () => {

@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { exportTargets, packageNameOf } from "../../core/index.ts";
 import { Schema } from "effect";
-import { isRelativeSpecifier } from "./scope.ts";
+import { isRelativeSpecifier, owningWorkspace, repoRelative } from "./scope.ts";
 
 export const ResolvablePackage = Schema.Struct({
   name: Schema.String,
@@ -83,4 +83,37 @@ export function resolveModuleFiles(
   root: string,
 ): ReadonlyArray<string> {
   return resolveModuleTargets(fromFile, specifier, packages, root).flat();
+}
+
+function ownImportTargets(
+  packages: ReadonlyArray<ResolvablePackage>,
+  root: string,
+  fromFile: string,
+  specifier: string,
+): ReadonlyArray<string> {
+  const rel = repoRelative(root, fromFile);
+  const own = rel === undefined ? undefined : owningWorkspace(packages, rel);
+  return own === undefined
+    ? []
+    : subpathImportTargets(own, specifier)
+        .filter(isRelativeSpecifier)
+        .map((target) => resolve(root, own.dir, target));
+}
+
+type Repository = {
+  readonly root: string;
+  readonly packages?: ReadonlyArray<ResolvablePackage>;
+};
+
+export function repositoryTargets(
+  { root, packages = [] }: Repository,
+  fromFile: string,
+  specifier: string,
+): ReadonlyArray<string> {
+  const targets = specifier.startsWith("#")
+    ? ownImportTargets(packages, root, fromFile, specifier).flatMap(
+        (target) => fileCandidates(target)[0] ?? [],
+      )
+    : resolveModuleTargets(fromFile, specifier, packages, root).flatMap(([first]) => first ?? []);
+  return targets.filter((target) => repoRelative(root, target) !== undefined);
 }

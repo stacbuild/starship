@@ -2,7 +2,7 @@ export type Wrap = <This, Args extends Array<unknown>, Result>(
   run: (this: This, ...args: Args) => Result,
 ) => (this: This, ...args: Args) => Result;
 
-type Callable = Parameters<Wrap>[0];
+export type Callable = Parameters<Wrap>[0];
 
 const isCallable = (value: unknown): value is Callable => typeof value === "function";
 
@@ -28,5 +28,45 @@ export const wrapMember = <Owner extends object>(owner: Owner, name: string, wra
   const member = memberOf(owner, name);
   if (member !== undefined) {
     Reflect.set(owner, name, withPropertiesOf(member, wrap(member)));
+  }
+};
+
+export const checked =
+  (check: () => void): Wrap =>
+  (run) =>
+    function (...args) {
+      check();
+      return run.apply(this, args);
+    };
+
+export const checkedClass = (original: Callable, check: () => void): Callable => {
+  for (const name of Object.getOwnPropertyNames(original)) {
+    wrapMember(original, name, checked(check));
+  }
+  return new Proxy(original, {
+    apply: (run, self, args) => {
+      check();
+      const result: unknown = run.apply(self, args);
+      return result;
+    },
+    construct: (made, args, created) => {
+      check();
+      const instance: unknown = Reflect.construct(made, args, created);
+      if (typeof instance !== "object" || instance === null) {
+        throw new TypeError(`${original.name} made no object`);
+      }
+      return instance;
+    },
+  });
+};
+
+export const checkMember = <Owner extends object>(
+  owner: Owner,
+  name: string,
+  check: () => void,
+): void => {
+  const member = memberOf(owner, name);
+  if (member !== undefined) {
+    Reflect.set(owner, name, checkedClass(member, check));
   }
 };

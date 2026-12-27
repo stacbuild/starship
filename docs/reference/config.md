@@ -150,7 +150,7 @@ is ready for.
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInShells?: ReadonlyArray<PackageName> }` |
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
 | `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector>; allowPaths?: ReadonlyArray<RelativePath> }` |
-| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; strict?: ReadonlyArray<OracleStrictRule>; lock?: { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
+| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
 | `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<PackagePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
 | `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage } \| { disabled: true; why: string }` |
 | `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
@@ -353,7 +353,8 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `testHarnesses` | `["@effect/vitest"]` | Packages whose `it` and `test` register tests, for `oracle/no-unit-test` and `oracle/require-oracle-tests`. Their own production files may hold test code. |
-| `contractBoundaries` | `[]` | Module patterns that count as a real boundary for `starship/contract-boundary`, such as a Postgres test harness (`@acme/testing/postgres`). |
+| `contractBoundaries` | `[]` | Module patterns that count as a real boundary for `starship/contract-boundary`, such as a Postgres test harness (`@acme/testing/postgres`). `starship/oracle-purity` keeps the same modules out of oracle files. |
+| `allowEmbeddedSqlite` | `[]` | Packages whose oracles may open embedded SQLite, for lint and for `starship oracle`. List only a package whose product is a client-side SQLite store. See [Oracles without a database](#oracles-without-a-database). |
 | `strict` | `[]` | Rules that make `starship oracle` fail the `platform` and `tooling` packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. `shared`, `domain`, and `vendor` packages are strict by kind; see [Strict ownership](#strict-ownership). |
 | `lock` | off | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Turn it on with `lock: {}`. |
 | `maxStatementChars` | off | Turns on `oracle/law-concise`: each `law.statement` has at most this many characters. |
@@ -415,6 +416,32 @@ I/O (`Bun.spawn`, `Bun.file`, `Bun.write`, `Bun.serve`, `Bun.$`), `cloudflare:te
 Stage a migration with a sunset entry whose `waiveLint` lists `oracle/require-oracle-tests` for the
 files still waiting to be renamed or ported.
 
+#### Oracles without a database
+
+`starship/oracle-purity` runs in every config. It fails an `*.oracle.test.*` file when a module it
+value-imports, at any depth through testkits, production modules, and workspace packages:
+
+- imports a database engine, client, or driver, such as `pg`, `postgres`, `@electric-sql/pglite`,
+  `@effect/sql-pg`, or `ioredis`, or uses `Bun.SQL`, `Bun.sql`, `Bun.postgres`, `Bun.redis`, or
+  `Bun.RedisClient`;
+- imports a `contractBoundaries` module;
+- imports embedded SQLite, such as `bun:sqlite` or `node:sqlite`, in a package that
+  `allowEmbeddedSqlite` does not list.
+
+The finding names the path of imports that leads there. An oracle file and its testkits also import
+no ORM (`drizzle-orm`, `kysely`); a production module they reach may, for example to declare tables.
+In a `domain` or `vendor` package, an `owns` entry never names `src/repo/**` or `src/http/**`.
+
+`starship oracle` refuses the same calls while an oracle runs
+([The Bun engine](cli.md#the-bun-engine)), so a computed import does not get past the rule.
+
+```ts
+Starship.oracle({
+  contractBoundaries: ["@acme/testing/postgres"],
+  allowEmbeddedSqlite: ["@acme/device"],
+}),
+```
+
 #### Strict ownership
 
 `starship oracle` fails a strict package on any mutant in code no oracle owns. Which packages are
@@ -450,15 +477,38 @@ workspaces; `Starship.ioWalls(...)` only tunes them.
 | Rule | Lock | Reports |
 | :--- | :--- | :--- |
 | `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
+| `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories. `src/index.ts`, contract tests, and testkits pass. |
 | `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
 
 `import type` and `export type` carry no I/O and always pass; a re-export counts as an import.
 
+The core declares each port, the adapter implements it, and `src/index.ts` exports both:
+
+```ts
+// src/orders.ts
+export class Orders extends Context.Service<
+  Orders,
+  { readonly find: (id: string) => Effect.Effect<Order, OrderMissing> }
+>()("acme/Orders") {}
+
+// src/repo/orders.ts
+export const ordersLive = Layer.effect(Orders, makeOrders);
+
+// src/index.ts
+export { Orders } from "./orders.ts";
+export { ordersLive } from "./repo/orders.ts";
+```
+
+An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
+`src/repo/orders.contract.test.ts` runs `ordersLive` against a real database.
+
 - **Database set:** the `Starship.database` package and its subpaths, `banOrmInShells` entries,
   `drizzle-orm`, `@effect/sql`, `@effect/sql-*`, `effect/sql`, `effect/unstable/sql`, `pg`,
-  `postgres`, `kysely`, `@prisma/client`, `@neondatabase/serverless`, and
-  `@planetscale/database`.
+  `postgres`, `kysely`, `@prisma/client`, `@neondatabase/serverless`, `@planetscale/database`,
+  PGlite, the MySQL, SQL Server, MongoDB, Redis, DuckDB, and libSQL clients, the SQLite modules
+  (`bun:sqlite`, `node:sqlite`, `better-sqlite3`), and the globals `Bun.SQL`, `Bun.sql`,
+  `Bun.postgres`, `Bun.redis`, and `Bun.RedisClient`.
 - **HTTP set:** `effect/http`, `effect/unstable/http`, the HTTP modules of `@effect/platform*`,
   `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `node:http`, `node:https`,
   `node:http2`, `httpPackages`, and the `HttpApiClient` module of `effect/http-api`,
@@ -773,7 +823,7 @@ type ToOxlintOptions = {
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
-| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
+| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`, `**/.source/**`). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`). |
 

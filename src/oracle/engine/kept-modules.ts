@@ -42,7 +42,7 @@ export type CaseRun = {
 
 export type KeptModules = {
   readonly has: (place: CasePlace) => Promise<boolean>;
-  readonly run: (place: CasePlace, mutant: number | null) => Promise<CaseRun>;
+  readonly run: (place: CasePlace, mutant: number | null, watch: CaseWatch) => Promise<CaseRun>;
 };
 
 type KeepRequest = {
@@ -51,7 +51,6 @@ type KeepRequest = {
   readonly mutant: number | null;
   readonly callBudget: number;
   readonly probes: ReadonlySet<number>;
-  readonly watch: CaseWatch;
 };
 
 const MORE_AT_A_TIME = 4;
@@ -65,7 +64,6 @@ export const keepModules = async ({
   mutant: ownMutant,
   callBudget,
   probes,
-  watch,
 }: KeepRequest): Promise<KeptModules> => {
   const start = (mutant: number | null, budget = callBudget): void => {
     enterFile(file);
@@ -122,6 +120,7 @@ export const keepModules = async ({
 
   const settle = async (
     check: () => PromiseLike<void> | void,
+    watch: CaseWatch,
   ): Promise<Pick<CaseRun, "ending" | "error">> => {
     try {
       const running = check();
@@ -141,7 +140,7 @@ export const keepModules = async ({
         return false;
       }
     },
-    run: async ({ key, history, route, callBudget: placeBudget }, mutant) => {
+    run: async ({ key, history, route, callBudget: placeBudget }, mutant, watch) => {
       const kept = tests.get(key);
       const check = kept === undefined ? undefined : await checkOf(kept, history);
       if (kept === undefined || check === undefined) {
@@ -155,7 +154,7 @@ export const keepModules = async ({
       const seen = observeTest({ isQuiet: mutant !== null, route });
       followHistories(Math.max(0, history));
       lean.begin();
-      const { ending, error } = await settle(check);
+      const { ending, error } = await settle(check, watch);
       const calls = lean.end();
       stopFollowing();
       stopObserving();

@@ -101,10 +101,20 @@ when the fix needs its own PR. `starship dag` prints the graph as you go.
 
 Declaring a `domain`, `vendor`, or `shared` workspace also turns on the I/O walls there:
 `starship/io-imports` keeps database access in `src/repo/` and HTTP in `src/http/` (and every
-I/O import out of `shared`), `starship/adapter-io` requires each adapter file to reach its I/O,
+I/O import out of `shared`), `starship/adapter-imports` lets only `src/index.ts` and the adapters
+import an adapter, `starship/adapter-io` requires each adapter file to reach its I/O,
 and `starship/adapter-branches` caps adapter branch points at 6 per function and 12 per file.
 Move the I/O, or record a sunset with `waiveLint` for the files that need their own PR.
 `Starship.ioWalls({ httpPackages, adapters })` adds your HTTP client package and tunes the caps.
+
+To clear a `starship/adapter-imports` finding, port one service at a time:
+
+1. Declare the port in the core as `class Orders extends Context.Service<Orders, Shape>()(id) {}`,
+   with no `static layer`.
+2. Export the live `Layer` from `src/repo/orders.ts`, and re-export it from `src/index.ts`.
+3. Provide that `Layer` in the `service` or `ui` that runs the package.
+4. In the oracles, provide a `Layer` that keeps its state in memory. Move checks of SQL, triggers,
+   and row security to `src/repo/orders.contract.test.ts`.
 
 Then add `zones` and `allowedPaths` to the workspaces whose internal layers you want to hold
 apart. A file belongs to the first zone that holds it, so declare the specific zone before the
@@ -207,6 +217,10 @@ PR, or raise a cap for a path with `budgets` while you extract its decisions.
 Add `Starship.oracle()` to `packs` (`starship lint` loads the oracle plugin automatically), then
 follow the `oracles-setup` skill for one package and the `oracles-explore` skill for its first law. `starship oracle --allow-gaps` explores; only a
 run with no gaps closes the work.
+
+`starship/oracle-purity` fails an oracle whose imports reach a database, at any depth. Give the
+code a port and the oracle an in-memory `Layer`. List a package in `allowEmbeddedSqlite` only when
+its product is a client-side SQLite store.
 
 The pack also turns on two rules that reach past oracle files:
 

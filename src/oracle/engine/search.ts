@@ -15,10 +15,7 @@ import type {
 export type SearchedFile = {
   readonly table: CaseTable;
   readonly keep: (
-    request: { readonly mutant: number | null; readonly watch: CaseWatch } & Pick<
-      CaseSearch,
-      "callBudget"
-    >,
+    request: { readonly mutant: number | null } & Pick<CaseSearch, "callBudget">,
   ) => Promise<KeptModules>;
   kept: KeptModules | undefined;
 };
@@ -62,7 +59,7 @@ export const searchCases = async (
   let tried = 0;
 
   const kept = async (): Promise<KeptModules> => {
-    file.kept ??= await file.keep({ mutant: null, watch, callBudget });
+    file.kept ??= await file.keep({ mutant: null, callBudget });
     return file.kept;
   };
 
@@ -72,7 +69,7 @@ export const searchCases = async (
 
   const runKept = async (place: number, mutant: number | null): Promise<CaseRun> => {
     const modules = await kept();
-    return modules.run(placeIn(table, place, callBudget), mutant);
+    return modules.run(placeIn(table, place, callBudget), mutant, watch);
   };
 
   const passUnmutated = async (place: number): Promise<CaseRun | undefined> => {
@@ -277,14 +274,14 @@ export const searchCases = async (
     let ran = 0;
     let own: KeptModules;
     try {
-      own = await file.keep({ mutant, watch, callBudget });
+      own = await file.keep({ mutant, callBudget });
     } catch {
       return UNCLEAR;
     }
     const repeatInFreshModules = async (place: number): Promise<Outcome> => {
       let fresh: KeptModules;
       try {
-        fresh = await file.keep({ mutant, watch, callBudget });
+        fresh = await file.keep({ mutant, callBudget });
       } catch {
         return UNCLEAR;
       }
@@ -292,7 +289,7 @@ export const searchCases = async (
       if (!(await fresh.has(at))) {
         return UNCLEAR;
       }
-      const again = await fresh.run(at, mutant);
+      const again = await fresh.run(at, mutant, watch);
       if (again.ending === "cut") {
         forget();
         return UNCLEAR;
@@ -314,7 +311,7 @@ export const searchCases = async (
       }
       const isFirst = ran === 0;
       ran += 1;
-      const run = await own.run(at, mutant);
+      const run = await own.run(at, mutant, watch);
       if (run.ending === "cut") {
         forget();
         return UNCLEAR;

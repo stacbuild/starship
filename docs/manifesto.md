@@ -122,7 +122,7 @@ acyclicity, domain and vendor isolation, shared browser safety, the raw
 `Starship.database({ package, schemaPrefix, runtimeSubpath, allowedSubpaths,
 banOrmInShells })`, `Starship.effect({ hosts, banVendorTransport,
 deterministicKinds })`, `Starship.ambientEnv({ envModules, allow })`,
-`Starship.oracle({ testHarnesses, contractBoundaries, strict, lock,
+`Starship.oracle({ testHarnesses, contractBoundaries, allowEmbeddedSqlite, strict, lock,
 maxStatementChars, banFakeAttribution, maxWords, allowTerms })`, `Starship.ioWalls({ httpPackages,
 adapters })` to tune the I/O walls, `Starship.e2e({ workspaces, allowImports,
 coverage })` for a declared E2E workspace, `Starship.sunsets({ file })`,
@@ -224,7 +224,9 @@ without bespoke scaffolding:
   `static readonly layer = Layer.effect(this, this.make)`), and each method
   signature lives once, beside its code. An abstract port that a service or
   another package implements writes its shape
-  (`Context.Service<Port, Shape>()(id)`) and holds no layer in its class. The
+  (`Context.Service<Port, Shape>()(id)`) and holds no layer in its class. A
+  `domain` or `vendor` package declares each database or HTTP port this way in
+  its core, and the adapter exports the live `Layer` (Pillar 3). The
   `starship-effect` skill teaches both forms and overrides the service example
   in Effect's own `AGENTS.md`.
 - **Typed failure contracts via `Schema.TaggedError`:** Every domain refusal is
@@ -342,8 +344,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     `starship-architecture` skill shows where the split goes: by domain noun,
     or pure logic apart from I/O adapters.
   - **Two-way I/O walls:** I/O lives only in adapters, and adapters hold only
-    I/O. The three locks run by default in every `domain`, `vendor`, and
-    `shared` workspace, on production files:
+    I/O. The walls run by default in every `domain`, `vendor`, and `shared`
+    workspace, on production files:
     - **Lock A** (`starship/io-imports`): in a `domain` or `vendor` package,
       only `src/repo/**` value-imports the database set (the
       `Starship.database` package, SQL drivers, ORMs, and Effect SQL), and
@@ -353,6 +355,12 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       `XMLHttpRequest`, or `WebSocket`. A `shared` package reaches no
       database, HTTP, file system, network, process, Bun, or Cloudflare
       module at all. `import type` carries no I/O and always passes.
+    - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
+      `vendor` package, only the adapters and `src/index.ts` value-import
+      `src/repo/**` or `src/http/**`. The core declares an abstract port, the
+      adapter exports its live `Layer`, and `src/index.ts` re-exports that
+      `Layer` for the shell to provide. Every test file but a contract test or
+      a testkit is held too, so an oracle provides an in-memory `Layer`.
     - **Lock B1** (`starship/adapter-io`): every file under `src/repo/**`
       reaches the database set, and every file under `src/http/**` reaches
       the HTTP set, so pure code cannot hide in an adapter directory.
@@ -383,7 +391,7 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
 `no-junk-drawer-files`, `file-size`, the I/O walls (`io-imports`,
-`adapter-io`, `adapter-branches`), `thin-shell`,
+`adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
 `no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
@@ -438,6 +446,14 @@ lint rules:
 | `*.testkit.*` | Nothing: fixtures, models, drivers, and fakes that tests share | never run, never mutated |
 
 Any other test name (`*.test.ts`, `*.spec.ts`, `*_test.ts`) is a finding.
+
+An oracle runs its code once for each generated history and mutant, thousands
+of times in all, so no database runs behind it. `starship/oracle-purity` fails
+an oracle whose imports reach a database engine, client, or driver at any
+depth, and `starship oracle` exits 2 when one opens a database or looks up a
+name. SQL, triggers, and row security belong in `*.contract.test.*` files. A
+package whose product is a client-side SQLite store opts in with
+`Starship.oracle({ allowEmbeddedSqlite })`.
 `oracle/require-oracle-tests`, on whenever `Starship.oracle()` is in `packs`,
 places each kind by workspace kind:
 

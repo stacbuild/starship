@@ -11,7 +11,8 @@ import { noAmbientEnv } from "./rules/env.ts";
 import { externalImports } from "./rules/external-imports.ts";
 import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
-import { adapterBranches, adapterIo, ioImports } from "./rules/io-walls.ts";
+import { adapterBranches, adapterImports, adapterIo, ioImports } from "./rules/io-walls.ts";
+import { oraclePurity } from "./rules/oracle-purity.ts";
 import { noProseComments } from "./rules/prose.ts";
 import { noPureModulesInShell } from "./rules/pure-modules.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
@@ -71,6 +72,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "thin-shell": thinShell,
     "no-pure-modules-in-shell": noPureModulesInShell,
     "io-imports": ioImports,
+    "adapter-imports": adapterImports,
     "adapter-io": adapterIo,
     "adapter-branches": adapterBranches,
     "no-test-doubles": noTestDoubles,
@@ -78,6 +80,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-dom-render-tests": noDomRenderTests,
     "contract-boundary": contractBoundary,
     "no-test-imports": noTestImports,
+    "oracle-purity": oraclePurity,
     "e2e-no-retries": e2eNoRetries,
     "e2e-no-blind-sleeps": e2eNoBlindSleeps,
     "e2e-no-internal-imports": e2eNoInternalImports,
