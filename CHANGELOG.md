@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.10.0](https://github.com/stacbuild/starship/compare/starship-v0.9.1...starship-v0.10.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **defaults:** tighten defaults, add framework bans, block self-barrel adapters, and raise JSX line cap ([#157](https://github.com/stacbuild/starship/issues/157))
+* **skills:** single-gate law approval, committed skill files, and slim oracles-design ([#155](https://github.com/stacbuild/starship/issues/155))
+
+### Features
+
+* **cli:** fail fast before oracles, add subcommand help, lint summary, and E2E/context warnings ([#153](https://github.com/stacbuild/starship/issues/153)) ([150687a](https://github.com/stacbuild/starship/commit/150687a384950890b8f3e0ec858499c0dc99a237))
+* **defaults:** tighten defaults, add framework bans, block self-barrel adapters, and raise JSX line cap ([#157](https://github.com/stacbuild/starship/issues/157)) ([828fee7](https://github.com/stacbuild/starship/commit/828fee7478468d2bb6fabf4a915722a796872041))
+* **skills:** single-gate law approval, committed skill files, and slim oracles-design ([#155](https://github.com/stacbuild/starship/issues/155)) ([ee9eeb2](https://github.com/stacbuild/starship/commit/ee9eeb2e5ec539853549809e7f653090038b66a5))
+
+
+### Bug Fixes
+
+* **oracle:** fix workBudget false kills, indeterminate labels, ownership hints, and strict oracle packages ([#156](https://github.com/stacbuild/starship/issues/156)) ([60ac69a](https://github.com/stacbuild/starship/commit/60ac69ae4044dee3aa8c6a4c0fcc2d2d69c9d861))
+
 ## [0.9.1](https://github.com/stacbuild/starship/compare/starship-v0.9.0...starship-v0.9.1) (2026-12-27)
 
 
