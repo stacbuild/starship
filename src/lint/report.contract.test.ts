@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Result } from "effect";
 import { decodeLintReport, ruleIdOf } from "./report.ts";
 import { LINT_FLAGS } from "./runner.ts";
 
-const DEFAULT_CONFIG = join(import.meta.dir, "oxlint.config.ts");
+const DEFAULT_CONFIG = fileURLToPath(
+  import.meta.resolve("@stacbuild/starship/lint/default-config"),
+);
 const dirs: Array<string> = [];
 
 function project(files: Readonly<Record<string, string>>): string {

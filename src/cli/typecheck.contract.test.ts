@@ -188,6 +188,30 @@ describe("starship typecheck", () => {
     expect(text).toContain("✗ typecheck: 2 of 2 project(s) fail effect-tsgo tsrs:");
   });
 
+  test("skips a broken node_modules/ tsconfig in a single-package git repository that does not ignore it", async () => {
+    const config = Starship.define({
+      workspaces: { packages: { "@x/app": { kind: "tooling" } } },
+      packs: [Starship.boundaries()],
+    });
+    const dir = makeRepo({
+      files: {
+        ".gitignore": "dist\n",
+        "starship.config.ts": `export default ${json(config)};\n`,
+        "package.json": json({ name: "@x/app" }),
+        "tsconfig.json": tsconfig("tsconfig.json"),
+        "src/index.ts": "export const one = 1;\n",
+        "node_modules/some-pkg/tsconfig.json": json({ extends: "../missing.json" }),
+      },
+    });
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: dir }).exitCode).toBe(0);
+    const { io, text } = captureIo();
+    const exitCode = await runTypecheck([], dir, io);
+    expect({ exitCode, text: text() }).toEqual({
+      exitCode: 0,
+      text: "✓ typecheck: 1 project(s) pass bun check\n",
+    });
+  });
+
   test("passes without a tsconfig.json, and rejects an argument", async () => {
     const dir = makeRepo({
       files: {
