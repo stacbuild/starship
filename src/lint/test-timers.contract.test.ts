@@ -172,6 +172,11 @@ describe("no-real-timers-in-tests on the virtual clock", () => {
           'test.effect("waits", () => Effect.sleep(1));',
           'test.scoped("waits", () => Effect.sleep(1));',
         ),
+        "aliased-harness.test.ts": lines(
+          EFFECT,
+          'import { it as check } from "@stacbuild/starship/testing";',
+          "check.effect(title, () => Effect.sleep(1));",
+        ),
         "layer.test.ts": lines(
           EFFECT,
           CLOCK,

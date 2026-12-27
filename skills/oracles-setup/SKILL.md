@@ -139,8 +139,9 @@ export default Starship.define({
 
 The oracle rules also set `no-unused-expressions` to allow short circuits, so
 the probe statement `probing && globalThis.__oracleProbe?.(...)` lints clean.
-A test harness that wraps a runner's `it` or `test` (`@effect/vitest` by
-default) registers tests too: name the repository's own harness packages with
+A test harness that wraps a runner's `it` or `test` registers tests too.
+Starship knows its own, `@stacbuild/starship/testing`, and `@effect/vitest`.
+Name the repository's own harness packages with
 `Starship.oracle({ testHarnesses: ["@your/testing"] })`, and
 `oracle/no-unit-test` and `oracle/require-oracle-tests` follow them.
 
@@ -257,8 +258,8 @@ fails a production file outside `tooling` that imports a test file or a
 testkit, and `starship/contract-boundary` fails a contract test in a `service`,
 `ui`, `domain`, `vendor`, or `shared` workspace that reaches no real boundary,
 directly or through one testkit it imports; `platform` and `tooling` are
-exempt. Name a repository's own boundary
-harness, such as a Postgres test package, in
+exempt. `@stacbuild/starship/testing/postgres` counts as a boundary. Name a
+repository's own boundary harness, such as another Postgres test package, in
 `Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
 
 `starship/oracle-purity` fails an oracle whose imports reach a database engine,

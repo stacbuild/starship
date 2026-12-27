@@ -52,9 +52,9 @@ code, and the `oracles-*` skills for oracle work.
 
 ## Architecture
 
-- **One package, eleven modules:** `src/<module>/` for `core`, `dag`, `lint`,
+- **One package, twelve modules:** `src/<module>/` for `core`, `dag`, `lint`,
   `effect`, `oracle`, `context`, `tsconfig`, `deadcode`, `papercut`, `sunset`,
-  and `cli`. Modules import each other by relative path (`../core/index.ts`);
+  `testing`, and `cli`. Modules import each other by relative path (`../core/index.ts`);
   the `zones` in [starship.config.ts](starship.config.ts) enforce the graph in
   [CONTEXT-MAP.md](CONTEXT-MAP.md).
 - **Public surface:** every subpath in `package.json` `exports` is public API.

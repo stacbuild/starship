@@ -192,6 +192,9 @@ functions, no snapshots, and no DOM render tests; and in test files, no focused 
 and an assertion in every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
 Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 
+`it.effect` from `@stacbuild/starship/testing` runs Effect tests on `bun test`; see
+[Test Effect code with bun test](test-with-bun.md).
+
 ## 9. Effect
 
 Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads

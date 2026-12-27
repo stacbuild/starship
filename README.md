@@ -4,7 +4,7 @@
 
 Starship turns a TypeScript repository's architecture, lint policy, and test laws into checks that fail CI.
 You declare each workspace's kind and the policy packs once in `starship.config.ts`, and every finding names its
-rule and ranked fixes. The host keeps its runtime: Starship runs no Postgres, browsers, previews, or deploys.
+rule and ranked fixes. The host keeps its runtime: Starship runs no browsers, previews, or deploys, and starts Postgres only for `starship-test --postgres`.
 
 ## Requirements
 
@@ -78,7 +78,7 @@ and ask me at every human gate; once I approve the laws, run `bunx starship orac
 
 ## What Starship checks
 
-| Module | What it enforces ([all 31 exports](docs/reference/exports.md)) |
+| Module | What it enforces ([all 39 exports](docs/reference/exports.md)) |
 | :--- | :--- |
 | [`core`](docs/reference/exports.md#core) | The config schema, packs, policy evaluators, and rule metadata |
 | [`dag`](docs/reference/exports.md#dag) | Declared workspaces, kind boundaries, and an acyclic dependency graph |
@@ -90,11 +90,12 @@ and ask me at every human gate; once I approve the laws, run `bunx starship orac
 | [`context`](docs/reference/exports.md#context) | Context-doc line caps, live links, em-dashes in every text file, and mechanical prose rules |
 | [`sunset`](docs/reference/exports.md#sunset) | Temporary workarounds with retirement triggers and expiry dates |
 | [`papercut`](docs/reference/exports.md#papercut) | A schema-checked ledger of repository friction for triage |
+| [`testing`](docs/reference/exports.md#testing) | Effect tests on `bun test`, a guard against real timers, and a Postgres database per test |
 | [`cli`](docs/reference/exports.md#cli) | The `starship` binary that runs every check and picks the next objective |
 
 ## Documentation
 
-- Guides: [getting started](docs/getting-started.md), [adopting incrementally](docs/guides/adopt-incrementally.md), [CI setup](docs/guides/ci.md), and [sharing oracle results](docs/guides/cache-oracles.md)
+- Guides: [getting started](docs/getting-started.md), [adopting incrementally](docs/guides/adopt-incrementally.md), [CI setup](docs/guides/ci.md), [testing with Bun](docs/guides/test-with-bun.md), and [sharing oracle results](docs/guides/cache-oracles.md)
 - Reference: [CLI](docs/reference/cli.md), [config](docs/reference/config.md), [exports](docs/reference/exports.md), and [rules](docs/reference/rules.md)
 - Background: the [manifesto](docs/manifesto.md) and its [influences](docs/influences.md)
 

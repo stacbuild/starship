@@ -359,8 +359,8 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `testHarnesses` | `["@effect/vitest"]` | Packages whose `it` and `test` register tests, for `oracle/no-unit-test` and `oracle/require-oracle-tests`. Their own production files may hold test code. |
-| `contractBoundaries` | `[]` | Module patterns that count as a real boundary for `starship/contract-boundary`, such as a Postgres test harness (`@acme/testing/postgres`). `starship/oracle-purity` keeps the same modules out of oracle files. |
+| `testHarnesses` | `["@effect/vitest"]` | Packages whose `it` and `test` register tests, for `oracle/no-unit-test` and `oracle/require-oracle-tests`. Their own production files may hold test code. `@stacbuild/starship/testing` always counts, so name only your own packages. |
+| `contractBoundaries` | `[]` | Module patterns that count as a real boundary for `starship/contract-boundary`, such as a Postgres test harness (`@acme/testing/postgres`). `starship/oracle-purity` keeps the same modules out of oracle files. `@stacbuild/starship/testing/postgres` always counts. |
 | `allowEmbeddedSqlite` | `[]` | Packages whose oracles may open embedded SQLite, for lint and for `starship oracle`. List only a package whose product is a client-side SQLite store. See [Oracles without a database](#oracles-without-a-database). |
 | `strict` | `[]` | Rules that make `starship oracle` fail the `platform` and `tooling` packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. `shared`, `domain`, and `vendor` packages are strict by kind; see [Strict ownership](#strict-ownership). |
 | `lock` | `{}` | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Set `false` to turn the lock off. |

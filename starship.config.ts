@@ -12,6 +12,7 @@ const LIBRARIES = [
   "sunset",
   "tsconfig",
   "deadcode",
+  "testing",
 ];
 
 export default Starship.define({
@@ -41,6 +42,7 @@ export default Starship.define({
             allowZones: ["core", "dag", "tsconfig"],
             allowExternal: false,
           },
+          { name: "testing", paths: ["src/testing"], allowZones: ["core"], allowExternal: false },
           {
             name: "cli",
             paths: ["src/cli"],

@@ -32,7 +32,8 @@ const EFFECT_SOURCE = /^(?:effect|@effect\/(?!vitest$)[^/]+)(?:\/|$)/;
 
 const TEST_CLOCK_SOURCE = /^effect\/(?:testing\/)?Test(?:Clock|Context)$/;
 
-const TEST_RUNNER_SOURCE = /^(?:bun:test|vitest|@jest\/globals|node:test|@effect\/vitest)$/;
+const TEST_RUNNER_SOURCE =
+  /^(?:bun:test|vitest|@jest\/globals|node:test|@effect\/vitest|@stacbuild\/starship\/testing)$/;
 
 const WAITS: ReadonlySet<string> = new Set(["sleep", "delay"]);
 

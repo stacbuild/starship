@@ -318,13 +318,16 @@ function ioPackagesOf(config: StarshipConfig, policy: CompiledPolicy): IoPackage
   };
 }
 
+const STARSHIP_BOUNDARY = "@stacbuild/starship/testing/postgres";
+
 function testKindRules(
   config: StarshipConfig,
   policy: CompiledPolicy,
   scope: RuleScope,
   discovered: ReadonlyArray<LintWorkspace>,
 ): RuleTable {
-  const { contractBoundaries = [], allowEmbeddedSqlite = [] } = packOf(config, "oracle") ?? {};
+  const oracle = packOf(config, "oracle");
+  const contractBoundaries = [STARSHIP_BOUNDARY, ...(oracle?.contractBoundaries ?? [])];
   const packages = resolvablePackageOptions(discovered);
   return {
     "starship/no-test-imports": ["error", { ...scope, packages }],
@@ -333,8 +336,8 @@ function testKindRules(
       {
         ...scope,
         packages,
-        contractBoundaries: [...contractBoundaries],
-        allowEmbeddedSqlite: [...allowEmbeddedSqlite],
+        contractBoundaries,
+        allowEmbeddedSqlite: [...(oracle?.allowEmbeddedSqlite ?? [])],
       },
     ],
     "starship/contract-boundary": [
@@ -342,7 +345,7 @@ function testKindRules(
       definedFields({
         ...scope,
         ...ioSetOptions(config, policy),
-        contractBoundaries: [...contractBoundaries],
+        contractBoundaries,
       }),
     ],
   };
