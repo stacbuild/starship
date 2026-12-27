@@ -1,68 +1,38 @@
-import { basename } from "node:path";
 import type { StarshipKind } from "../core/index.ts";
-import type { LockedLaw, OracleLawRecord, OracleLockDiff } from "./lock.ts";
-import { diffOracleLock, oracleLockDirective, wordHunks, wrapLawText, wrapWords } from "./lock.ts";
-
-type LawStatus = "locked" | "added" | "changed" | "removed" | "unlocked";
-
-type LawView = {
-  readonly id: string;
-  readonly package: string;
-  readonly kind: StarshipKind | undefined;
-  readonly group: string | undefined;
-  readonly file: string | undefined;
-  readonly line: number | undefined;
-  readonly status: LawStatus;
-  readonly statement: string;
-  readonly limits: string | undefined;
-  readonly before: LockedLaw | undefined;
-  readonly owns: ReadonlyArray<string>;
-};
-
-type LawsInput = {
-  readonly laws: ReadonlyArray<OracleLawRecord>;
-  readonly locked: ReadonlyArray<LockedLaw> | undefined;
-  readonly kindOf: (pkg: string) => StarshipKind | undefined;
-};
-
-type LawsSummary = {
-  readonly total: number;
-  readonly locked: number;
-  readonly added: number;
-  readonly changed: number;
-  readonly removed: number;
-};
+import type { TextChange } from "./law-diff.ts";
+import { countRules, UNCHANGED_TEXT, visibleText } from "./law-diff.ts";
+import type { Field, Paint } from "./law-rows.ts";
+import { fieldLines, LAW_INDENT, LAW_WIDTH, painter, rowLines } from "./law-rows.ts";
+import type { LawStatus, LawsReport, LawsSummary, LawView } from "./law-view.ts";
+import {
+  isPending,
+  layerName,
+  packageBefore,
+  packageSlug,
+  pendingOf,
+  reviewLaw,
+  statementSize,
+  summarizeLaws,
+} from "./law-view.ts";
+import { wrapLawText, wrapWords } from "./law-wrap.ts";
+import { ORACLE_LOCK_COMMAND, oracleLockDirective } from "./lock.ts";
 
 export type LawsDetail = "brief" | "statement" | "full";
 
-type LawsReport = {
-  readonly repo: string;
-  readonly lockFile: string | undefined;
-  readonly views: ReadonlyArray<LawView>;
-  readonly pendingOnly: boolean;
-};
-
-const LAYERS: ReadonlyArray<StarshipKind> = [
-  "domain",
-  "vendor",
-  "shared",
-  "platform",
-  "service",
-  "ui",
-  "tooling",
-];
-
-const UNDECLARED = "UNDECLARED";
+type LawsStyle = { readonly detail: LawsDetail; readonly color: boolean };
 
 const REMOVED_GROUP = "(no longer in an oracle file)";
 
-const WIDTH = 96;
-
 const INDENT = " ".repeat(10);
 
-const LABEL_WIDTH = 8;
+const PASS_FULL = "(pass --full to print)";
 
-const ORACLE_SUFFIX = /\.oracle\.test\.[cm]?[jt]sx?$/i;
+const LEGEND =
+  "edit: adds, moves, or swaps words. trim: drops repeated words or changes fillers such as `the`.";
+
+const PLAIN_LEGEND = "^ marks an added or dropped word, ~ a moved word or a filler.";
+
+const LABEL_WIDTH = 8;
 
 const BADGES: Readonly<Record<LawStatus, string>> = {
   locked: "",
@@ -71,96 +41,6 @@ const BADGES: Readonly<Record<LawStatus, string>> = {
   changed: "[CHANGED]",
   removed: "[REMOVED]",
 };
-
-function lawGroup(file: string): string {
-  return basename(file).replace(ORACLE_SUFFIX, "");
-}
-
-function packageSlug(name: string): string {
-  return name.slice(name.lastIndexOf("/") + 1);
-}
-
-export function matchesPackage(name: string, filter: string): boolean {
-  return name === filter || packageSlug(name) === filter;
-}
-
-function statusOf(id: string, diff: OracleLockDiff | undefined): LawStatus {
-  if (diff === undefined) {
-    return "unlocked";
-  }
-  if (diff.added.some((law) => law.id === id)) {
-    return "added";
-  }
-  return diff.changed.some((change) => change.after.id === id) ? "changed" : "locked";
-}
-
-export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
-  const diff = input.locked === undefined ? undefined : diffOracleLock(input.locked, input.laws);
-  const changed = new Map((diff?.changed ?? []).map((change) => [change.after.id, change.before]));
-  const current = input.laws.map((law): LawView => ({
-    id: law.id,
-    package: law.package,
-    kind: input.kindOf(law.package),
-    group: lawGroup(law.file),
-    file: law.file,
-    line: law.line,
-    status: statusOf(law.id, diff),
-    statement: law.statement,
-    limits: law.limits,
-    before: changed.get(law.id),
-    owns: law.owns,
-  }));
-  const removed = (diff?.removed ?? []).map((law): LawView => ({
-    id: law.id,
-    package: law.package,
-    kind: input.kindOf(law.package),
-    group: undefined,
-    file: undefined,
-    line: undefined,
-    status: "removed",
-    statement: law.statement,
-    limits: law.limits,
-    before: undefined,
-    owns: [],
-  }));
-  return [...current, ...removed].toSorted(byPlace);
-}
-
-function layerRank(kind: StarshipKind | undefined): number {
-  const rank = kind === undefined ? -1 : LAYERS.indexOf(kind);
-  return rank < 0 ? LAYERS.length : rank;
-}
-
-function byPlace(a: LawView, b: LawView): number {
-  return (
-    layerRank(a.kind) - layerRank(b.kind) ||
-    a.package.localeCompare(b.package) ||
-    Number(a.status === "removed") - Number(b.status === "removed") ||
-    (a.group ?? "").localeCompare(b.group ?? "") ||
-    (a.line ?? 0) - (b.line ?? 0) ||
-    a.id.localeCompare(b.id)
-  );
-}
-
-function isPending(view: LawView): boolean {
-  return view.status === "added" || view.status === "changed" || view.status === "removed";
-}
-
-function summarizeLaws(views: ReadonlyArray<LawView>): LawsSummary {
-  const count = (status: LawStatus): number =>
-    views.filter((view) => view.status === status).length;
-  return {
-    total: views.filter((view) => view.status !== "removed").length,
-    locked: count("locked"),
-    added: count("added"),
-    changed: count("changed"),
-    removed: count("removed"),
-  };
-}
-
-function pendingOf(summary: LawsSummary): number {
-  return summary.added + summary.changed + summary.removed;
-}
 
 function header(report: LawsReport, summary: LawsSummary): string {
   const pending = pendingOf(summary);
@@ -183,24 +63,24 @@ function displayId(view: LawView): string {
     : view.id;
 }
 
-function bulletLine(view: LawView): string {
+function placeOf(view: LawView): string {
+  return `${view.file ?? ""}:${view.line ?? 1}`;
+}
+
+function bulletLine(view: LawView, paint: Paint): string {
   const owns = view.status === "removed" ? "" : `  [${view.owns.length} owns]`;
-  const badge = BADGES[view.status];
-  return `      • ${displayId(view)}${owns}${badge.length === 0 ? "" : `  ${badge}`}`;
+  const { status } = view;
+  const badge = BADGES[status];
+  const tone = status === "locked" || status === "unlocked" ? "plain" : PENDING_SIGNS[status].tone;
+  return `      • ${displayId(view)}${owns}${badge.length === 0 ? "" : `  ${paint(badge, tone, "bold")}`}`;
 }
 
 function indented(prefix: string, line: string): string {
   return line.length === 0 ? prefix.trimEnd() : `${prefix}${line}`;
 }
 
-function wrapped(text: string, indent: string, width = WIDTH): ReadonlyArray<string> {
+function wrapped(text: string, indent: string, width = LAW_WIDTH): ReadonlyArray<string> {
   return wrapLawText(text, width - indent.length).map((line) => indented(indent, line));
-}
-
-function signed(sign: "-" | "+", text: string): ReadonlyArray<string> {
-  return wrapLawText(text.length === 0 ? "(none)" : text, WIDTH - INDENT.length - 2).map(
-    (line, index) => indented(`${INDENT}${index === 0 ? sign : " "} `, line),
-  );
 }
 
 function labeled(label: string, items: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -211,65 +91,123 @@ function labeled(label: string, items: ReadonlyArray<string>): ReadonlyArray<str
 }
 
 function labeledText(label: string, text: string): ReadonlyArray<string> {
-  return labeled(label, wrapLawText(text, WIDTH - INDENT.length - LABEL_WIDTH));
-}
-
-function textChange(before: string, after: string): ReadonlyArray<string> {
-  const hunks =
-    before.length === 0 || after.length === 0
-      ? []
-      : wordHunks(before, after).flatMap((hunk) =>
-          wrapWords(hunk, WIDTH - INDENT.length - LABEL_WIDTH),
-        );
-  return [...signed("-", before), ...signed("+", after), ...labeled("words", hunks)];
-}
-
-function changeLines(view: LawView, before: LockedLaw): ReadonlyArray<string> {
-  const limitsChanged = (before.limits ?? "") !== (view.limits ?? "");
-  return [
-    ...(before.package === view.package
-      ? []
-      : labeled("package", [`- ${before.package}`, `+ ${view.package}`])),
-    ...(before.statement === view.statement
-      ? wrapped(view.statement, INDENT)
-      : textChange(before.statement, view.statement)),
-    ...(limitsChanged
-      ? [`${INDENT}limits:`, ...textChange(before.limits ?? "", view.limits ?? "")]
-      : []),
-  ];
+  return labeled(label, wrapLawText(text, LAW_WIDTH - INDENT.length - LABEL_WIDTH));
 }
 
 function fullLines(view: LawView): ReadonlyArray<string> {
-  const limitsShown =
-    view.before !== undefined && (view.before.limits ?? "") !== (view.limits ?? "");
   return [
-    ...(view.limits === undefined || limitsShown ? [] : labeledText("limits", view.limits)),
-    ...(view.status === "removed"
-      ? []
-      : labeled("owns", view.owns.length === 0 ? ["(none)"] : view.owns)),
-    ...(view.file === undefined ? [] : labeled("at", [`${view.file}:${view.line ?? 1}`])),
+    ...(view.limits === undefined ? [] : labeledText("limits", view.limits)),
+    ...labeled("owns", view.owns.length === 0 ? ["(none)"] : view.owns),
+    ...labeled("at", [placeOf(view)]),
   ];
 }
 
-function lawLines(view: LawView, detail: LawsDetail): ReadonlyArray<string> {
-  if (detail === "brief") {
-    return [bulletLine(view)];
+const PENDING_SIGNS = {
+  added: { sign: "+", tone: "add" },
+  changed: { sign: " ", tone: "move" },
+  removed: { sign: "-", tone: "cut" },
+} as const;
+
+type PendingStatus = keyof typeof PENDING_SIGNS;
+
+function statementLines(
+  status: PendingStatus,
+  { rows, state }: TextChange,
+  { detail, color }: LawsStyle,
+): ReadonlyArray<string> {
+  const paint = painter(color);
+  const labels = status === "changed";
+  if (state !== "changed" && detail !== "full") {
+    return fieldLines("rules", [{ text: `${UNCHANGED_TEXT[state]} ${PASS_FULL}` }], paint);
   }
   return [
-    bulletLine(view),
-    ...(view.before === undefined
-      ? wrapped(view.statement, INDENT)
-      : changeLines(view, view.before)),
-    ...(detail === "full" ? fullLines(view) : []),
+    ...(labels ? [`${LAW_INDENT}${paint(`rules: ${countRules(rows)}`, "dim")}`] : []),
+    ...rows.flatMap((row) => rowLines(row, { color, labels })),
+  ];
+}
+
+function limitsLines(
+  view: LawView,
+  status: PendingStatus,
+  { rows, state }: TextChange,
+  { detail, color }: LawsStyle,
+): ReadonlyArray<string> {
+  const paint = painter(color);
+  const field = (value: Field) => fieldLines("limits", [value], paint);
+  if (rows.length === 0) {
+    return field({ text: "none" });
+  }
+  const text = visibleText(view.limits ?? "");
+  if (status !== "changed") {
+    return field({ text, ...PENDING_SIGNS[status] });
+  }
+  if (state === "changed") {
+    return [
+      ...field({ text: countRules(rows) }),
+      ...rows.flatMap((row) => rowLines(row, { color, labels: true })),
+    ];
+  }
+  return field({ text: detail === "full" ? text : `${UNCHANGED_TEXT[state]} ${PASS_FULL}` });
+}
+
+function reviewLines(
+  view: LawView,
+  status: PendingStatus,
+  style: LawsStyle,
+  cap: number | undefined,
+): ReadonlyArray<string> {
+  const paint = painter(style.color);
+  const { statement, limits } = reviewLaw(view);
+  const from = packageBefore(view);
+  const owns = view.owns.length === 0 ? ["no entries resolved statically"] : view.owns;
+  return [
+    `${LAW_INDENT}${paint(view.id, "bold")}  ${paint(BADGES[status], PENDING_SIGNS[status].tone, "bold")}  ${paint(statementSize(view, cap), "dim")}`,
+    ...statementLines(status, statement, style),
+    ...(from === undefined
+      ? []
+      : fieldLines(
+          "package",
+          [
+            { text: from, sign: "-", tone: "cut" },
+            { text: view.package, sign: "+", tone: "add" },
+          ],
+          paint,
+        )),
+    ...limitsLines(view, status, limits, style),
+    ...(status === "removed"
+      ? []
+      : [
+          ...fieldLines(
+            "owns",
+            owns.map((text) => ({ text })),
+            paint,
+          ),
+          ...fieldLines("at", [{ text: placeOf(view) }], paint),
+        ]),
     "",
   ];
 }
 
-function layerName(kind: StarshipKind | undefined): string {
-  return kind === undefined ? UNDECLARED : kind.toUpperCase();
+function lawLines(view: LawView, style: LawsStyle, cap: number | undefined): ReadonlyArray<string> {
+  if (style.detail === "brief") {
+    return [bulletLine(view, painter(style.color))];
+  }
+  if (view.status === "added" || view.status === "changed" || view.status === "removed") {
+    return reviewLines(view, view.status, style, cap);
+  }
+  return [
+    bulletLine(view, painter(style.color)),
+    ...wrapped(view.statement, INDENT),
+    ...(style.detail === "full" ? fullLines(view) : []),
+    "",
+  ];
 }
 
-function treeLines(views: ReadonlyArray<LawView>, detail: LawsDetail): ReadonlyArray<string> {
+function treeLines(
+  views: ReadonlyArray<LawView>,
+  style: LawsStyle,
+  cap: number | undefined,
+): ReadonlyArray<string> {
   const lines: Array<string> = [];
   let layer: string | undefined;
   let pkg: string | undefined;
@@ -278,7 +216,7 @@ function treeLines(views: ReadonlyArray<LawView>, detail: LawsDetail): ReadonlyA
     if (layerName(view.kind) !== layer) {
       layer = layerName(view.kind);
       pkg = undefined;
-      lines.push(...(detail === "brief" ? [""] : []), layer);
+      lines.push(...(style.detail === "brief" ? [""] : []), layer);
     }
     if (view.package !== pkg) {
       pkg = view.package;
@@ -289,12 +227,21 @@ function treeLines(views: ReadonlyArray<LawView>, detail: LawsDetail): ReadonlyA
       group = view.group ?? REMOVED_GROUP;
       lines.push(`    ${group}`);
     }
-    lines.push(...lawLines(view, detail));
+    lines.push(...lawLines(view, style, cap));
   }
   return lines;
 }
 
-export function renderLawsText(report: LawsReport, detail: LawsDetail): string {
+function legendLines(shown: ReadonlyArray<LawView>, style: LawsStyle): ReadonlyArray<string> {
+  if (style.detail === "brief") {
+    return [];
+  }
+  return shown.some((view) => view.status === "changed")
+    ? ["", ...wrapWords(LEGEND, LAW_WIDTH), ...(style.color ? [] : [PLAIN_LEGEND]), ""]
+    : [""];
+}
+
+export function renderLawsText(report: LawsReport, style: LawsStyle): string {
   const summary = summarizeLaws(report.views);
   const pending = pendingOf(summary);
   if (report.pendingOnly && pending === 0) {
@@ -303,13 +250,25 @@ export function renderLawsText(report: LawsReport, detail: LawsDetail): string {
   const shown = report.pendingOnly ? report.views.filter(isPending) : report.views;
   const lines = [
     header(report, summary),
-    ...(detail === "brief" ? [] : [""]),
-    ...treeLines(shown, detail),
+    ...legendLines(shown, style),
+    ...treeLines(shown, style, report.maxStatementChars),
   ];
   if (pending > 0 && report.lockFile !== undefined) {
-    lines.push(...(detail === "brief" ? [""] : []), oracleLockDirective(report.lockFile));
+    lines.push(
+      ...(style.detail === "brief" ? [""] : []),
+      ...hiddenPending(report),
+      oracleLockDirective(report.lockFile),
+    );
   }
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function hiddenPending({ pendingElsewhere }: LawsReport): ReadonlyArray<string> {
+  return pendingElsewhere === 0
+    ? []
+    : [
+        `--package hides ${pendingElsewhere} more pending law(s), which \`${ORACLE_LOCK_COMMAND}\` would lock too.`,
+      ];
 }
 
 type JsonLaw = {

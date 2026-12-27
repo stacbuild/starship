@@ -22,7 +22,9 @@ if (args[0] === "check") {
 } else if (args[0] === "oracle" && args[1] !== "lock") {
   process.exitCode = await runOracleCommand(args.slice(1), process.cwd());
 } else {
-  const result = runCli(args, process.cwd());
+  const result = runCli(args, process.cwd(), {
+    color: process.stdout.isTTY && process.stdout.hasColors(),
+  });
   if (result.stdout.length > 0) {
     process.stdout.write(result.stdout);
   }

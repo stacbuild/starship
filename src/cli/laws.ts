@@ -1,26 +1,32 @@
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { Option, Result, Schema } from "effect";
 import { compilePolicy } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
+import { renderLawsHtml } from "../oracle/law-html.ts";
+import { isPending, lawViews, matchesPackage } from "../oracle/law-view.ts";
 import type { LawsDetail } from "../oracle/laws.ts";
-import { lawViews, matchesPackage, renderLawsJson, renderLawsText } from "../oracle/laws.ts";
+import { renderLawsJson, renderLawsText } from "../oracle/laws.ts";
 import type { LockedLaw } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE, extractOracleLaws, parseOracleLock } from "../oracle/lock.ts";
 import { lockWorkspaces } from "./check-reports.ts";
-import { oracleLockOf } from "./packs.ts";
+import { maxStatementCharsOf, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 
 export const LAWS_USAGE = [
-  "Usage: starship laws [--diff] [--brief | --full | --json] [--package <name>]...",
+  "Usage: starship laws [--diff] [--brief | --full | --json] [--color | --no-color] [--package <name>]...",
+  "       starship laws --diff --html [--out <file>] [--package <name>]...",
   "",
   "Print every oracle law grouped by layer, package, and oracle file, with its status against the lock file.",
   "",
   "Options:",
   "  --diff              Print only the laws that differ from the lock file: new, changed, and removed",
+  "  --html              With --diff, print a self-contained HTML page to review the pending laws in",
+  "  --out <file>        Write the --html page to this file and print one line instead",
   "  --brief             Print one line per law, without statements",
-  "  --full              Also print each law's limits, owns entries, and file:line",
+  "  --full              Also print each law's limits, owns entries, and file:line, and the unchanged text of pending laws",
   "  --json              Print the laws as JSON",
+  "  --color             Color the text even when stdout is not a terminal; --no-color never colors it",
   "  --package <name>    Keep the laws of a package, by full name or short name (accounts for @acme/accounts); repeat or comma-separate",
   "  -h, --help          Print this usage",
 ].join("\n");
@@ -29,6 +35,9 @@ export type LawsArgs = {
   readonly help: boolean;
   readonly diff: boolean;
   readonly json: boolean;
+  readonly html: boolean;
+  readonly out: string | undefined;
+  readonly color: boolean | undefined;
   readonly detail: LawsDetail;
   readonly packages: ReadonlyArray<string>;
 };
@@ -42,6 +51,9 @@ const FLAGS: ReadonlySet<string> = new Set([
   "--brief",
   "--full",
   "--json",
+  "--html",
+  "--color",
+  "--no-color",
   "--help",
   "-h",
 ]);
@@ -56,9 +68,50 @@ function packageValues(value: string | undefined): Result.Result<ReadonlyArray<s
     : Result.succeed(names);
 }
 
+const CONFLICTS: ReadonlyArray<readonly [string, ReadonlyArray<string>, string]> = [
+  ["--brief", ["--full"], "Pass at most one of --brief or --full"],
+  ["--json", ["--brief", "--full"], "--json prints every field; drop --brief and --full"],
+  [
+    "--html",
+    ["--brief", "--full", "--json"],
+    "--html shows every field; drop --brief, --full, and --json",
+  ],
+  ["--color", ["--no-color"], "Pass at most one of --color or --no-color"],
+];
+
+function flagProblem(flags: ReadonlySet<string>, out: string | undefined): string | undefined {
+  const conflict = CONFLICTS.find(
+    ([flag, others]) => flags.has(flag) && others.some((other) => flags.has(other)),
+  );
+  if (conflict !== undefined) {
+    return conflict[2];
+  }
+  if (flags.has("--html") && !flags.has("--diff")) {
+    return "--html shows the pending laws; pass it with --diff";
+  }
+  return out !== undefined && !flags.has("--html")
+    ? "--out names the file of the --html page; pass it with --html"
+    : undefined;
+}
+
+type ValueFlag = { readonly flag: "--package" | "--out"; readonly inline: string | undefined };
+
+function valueFlagOf(arg: string): ValueFlag | undefined {
+  for (const flag of ["--package", "--out"] as const) {
+    if (arg === flag) {
+      return { flag, inline: undefined };
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return { flag, inline: arg.slice(flag.length + 1) };
+    }
+  }
+  return undefined;
+}
+
 export function parseLawsArgs(args: ReadonlyArray<string>): Result.Result<LawsArgs, string> {
   const flags = new Set<string>();
   const packages: Array<string> = [];
+  let out: string | undefined;
   let index = 0;
   while (index < args.length) {
     const arg = args[index] ?? "";
@@ -67,28 +120,36 @@ export function parseLawsArgs(args: ReadonlyArray<string>): Result.Result<LawsAr
       flags.add(arg === "-h" ? "--help" : arg);
       continue;
     }
-    const inline = arg.startsWith("--package=") ? arg.slice("--package=".length) : undefined;
-    if (arg !== "--package" && inline === undefined) {
+    const found = valueFlagOf(arg);
+    if (found === undefined) {
       return Result.fail(`Unknown argument: ${arg}`);
     }
-    const value = inline ?? args[index];
-    index += inline === undefined ? 1 : 0;
+    const value = found.inline ?? args[index];
+    index += found.inline === undefined ? 1 : 0;
+    if (found.flag === "--out") {
+      if (value === undefined || value.length === 0 || value.startsWith("-")) {
+        return Result.fail("--out needs a file");
+      }
+      out = value;
+      continue;
+    }
     const names = packageValues(value);
     if (Result.isFailure(names)) {
       return Result.fail(names.failure);
     }
     packages.push(...names.success);
   }
-  if (flags.has("--brief") && flags.has("--full")) {
-    return Result.fail("Pass at most one of --brief or --full");
-  }
-  if (flags.has("--json") && (flags.has("--brief") || flags.has("--full"))) {
-    return Result.fail("--json prints every field; drop --brief and --full");
+  const problem = flagProblem(flags, out);
+  if (problem !== undefined) {
+    return Result.fail(problem);
   }
   return Result.succeed({
     help: flags.has("--help"),
     diff: flags.has("--diff"),
     json: flags.has("--json"),
+    html: flags.has("--html"),
+    out,
+    color: flags.has("--color") ? true : flags.has("--no-color") ? false : undefined,
     detail: flags.has("--brief") ? "brief" : flags.has("--full") ? "full" : "statement",
     packages,
   });
@@ -121,7 +182,31 @@ function failed(message: string): CliResult {
   return { exitCode: 1, stdout: "", stderr: `${message}\n` };
 }
 
-export function runLaws(args: ReadonlyArray<string>, root: string): CliResult {
+function writePage(page: string, path: string, pending: number, lockPath: string): CliResult {
+  if (path === lockPath) {
+    return failed(`starship laws: --out names the lock file ${path}; pick another file`);
+  }
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, page);
+  } catch (error) {
+    return failed(
+      `starship laws: cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return {
+    exitCode: 0,
+    stdout: `✓ wrote the review page of ${pending} pending law(s) to ${path}\n`,
+    stderr: "",
+  };
+}
+
+export function runLaws(
+  args: ReadonlyArray<string>,
+  root: string,
+  terminal: { readonly cwd?: string; readonly color?: boolean } = {},
+): CliResult {
+  const { cwd = root } = terminal;
   const parsed = parseLawsArgs(args);
   if (Result.isFailure(parsed)) {
     return failed(`${parsed.failure}\n\n${LAWS_USAGE}`);
@@ -173,20 +258,37 @@ export function runLaws(args: ReadonlyArray<string>, root: string): CliResult {
   if (unknown.length > 0) {
     return failed(`starship laws: no workspace matches --package ${unknown.join(", ")}`);
   }
+  const shown =
+    options.packages.length === 0
+      ? views
+      : views.filter((view) =>
+          options.packages.some((filter) => matchesPackage(view.package, filter)),
+        );
+  const pending = shown.filter(isPending).length;
   const report = {
     repo: repoName(root),
     lockFile,
-    views:
-      options.packages.length === 0
-        ? views
-        : views.filter((view) =>
-            options.packages.some((filter) => matchesPackage(view.package, filter)),
-          ),
+    views: shown,
     pendingOnly: options.diff,
+    pendingElsewhere: views.filter(isPending).length - pending,
+    maxStatementChars: maxStatementCharsOf(loaded.success),
   };
+  if (options.html && options.out !== undefined) {
+    return writePage(
+      renderLawsHtml(report),
+      resolve(cwd, options.out),
+      pending,
+      resolve(root, lockFile ?? DEFAULT_ORACLE_LOCK_FILE),
+    );
+  }
+  const color = options.color ?? terminal.color ?? false;
   return {
     exitCode: 0,
-    stdout: options.json ? renderLawsJson(report) : renderLawsText(report, options.detail),
+    stdout: options.html
+      ? renderLawsHtml(report)
+      : options.json
+        ? renderLawsJson(report)
+        : renderLawsText(report, { detail: options.detail, color }),
     stderr: "",
   };
 }

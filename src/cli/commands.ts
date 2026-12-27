@@ -464,7 +464,11 @@ function usageCommandOf(args: ReadonlyArray<string>): UsageCommand | undefined {
     : undefined;
 }
 
-export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
+export function runCli(
+  args: ReadonlyArray<string>,
+  cwd: string,
+  terminal: { readonly color: boolean } = { color: false },
+): CliResult {
   const command = args[0];
   if (command === undefined || command === "--help" || command === "-h") {
     return { exitCode: 0, stdout: `${USAGE}\n`, stderr: "" };
@@ -513,7 +517,7 @@ export function runCli(args: ReadonlyArray<string>, cwd: string): CliResult {
     return runExplain(findRepoRoot(cwd), rest[0]);
   }
   if (command === "laws") {
-    return runLaws(args.slice(1), findRepoRoot(cwd));
+    return runLaws(args.slice(1), findRepoRoot(cwd), { cwd, color: terminal.color });
   }
   if (command === "schemas") {
     const rest = args.slice(1);

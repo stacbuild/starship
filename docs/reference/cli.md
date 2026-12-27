@@ -531,36 +531,71 @@ every law change since the last one. See [CI](../guides/ci.md#the-oracle-lock).
 ## laws
 
 ```text
-starship laws [--diff] [--brief | --full | --json] [--package <name>]...
+starship laws [--diff] [--brief | --full | --json] [--color | --no-color] [--package <name>]...
+starship laws --diff --html [--out <file>] [--package <name>]...
 ```
 
 Prints every oracle law grouped by layer (`DOMAIN`, `VENDOR`, `SHARED`, `PLATFORM`, `APP`,
 `TOOLING`, then `UNDECLARED` for a package `starship.config.ts` does not declare), then by package,
 then by oracle file (its name without `.oracle.test.<ext>`). It reads the laws statically, as
-`starship oracle lock` does, so it runs no oracle. Each law prints its id without the
-`<package>-` prefix, its owns count, a `[NEW]`, `[CHANGED]`, or `[REMOVED]` badge against the lock
-file, and its full `statement` wrapped at 96 columns. A changed law prints the locked text after
-`-`, the new text after `+`, and a `words:` line with each changed word and a few words around it;
-the same holds for changed `limits`. A removed law prints its locked statement under
-`(no longer in an oracle file)`. When a law is pending, the output ends with the lock directive.
+`starship oracle lock` does, so it runs no oracle. A locked law prints its id without the
+`<package>-` prefix, its owns count, and its full `statement` wrapped at 96 columns.
+
+A pending law prints its full id, `[NEW]`, `[CHANGED]`, or `[REMOVED]`, its length against
+`maxStatementChars`, its numbered rules, its `limits`, and its current `owns` entries and
+`file:line`. A rule is a bullet, a sentence, or a clause that ends in `;`. A removed law prints
+under `(no longer in an oracle file)`. When a law is pending, the output ends with the lock
+directive.
+
+```text
+      refund-rules  [CHANGED]  114/750 chars (+23)
+      rules: 1 new, 1 moved, 1 edited, 2 same
+       1         A refund fails when:
+       2         • the order has no payment yet.
+       3 edit  - • the card network refuses it 3 times.
+                                               ^
+               + • the card network refuses it 5 times. (was rule 2)
+                                               ^
+       4 new   + • the month is closed.
+```
+
+In a changed law, each rule of the new text pairs with the locked rule it came from:
+
+| Label | Meaning |
+| :--- | :--- |
+| none | The words are the same. `(now a bullet)` marks a sentence that became a bullet. |
+| `new`, `gone` | No rule of the other text is close enough to pair with it. |
+| `moved` | The rule has the same words in another place. `(was rule <N>)` gives its old number, on an edited rule too. |
+| `edit` | The rule adds, moves, or swaps words. |
+| `trim` | The rule drops only words it repeats, or changes fillers such as `the`. A dropped limiting word such as `only` or `never`, a number, or a comparison sign makes it an `edit`. |
+
+Text without color puts `^` under each added or dropped word and `~` under each moved word or
+filler. Colored text shows the same words in bold red or green, and underlines moved words and
+fillers. Control characters in a law print as `\u{1B}`.
 
 | Option | Effect |
 | :--- | :--- |
 | `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ. Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
+| `--html` | With `--diff`, print the pending laws as one HTML page with no scripts and no remote files, in the light or dark theme of the reader. The page holds every field, so it takes no `--brief`, `--full`, or `--json`. |
+| `--out <file>` | Write the `--html` page to this file, relative to the current directory, and print one line with its path. It refuses the lock file. |
 | `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
-| `--full` | Also print each law's `limits`, `owns` entries, and `file:line`. |
+| `--full` | Also print the `limits`, `owns` entries, and `file:line` of locked laws, and the unchanged `statement` or `limits` of changed laws. |
 | `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
-| `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. |
+| `--color`, `--no-color` | Color the text, or never color it. By default the text has color when stdout is a terminal that shows it and `NO_COLOR` is unset. |
+| `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. When it hides pending laws, the output counts them, since `starship oracle lock` locks those too. |
 
 With `Starship.oracle({ lock: false })`, every law prints with no badge and the header says
 `no lock file`. Laws of packages the lock's `exclude` names are left out, as they are from the lock.
 
 When you present law changes for approval, run `bunx starship laws --diff` and show its output to
-the person verbatim, with input and output examples for each subtle or lossy rule. Once they
-approve, run `bunx starship oracle lock`. `starship check` points at this command when the lock differs.
+the person verbatim, or show the page of `bunx starship laws --diff --html --out <file>` when they
+can open or see HTML. Add input and output examples for each subtle or lossy rule. Once they
+approve, run `bunx starship oracle lock`. When the lock differs, `starship check` prints the changed rules
+of each changed law, one line for each added or removed law, and both commands.
 
 Exit codes: 0 when the laws print; 1 on an unknown or conflicting option, a `--package` no workspace
-matches, `--diff` without a lock, or a config, oracle file, or lock file that cannot be read.
+matches, `--diff` without a lock, an `--out` file that cannot be written, or a config, oracle file,
+or lock file that cannot be read.
 
 ## init
 

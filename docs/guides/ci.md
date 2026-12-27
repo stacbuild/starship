@@ -123,8 +123,8 @@ that, run `starship oracle --no-cache` on `main` every night: it judges every pa
 
 `oracles.lock` is the human-reviewed copy of every oracle law. With `Starship.oracle()` in `packs`,
 unless it sets `lock: false`, `starship check` compares each law's `id`, package,
-`statement`, and `limits` with the lock, and prints a word diff of every added, changed, or removed
-law when they differ. While no oracle file declares a law, `starship check` passes without the lock
+`statement`, and `limits` with the lock, and prints the changed rules of every changed law, and the id
+of every added or removed law, when they differ. While no oracle file declares a law, `starship check` passes without the lock
 file, so a repository needs no lock before it writes its first oracle.
 
 A changed law changes what the code must do, so a person approves it:
@@ -132,8 +132,9 @@ A changed law changes what the code must do, so a person approves it:
 1. An agent finishes the whole change, with the proposed laws in the oracle files and every step but
    `lock` green in `starship check --keep-going`. Then it prints `starship laws --diff` verbatim, with input and output examples for
    each subtle or lossy rule.
-2. A person reads the pending laws (each statement in full, a changed one with its old text,
-   new text, and changed words) and approves them.
+2. A person reads the pending laws (each statement in full, with the new, gone, moved, and edited
+   rules of a changed one marked) and approves them. `starship laws --diff --html --out <file>`
+   writes the same review as a page.
 3. With that approval, the agent runs `starship oracle lock`, which rewrites the lock from the oracle
    files, and commits the lock with the oracle change.
 
