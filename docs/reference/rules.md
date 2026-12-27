@@ -1760,7 +1760,7 @@ Every API endpoint, file route, and opted-in job tag the system exposes is a pat
 
 Fixes:
 
-- `[care]` Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path, visits the route, or sends the job tag.
+- `[care]` Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path with its HTTP method, visits the route, or sends the job tag.
 - `[person]` Add the target to Starship.e2e coverage.exempt with a `why` the owner agrees to.
 
 Example:

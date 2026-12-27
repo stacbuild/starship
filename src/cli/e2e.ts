@@ -9,18 +9,15 @@ import type {
   PolicyFinding,
   RuleMeta,
 } from "../core/index.ts";
-import { formatCliFinding, isE2eFile, isProductionFile, isTestkitFile } from "../core/index.ts";
+import { formatCliFinding, isProductionFile, isSourceFile } from "../core/index.ts";
 import { DAG_RULE_META, ownerDir } from "../dag/index.ts";
 import { LINT_RULE_META } from "../lint/index.ts";
 import { ciRunsE2e, isCiWorkflow } from "./e2e-ci.ts";
-import type { E2eUsage, SourceFile } from "./e2e-targets.ts";
-import {
-  apiTargets,
-  collectUsage,
-  pathCovered,
-  routeTargets,
-  unionTargets,
-} from "./e2e-targets.ts";
+import { requestCovers, routeCovered } from "./e2e-paths.ts";
+import { e2eSources } from "./e2e-sources.ts";
+import { apiTargets, routeTargets, unionTargets } from "./e2e-targets.ts";
+import type { E2eUsage, SourceFile } from "./e2e-usage.ts";
+import { collectUsage } from "./e2e-usage.ts";
 import type { Section } from "./sections.ts";
 
 export const E2E_RULE_META = {
@@ -30,7 +27,7 @@ export const E2E_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path, visits the route, or sends the job tag.",
+        text: "Add an E2E test that calls the endpoint through the typed API client (`client.<group>.<endpoint>`), requests its path with its HTTP method, visits the route, or sends the job tag.",
       },
       {
         safety: "person",
@@ -86,6 +83,7 @@ export type E2eReport = {
 type Target = {
   readonly id: string;
   readonly label: string;
+  readonly way: string;
   readonly file: string;
   readonly covered: boolean;
 };
@@ -246,14 +244,16 @@ function coverageTargets(
       empty("api", `HttpApiEndpoint targets in ${coverage.api.package}`);
     }
     for (const target of found) {
+      const request = [target.method ?? [], target.path].flat().join(" ");
       targets.push({
         id: target.id,
-        label: `${target.id} (${target.path})`,
+        label: `${target.id} (${request})`,
+        way: `calls it or requests ${request}`,
         file: target.file,
         covered:
           (target.member !== undefined && usage.members.has(target.member)) ||
           (target.call !== undefined && usage.calls.has(target.call)) ||
-          pathCovered(target.path, usage.strings, "api"),
+          usage.requests.some((request) => requestCovers(target, request, found)),
       });
     }
   }
@@ -270,8 +270,9 @@ function coverageTargets(
       targets.push({
         id: target.path,
         label: `route ${target.path}`,
+        way: "names its path",
         file: target.file,
-        covered: pathCovered(target.path, usage.strings, "route"),
+        covered: routeCovered(target.path, usage.strings),
       });
     }
   }
@@ -295,6 +296,7 @@ function coverageTargets(
       targets.push({
         id: `${union.export}:${tag}`,
         label: `${union.export} tag "${tag}"`,
+        way: "names it",
         file: found?.file ?? union.package,
         covered: usage.strings.has(tag),
       });
@@ -324,7 +326,7 @@ function judgeCoverage(
             {
               rule: "starship/e2e-uncovered",
               file: target.file,
-              detail: `${target.label} has no E2E test: no *.e2e.test.* file or E2E testkit calls it or names its path.`,
+              detail: `${target.label} has no E2E test: no *.e2e.test.* file, E2E testkit, or helper they import ${target.way}.`,
               meta: E2E_RULE_META["starship/e2e-uncovered"],
             },
           ],
@@ -393,15 +395,8 @@ export function checkE2e(
       warnings,
     };
   }
-  const usage = collectUsage(
-    workspaces.flatMap((workspace) =>
-      ownedFiles(
-        sources,
-        workspace.dir,
-        (relative) => isE2eFile(relative) || isTestkitFile(relative),
-      ),
-    ),
-  );
+  const owned = workspaces.flatMap((workspace) => ownedFiles(sources, workspace.dir, isSourceFile));
+  const usage = collectUsage(e2eSources(root, files, owned));
   const report = coverageTargets(sources, policy, coverage, usage);
   return {
     workspaces: workspaces.length,

@@ -1,4 +1,3 @@
-import { parseSync } from "oxc-parser";
 import type { AstNode } from "../lint/rules/ast.ts";
 import {
   memberName,
@@ -6,25 +5,15 @@ import {
   stringLiteralValue,
   unwrapTypeWrappers,
 } from "../lint/rules/ast.ts";
-import { childNodes, isAstNode, walkAst } from "../lint/rules/branches.ts";
-
-const PATH_PARAM = "\u0000";
-
-export type SourceFile = {
-  readonly file: string;
-  readonly source: string;
-};
-
-export type E2eUsage = {
-  readonly members: ReadonlySet<string>;
-  readonly calls: ReadonlySet<string>;
-  readonly strings: ReadonlySet<string>;
-};
+import { childNodes, walkAst } from "../lint/rules/branches.ts";
+import type { SourceFile } from "./e2e-usage.ts";
+import { parseProgram } from "./e2e-usage.ts";
 
 type ApiTarget = {
   readonly id: string;
   readonly member: string | undefined;
   readonly call: string | undefined;
+  readonly method: string | undefined;
   readonly path: string;
   readonly file: string;
 };
@@ -34,16 +23,16 @@ type RouteTarget = {
   readonly file: string;
 };
 
-const ENDPOINT_METHODS: ReadonlySet<string> = new Set([
-  "get",
-  "query",
-  "post",
-  "put",
-  "patch",
-  "delete",
-  "del",
-  "head",
-  "options",
+const ENDPOINT_METHODS: ReadonlyMap<string, string> = new Map([
+  ["get", "GET"],
+  ["query", "QUERY"],
+  ["post", "POST"],
+  ["put", "PUT"],
+  ["patch", "PATCH"],
+  ["delete", "DELETE"],
+  ["del", "DELETE"],
+  ["head", "HEAD"],
+  ["options", "OPTIONS"],
 ]);
 
 const ROUTE_FACTORIES: ReadonlySet<string> = new Set([
@@ -56,57 +45,6 @@ const ROOT_ROUTES: ReadonlySet<string> = new Set(["__root", "/__root"]);
 
 const EFFECT_MODULE =
   /^(?:effect|effect\/http-api|effect\/unstable\/httpapi|@effect\/platform)(?:\/(HttpApiEndpoint|HttpApiGroup|Schema))?$/;
-
-const ORIGIN = /^[a-z][\d+.a-z-]*:\/\/[^/]*/i;
-
-function parseProgram({ file, source }: SourceFile): AstNode | undefined {
-  const parsed = parseSync(file, source);
-  const program: unknown = parsed.program;
-  return parsed.errors.length > 0 || !isAstNode(program) ? undefined : program;
-}
-
-function templatePattern(node: AstNode): string | undefined {
-  return node.type === "TemplateLiteral"
-    ? (node.quasis ?? [])
-        .map((quasi) => quasi.value?.cooked ?? quasi.value?.raw ?? "")
-        .join(PATH_PARAM)
-    : undefined;
-}
-
-export function collectUsage(files: ReadonlyArray<SourceFile>): E2eUsage {
-  const members = new Set<string>();
-  const calls = new Set<string>();
-  const strings = new Set<string>();
-  for (const file of files) {
-    const program = parseProgram(file);
-    if (program === undefined) {
-      continue;
-    }
-    walkAst(program, (node) => {
-      const text =
-        node.type === "Literal" && typeof node.value === "string"
-          ? node.value
-          : templatePattern(node);
-      if (text !== undefined) {
-        strings.add(text);
-      }
-      const group = node.type === "MemberExpression" ? node.object : undefined;
-      const endpoint = node.type === "MemberExpression" ? memberName(node) : undefined;
-      const groupName = group?.type === "MemberExpression" ? memberName(group) : undefined;
-      if (groupName !== undefined && endpoint !== undefined) {
-        members.add(`${groupName}.${endpoint}`);
-      }
-      const called =
-        node.type === "CallExpression" && node.callee?.type === "MemberExpression"
-          ? memberName(node.callee)
-          : undefined;
-      if (called !== undefined) {
-        calls.add(called);
-      }
-    });
-  }
-  return { members, calls, strings };
-}
 
 function topLevelDeclarators(program: AstNode): ReadonlyArray<AstNode> {
   return childNodes(program).flatMap((statement) => {
@@ -206,14 +144,9 @@ function calleePath(
   return member === undefined || owner === undefined ? undefined : [...owner, member];
 }
 
-function isCallOf(
-  scope: ModuleScope,
-  node: AstNode,
-  module: string,
-  members: ReadonlySet<string>,
-): boolean {
+function calledMember(scope: ModuleScope, node: AstNode, module: string): string | undefined {
   const path = node.type === "CallExpression" ? calleePath(scope, node.callee) : undefined;
-  return path?.length === 2 && path[0] === module && members.has(path[1] ?? "");
+  return path?.length === 2 && path[0] === module ? path[1] : undefined;
 }
 
 function isNameOnly(node: AstNode, parent: AstNode | undefined): boolean {
@@ -247,8 +180,6 @@ function walkReferences(
   });
 }
 
-const MAKE: ReadonlySet<string> = new Set(["make"]);
-
 function isTopLevel(options: AstNode | null | undefined): boolean {
   return (
     options?.type === "ObjectExpression" &&
@@ -266,16 +197,22 @@ function isTopLevel(options: AstNode | null | undefined): boolean {
   );
 }
 
-function endpointArguments(
-  scope: ModuleScope,
-  node: AstNode,
-): ReadonlyArray<AstNode | null> | undefined {
-  if (isCallOf(scope, node, "HttpApiEndpoint", ENDPOINT_METHODS)) {
-    return callArguments(node);
+type EndpointCall = {
+  readonly method: string | undefined;
+  readonly args: ReadonlyArray<AstNode | null>;
+};
+
+function endpointCall(scope: ModuleScope, node: AstNode): EndpointCall | undefined {
+  const method = ENDPOINT_METHODS.get(calledMember(scope, node, "HttpApiEndpoint") ?? "");
+  if (method !== undefined) {
+    return { method, args: callArguments(node) };
   }
   const inner = node.type === "CallExpression" ? unwrapTypeWrappers(node.callee) : undefined;
-  return inner !== undefined && isCallOf(scope, inner, "HttpApiEndpoint", MAKE)
-    ? callArguments(node)
+  return inner !== undefined && calledMember(scope, inner, "HttpApiEndpoint") === "make"
+    ? {
+        method: stringOf(scope, unwrapTypeWrappers(callArguments(inner)[0]))?.toUpperCase(),
+        args: callArguments(node),
+      }
     : undefined;
 }
 
@@ -284,7 +221,7 @@ function chainedGroup(scope: ModuleScope, call: AstNode): AstNode | undefined {
   let current: AstNode | undefined = call;
   while (current !== undefined && !seen.has(current)) {
     seen.add(current);
-    if (isCallOf(scope, current, "HttpApiGroup", MAKE)) {
+    if (calledMember(scope, current, "HttpApiGroup") === "make") {
       return current;
     }
     const next: AstNode | null | undefined =
@@ -348,10 +285,10 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
     const fallback = groups.length === 1 ? first : NO_GROUP;
     const targets: Array<ApiTarget> = [];
     walkAst(scope.program, (node) => {
-      const args = endpointArguments(scope, node);
-      const name = args === undefined ? undefined : stringOf(scope, args[0]);
-      const path = args === undefined ? undefined : stringOf(scope, args[1]);
-      if (name === undefined || path === undefined) {
+      const endpoint = endpointCall(scope, node);
+      const name = stringOf(scope, endpoint?.args[0]);
+      const path = stringOf(scope, endpoint?.args[1]);
+      if (endpoint === undefined || name === undefined || path === undefined) {
         return;
       }
       const owners = groups.filter(({ members }) => members.has(node));
@@ -360,6 +297,7 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
           id: group === undefined ? name : `${group}.${name}`,
           member: group === undefined || topLevel ? undefined : `${group}.${name}`,
           call: topLevel ? name : undefined,
+          method: endpoint.method,
           path,
           file: file.file,
         });
@@ -391,14 +329,13 @@ export function routeTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<Ro
   });
 }
 
-const TAGGED_STRUCT: ReadonlySet<string> = new Set(["TaggedStruct"]);
-
 function unionTags(scope: ModuleScope, root: AstNode): ReadonlyArray<string> {
   const tags = new Set<string>();
   walkReferences(scope, root, new Set(), (node) => {
-    const tag = isCallOf(scope, node, "Schema", TAGGED_STRUCT)
-      ? stringOf(scope, callArguments(node)[0])
-      : undefined;
+    const tag =
+      calledMember(scope, node, "Schema") === "TaggedStruct"
+        ? stringOf(scope, callArguments(node)[0])
+        : undefined;
     if (tag !== undefined) {
       tags.add(tag);
     }
@@ -418,56 +355,4 @@ export function unionTargets(
     }
   }
   return undefined;
-}
-
-function pathSegments(path: string): ReadonlyArray<string> | undefined {
-  const bare = path.split(/[?#]/)[0] ?? "";
-  const local = bare.replace(ORIGIN, "");
-  const rooted = local.startsWith(`${PATH_PARAM}/`) ? local.slice(PATH_PARAM.length) : local;
-  if (!rooted.startsWith("/")) {
-    return undefined;
-  }
-  return rooted.replace(/\/+$/, "").split("/").slice(1);
-}
-
-function routeSegments(path: string): ReadonlyArray<string> | undefined {
-  return pathSegments(path)
-    ?.filter((segment) => !segment.startsWith("_") && !/^\(.*\)$/.test(segment))
-    .map((segment) => (segment.length > 1 ? segment.replace(/_$/, "") : segment));
-}
-
-const isSplat = (segment: string): boolean => segment === "$" || segment === "*";
-
-const isParam = (segment: string): boolean =>
-  segment.length > 1 && (segment.startsWith(":") || segment.startsWith("$"));
-
-function segmentsMatch(target: ReadonlyArray<string>, used: ReadonlyArray<string>): boolean {
-  for (const [index, segment] of target.entries()) {
-    if (isSplat(segment) && index === target.length - 1) {
-      return used.length >= index;
-    }
-    const actual = used[index];
-    if (actual === undefined || !(isParam(segment) ? actual.length > 0 : actual === segment)) {
-      return false;
-    }
-  }
-  return used.length === target.length;
-}
-
-export function pathCovered(
-  target: string,
-  strings: ReadonlySet<string>,
-  kind: "api" | "route",
-): boolean {
-  const wanted = kind === "route" ? routeSegments(target) : pathSegments(target);
-  if (wanted === undefined) {
-    return false;
-  }
-  for (const text of strings) {
-    const used = pathSegments(text);
-    if (used !== undefined && segmentsMatch(wanted, used)) {
-      return true;
-    }
-  }
-  return false;
 }

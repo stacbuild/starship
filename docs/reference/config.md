@@ -557,7 +557,7 @@ workspace that cannot run E2E tests yet opt out explicitly with
 | :--- | :--- | :--- |
 | `workspaces` | required | The E2E workspaces, by package name. |
 | `allowImports` | `[]` | Module patterns an E2E file may import from the database package, for seeding fixtures, such as `@acme/db/schema/*`. |
-| `coverage` | off | `false`, or the targets the `e2e` check step requires an E2E file to reach. |
+| `coverage` | off | `false`, or the targets the `e2e` check step requires an E2E file, testkit, or imported helper to reach. |
 | `disabled`, `why` | none | Explicit opt-out instead of `workspaces`, explaining why the repository has no E2E suite. |
 
 Lint runs these rules on every file of an E2E workspace, with `starship/no-real-timers-in-tests`
@@ -577,8 +577,10 @@ The `e2e` step of `starship check` runs whenever `Starship.e2e()` is in `packs`,
 included. It reports a `--retries`, `--retry`, `--rerun-each`, or `--repeat-each` flag with a
 value other than `0` (or `1` for `--repeat-each`) in an E2E workspace's `package.json` scripts
 (`starship/e2e-no-retries`). With a `coverage` object it fails if a configured `api`, `routes`, or
-`unions` target discovers zero targets, and fails on every target no E2E file or E2E testkit reaches
-(`starship/e2e-uncovered`):
+`unions` target discovers zero targets, and fails on every target no scanned file reaches
+(`starship/e2e-uncovered`). The scanned files are the `*.e2e.test.*` files and testkits of the E2E
+workspaces, and every module of those workspaces that they import, except `*.config.*` files. A
+helper such as `tooling/e2e/src/client.ts` counts without a `*.testkit.ts` name:
 
 | Field | Targets | Target id |
 | :--- | :--- | :--- |
@@ -586,14 +588,39 @@ value other than `0` (or `1` for `--repeat-each`) in an E2E workspace's `package
 | `routes` | Every `createFileRoute("<path>")` under `dir` (default `src/routes`) in the package | the route path |
 | `unions` | The tags of the `Schema.TaggedStruct` members of the named module-level export (resolving `Schema` aliases), such as a queue job union; opt-in, since a browser cannot reach them | `<export>:<tag>` |
 
-An API target counts as reached when an E2E file or E2E testkit holds a typed client call chain
-ending in `<group>.<endpoint>` (for a group made with `{ topLevel: true }`, any call ending in
-`.<endpoint>(...)`, such as `client.health()`), or a string or template literal that matches its
-path (`:param` and `$param` match one segment, and the query string is ignored); a route target,
-when a literal matches its path; a union tag, when a string literal equals it. `exempt` lists
-target ids left out on purpose, each with its `why`; an entry whose target is gone or already
-covered fails as `starship/e2e-stale-exempt`. Without `coverage`, or with `coverage: false`, the
-step skips the targets.
+An API target counts as reached when a scanned file holds one of these:
+
+- A typed client call chain ending in `<group>.<endpoint>`, or, for a group made with
+  `{ topLevel: true }`, any call ending in `.<endpoint>(...)`, such as `client.health()`.
+- A request with the endpoint's HTTP method and a path that matches it. `GET /api/items/:id` does not
+  cover `DELETE /api/items/:id`.
+
+These calls are requests:
+
+| Call | Method |
+| :--- | :--- |
+| `request.post(path)`, `api.del(path)`, and any other call named after a method | the name |
+| `fetch(path, options)`, `new Request(path, options)`, `request`, `axios`, `ky`, `ofetch`, and `$fetch` | `options.method`, or `GET` without one |
+| `page.goto(path)`, `app.open(path)`, `visit`, `navigate`, and `new EventSource(path)` | `GET` |
+| Any call with an upper-case method argument, such as `loft.answered("DELETE", path)` | that argument |
+| An object with `method` and `url`, `path`, `pathname`, or `href` | its `method` |
+| `route(path)`, `waitForRequest(path)`, and `waitForResponse(path)` | unknown, or the one method that a predicate names |
+| A call of a function in a scanned file that passes its parameter to a request | the method of that request |
+
+A request whose method is unknown, such as `fetch(path, init)` with a computed `init`, covers an
+endpoint only when no endpoint with another method matches the path. A string that no request uses,
+such as `expect(link).toBe("/api/items/1")`, covers no API target. The step follows `const` strings,
+object members, `for...of` lists, and functions that return a path, but not a `let` or a value
+computed at run time. A helper outside the E2E workspace needs the method as an argument.
+
+A route target counts as reached when any string in a scanned file matches its path; a union tag, when
+a string equals it. In a path, `:param` and `$param` match one segment, the query string is ignored,
+and so is a leading origin, `**`, or dynamic value: `**/api/items/*`, `${base}/api/items/${id}`, and
+`base + "/api/items/" + id` all match `/api/items/:id`.
+
+`exempt` lists target ids left out on purpose, each with its `why`; an entry whose target is gone or
+already covered fails as `starship/e2e-stale-exempt`. Without `coverage`, or with `coverage: false`,
+the step skips the targets.
 
 The step reads files and never runs a browser, so a pass prints
 `80/80 target(s) declared, not run (0 exempt)`. It also warns with `starship/e2e-not-in-ci`, without
