@@ -9,6 +9,8 @@ import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
+import type { OwnershipAnswer } from "./engine/ownership-answers.ts";
+import { askOwnership } from "./ownership-only.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { writeSchemaMistakes } from "./schema-mistakes.ts";
@@ -19,6 +21,8 @@ import type { OracleIo } from "./streams.ts";
 import { describeError, processIo } from "./streams.ts";
 
 export { declarativeBindings } from "./declarative.ts";
+export { ORACLE_USAGE, parseOracleArgs } from "./runner-args.ts";
+export type { OracleCliOptions, ParsedOracleArgs } from "./runner-args.ts";
 export { discoverOracleFiles } from "./package-files.ts";
 export type { OracleSignal, OracleSignals } from "./signals.ts";
 export type { OracleIo } from "./streams.ts";
@@ -34,6 +38,7 @@ export type RunOracleOptions = {
   readonly json?: boolean;
   readonly allowGaps?: boolean;
   readonly strictOwnership?: boolean;
+  readonly ownershipOnly?: boolean;
   readonly strictPackages?: ReadonlyMap<string, StrictOwnership>;
   readonly sqlitePackages?: ReadonlyArray<string>;
   readonly authored?: string;
@@ -89,6 +94,7 @@ export type OraclePackageReport = {
   readonly mutants: number;
   readonly killed: number;
   readonly typeErrors: number;
+  readonly ownershipOnly: boolean;
   readonly strictOwnership: boolean;
   readonly strictExclude: ReadonlyArray<string>;
   readonly unowned: number;
@@ -104,66 +110,6 @@ export type OracleRunResult = {
   readonly exitCode: number;
   readonly packages: ReadonlyArray<OraclePackageReport>;
 };
-
-export type OracleCliOptions = {
-  targets: Array<string>;
-  json: boolean;
-  allowGaps: boolean;
-  strictOwnership: boolean;
-  exhaustive: boolean;
-  cache: boolean;
-  authored?: string;
-  only?: string;
-  seed?: string;
-  contexts?: number;
-  testTimeout?: number;
-  envPrefix?: string;
-  sources?: Array<string>;
-  out?: string;
-};
-
-type FlagValue = {
-  readonly flag: string;
-  readonly value: string | undefined;
-  readonly next: number;
-};
-
-export type ParsedOracleArgs =
-  | { readonly kind: "run"; readonly options: OracleCliOptions }
-  | { readonly kind: "help" }
-  | { readonly kind: "docs" }
-  | { readonly kind: "invalid"; readonly error: string };
-
-export const ORACLE_USAGE = [
-  "Usage: starship oracle [package...] [options]",
-  "",
-  "Runs every *.oracle.test.ts file of each package through the gap check of @tanstack/oracles,",
-  "on Starship's Bun engine, and fails on a failing, skipped, or unloaded baseline oracle file,",
-  "calibration, or declared state, and on any gap. Without a package it checks the package that",
-  "holds the working directory, or every workspace package from the workspace root.",
-  "",
-  "`starship oracle lock` writes every law into the Starship.oracle({ lock }) file, which",
-  "`starship check` compares with the oracle files. Run it only with explicit user approval.",
-  "",
-  "Options:",
-  "  --allow-gaps          Report gaps without failing (exploration only)",
-  "  --strict-ownership    Also fail on any mutant in a function no oracle owns, in every",
-  "                        package (Starship.oracle({ strict }) turns it on per package)",
-  "  --json                Print one JSON report instead of the oracle-gaps stream",
-  "  --authored <dir>      Authored mutants (oracle-gaps --mutants)",
-  "  --only <id,id>        Run only these mutants (a partial run)",
-  "  --seed <n>            Campaign seed (default 1)",
-  "  --contexts <n>        Worker threads of the engine (default one per CPU, from 2 to 16)",
-  "  --test-timeout <ms>   Time limit per test, for the baseline and every mutant",
-  "  --env-prefix <name>   Prefix of the replay variables, as configureOracles sets it (default ORACLE)",
-  "  --source <a,b>        Sources to mutate, relative to the package (default: every production",
-  "                        file under src/ and every file an owns entry names)",
-  "  --out <dir>           Directory for the oracle-gaps reports",
-  "  --exhaustive          Run every test that can reach a mutant, without a shortcut or a stop at",
-  "                        the first rejection (a check of the engine itself)",
-  "  --no-cache            Judge every package, also one that did not change since it last passed",
-  "  --docs                Print the directory of the @tanstack/oracles reference docs",
-].join("\n");
 
 const DEFAULT_SEED = "1";
 
@@ -213,30 +159,9 @@ export const SETUP_ERROR_HINT =
 
 const UNDECIDED_OUTCOMES = new Set(["indeterminate", "timeout"]);
 
-const VALUE_FLAGS = new Set([
-  "--authored",
-  "--only",
-  "--seed",
-  "--contexts",
-  "--test-timeout",
-  "--env-prefix",
-  "--source",
-  "--out",
-]);
-
-const BOOLEAN_FLAGS = new Set([
-  "--allow-gaps",
-  "--strict-ownership",
-  "--json",
-  "--exhaustive",
-  "--no-cache",
-]);
-
 const PROBLEM_LINE = /^(?:refused: |fix: |oracle-gaps: error )/;
 
 const REPLAY_LINE = /^(\s*)(replay|Replay|Rerun): (.*)$/;
-
-const ENV_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const BaselineEntry = Schema.Struct({
   file: Schema.String,
@@ -734,6 +659,7 @@ function emptyReport(
     mutants: 0,
     killed: 0,
     typeErrors: 0,
+    ownershipOnly: false,
     strictOwnership: false,
     strictExclude: [],
     unowned: 0,
@@ -890,11 +816,27 @@ function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): O
   });
 }
 
+const NO_SOURCES =
+  "no source to mutate: keep production code under src/, declare owns: ['lib/x.ts#fn'] on each oracleProperty, or pass --source";
+
+function unownedProblem(
+  options: RunOracleOptions,
+  { lastResort }: Strictness,
+  { unowned, functions }: OracleOwnership,
+): string {
+  const owed = `${unowned} mutant(s) in functions no oracle owns: ${functions.join(", ")}. Own each with an owns entry`;
+  return options.strictOwnership === true
+    ? `--strict-ownership: ${owed}, or remove the dead code`
+    : `strict ownership (Starship.oracle strict in starship.config.ts): ${owed}, remove the dead code, or add its file ${lastResort}`;
+}
+
+type PlannedReport = { readonly kind: "report"; readonly report: OraclePackageReport };
+
 type PlannedCheck =
   | { readonly kind: "check"; readonly target: PackageTarget; readonly check: PreparedCheck }
-  | { readonly kind: "report"; readonly report: OraclePackageReport };
+  | PlannedReport;
 
-function ends(report: OraclePackageReport): PlannedCheck {
+function ends(report: OraclePackageReport): PlannedReport {
   return { kind: "report", report };
 }
 
@@ -914,9 +856,7 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
     return ends(
       emptyReport(target, "refused", 2, {
         oracleFiles,
-        problems: [
-          "no source to mutate: keep production code under src/, declare owns: ['lib/x.ts#fn'] on each oracleProperty, or pass --source",
-        ],
+        problems: [NO_SOURCES],
       }),
     );
   }
@@ -1101,11 +1041,7 @@ function judge(
   }
   const strict = strictness.strict && ownership.unowned > 0;
   if (strict) {
-    problems.push(
-      options.strictOwnership === true
-        ? `--strict-ownership: ${ownership.unowned} mutant(s) in functions no oracle owns: ${ownership.functions.join(", ")}. Own each with an owns entry, or remove the dead code`
-        : `strict ownership (Starship.oracle strict in starship.config.ts): ${ownership.unowned} mutant(s) in functions no oracle owns: ${ownership.functions.join(", ")}. Own each with an owns entry, remove the dead code, or add its file ${strictness.lastResort}`,
-    );
+    problems.push(unownedProblem(options, strictness, ownership));
   }
   const failed =
     failures.length > 0 ||
@@ -1137,10 +1073,13 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   const totals =
     report.oracleFiles.length === 0
       ? `no *.oracle.test.ts files, ${report.sources.length} production file(s) no oracle owns`
-      : `${report.oracleFiles.length} oracle file(s), ${report.mutants} mutant(s), ${report.killed} killed${rejected}, ${report.gaps.length} gap(s), ${report.unowned} unowned${excluded}`;
+      : report.ownershipOnly
+        ? `${report.oracleFiles.length} oracle file(s), ${report.sources.length} source file(s), ${report.unowned} unowned${excluded}`
+        : `${report.oracleFiles.length} oracle file(s), ${report.mutants} mutant(s), ${report.killed} killed${rejected}, ${report.gaps.length} gap(s), ${report.unowned} unowned${excluded}`;
   if (report.status === "passed" || report.status === "failed") {
     const notes = [
       ...(report.strictOwnership ? ["strict ownership"] : []),
+      ...(report.ownershipOnly ? ["ownership only, no test or mutant ran"] : []),
       ...(report.partial ? ["partial run (--only)"] : []),
       ...(report.reused ? ["unchanged since an earlier run"] : []),
       ...(report.gaps.length > 0 && report.exitCode === 0 ? ["gaps allowed (--allow-gaps)"] : []),
@@ -1191,6 +1130,107 @@ function uniqueSlug(slug: string, used: Set<string>): string {
   return candidate;
 }
 
+type AskedPackage = {
+  readonly kind: "ask";
+  readonly target: PackageTarget;
+  readonly oracleFiles: ReadonlyArray<string>;
+  readonly sources: ReadonlyArray<string>;
+};
+
+type PlannedOwnership = AskedPackage | PlannedReport;
+
+function planOwnership(options: RunOracleOptions, target: PackageTarget): PlannedOwnership {
+  if (target.problem !== undefined) {
+    return ends(emptyReport(target, "refused", 2, { problems: [target.problem] }));
+  }
+  if (!strictnessOf(options, target).strict) {
+    return ends(emptyReport(target, "skipped", 0));
+  }
+  const oracleFiles = discoverOracleFiles(target.dir);
+  if (oracleFiles.length === 0) {
+    return ends(withoutOracleFiles(options, target));
+  }
+  const sources = defaultSources(target.dir, oracleFiles);
+  if (sources.length === 0) {
+    return ends(emptyReport(target, "refused", 2, { oracleFiles, problems: [NO_SOURCES] }));
+  }
+  writeSchemaMistakes(target.dir, sources);
+  return { kind: "ask", target, oracleFiles, sources };
+}
+
+function ownershipReport(
+  options: RunOracleOptions,
+  { target, oracleFiles, sources }: AskedPackage,
+  answer: OwnershipAnswer,
+): OraclePackageReport {
+  const strictness = strictnessOf(options, target);
+  const shared = {
+    oracleFiles,
+    sources,
+    strictOwnership: true,
+    strictExclude: strictness.exclude,
+  };
+  switch (answer.kind) {
+    case "refused":
+      return emptyReport(target, "refused", 2, {
+        ...shared,
+        problems: [`refused: ${answer.cause}`, `fix: ${answer.fix}`],
+      });
+    case "failed":
+      return emptyReport(target, "error", 3, { ...shared, problems: [answer.error] });
+    case "found": {
+      const ownership = unownedMutants(
+        { baseline: [], results: answer.unowned },
+        declarativeSetFor(target.dir, sources),
+        strictness.exclude,
+      );
+      const failed = ownership.unowned > 0;
+      return emptyReport(target, failed ? "failed" : "passed", failed ? 1 : 0, {
+        ...shared,
+        unowned: ownership.unowned,
+        excludedUnowned: ownership.excluded,
+        unownedFunctions: ownership.functions,
+        problems: failed ? [unownedProblem(options, strictness, ownership)] : [],
+      });
+    }
+  }
+}
+
+async function ownershipReports(
+  options: RunOracleOptions,
+  targets: ReadonlyArray<PackageTarget>,
+  signals: SignalRelay,
+): Promise<ReadonlyArray<OraclePackageReport>> {
+  const planned = targets.map((target) => planOwnership(options, target));
+  const asked = planned.flatMap((plan) => (plan.kind === "ask" ? [plan] : []));
+  const answers = await askOwnership(
+    asked.map(({ target, oracleFiles, sources }) => ({
+      directory: target.dir,
+      oracleFiles,
+      sources,
+    })),
+    { bun: options.bun ?? process.execPath, cwd: resolve(options.cwd), signals },
+  );
+  if (signals.received() !== undefined) {
+    return [];
+  }
+  const answered = new Map(
+    asked.flatMap((plan, index) => {
+      const answer = answers[index];
+      return answer === undefined ? [] : [[plan.target, ownershipReport(options, plan, answer)]];
+    }),
+  );
+  return planned
+    .flatMap((plan) => (plan.kind === "report" ? plan.report : (answered.get(plan.target) ?? [])))
+    .map((report) => ({ ...report, ownershipOnly: true }));
+}
+
+function nothingChecked({ ownershipOnly }: RunOracleOptions): string {
+  return ownershipOnly === true
+    ? "starship oracle: no package has strict ownership, nothing to check\n"
+    : "starship oracle: no *.oracle.test.ts files found, nothing to check\n";
+}
+
 export async function runOracle(options: RunOracleOptions): Promise<OracleRunResult> {
   const io = options.io ?? processIo;
   const cwd = resolve(options.cwd);
@@ -1203,7 +1243,18 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
   const relay = createRelay(options.signals ?? processSignals);
   const packages: Array<OraclePackageReport> = [];
   const used = new Set<string>();
-  try {
+  const add = (report: OraclePackageReport, isAnnounced: boolean): void => {
+    packages.push(report);
+    if (options.json !== true && (report.status !== "skipped" || isAnnounced)) {
+      io.stdout(renderOracleReport(report, cwd));
+    }
+  };
+  const checkOwnership = async (): Promise<void> => {
+    for (const report of await ownershipReports(options, targets, relay)) {
+      add(report, false);
+    }
+  };
+  const checkMutants = async (): Promise<void> => {
     const announceSkips = (options.targets ?? []).length > 0 || targets.length === 1;
     const planned = targets.map((target) =>
       planCheck(options, target, join(outRoot(), uniqueSlug(slugOf(target, cwd), used))),
@@ -1217,14 +1268,14 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
         plan.kind === "report"
           ? plan.report
           : reportOn(options, plan.target, plan.check, await answers.to(plan.check));
-      packages.push(report);
-      if (options.json !== true && (report.status !== "skipped" || announceSkips)) {
-        io.stdout(renderOracleReport(report, cwd));
-      }
+      add(report, announceSkips);
     }
     if (relay.received() === undefined) {
       await answers.finish();
     }
+  };
+  try {
+    await (options.ownershipOnly === true ? checkOwnership() : checkMutants());
   } finally {
     relay.dispose();
   }
@@ -1234,136 +1285,7 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
   if (options.json === true) {
     io.stdout(`${JSON.stringify({ exitCode, packages }, null, 2)}\n`);
   } else if (packages.length > 0 && packages.every((report) => report.status === "skipped")) {
-    io.stdout("starship oracle: no *.oracle.test.ts files found, nothing to check\n");
+    io.stdout(nothingChecked(options));
   }
   return { exitCode, packages };
-}
-
-function flagValue(args: ReadonlyArray<string>, index: number): FlagValue {
-  const arg = args[index] ?? "";
-  const equals = arg.indexOf("=");
-  if (arg.startsWith("--") && equals !== -1) {
-    return { flag: arg.slice(0, equals), value: arg.slice(equals + 1), next: index + 1 };
-  }
-  if (VALUE_FLAGS.has(arg)) {
-    return { flag: arg, value: args[index + 1], next: index + 2 };
-  }
-  return { flag: arg, value: undefined, next: index + 1 };
-}
-
-type Collected =
-  | {
-      readonly kind: "flags";
-      readonly targets: Array<string>;
-      readonly values: ReadonlyMap<string, string>;
-      readonly flags: ReadonlySet<string>;
-    }
-  | Exclude<ParsedOracleArgs, { readonly kind: "run" }>;
-
-function collectArgs(args: ReadonlyArray<string>): Collected {
-  const targets: Array<string> = [];
-  const values = new Map<string, string>();
-  const flags = new Set<string>();
-  let index = 0;
-  while (index < args.length) {
-    const { flag, value, next } = flagValue(args, index);
-    index = next;
-    if (flag === "--help" || flag === "-h") {
-      return { kind: "help" };
-    }
-    if (flag === "--docs") {
-      return { kind: "docs" };
-    }
-    if (BOOLEAN_FLAGS.has(flag)) {
-      if (value !== undefined) {
-        return { kind: "invalid", error: `${flag} takes no value` };
-      }
-      flags.add(flag);
-    } else if (VALUE_FLAGS.has(flag)) {
-      if (value === undefined || value.length === 0) {
-        return { kind: "invalid", error: `${flag} needs a value` };
-      }
-      values.set(flag, value);
-    } else if (flag.startsWith("-")) {
-      return { kind: "invalid", error: `Unknown option: ${flag}` };
-    } else {
-      targets.push(flag);
-    }
-  }
-  return { kind: "flags", targets, values, flags };
-}
-
-function positive(name: string, value: string | undefined): string | undefined {
-  return value !== undefined && !/^[1-9]\d*$/.test(value)
-    ? `${name} must be a positive whole number, not "${value}"`
-    : undefined;
-}
-
-export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
-  const collected = collectArgs(args);
-  if (collected.kind !== "flags") {
-    return collected;
-  }
-  const { targets, values, flags } = collected;
-  const seed = values.get("--seed");
-  if (seed !== undefined && !/^-?\d+$/.test(seed)) {
-    return { kind: "invalid", error: `--seed must be an integer, not "${seed}"` };
-  }
-  const contexts = values.get("--contexts");
-  const testTimeout = values.get("--test-timeout");
-  const count = positive("--contexts", contexts) ?? positive("--test-timeout", testTimeout);
-  if (count !== undefined) {
-    return { kind: "invalid", error: count };
-  }
-  const envPrefix = values.get("--env-prefix");
-  if (envPrefix !== undefined && !ENV_PREFIX.test(envPrefix)) {
-    return {
-      kind: "invalid",
-      error: `--env-prefix must be an environment variable prefix such as ORACLE, not "${envPrefix}"`,
-    };
-  }
-  const source = values.get("--source");
-  const sources = source?.split(",").map((part) => part.trim());
-  if (sources?.some((part) => part.length === 0) === true) {
-    return {
-      kind: "invalid",
-      error: `--source names an empty file in "${source ?? ""}": separate the files with single commas, such as --source src/a.ts,src/b.ts`,
-    };
-  }
-  const options: OracleCliOptions = {
-    targets,
-    json: flags.has("--json"),
-    allowGaps: flags.has("--allow-gaps"),
-    strictOwnership: flags.has("--strict-ownership"),
-    exhaustive: flags.has("--exhaustive"),
-    cache: !flags.has("--no-cache"),
-  };
-  const authored = values.get("--authored");
-  if (authored !== undefined) {
-    options.authored = authored;
-  }
-  const only = values.get("--only");
-  if (only !== undefined) {
-    options.only = only;
-  }
-  if (seed !== undefined) {
-    options.seed = seed;
-  }
-  if (contexts !== undefined) {
-    options.contexts = Number(contexts);
-  }
-  if (testTimeout !== undefined) {
-    options.testTimeout = Number(testTimeout);
-  }
-  if (envPrefix !== undefined) {
-    options.envPrefix = envPrefix;
-  }
-  if (sources !== undefined) {
-    options.sources = sources;
-  }
-  const out = values.get("--out");
-  if (out !== undefined) {
-    options.out = out;
-  }
-  return { kind: "run", options };
 }

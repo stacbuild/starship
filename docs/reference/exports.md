@@ -108,7 +108,7 @@ extends, and with `Starship.effect()` it also requires the Effect plugin.
 | `@stacbuild/starship/oracle/lint` | `createOracleJsPlugin`, `ORACLE_RULES`, and `ORACLE_RULE_META`. `starship lint` loads the plugin automatically when `Starship.oracle()` is in `packs`. |
 | `@stacbuild/starship/oracle/plugin` | The oracle Oxlint JS plugin module that `createOracleJsPlugin` points at, including `oracle/law-readability`, `oracle/no-redundant-callee-law`, and `oracle/no-sibling-law-sprawl`. |
 | `@stacbuild/starship/oracle/files` | The test-file grammar from `core` that the runner and the oracle lint rules share: the globs, `TEST_KINDS`, `testKindOf`, the classifiers, `isSourceFile`, `isDeclarationFile`, and `SOURCE_EXTENSIONS`. |
-| `@stacbuild/starship/oracle/engine/compile`, `/main`, `/package`, `/worker`, `/owners`, `/framework`, `/vitest` | The files `starship oracle` compiles [the Bun engine](cli.md#the-bun-engine) from. They are subpaths so that Starship finds its own files, and they have no types. Do not import them. |
+| `@stacbuild/starship/oracle/engine/compile`, `/main`, `/package`, `/worker`, `/owners`, `/framework`, `/vitest`, `/static-ownership` | The files `starship oracle` compiles [the Bun engine](cli.md#the-bun-engine) from, and the program that `starship oracle --ownership-only` runs. They are subpaths so that Starship finds its own files, and they have no types. Do not import them. |
 
 The package holds its own patched copy of `@tanstack/oracles`, so a repository installs neither that
 package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/oracle/route`, and

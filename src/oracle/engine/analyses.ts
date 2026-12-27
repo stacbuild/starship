@@ -1,5 +1,5 @@
 import { messageOf } from "./error-text.ts";
-import type { FoundOwners, OwnersReply, OwnersRequest, PackageOwners } from "./ownership.ts";
+import type { FoundOwners, OwnersReply, OwnersRequest, PackageOwners } from "./owners-request.ts";
 import type { PackageAnswer } from "./package-messages.ts";
 import type { TypeProject } from "./type-errors.ts";
 import { findTypeErrors } from "./type-errors.ts";

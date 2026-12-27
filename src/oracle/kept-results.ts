@@ -11,8 +11,8 @@ import { isAbsolute, join, relative } from "node:path";
 import { Option, Schema } from "effect";
 import type { OracleCache } from "./oracle-cache.ts";
 import { removeUnused } from "./oracle-cache.ts";
+import { digestOf, sha256 } from "./digests.ts";
 import type { InputParts, PackageInputs } from "./package-inputs.ts";
-import { digestOf, sha256 } from "./package-inputs.ts";
 
 type ResultPlace = {
   readonly root: string;

@@ -1,7 +1,7 @@
 import type { CaseTable } from "./case-table.ts";
 import type { PackageCheck } from "./checks.ts";
 import type { Bundle, PackageSetup, Task, TaskReply } from "./messages.ts";
-import type { OwnersReply, OwnersRequest } from "./ownership.ts";
+import type { OwnersReply, OwnersRequest } from "./owners-request.ts";
 import type { TimeLimit } from "./scheduler.ts";
 import type { TypeErrors, TypeProject } from "./type-errors.ts";
 

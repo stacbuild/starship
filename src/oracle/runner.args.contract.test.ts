@@ -58,6 +58,21 @@ describe("starship oracle arguments", () => {
     });
   });
 
+  test("takes --ownership-only with targets, --json, and --strict-ownership, and no option of a mutation run", () => {
+    expect(
+      parseOracleArgs(["packages/a", "--ownership-only", "--json", "--strict-ownership"]),
+    ).toMatchObject({
+      kind: "run",
+      options: { targets: ["packages/a"], ownershipOnly: true, json: true, strictOwnership: true },
+    });
+    for (const args of [["--only=src/a.ts:M1"], ["--source", "src/a.ts"], ["--allow-gaps"]]) {
+      expect(parseOracleArgs(["--ownership-only", ...args])).toEqual({
+        kind: "invalid",
+        error: `--ownership-only runs no mutant, so it takes no ${args[0]?.split("=")[0]}`,
+      });
+    }
+  });
+
   test("no longer takes the retired options", () => {
     for (const flag of ["--engine", "--config", "--daemon", "--stop-daemon", "--recheck"]) {
       expect(parseOracleArgs([flag])).toEqual({

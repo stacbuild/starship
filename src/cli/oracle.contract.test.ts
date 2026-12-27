@@ -8,7 +8,13 @@ import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import { shareEngine, testEnv } from "../oracle/runner.testkit.ts";
-import { checkSetup, oracleStrictPackages, runCheck, runOracleCommand } from "./index.ts";
+import {
+  checkSetup,
+  oracleStrictPackages,
+  runCheck,
+  runCheckCommand,
+  runOracleCommand,
+} from "./index.ts";
 import { ownershipWaiversOf } from "./strict-ownership.ts";
 
 const CONFIG_MODULE = join(import.meta.dir, "../lint/config.ts");
@@ -601,6 +607,27 @@ function strictEntries(root: string): ReadonlyArray<readonly [string, unknown]> 
     : [["failure", Result.isFailure(resolved) ? resolved.failure : ""]];
 }
 
+const checkFast = async (root: string) => {
+  linkModules(root);
+  const captured: Captured = { stdout: [], stderr: [] };
+  const calls: Array<string> = [];
+  const passes = (step: string) => async () => {
+    calls.push(step);
+    return 0;
+  };
+  await runCheckCommand(["--fast"], root, {
+    io: io(captured),
+    checkSkills: false,
+    runTypecheckStep: passes("typecheck"),
+    runFormatStep: passes("format"),
+    runLintStep: passes("lint"),
+    runOracleStep: passes("oracle"),
+  });
+  expect(calls).toEqual(["typecheck", "format", "lint"]);
+  const text = captured.stdout.join("");
+  return text.slice(text.indexOf("$ starship oracle --ownership-only"));
+};
+
 describe("strict ownership from starship.config.ts", () => {
   test("owns shared, domain, and vendor packages by kind, opts platform packages in by strict rule, and leaves out only adapters that pass both the I/O and branch locks, plus active ownership waivers", () => {
     const root = strictRepo(STRICT_CONFIG, {
@@ -828,4 +855,26 @@ describe("strict ownership from starship.config.ts", () => {
       ],
     });
   }, 45_000);
+
+  test("fails starship check --fast on a function or file no oracle owns, without an engine or a test run, and passes once a waiver covers it", async () => {
+    const files = {
+      "packages/orders/src/adult.ts": SENIOR_ADULT,
+      "packages/orders/src/adult.oracle.test.ts": GOOD_ORACLE,
+      "packages/model/src/money.ts": STOWAWAY,
+    };
+    const failed = await checkFast(strictRepo(STRICT_CONFIG, files));
+    expect(failed).toContain("✗ starship oracle @example/orders: failed");
+    expect(failed).toContain("no oracle owns: src/adult.ts#isSenior.");
+    expect(failed).toContain("so no oracle owns src/money.ts.");
+    expect(failed).toContain("to the waiveOwnership of a temporary sunsets.yaml entry");
+
+    const waived = await checkFast(
+      strictRepo(STRICT_CONFIG, {
+        ...files,
+        "sunsets.yaml": waivingOwnership("packages/orders/src/adult.ts", "packages/model"),
+      }),
+    );
+    expect(waived).toContain("✓ starship oracle @example/orders: passed");
+    expect(waived).not.toContain("✗ starship oracle");
+  });
 });

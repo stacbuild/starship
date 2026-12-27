@@ -31,13 +31,8 @@ import { instrumentPackage } from "./instrumenting.ts";
 import { createJudge } from "./judging.ts";
 import type { Bundle } from "./messages.ts";
 import type { Owners } from "./ownership.ts";
-import {
-  namesFunctions,
-  ownersIn,
-  ownersOfFiles,
-  ownersRequest,
-  wholeFileOwners,
-} from "./ownership.ts";
+import { ownersIn, ownersOfFiles, wholeFileOwners } from "./ownership.ts";
+import { namesFunctions, ownersRequest } from "./owners-request.ts";
 import type { PackageClient } from "./package-client.ts";
 import { isRefusal } from "./refusals.ts";
 import { writeReport } from "./report.ts";

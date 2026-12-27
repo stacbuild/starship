@@ -1,11 +1,13 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Option, Schema } from "effect";
+import { digestOf, sha256 } from "./digests.ts";
 import { FRAMEWORK_OWNER, starshipKey, starshipPackageRoot } from "./engine/build.ts";
-import { findInstalledModulesFor } from "./engine/installed-imports.ts";
+import { findRunModules } from "./engine/installed-imports.ts";
 import type { Environment } from "./environment.ts";
 import type { DependencyContext } from "./installed-packages.ts";
 import { dependencyContext, resolvedPackageClosure } from "./installed-packages.ts";
+import { manifestDigests } from "./manifest-digest.ts";
 import { SCHEMA_MISTAKES } from "./schema-mistakes.ts";
 
 type InputsRequest = {
@@ -39,21 +41,6 @@ type PackageInputsLookup =
 
 const INSTALLED = "/node_modules/";
 const PACKAGE_ID_LENGTH = 16;
-
-const RESOLUTION_FIELDS: ReadonlyArray<string> = [
-  "browser",
-  "exports",
-  "imports",
-  "main",
-  "module",
-  "name",
-  "sideEffects",
-  "type",
-  "types",
-  "typesVersions",
-  "typings",
-  "workspaces",
-];
 
 const MACHINE_ENV: ReadonlySet<string> = new Set([
   "APPDATA",
@@ -91,8 +78,6 @@ const Extending = Schema.Struct({
   extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
 });
 
-const PackageRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
-
 const DeclaredManifest = Schema.fromJsonString(
   Schema.Struct({
     name: Schema.optionalKey(Schema.String),
@@ -104,26 +89,7 @@ const DeclaredManifest = Schema.fromJsonString(
 );
 
 const decodeExtending = Schema.decodeUnknownOption(Extending);
-const decodePackageRecord = Schema.decodeUnknownOption(PackageRecord);
 const decodeDeclaredManifest = Schema.decodeUnknownOption(DeclaredManifest);
-
-export const sha256 = (...parts: ReadonlyArray<string | Uint8Array>): string => {
-  const hash = new Bun.CryptoHasher("sha256");
-  for (const part of parts) {
-    hash.update(part).update("\0");
-  }
-  return hash.digest("hex");
-};
-
-export const digestOf = (path: string): string => {
-  try {
-    return statSync(path).isDirectory()
-      ? `directory ${sha256(...readdirSync(path).toSorted())}`
-      : sha256(readFileSync(path));
-  } catch {
-    return "missing";
-  }
-};
 
 const isWithin = (path: string, directory: string): boolean =>
   path === directory || path.startsWith(`${directory}${sep}`);
@@ -133,26 +99,6 @@ const canonicalPath = (path: string): string => {
     return realpathSync(path);
   } catch {
     return path;
-  }
-};
-
-const manifestResolutionDigest = (path: string): string => {
-  if (!existsSync(path)) {
-    return "missing";
-  }
-  try {
-    const raw = readFileSync(path);
-    const decoded = decodePackageRecord(raw.toString("utf8"));
-    if (Option.isNone(decoded)) {
-      return sha256(raw);
-    }
-    const entries = RESOLUTION_FIELDS.flatMap((field) => {
-      const value = decoded.value[field];
-      return value === undefined ? [] : [[field, value] as const];
-    });
-    return sha256(JSON.stringify(entries));
-  } catch {
-    return "missing";
   }
 };
 
@@ -276,10 +222,11 @@ export const inputsOf = async ({
     return { kind: "unkeyed", reason: "no tsconfig.json" };
   }
   const judgedPaths = judged.map((file) => join(directory, file));
-  const [listed, runtimeInstalled] = await Promise.all([
+  const [listed, runModules] = await Promise.all([
     typeProgram(config),
-    findInstalledModulesFor(judgedPaths),
+    findRunModules(judgedPaths),
   ]);
+  const runtimeInstalled = runModules.installed;
   if (listed === undefined) {
     return { kind: "unkeyed", reason: "tsconfig.json check failed" };
   }
@@ -308,12 +255,23 @@ export const inputsOf = async ({
     ...runtimeInstalled.values(),
     ...installedConfigs,
   ];
+  const reached = new Set<string>();
   const dependencies = resolvedPackageClosure(dependencySeeds, {
     context: resolvedContext,
     platformIndependent: true,
     extraSearchDirs: [directory],
     skipDirectories: new Set([starshipRoot]),
     allowOptionalPeers: declaredDependencyNames(directory),
+    onVisit: (visited) => {
+      reached.add(visited);
+    },
+  });
+  const digests = manifestDigests({
+    manifests,
+    read: [...program, ...localConfigs, ...installedConfigs],
+    run: runModules.local,
+    isRunKnown: runModules.isComplete,
+    installed: reached,
   });
 
   const parts: InputParts = {
@@ -329,7 +287,7 @@ export const inputsOf = async ({
     ),
     config: sha256(
       ...configFiles.map((file) => `${relative(root, file)} ${digestOf(file)}`),
-      ...manifests.map((file) => `${relative(root, file)} ${manifestResolutionDigest(file)}`),
+      ...manifests.map((file) => `${relative(root, file)} ${digests.get(file) ?? "missing"}`),
     ),
     settings: sha256(JSON.stringify(settings)),
     env: sha256(JSON.stringify(settingsOfEnv(env))),

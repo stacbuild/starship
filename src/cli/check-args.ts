@@ -13,6 +13,7 @@ export const CHECK_STEPS = [
   "typecheck",
   "format",
   "lint",
+  "ownership",
   "oracle",
 ] as const;
 

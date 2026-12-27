@@ -46,7 +46,7 @@ When the oracles take longer than the rest, split them off:
 
 | Job | Fails on |
 | :--- | :--- |
-| `starship check --fast` | Every step but the oracles |
+| `starship check --fast` | Every step but the oracles, and code no oracle owns in a strict package |
 | `starship oracle` | Failing oracles or calibrations, unreached declared states, and gaps |
 
 `starship check --fast` also fits a pre-push hook. A full `starship check` skips the oracles when an
