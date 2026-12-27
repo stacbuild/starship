@@ -21,6 +21,10 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Adapter:** a thin production module under `src/repo/` or `src/http/` of a
   `domain` or `vendor` workspace that translates between domain types and a
   database or HTTP boundary.
+- **Real-time guard:** the module `starship-test` preloads into `bun test`. It
+  fails a test whose fired timers asked for more than 100 ms in all.
+- **Database template:** a PostgreSQL database that
+  `@stacbuild/starship/testing/postgres` sets up once and copies for each test.
 - **I/O wall:** the two-way rule pair on `domain`, `vendor`, and `shared`
   workspaces: Lock A keeps database and HTTP I/O inside `src/repo/` and
   `src/http/` (and out of `shared`), while Lock B requires every file there to

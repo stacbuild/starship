@@ -2220,6 +2220,8 @@ describe("ports in the core and oracles without a database", () => {
           "packages/orders/src/host.oracle.test.ts": 'import "./host.ts";\n',
           "packages/orders/src/world.oracle.test.ts": 'import "./world.testkit.ts";\n',
           "packages/orders/src/harness.oracle.test.ts": 'import "@example/testing/postgres";\n',
+          "packages/orders/src/starship.oracle.test.ts":
+            'import "@stacbuild/starship/testing/postgres";\n',
           "packages/orders/src/global.oracle.test.ts": "void [Bun.redis, Bun.sql];\n",
           "packages/orders/src/sqlite.oracle.test.ts": 'import "bun:sqlite";\n',
           "packages/orders/src/owns.oracle.test.ts":
@@ -2250,6 +2252,7 @@ describe("ports in the core and oracles without a database", () => {
           "packages/orders/src/owns.oracle.test.ts": 1,
           "packages/orders/src/pglite.oracle.test.ts": 1,
           "packages/orders/src/sqlite.oracle.test.ts": 1,
+          "packages/orders/src/starship.oracle.test.ts": 1,
           "packages/orders/src/world.oracle.test.ts": 1,
         });
         expect(reached("host")).toContain(
@@ -2260,6 +2263,9 @@ describe("ports in the core and oracles without a database", () => {
         );
         expect(reached("harness")).toContain(
           'reaches a contract boundary ("@example/testing/postgres").',
+        );
+        expect(reached("starship")).toContain(
+          'reaches a contract boundary ("@stacbuild/starship/testing/postgres").',
         );
         expect(reached("sqlite")).toContain('reaches embedded SQLite ("bun:sqlite").');
         expect(reached("owns")).toContain('owns the adapter "src/repo/orders.ts#find"');
@@ -2549,6 +2555,14 @@ describe("test kinds", () => {
           "packages/orders/package.json": pkg("@example/orders"),
           "packages/orders/src/repo/pure.contract.test.ts": PURE,
           "packages/orders/src/repo/harness.contract.test.ts": harness,
+          "packages/orders/src/repo/starship.contract.test.ts": lines(
+            'import { database } from "@stacbuild/starship/testing/postgres";',
+            "export const d = database;",
+          ),
+          "packages/orders/src/repo/clock.contract.test.ts": lines(
+            'import { it } from "@stacbuild/starship/testing";',
+            "export const i = it;",
+          ),
           "packages/stripe/package.json": pkg("@example/stripe"),
           "packages/stripe/src/http/pure.contract.test.ts": PURE,
           "packages/stripe/src/http/harness.contract.test.ts": harness,
@@ -2572,6 +2586,7 @@ describe("test kinds", () => {
       },
       (diags) => {
         expect(hitsFrom(diags, "starship(contract-boundary)")).toEqual({
+          "packages/orders/src/repo/clock.contract.test.ts": 1,
           "packages/orders/src/repo/pure.contract.test.ts": 1,
           "packages/stripe/src/http/pure.contract.test.ts": 1,
           "packages/money/src/pure.contract.test.ts": 1,
@@ -2934,7 +2949,7 @@ describe("E2E workspaces", () => {
       databasePackage: "@example/db",
       ormPackages: ["orm"],
       httpPackages: ["@example/http"],
-      contractBoundaries: ["@example/testing/postgres"],
+      contractBoundaries: ["@stacbuild/starship/testing/postgres", "@example/testing/postgres"],
     });
     const packages = [
       { name: "@example/web", dir: "apps/web", exports: {} },
@@ -2947,7 +2962,7 @@ describe("E2E workspaces", () => {
     expect(optionsOf(built.rules?.["starship/oracle-purity"])).toEqual({
       ...scope,
       packages,
-      contractBoundaries: ["@example/testing/postgres"],
+      contractBoundaries: ["@stacbuild/starship/testing/postgres", "@example/testing/postgres"],
       allowEmbeddedSqlite: ["@example/web"],
     });
     const e2e = (built.overrides ?? []).find((override) =>

@@ -26,7 +26,10 @@ export const LINT_RULE_META = {
         safety: "safe",
         text: "Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock.",
       },
-      { safety: "care", text: "Use the repository's Bun test helper instead of @effect/vitest." },
+      {
+        safety: "care",
+        text: "Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper, instead of @effect/vitest.",
+      },
     ],
     example: {
       finding: 'await Effect.runPromise(Effect.sleep("1 second"))',
@@ -390,7 +393,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it.",
+        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it, such as a database from @stacbuild/starship/testing/postgres.",
       },
       {
         safety: "person",

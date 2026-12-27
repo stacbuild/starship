@@ -1,10 +1,10 @@
 # Exports reference
 
-`@stacbuild/starship` publishes 38 subpath exports and two binaries. Each module lives in
+`@stacbuild/starship` publishes 39 subpath exports and three binaries. Each module lives in
 `src/<module>/` and ships as bundled JavaScript with `.d.ts` types. `core` imports no other
 module; `dag`, `lint`, and `context` import only `core`; `tsconfig` imports `core` and `dag`;
 `deadcode` imports `core`, `dag`, and `tsconfig`; `oracle` imports only `core`, for the test-file
-grammar and the placement matrix; `effect`, `papercut`, and `sunset` import no other module.
+grammar and the placement matrix; `testing` imports only `core`, for the test-file globs; `effect`, `papercut`, and `sunset` import no other module.
 `effect` and `oracle` receive the workspace table as plain JSON rule options. Only `cli` composes
 the modules.
 
@@ -12,6 +12,7 @@ the modules.
 | :--- | :--- |
 | `starship` | The CLI: see the [CLI reference](cli.md). |
 | `starship-lint` | The lint runner alone, with the same arguments as `starship lint`. |
+| `starship-test` | `bun test` with the real-time guard, a time limit, process cleanup, and an optional PostgreSQL server: see [Test Effect code with bun test](../guides/test-with-bun.md). |
 
 ## core
 
@@ -132,6 +133,17 @@ package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/orac
 | Export | Purpose |
 | :--- | :--- |
 | `@stacbuild/starship/papercut` | The `papercuts.yaml` Effect Schema and `papercutsJsonSchema`, `checkPapercuts` (schema and unique ids; entries older than 30 days warn), and `triagePapercuts`, which groups entries by `area`. |
+
+## testing
+
+The harness for contract tests on `bun test`. [Test Effect code with bun test](../guides/test-with-bun.md)
+shows how to use it.
+
+| Export | Purpose |
+| :--- | :--- |
+| `@stacbuild/starship/testing` | `it.effect(name, body, options?)`: an Effect test on `bun:test` with a `TestClock`, a `TestConsole`, and a `Scope`. A timeout interrupts the test's fiber and runs its finalizers. It loads no PostgreSQL code. |
+| `@stacbuild/starship/testing/guard` | The real-time guard, a module for `bun test --preload` that `starship-test` loads. A test fails when the timers that fired while it ran asked for more than 100 ms in all. It exports nothing. |
+| `@stacbuild/starship/testing/postgres` | `database(template?)` and `template(name, setup, { key }?)`: a database per test, copied from a template that is set up once, with `templateName` and `TestPostgresError`. They need a run of `starship-test --postgres`. For tools that use the same server: `ensureServer`, `stopServer`, `serverFolder`, `findPostgres`, `serverVersion`, `connectTo`, `urlOf`, `beginRun`, and the environment variable names `SERVER_ENV`, `RUN_ENV`, and `FOLDER_ENV`. It uses Bun's `SQL` client and the installed PostgreSQL programs, and no npm package. |
 
 ## cli
 

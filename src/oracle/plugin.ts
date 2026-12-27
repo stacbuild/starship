@@ -70,7 +70,9 @@ const TEST_RUNNERS: ReadonlySet<string> = new Set([
   "@fast-check/vitest",
 ]);
 
-export const DEFAULT_TEST_HARNESSES: ReadonlyArray<string> = ["@effect/vitest"];
+const STARSHIP_HARNESS = "@stacbuild/starship/testing";
+
+export const DEFAULT_TEST_HARNESSES: ReadonlyArray<string> = [STARSHIP_HARNESS, "@effect/vitest"];
 
 const DEFAULT_HARNESSES: ReadonlySet<string> = new Set(DEFAULT_TEST_HARNESSES);
 
@@ -84,7 +86,7 @@ const HARNESSES_SCHEMA = { type: "array", items: { type: "string" } };
 
 function harnessesOf(options: ReadonlyArray<unknown> | undefined): ReadonlySet<string> {
   const harnesses = Option.getOrUndefined(decodeHarnessOptions(options?.[0]))?.harnesses;
-  return harnesses === undefined ? DEFAULT_HARNESSES : new Set(harnesses);
+  return harnesses === undefined ? DEFAULT_HARNESSES : new Set([STARSHIP_HARNESS, ...harnesses]);
 }
 
 const UNIT_REGISTRARS: ReadonlySet<string> = new Set(["it", "test"]);

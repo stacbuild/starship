@@ -693,7 +693,7 @@ Tests that wait for real time (including live-clock Effect.sleep or Effect.delay
 Fixes:
 
 - `[safe]` Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock.
-- `[care]` Use the repository's Bun test helper instead of @effect/vitest.
+- `[care]` Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper, instead of @effect/vitest.
 
 Example:
 
@@ -1060,7 +1060,7 @@ Fixes:
 
 - `[safe]` In a domain, vendor, or shared workspace, rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
 - `[care]` In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.
-- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it.
+- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it, such as a database from @stacbuild/starship/testing/postgres.
 - `[person]` Ask the owner to list the harness module in Starship.oracle contractBoundaries.
 
 Example:
