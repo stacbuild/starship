@@ -451,7 +451,7 @@ strict follows from their kind:
 | :--- | :--- | :--- |
 | `shared` | always | nothing |
 | `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 ([ioWalls](#iowalls)) |
-| `platform`, `tooling` | when a `strict` rule selects it | the selecting rules' `exclude` paths |
+| `platform`, `tooling` | when a `strict` rule selects it, which a package with oracle files needs | the selecting rules' `exclude` paths |
 | `service`, `ui` | never by config | these kinds hold no oracle tests |
 
 `starship oracle` evaluates Lock B1 and Lock B2 on every run with the predicate the lint rules use
@@ -465,6 +465,11 @@ three kinds with a sunset
 `waiveOwnership` path may be a glob that spans workspaces, such as `packages/*/src/legacy/**`; each
 strict package leaves out its production files that the glob matches. `--strict-ownership` makes
 every checked package strict.
+
+A `platform` or `tooling` package that holds an `*.oracle.test.*` file needs a `strict` rule that
+selects it. Without one, `starship check` fails with `starship/unstrict-oracles`. Until oracles own
+the rest of such a package, a `waiveOwnership` entry that covers all its production files under
+`src/` stands in for the rule.
 
 A strict package with no `*.oracle.test.ts` file fails when it still has a production file under
 `src/` outside its exclusions, and is skipped when every production file is excluded.

@@ -8,6 +8,7 @@ export type QueuedTask = {
   readonly id: number;
   readonly cost: number;
   readonly limit: TimeLimit;
+  readonly isExclusive?: boolean | undefined;
   readonly task: Task;
 };
 
@@ -66,7 +67,7 @@ const urgencyOf = ({ task, cost }: QueuedTask): number => {
 const workByBundle = (queue: ReadonlyArray<QueuedTask>): ReadonlyMap<string, BundleWork> => {
   const works = new Map<string, BundleWork>();
   for (const queued of queue) {
-    if (isFirstShare(queued) || isWaitingShare(queued)) {
+    if (queued.isExclusive === true || isFirstShare(queued) || isWaitingShare(queued)) {
       continue;
     }
     const { bundle } = queued.task;
@@ -82,6 +83,15 @@ const workByBundle = (queue: ReadonlyArray<QueuedTask>): ReadonlyMap<string, Bun
   }
   return works;
 };
+
+const nextExclusive = (
+  queue: ReadonlyArray<QueuedTask>,
+  runners: ReadonlyArray<RunnerState>,
+): QueuedTask | undefined =>
+  runners.every(({ running }) => running === undefined) &&
+  queue.every(({ isExclusive }) => isExclusive === true)
+    ? queue[0]
+    : undefined;
 
 const costliestFirstShare = (queue: ReadonlyArray<QueuedTask>): QueuedTask | undefined => {
   let costliest: QueuedTask | undefined;
@@ -157,7 +167,10 @@ export const createScheduler = (): Scheduler => {
         queue.splice(queue.indexOf(queued), 1);
         return { kind: "run", queued };
       };
-      const first = costliestFirstShare(queue);
+      if (runners.some(({ running }) => running?.queued.isExclusive === true)) {
+        return { kind: "nothing" };
+      }
+      const first = nextExclusive(queue, runners) ?? costliestFirstShare(queue);
       if (first !== undefined) {
         return take(first);
       }

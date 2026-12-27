@@ -657,7 +657,10 @@ describe("@stacbuild/starship/cli", () => {
     runInit(repo);
     const withLock: StarshipConfigInput = {
       workspaces: { packages: { "@x/orders": { kind: "shared" }, "@x/kit": { kind: "tooling" } } },
-      packs: [{ pack: "boundaries" }, { pack: "oracle", lock: { exclude: ["@x/kit"] } }],
+      packs: [
+        { pack: "boundaries" },
+        { pack: "oracle", lock: { exclude: ["@x/kit"] }, strict: [{ packages: ["@x/kit"] }] },
+      ],
     };
     writeConfig(repo, withLock);
     writeWorkspace(repo, "package.json", { name: "root", workspaces: ["packages/*"] });
@@ -722,7 +725,10 @@ describe("@stacbuild/starship/cli", () => {
 
     const unlocked = makeTempDir();
     runInit(unlocked);
-    writeConfig(unlocked, { ...withLock, packs: [{ pack: "core" }, { pack: "oracle" }] });
+    writeConfig(unlocked, {
+      ...withLock,
+      packs: [{ pack: "core" }, { pack: "oracle", strict: [{ kind: ["tooling"] }] }],
+    });
     const unset = runCli(["oracle", "lock"], unlocked);
     expect(unset.exitCode).toBe(1);
     expect(unset.stderr).toContain("sets no Starship.oracle({ lock })");

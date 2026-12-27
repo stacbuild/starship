@@ -33,7 +33,7 @@ export type Evidence = {
   readonly baseline: Baseline;
   readonly valueChanges: ReadonlyMap<string, ReadonlySet<number>>;
   readonly unmutated: ReadonlyMap<string, Unit>;
-  readonly mostCalls: ReadonlyMap<string, number>;
+  readonly fileWork: ReadonlyMap<string, number>;
   readonly ofFile: (file: string) => FileEvidence;
 };
 
@@ -65,6 +65,15 @@ const testCallsOf = (first: Pass, second: Pass): ReadonlyMap<string, number> => 
     }
   }
   return calls;
+};
+
+const fileWorkOf = ({ work }: Baseline): ReadonlyMap<string, number> => {
+  const totals = new Map<string, number>();
+  for (const [key, calls] of work) {
+    const file = fileOf(key);
+    totals.set(file, (totals.get(file) ?? 0) + calls);
+  }
+  return totals;
 };
 
 export const readEvidence = (
@@ -122,7 +131,7 @@ export const readEvidence = (
     baseline,
     valueChanges: valueChangesOf([first.rows, second.rows]),
     unmutated: new Map(first.units.map((unit) => [unit.file, unit])),
-    mostCalls,
+    fileWork: fileWorkOf(baseline),
     ofFile: (file) => described.get(file) ?? describeFile(file),
   };
 };

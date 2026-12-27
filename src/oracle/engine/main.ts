@@ -72,8 +72,8 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
         runners.drop(message.bundle);
         return;
       case "task": {
-        const { id, cost, limit, task } = message;
-        runners.add({ package: check, id, cost, limit, task });
+        const { id, cost, limit, isExclusive, task } = message;
+        runners.add({ package: check, id, cost, limit, isExclusive, task });
         return;
       }
       case "cancel":

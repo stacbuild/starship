@@ -14,6 +14,7 @@ import type { Owners } from "./ownership.ts";
 import type { PackageClient } from "./package-client.ts";
 import type { Tally } from "./tally.ts";
 import { isRefusal } from "./refusals.ts";
+import { isUndecided } from "./undecided.ts";
 
 type AuthoredInput = {
   readonly client: PackageClient;
@@ -92,6 +93,7 @@ const judge = ({ result, unit, files, units }: Job, evidence: Evidence): void =>
   const { first, baseline } = evidence;
   Object.assign(
     result,
+    { class: undefined, detail: undefined, detectedOutcome: undefined },
     blockedOr(
       judgeAuthored(counted, baseline, unit.listed),
       blockersOf(unit.owners, first, undefined, baseline, counted),
@@ -105,7 +107,7 @@ export const judgeAuthoredMutants = async (
 ): Promise<ReadonlyArray<JudgedMutant>> => {
   const jobs: Array<Job> = [];
 
-  const runFile = async (job: Job, file: string): Promise<void> => {
+  const runFile = async (job: Job, file: string, isExclusive: boolean): Promise<void> => {
     const id = `${file}\0${job.result.id}`;
     client.provide(await bundlePatched(job, file, id, code));
     const { callBudget, horizonMs, ignored } = evidence.ofFile(file);
@@ -122,7 +124,7 @@ export const judgeAuthoredMutants = async (
         stopsAtKill: true,
       },
       COST,
-      { ms: horizonMs, cause: "backstop" },
+      { limit: { ms: horizonMs, cause: "backstop" }, isExclusive },
     ).done;
     client.drop(id);
     if (copy !== undefined) {
@@ -148,11 +150,17 @@ export const judgeAuthoredMutants = async (
   const steps = jobs.flatMap((job) => job.files.map((file) => ({ job, file }))).values();
   const runNext = async (): Promise<void> => {
     for (const { job, file } of steps) {
-      await runFile(job, file);
+      await runFile(job, file, false);
     }
   };
   await Promise.all(Array.from({ length: client.workers }, runNext));
   for (const job of jobs) {
+    judge(job, evidence);
+  }
+  for (const job of jobs.filter(({ result }) => isUndecided(result))) {
+    for (const file of job.files) {
+      await runFile(job, file, true);
+    }
     judge(job, evidence);
   }
   return results;

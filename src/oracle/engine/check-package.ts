@@ -103,6 +103,12 @@ const unmutatedLine = ({ first, second, baseline }: Evidence): string => {
   );
 };
 
+const againLine = (undecided: number): string =>
+  streamLine(
+    "progress",
+    `undecided: ${undecided} mutants ended by a clock or only by tests that vary; judging each once more with nothing else running`,
+  );
+
 const byNumber = (a: JudgedMutant, b: JudgedMutant): number =>
   (a.number ?? 0) - (b.number ?? 0) || a.source.localeCompare(b.source);
 
@@ -368,10 +374,11 @@ export const checkPackage = async (
     ...(await unread),
   ];
   logBaseline(stream, baseline, evidence);
+  const wasDeterministic = evidence.baseline.nondeterministic.size === 0;
 
   const results: Array<JudgedMutant> = [];
   let gaps = 0;
-  const { judge } = createJudge({
+  const { judge, undecided, judgeUndecided } = createJudge({
     client,
     tally,
     owners,
@@ -421,17 +428,21 @@ export const checkPackage = async (
   byHand.catch(failure.reject);
   await orFailure(trials.finished);
   await orFailure(Promise.all(judging));
-  results.sort(byNumber);
-  const judged = await orFailure(withTypeErrors(typed, results, wellTyped));
   const patched = await orFailure(byHand);
-  for (const result of gapsOf([...judged.filter(isUnnoticedSchemaMistake), ...patched])) {
-    stream.log(gapLine(result));
-  }
-  const mutantSeconds = (performance.now() - began) / 1000;
   const types = await orFailure(client.types);
   if (types.kind === "failed") {
     throw new Error(types.error);
   }
+  if (undecided() > 0) {
+    stream.log(againLine(undecided()));
+    await orFailure(judgeUndecided());
+  }
+  results.sort(byNumber);
+  const judged = await orFailure(withTypeErrors(typed, results, wellTyped));
+  for (const result of gapsOf([...judged.filter(isUnnoticedSchemaMistake), ...patched])) {
+    stream.log(gapLine(result));
+  }
+  const mutantSeconds = (performance.now() - began) / 1000;
   const typecheckReport = typecheck.reportWith(types.errors);
   for (const line of typecheckReport.notes) {
     stream.log(line);
@@ -456,6 +467,6 @@ export const checkPackage = async (
   return {
     stdout: `${logNote(out)}\n${summary}\n`,
     stderr: stream.text(),
-    isRepeatable: evidence.baseline.nondeterministic.size === 0,
+    isRepeatable: wasDeterministic && evidence.baseline.nondeterministic.size === 0,
   };
 };

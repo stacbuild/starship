@@ -38,8 +38,9 @@ starship check [--only <steps> | --fast] [--keep-going] [--skip-commands] [--war
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
-stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, and no retired lint rule
-such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`), then runs every
+stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, no retired lint rule
+such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, and a `strict` rule for each
+`platform` or `tooling` package that holds oracle files), then runs every
 enabled step in order:
 
 | Step | Enabled by | Checks |
@@ -311,6 +312,25 @@ Exit codes: 0 when every oracle file loads and runs a law, every law passes, eve
 rejects its wrong answer, every declared state is entered, and no gap is left (or the package has
 no oracle files); 1 on any failure or gap; 2 when the run is refused; 3 on an internal error of the
 gap check; 130 or 143 when stopped by `SIGINT` or `SIGTERM`.
+
+### Undecided mutants
+
+Two kinds of gap come from a mutant that no law judged:
+
+| Gap | Cause |
+| :--- | :--- |
+| `gap timeout` | A time limit ended the run of its tests: 10 seconds, or 5 times the unmutated run of a slow oracle file |
+| `gap indeterminate` | Only tests whose values vary between runs reached it, or its run ended at a call count that the clock can move |
+
+A busy machine can cause both. So `starship oracle` judges each such mutant once more after all
+others, with no other mutant or test running, and reports a gap only when the second run does not
+decide it either. When the tests of an oracle file varied, the file first runs three times alone,
+and all three runs must agree. The result of a package with such a file is not
+[kept](#results-kept-between-runs).
+
+A mutant is also killed, by `bounded work`, when it makes more than 100 times the calls of the
+busiest unmutated test, or when its tests together make more than 10 times the calls they make
+without it. Both limits are at least 100,000 calls.
 
 ### Mistakes in schemas
 

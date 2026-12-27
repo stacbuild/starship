@@ -26,6 +26,7 @@ export type PackageMessage =
       readonly id: number;
       readonly cost: number;
       readonly limit: TimeLimit;
+      readonly isExclusive?: boolean | undefined;
       readonly task: Task;
     }
   | { readonly kind: "cancel"; readonly id: number }

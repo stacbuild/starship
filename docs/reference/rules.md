@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 110 rules, grouped below by the export that reports them.
+Starship ships 111 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -16,7 +16,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint preset` | 1 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 13 |
+| `@stacbuild/starship/cli` | 14 |
 
 ## `@stacbuild/starship/core`
 
@@ -1720,6 +1720,22 @@ Example:
 ```text
 finding: Starship.oxlint({ rules }) names the retired lint rule starship/no-em-dash; em-dashes moved to the prose check step
 fixed:   Starship.prose({ exclude: ["changes/**"] })
+```
+
+### `starship/unstrict-oracles`
+
+An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.
+
+Fixes:
+
+- `[care]` Add the package to Starship.oracle({ strict: \[{ packages: \[...\] }\] }), and list only its thin adapters in exclude.
+- `[person]` Ask the owner for a temporary sunsets.yaml entry whose waiveOwnership lists the package directory, when its other code has no oracles yet.
+
+Example:
+
+```text
+finding: @acme/cloudflare (platform) holds 2 oracle file(s), such as packages/cloudflare/src/jobs-policy.oracle.test.ts, and no Starship.oracle({ strict }) rule selects it
+fixed:   Starship.oracle({ strict: [{ packages: ["@acme/cloudflare"], exclude: ["src/queue-client.ts"] }] })
 ```
 
 ### `starship/e2e-uncovered`

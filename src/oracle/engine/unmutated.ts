@@ -21,6 +21,7 @@ export type OracleFile = {
   readonly start: () => Promise<void>;
   readonly runs: () => UnmutatedRuns;
   readonly runInOrderTwice: () => Promise<void>;
+  readonly runAgainAlone: () => Promise<void>;
   readonly differsInCalls: () => boolean;
 };
 
@@ -36,9 +37,23 @@ type Compared = "calls" | "observed" | "state";
 
 const CODE_PER_COST = 2000;
 const CALLS_FOR_ONE_HISTORY = 0.1;
+const AGREEING_RUNS = 3;
 
 const testRows = ({ unit }: FinishedCopy): ReadonlyMap<string, TestRow> =>
   new Map((unit.rows ?? []).filter(([, row]) => row.background !== true));
+
+const agrees = (one: FinishedCopy, other: FinishedCopy): boolean => {
+  const rows = testRows(other);
+  return (
+    !one.unit.timedOut &&
+    !other.unit.timedOut &&
+    testRows(one).size === rows.size &&
+    [...testRows(one)].every(([key, { hash, observed, state }]) => {
+      const row = rows.get(key);
+      return row?.hash === hash && row?.observed === observed && row?.state === state;
+    })
+  );
+};
 
 const joinParts = (file: string, parts: ReadonlyArray<FinishedCopy>): FinishedCopy => {
   const cut = parts.find(({ unit }) => unit.timedOut);
@@ -92,6 +107,7 @@ export const openOracleFile = ({
   let shared: FinishedCopy | undefined;
   let cases: FileCases | undefined;
   let twice: Promise<void> | undefined;
+  let again: Promise<void> | undefined;
 
   const costNow = (): number => cases?.ms ?? size / CODE_PER_COST;
 
@@ -170,6 +186,24 @@ export const openOracleFile = ({
     return twice;
   };
 
+  const runAlone = async (): Promise<void> => {
+    const copies: Array<FinishedCopy> = [];
+    for (let run = 0; run < AGREEING_RUNS; run += 1) {
+      const { done } = client.copy(
+        { kind: "whole", ...on, select: null, records: true },
+        costNow(),
+        { isExclusive: true },
+      );
+      const copy = await done;
+      const [first = copy] = copies;
+      if (copy === undefined || first === undefined || !agrees(first, copy)) {
+        return;
+      }
+      copies.push(copy);
+    }
+    whole.splice(0, whole.length, ...copies);
+  };
+
   return {
     file,
     size,
@@ -188,6 +222,10 @@ export const openOracleFile = ({
       return [first, second];
     },
     runInOrderTwice,
+    runAgainAlone: () => {
+      again ??= runAlone();
+      return again;
+    },
     differsInCalls: () => twice === undefined && differs("calls"),
   };
 };

@@ -47,6 +47,11 @@ const runnerWith = (...bundles: ReadonlyArray<string>): RunnerState => ({
   running: undefined,
 });
 
+const busyWith = (task: QueuedTask): RunnerState => ({
+  bundles: new Set([task.task.bundle]),
+  running: { queued: task, since: 0 },
+});
+
 const scheduled = (...tasks: ReadonlyArray<QueuedTask>) => {
   const scheduler = createScheduler();
   for (const task of tasks) {
@@ -130,6 +135,20 @@ describe("the engine's queue", () => {
     const scheduler = scheduled(other, reference);
     scheduler.finished(shared, 300);
     expect(scheduler.chosenBy(runnerWith("other"))).toBe(reference.id);
+  });
+
+  test("starts an exclusive task only when every other task has ended, and nothing beside it", () => {
+    const ordinary = queued(search("file"), 1);
+    const alone = { ...queued(search("file"), 9), isExclusive: true };
+    const late = queued(search("file"), 1);
+    const { add, chosenBy } = scheduled(alone, ordinary);
+    const idle = runnerWith("file");
+    expect(chosenBy(idle)).toBe(ordinary.id);
+    expect(chosenBy(idle, [busyWith(ordinary)], 500)).toEqual({ kind: "nothing" });
+    expect(chosenBy(idle)).toBe(alone.id);
+    add(late);
+    expect(chosenBy(idle, [busyWith(alone)], 500)).toEqual({ kind: "nothing" });
+    expect(chosenBy(idle)).toBe(late.id);
   });
 
   test("removes the tasks of a cancelled check", () => {
