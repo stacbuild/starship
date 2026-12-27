@@ -346,6 +346,7 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
 | `--no-cache` | Judge every package, also one that [did not change](#results-kept-between-runs) since it last passed. |
+| `--timings` | Also report where the time went: phases, oracle files, and the slowest mutants and tests. See [Timings](#timings). |
 | `--docs` | Print the directory of the `@tanstack/oracles` reference docs. |
 | `-h`, `--help` | Print the oracle usage. |
 
@@ -380,6 +381,53 @@ It uses the ownership analysis of the full run, with the same exclusions, declar
 waivers, so both name the same functions. A package that is not strict is left out, unless
 `--strict-ownership` makes every package strict. An `owns` entry that names no function, or a
 missing file, exits with 2, as in a full run. The `ownership` step of `starship check` runs it, also with `--fast`.
+
+### Timings
+
+`starship oracle --timings` prints, below the verdict of each package, where its time went:
+
+```text
+    timings on 2 worker thread(s); phases overlap, so they do not add up to the total
+
+     wall  phase
+    0.01s  planning
+    0.19s  owners
+    0.06s  typecheck
+    0.01s  bundling
+    0.20s  unmutated baselines
+    0.38s  mutant trials
+    0.00s  typecheck of schema mistakes
+    0.41s  total
+
+    baseline cpu   wall  mutants cpu   wall  oracle file
+           0.20s  0.21s        0.25s  0.26s  src/clamp.oracle.test.ts
+           0.05s  0.05s        0.00s  0.00s  src/adult.oracle.test.ts
+
+      cpu   wall  mutant
+    0.19s  0.20s  clamp.ts:M3 L2 survived: < -> <=
+    0.00s  0.00s  adult.ts:M1 L2 killed: age >= 18 -> undefined
+
+     wall  unmutated test
+    0.01s  src/clamp.oracle.test.ts > clamp-range > fixed seed 1: generated
+    0.01s  src/clamp.oracle.test.ts > clamp-range > random seed: generated
+```
+
+| Table | What it holds |
+| :--- | :--- |
+| Phases | The elapsed time of each phase in the engine, from the start of the package's check. The build of the engine and the search for kept results come before it. `owners` is 0 for a package whose functions need no TypeScript program to name. |
+| Oracle files | The time that runs of the file held worker threads, added up over all threads: runs without a mutant (`baseline`) and runs that judge mutants. The 10 slowest files; `summary.md` and the JSON list all. |
+| Mutants | The 10 mutants with the most worker time, with the outcome of each. `--only <id>` runs one again. |
+| Tests | The 10 slowest tests without a mutant, each by the faster of its two runs. A slow `generated` test has an expensive generator, driver, or model. |
+
+CPU time far below wall time means that a run waited, or that more threads ran than the machine has
+cores. All packages share the worker threads and the owner and type checks, so name one package for
+its own numbers. A run that the engine had to stop, such as an endless loop, counts all its time as
+CPU time.
+
+`--json` holds the same numbers in seconds as `timings` of each package, and `results.json` and a
+`## Timings` section in `summary.md` repeat them. A package whose
+[kept result](#results-kept-between-runs) still counts ran nothing, so its `timings` are `null`: pass
+`--no-cache` to measure it. A run without `--timings` writes none of this.
 
 ### Undecided mutants
 
@@ -504,6 +552,7 @@ When a package misses the cache, `starship oracle` prints a one-line reason on s
 `cache miss for @acme/cards: sources changed`, `dependencies changed`, `config changed`,
 `read files changed`, or `no prior cached result`). Unrelated changes to `bun.lock` or root
 `package.json` scripts do not invalidate unaffected packages.
+[Why a package missed](../guides/cache-oracles.md#why-a-package-missed) lists the reasons.
 
 A new `exports` entry that no file of the package's program imports keeps the result. Every entry
 counts when Starship cannot read from the source which subpaths the package loads: a file that runs

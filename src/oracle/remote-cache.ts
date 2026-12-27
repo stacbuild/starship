@@ -26,7 +26,7 @@ type RemoteMode = { readonly reads: boolean; readonly writes: boolean };
 const REMOTE_MODE = /(?:^|,)remote:(?<mode>[rw]*)/;
 const USER_AGENT = "starship (turbo-compatible)";
 const SEAL_BYTES = 32;
-const NOT_FOUND = 404;
+const EXPECTED_STATUS = { GET: 404, PUT: 409 } as const;
 const DOWNLOAD_MS = 10_000;
 const UPLOAD_MS = 60_000;
 
@@ -88,7 +88,7 @@ export const remoteCache = (settings: RemoteSettings): RemoteCache => {
       },
       signal: AbortSignal.timeout(timeout),
     });
-    if (!response.ok && (request.method === "PUT" || response.status !== NOT_FOUND)) {
+    if (!response.ok && response.status !== EXPECTED_STATUS[request.method]) {
       throw new Error(`it answered HTTP ${response.status}`);
     }
     return response;

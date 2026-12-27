@@ -1,3 +1,5 @@
+import type { EngineTimings } from "../timings.ts";
+
 export type PackageCheck = {
   readonly root: string;
   readonly directory: string;
@@ -14,6 +16,7 @@ export type EndedCheck = {
   readonly stdout: string;
   readonly stderr: string;
   readonly inputs?: ReadonlyArray<string>;
+  readonly timings?: EngineTimings;
 };
 
 const isTextList = (value: unknown): value is ReadonlyArray<string> =>

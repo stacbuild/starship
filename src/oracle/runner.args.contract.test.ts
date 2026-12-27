@@ -25,6 +25,7 @@ describe("starship oracle arguments", () => {
         "--out",
         "reports",
         "--no-cache",
+        "--timings",
       ]),
     ).toEqual({
       kind: "run",
@@ -35,6 +36,7 @@ describe("starship oracle arguments", () => {
         strictOwnership: true,
         exhaustive: true,
         cache: false,
+        timings: true,
         authored: "mutants",
         only: "src/a.ts:M1,src/a.ts:M2",
         seed: "-4",
@@ -56,6 +58,14 @@ describe("starship oracle arguments", () => {
         cache: true,
       },
     });
+  });
+
+  test("refuses --timings with --ownership-only, and a value for it", () => {
+    expect(parseOracleArgs(["--ownership-only", "--timings"])).toEqual({
+      kind: "invalid",
+      error: "--ownership-only runs no mutant, so it takes no --timings",
+    });
+    expect(parseOracleArgs(["--timings=5"])).toMatchObject({ kind: "invalid" });
   });
 
   test("takes --ownership-only with targets, --json, and --strict-ownership, and no option of a mutation run", () => {

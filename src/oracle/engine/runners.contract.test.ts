@@ -228,6 +228,51 @@ describe("runner cancellation terminates active workers", () => {
   });
 });
 
+describe("the time that a runner reports", () => {
+  test("includes tasks that a cancellation or a time limit ended", async () => {
+    const dir = scratch.make();
+    const workerFile = join(dir, "spin-worker.ts");
+    writeFileSync(workerFile, SPIN_WORKER);
+    const spinning = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    const spent: Array<readonly [id: number, isTimed: boolean]> = [];
+    const runners = startRunners(1, {
+      workerUrl: pathToFileURL(workerFile).href,
+      onRead: () => {
+        spinning.resolve();
+      },
+      onReply: ({ id }) => {
+        if (id === 3) {
+          ended.resolve();
+        }
+      },
+      onSpent: ({ id }, { spent: time }) => {
+        spent.push([id, time !== undefined && time.wallMs > 0 && time.cpuMs > 0]);
+      },
+    });
+    runners.provide({
+      id: "/fixture/spin.oracle.test.ts",
+      file: "/fixture/spin.oracle.test.ts",
+      code: "(async function () {})",
+      installed: [],
+    });
+
+    runners.add(copyTask(0, 1, 1, 30_000));
+    await spinning.promise;
+    runners.cancel(0, 1);
+    runners.add(copyTask(0, 2, 1, 100));
+    runners.add(copyTask(0, 3, 2, 5000));
+    await ended.promise;
+    runners.leave(0);
+
+    expect(spent).toEqual([
+      [1, true],
+      [2, true],
+      [3, false],
+    ]);
+  });
+});
+
 describe("runner turns", () => {
   test("an exclusive task waits for the running tasks, and the tasks that wait for it run after it", async () => {
     const dir = scratch.make();

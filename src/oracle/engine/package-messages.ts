@@ -1,9 +1,12 @@
+import type { EngineTimings } from "../timings.ts";
 import type { CaseTable } from "./case-table.ts";
 import type { PackageCheck } from "./checks.ts";
 import type { Bundle, PackageSetup, Task, TaskReply } from "./messages.ts";
 import type { OwnersReply, OwnersRequest } from "./owners-request.ts";
 import type { TimeLimit } from "./scheduler.ts";
 import type { TypeErrors, TypeProject } from "./type-errors.ts";
+
+export type PackageTimings = Pick<EngineTimings, "phases" | "slowestTests">;
 
 export type CheckRequest = {
   readonly kind: "check";
@@ -39,4 +42,5 @@ export type PackageMessage =
       readonly stdout: string;
       readonly stderr: string;
       readonly isRepeatable: boolean;
+      readonly timings?: PackageTimings | undefined;
     };

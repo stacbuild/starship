@@ -14,7 +14,7 @@ export const USAGE = [
   "  next [--json]                         Print the one next objective toward Full Starship (exit 0 when there is none)",
   "  typecheck                             Type check every workspace: `effect-tsgo tsrs` with Starship.effect(), `bun check` without",
   "  lint [args...]                        Run Oxlint compiled from starship.config.ts with --doctor verification (--type-aware unless Starship.lintBugs({ typeAware: false }))",
-  "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps",
+  "  oracle [package...] [options]         Run oracle files through the gap check; fail on failing oracles and gaps (`--timings` reports where the time goes)",
   "  oracle lock                           Write every oracle law into the lock file; run only with explicit user approval",
   "  schemas [--check]                     Generate (or verify) Starship JSON Schemas from Effect schemas",
   "  papercut triage                       Group open papercuts by area",

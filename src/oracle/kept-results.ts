@@ -12,7 +12,8 @@ import { Option, Schema } from "effect";
 import type { OracleCache } from "./oracle-cache.ts";
 import { removeUnused } from "./oracle-cache.ts";
 import { digestOf, sha256 } from "./digests.ts";
-import type { InputParts, PackageInputs } from "./package-inputs.ts";
+import type { PackageInputs } from "./package-inputs.ts";
+import { changedInputs, rememberInputs, shareInputs } from "./prior-inputs.ts";
 
 type ResultPlace = {
   readonly root: string;
@@ -36,21 +37,12 @@ type RestoreOutcome =
   | { readonly kind: "miss"; readonly reason: string };
 
 const RESULTS = "results";
-const LAST = ".last";
 const REPORT_FILES: ReadonlyArray<string> = [
   "results.json",
   "results.jsonl",
   "summary.md",
   "stream.log",
   "test-output.log",
-];
-const PART_KEYS: ReadonlyArray<keyof InputParts> = [
-  "engine",
-  "dependencies",
-  "sources",
-  "config",
-  "settings",
-  "env",
 ];
 const OUT = "<starship-oracle-out>";
 const ROOT = "<starship-oracle-root>";
@@ -61,19 +53,7 @@ const Reports = Schema.Struct({ reports: Schema.Record(Schema.String, Schema.Str
 const MoreInputs = Schema.Struct({ read: Schema.Array(Schema.String) });
 const Kept = Schema.fromJsonString(Schema.Union([Reports, MoreInputs]));
 
-const PriorRecord = Schema.fromJsonString(
-  Schema.Struct({
-    engine: Schema.String,
-    dependencies: Schema.String,
-    sources: Schema.String,
-    config: Schema.String,
-    settings: Schema.String,
-    env: Schema.String,
-  }),
-);
-
 type KeptEntry = typeof Kept.Type;
-type PriorRecord = typeof PriorRecord.Type;
 type Lookup = (key: string) => Promise<Option.Option<KeptEntry>>;
 
 type SearchResult = {
@@ -83,8 +63,6 @@ type SearchResult = {
 
 const decodeKept = Schema.decodeUnknownOption(Kept);
 const encodeKept = Schema.encodeSync(Kept);
-const decodePrior = Schema.decodeUnknownOption(PriorRecord);
-const encodePrior = Schema.encodeSync(PriorRecord);
 
 const changedAt = (path: string): number => statSync(path, { throwIfNoEntry: false })?.ctimeMs ?? 0;
 
@@ -97,47 +75,19 @@ const folderOf = ({ folder }: OracleCache): string => join(folder, RESULTS);
 
 const fileOf = (cache: OracleCache, key: string): string => join(folderOf(cache), `${key}.zst`);
 
-const priorFolderOf = (cache: OracleCache): string => join(folderOf(cache), LAST);
-
-const priorFileOf = (cache: OracleCache, packageId: string): string =>
-  join(priorFolderOf(cache), `${packageId}.json`);
-
-const readPrior = (cache: OracleCache, packageId: string): Option.Option<PriorRecord> => {
-  try {
-    return decodePrior(readFileSync(priorFileOf(cache, packageId), "utf8"));
-  } catch {
-    return Option.none();
-  }
-};
-
-const writePrior = (cache: OracleCache, inputs: PackageInputs): void => {
-  try {
-    const directory = priorFolderOf(cache);
-    const path = priorFileOf(cache, inputs.packageId);
-    const writing = `${path}.${process.pid}`;
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(writing, encodePrior(inputs.parts));
-    renameSync(writing, path);
-    const usedAt = new Date();
-    utimesSync(directory, usedAt, usedAt);
-  } catch {
-    return;
-  }
-};
-
-const describeMiss = (cache: OracleCache, inputs: PackageInputs, sawRead: boolean): string => {
+const describeMiss = async (
+  cache: OracleCache,
+  inputs: PackageInputs,
+  sawRead: boolean,
+): Promise<string> => {
   if (sawRead) {
     return "read files changed";
   }
-  const prior = Option.getOrUndefined(readPrior(cache, inputs.packageId));
-  if (prior === undefined) {
+  const changed = await changedInputs(cache, inputs);
+  if (changed === undefined) {
     return "no prior cached result";
   }
-  const changed = PART_KEYS.filter((key) => inputs.parts[key] !== prior[key]);
-  if (changed.length > 0) {
-    return `${changed.join(", ")} changed`;
-  }
-  return "no cached entry for these inputs";
+  return changed.length > 0 ? `${changed.join(", ")} changed` : "no cached entry for these inputs";
 };
 
 const decoded = (packed: Uint8Array): Option.Option<KeptEntry> => {
@@ -216,14 +166,14 @@ export const restoreResult = async (
   };
   const found = await findReports(top, resultKey(inputs), anywhere);
   if (found.reports === undefined) {
-    return { kind: "miss", reason: describeMiss(cache, inputs, found.sawRead) };
+    return { kind: "miss", reason: await describeMiss(cache, inputs, found.sawRead) };
   }
   for (const [name, text] of Object.entries(found.reports).filter(([name]) =>
     REPORT_FILES.includes(name),
   )) {
     writeFileSync(join(out, name), text.replaceAll(OUT, out).replaceAll(ROOT, root));
   }
-  writePrior(cache, inputs);
+  rememberInputs(cache, inputs);
   return { kind: "hit", source: isRemote ? "the remote cache" : "this machine" };
 };
 
@@ -269,14 +219,15 @@ export const keepResult = (
   for (;;) {
     const entry = Option.getOrUndefined(localEntry(cache, key));
     if (entry !== undefined && "reports" in entry) {
-      writePrior(cache, inputs);
+      rememberInputs(cache, inputs);
       return;
     }
     const listed = entry?.read ?? [...unlisted].toSorted();
     if (entry === undefined) {
       if (unlisted.size === 0) {
         write(key, { reports: reportsIn(place) });
-        writePrior(cache, inputs);
+        rememberInputs(cache, inputs);
+        shareInputs(cache, inputs);
         cleanDaily(cache);
         return;
       }

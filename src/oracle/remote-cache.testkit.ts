@@ -29,7 +29,10 @@ export const startRemoteCache = (failure?: number): Stored => {
         }
         if (request.method === "PUT") {
           const bytes = await request.bytes();
-          artifacts.set(key, artifacts.get(key) ?? bytes);
+          if (artifacts.has(key)) {
+            return new Response("Conflict", { status: 409 });
+          }
+          artifacts.set(key, bytes);
           return new Response(null, { status: 201 });
         }
         const found = artifacts.get(key);

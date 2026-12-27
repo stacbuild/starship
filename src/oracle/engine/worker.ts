@@ -29,6 +29,7 @@ import type {
 import { installObservers } from "./observing.ts";
 import { captureOutput, capturedOutput } from "./output.ts";
 import { enterPackage } from "./package-directory.ts";
+import { startMeter } from "./meter.ts";
 import { createRecording } from "./recording.ts";
 import { forgetRefusedCall, refusedCall } from "./refused-calls.ts";
 import type { SearchedFile } from "./search.ts";
@@ -219,8 +220,11 @@ const receive = async (request: RunnerRequest): Promise<void> => {
     case "drop":
       bundles.delete(request.bundle);
       return;
-    case "task":
-      postMessage(await answer(request));
+    case "task": {
+      const spent = startMeter();
+      const reply = await answer(request);
+      postMessage({ ...reply, spent: spent() });
+    }
   }
 };
 
