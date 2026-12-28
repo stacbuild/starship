@@ -53,6 +53,7 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship-effect/no-http-api-below-shell",
   "oracle/require-oracle-tests",
   "starship/io-imports",
+  "starship/no-db-reexport",
   "starship/adapter-imports",
   "starship/adapter-io",
   "starship/adapter-branches",
@@ -77,6 +78,7 @@ type PacksLayerOptions = {
   readonly root: string;
   readonly scope: RuleScope;
   readonly policy: CompiledPolicy;
+  readonly databasePackages: ReadonlyArray<string>;
   readonly discovered: ReadonlyArray<LintWorkspace>;
   readonly jsPluginNames: ReadonlySet<string>;
   readonly externalImports: ReadonlyArray<ExternalImportBan>;
@@ -277,31 +279,29 @@ type IoSetOptions = {
   readonly httpPackages: ReadonlyArray<string>;
 };
 
-function ioSetOptions(config: StarshipConfig, policy: CompiledPolicy): IoSetOptions {
+function ioSetOptions({ config, policy, databasePackages }: PacksLayerOptions): IoSetOptions {
   return {
     databasePackage: policy.database?.package,
-    ormPackages: [...policy.ormPackages],
+    ormPackages: [...databasePackages],
     httpPackages: [...(packOf(config, "ioWalls")?.httpPackages ?? [])],
   };
 }
 
 function ioWallsRules(
-  config: StarshipConfig,
-  policy: CompiledPolicy,
-  scope: RuleScope,
-  discovered: ReadonlyArray<LintWorkspace>,
-  guards: ReadonlyArray<WorkspaceGuard>,
+  { config, policy, scope, discovered, guards }: PacksLayerOptions,
+  io: IoSetOptions,
 ): RuleTable {
   const ioWalls = packOf(config, "ioWalls");
   const fields = definedFields({
     ...scope,
-    ...ioSetOptions(config, policy),
+    ...io,
     maxBranches: ioWalls?.adapters?.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES,
     maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
   });
   const options: RuleEntry = ["error", fields];
   return {
     "starship/io-imports": options,
+    "starship/no-db-reexport": ["error", { ...scope, ormPackages: [...policy.ormPackages] }],
     "starship/adapter-imports": [
       "error",
       { ...scope, packages: resolvablePackageOptions(discovered) },
@@ -311,21 +311,18 @@ function ioWallsRules(
   };
 }
 
-function ioPackagesOf(config: StarshipConfig, policy: CompiledPolicy): IoPackages {
-  const database = policy.database?.package;
+function ioPackagesOf({ databasePackage, ormPackages, httpPackages }: IoSetOptions): IoPackages {
   return {
-    db: [...(database === undefined ? [] : [database]), ...policy.ormPackages],
-    http: [...(packOf(config, "ioWalls")?.httpPackages ?? [])],
+    db: [...(databasePackage === undefined ? [] : [databasePackage]), ...ormPackages],
+    http: httpPackages,
   };
 }
 
 const STARSHIP_BOUNDARY = "@stacbuild/starship/testing/postgres";
 
 function testKindRules(
-  config: StarshipConfig,
-  policy: CompiledPolicy,
-  scope: RuleScope,
-  discovered: ReadonlyArray<LintWorkspace>,
+  { config, scope, discovered }: PacksLayerOptions,
+  io: IoSetOptions,
 ): RuleTable {
   const oracle = packOf(config, "oracle");
   const contractBoundaries = [STARSHIP_BOUNDARY, ...(oracle?.contractBoundaries ?? [])];
@@ -345,7 +342,7 @@ function testKindRules(
       "error",
       definedFields({
         ...scope,
-        ...ioSetOptions(config, policy),
+        ...io,
         contractBoundaries,
       }),
     ],
@@ -395,6 +392,7 @@ function e2eOverrides(
 
 export function packsLayer(options: PacksLayerOptions): LintLayer {
   const { config, root, scope, policy } = options;
+  const io = ioSetOptions(options);
   const e2e = packOf(config, "e2e");
   const effect = options.jsPluginNames.has(EFFECT_PLUGIN_NAME)
     ? packOf(config, "effect")
@@ -419,18 +417,12 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       "starship/file-size":
         fileSize === undefined
           ? "off"
-          : fileSizeRule(fileSize, root, policy, ioPackagesOf(config, policy), options.guards),
+          : fileSizeRule(fileSize, root, policy, ioPackagesOf(io), options.guards),
     },
-    thinShellRules(
-      thinShell,
-      scope,
-      ioSetOptions(config, policy),
-      options.discovered,
-      options.guards,
-    ),
-    ioWallsRules(config, policy, scope, options.discovered, options.guards),
+    thinShellRules(thinShell, scope, io, options.discovered, options.guards),
+    ioWallsRules(options, io),
     { "starship/runtime-targets": ["error", scope] },
-    testKindRules(config, policy, scope, options.discovered),
+    testKindRules(options, io),
     effect === undefined ? none : effectRules(effect, scope),
     oracle === undefined
       ? none

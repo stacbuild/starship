@@ -7,6 +7,7 @@ import {
   e2eNoPlaywright,
   e2eNoRetries,
 } from "./rules/e2e.ts";
+import { noDbReexport } from "./rules/db-reexports.ts";
 import { consistentTypeDefinitions } from "./rules/type-definitions.ts";
 import { maxLinesPerFunction } from "./rules/function-lines.ts";
 import { noAmbientEnv } from "./rules/env.ts";
@@ -78,6 +79,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "consistent-type-definitions": consistentTypeDefinitions,
     "no-pure-modules-in-shell": noPureModulesInShell,
     "io-imports": ioImports,
+    "no-db-reexport": noDbReexport,
     "runtime-targets": runtimeTargets,
     "adapter-imports": adapterImports,
     "adapter-io": adapterIo,

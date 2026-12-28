@@ -525,11 +525,13 @@ A strict package with no `*.oracle.test.ts` file fails when it still has a produ
 ### ioWalls
 
 The I/O walls run in every config, for production files of `domain`, `vendor`, and `shared`
-workspaces; `Starship.ioWalls(...)` only tunes them.
+workspaces, and `starship/no-db-reexport` for all but `tooling`; `Starship.ioWalls(...)` only tunes
+them.
 
 | Rule | Lock | Reports |
 | :--- | :--- | :--- |
 | `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
+| `starship/no-db-reexport` | A | In every workspace except `tooling`, an export that passes on a value of the database set: `export * from "drizzle-orm"`, `export { eq } from "drizzle-orm"`, or an import that the file exports again, also under a new name. A re-export of the `Starship.database` package passes, and so do `export type` and `type` names. |
 | `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories, directly or through the package's own `src/index.ts` when that file re-exports an adapter. `src/index.ts` itself, contract tests, and testkits pass. |
 | `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
@@ -564,6 +566,17 @@ An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
   `react-native-sqlite-storage`, `react-native-quick-sqlite`, `react-native-nitro-sqlite`,
   `@op-engineering/op-sqlite`, and `nitro-sqlite`), and the globals `Bun.SQL`, `Bun.sql`,
   `Bun.postgres`, `Bun.redis`, and `Bun.RedisClient`.
+- **Packages that re-export the database set:** Starship adds a workspace package to the database set
+  when one of its `exports` (or `main`, or `src/index`) passes on a value of that set, also through
+  relative files and other workspace packages. This needs no option and ignores waivers: while a
+  `waiveLint` entry covers `starship/no-db-reexport` on `@acme/db`, `starship/io-imports` still
+  reports each consumer of `@acme/db` outside `src/repo/**`. The whole package counts, so an import of
+  its client is reported too. `starship/adapter-io`, `starship/contract-boundary`,
+  `starship/no-pure-modules-in-shell`, `starship/file-size`, and strict ownership use the same set;
+  `starship/db-no-orm-in-shells` does not, so a service may still import the package to wire its
+  Layer. Starship reads only packages whose `package.json`, or the root one, lists a database package,
+  `effect`, or a package already found. A re-export of `bun:sqlite`, `node:sqlite`, or `SQL` from `bun`
+  in any other package gets the `starship/no-db-reexport` finding but does not join the set.
 - **HTTP set:** `effect/http`, `effect/unstable/http`, the HTTP modules of `@effect/platform*`,
   `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `expo/fetch`, `nitro-networking`,
   `node:http`, `node:https`,
@@ -969,7 +982,7 @@ type ToOxlintOptions = {
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
-| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
+| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to [the defaults](#oxlint). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 

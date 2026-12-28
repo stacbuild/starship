@@ -89,7 +89,7 @@ function initKind(init: AstNode | undefined): DeclarationKind {
   }
 }
 
-function patternNames(pattern: AstNode | null | undefined): ReadonlyArray<string> {
+export function patternNames(pattern: AstNode | null | undefined): ReadonlyArray<string> {
   switch (pattern?.type) {
     case "Identifier":
       return pattern.name === undefined ? [] : [pattern.name];

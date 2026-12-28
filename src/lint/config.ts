@@ -12,6 +12,7 @@ import { proseLayer } from "./layers/prose.ts";
 import { styleLayer } from "./layers/style.ts";
 import { testingLayer } from "./layers/testing.ts";
 import type { JsPlugin, OxlintConfig, OxlintOverride } from "./oxlint-types.ts";
+import { databaseReexporters } from "./database-reexporters.ts";
 import type { RuleScope } from "./rule-entries.ts";
 import { decodeOxlintOverrides, decodeOxlintRules, definedFields } from "./rule-entries.ts";
 import { workspaceGuards } from "./guards.ts";
@@ -109,6 +110,12 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
     discovered.map(({ name, dir, exports }) => ({ name, dir, exports: Object.keys(exports) })),
   );
   const scope = scopeOf(root, policy);
+  const databasePackages = [
+    ...new Set([
+      ...policy.ormPackages,
+      ...databaseReexporters(root, discovered, policy.ormPackages),
+    ]),
+  ];
   const pyramid = packLayers(config);
   const oxlintPack = packOf(config, "oxlint");
   const packRules = unwrap(decodeOxlintRules(oxlintPack?.rules ?? {}));
@@ -137,6 +144,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
       root,
       scope,
       policy,
+      databasePackages,
       discovered,
       jsPluginNames: new Set((options.jsPlugins ?? []).map((plugin) => plugin.name)),
       externalImports: options.externalImports ?? [],

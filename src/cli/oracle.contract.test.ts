@@ -678,6 +678,29 @@ describe("strict ownership from starship.config.ts", () => {
     expect(strictEntries(noOracle)).toEqual([]);
   });
 
+  test("leaves out a repo adapter whose only database import is a workspace package that re-exports drizzle-orm, as starship/adapter-io does", () => {
+    const root = strictRepo(
+      { ...STRICT_CONFIG, packs: STRICT_CONFIG.packs.filter((pack) => pack.pack !== "database") },
+      {
+        "packages/orders/src/repo/orders.ts": DB_ADAPTER,
+        "packages/orders/src/repo/http.ts": HTTP_ADAPTER,
+        "packages/db/src/index.ts": lines('export * from "drizzle-orm";'),
+      },
+    );
+    expect(strictEntries(root)).toContainEqual([
+      "@example/orders",
+      { exclude: [], isStrictKind: true },
+    ]);
+    writeFileSync(
+      join(root, "packages/db/package.json"),
+      JSON.stringify({ name: "@example/db", dependencies: { "drizzle-orm": "1.0.0" } }),
+    );
+    expect(strictEntries(root)).toContainEqual([
+      "@example/orders",
+      { exclude: ["src/repo/orders.ts"], isStrictKind: true },
+    ]);
+  });
+
   test("maps each repository waiver path onto the workspace that owns it, for the root workspace and for nested ones", () => {
     const dirs = [".", "packages/kliva", "packages/kliva/tools"];
     const waivers = [

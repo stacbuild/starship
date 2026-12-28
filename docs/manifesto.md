@@ -358,7 +358,10 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       packages `Starship.ioWalls({ httpPackages })` adds) or uses `fetch`,
       `XMLHttpRequest`, or `WebSocket`. A `shared` package reaches no
       database, HTTP, file system, network, process, Bun, or Cloudflare
-      module at all. `import type` carries no I/O and always passes.
+      module at all. `import type` carries no I/O and always passes. No
+      workspace except `tooling` exports a database module under its own name
+      (`starship/no-db-reexport`), and Lock A counts a package that still does
+      as part of the database set.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
       `vendor` package, only the adapters and `src/index.ts` value-import
       `src/repo/**` or `src/http/**`, and no core or oracle file reaches them
@@ -396,7 +399,7 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
 `no-junk-drawer-files`, `consistent-type-definitions`, `file-size`, the I/O walls (`io-imports`,
-`adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
+`no-db-reexport`, `adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
 `max-lines-per-function`, `no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
