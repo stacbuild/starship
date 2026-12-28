@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.2](https://github.com/stacbuild/starship/compare/starship-v0.10.1...starship-v0.10.2) (2026-12-28)
+
+
+### Features
+
+* **cli:** add check --since and flag oracle bodies that change without a law-text diff ([#165](https://github.com/stacbuild/starship/issues/165)) ([616a541](https://github.com/stacbuild/starship/commit/616a541c077ba0d2c883b4e7991d58f7c09a1c92))
+* **lint:** runtime targets for shared and ui workspaces, native mobile coverage ([#167](https://github.com/stacbuild/starship/issues/167)) ([9e6028b](https://github.com/stacbuild/starship/commit/9e6028bdda60f7454e8c7c204776b595e674b4b6))
+* **oracle:** report timings and name changed inputs on fresh runners ([#166](https://github.com/stacbuild/starship/issues/166)) ([8800797](https://github.com/stacbuild/starship/commit/8800797f45c040ca1020cffbfa1f5c90d899f01d))
+
+
+### Bug Fixes
+
+* **e2e:** match API coverage by HTTP method and scan imported helpers ([#163](https://github.com/stacbuild/starship/issues/163)) ([07c8a57](https://github.com/stacbuild/starship/commit/07c8a5723c90cf1c2e723ba677c02c38ec09a771))
+* **tsconfig:** skip node_modules in file discovery whatever .gitignore lists ([#162](https://github.com/stacbuild/starship/issues/162)) ([f54bad6](https://github.com/stacbuild/starship/commit/f54bad674a57a3bbc4befa4b65d234d5c4c8cef3))
+
 ## [0.10.1](https://github.com/stacbuild/starship/compare/starship-v0.10.0...starship-v0.10.1) (2026-12-27)
 
 
