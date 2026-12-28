@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Result } from "effect";
 import type { RuleMeta, StarshipConfig } from "../core/index.ts";
-import { compilePolicy } from "../core/index.ts";
+import { compilePolicy, packLayers } from "../core/index.ts";
 import {
   DAG_RULE_META,
   discoverWorkspaces,
@@ -15,9 +15,11 @@ import {
   decodeOxlintRules,
   LEGACY_OXLINT_CONFIGS,
 } from "../lint/index.ts";
+import type { Sunset } from "../sunset/index.ts";
+import { checkSunsets, sunsetWaivers } from "../sunset/index.ts";
 import { agentsImportProblem, CLAUDE_FILE } from "./agents-import.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
-import { checkPlan } from "./packs.ts";
+import { checkPlan, sunsetsFileOf } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
 import { skillProblems } from "./skills.ts";
 import { unstrictOraclePackages } from "./strict-ownership.ts";
@@ -26,6 +28,8 @@ const LEDGER_SCHEMA_PLACEHOLDERS: ReadonlyArray<string> = [
   "__STARSHIP_SUNSETS_SCHEMA__",
   "__STARSHIP_PAPERCUTS_SCHEMA__",
 ];
+
+export const STALE_OXLINT_RULE = "starship/stale-oxlint-config";
 
 export const SETUP_RULE_META = {
   "starship/bun-version": {
@@ -42,11 +46,15 @@ export const SETUP_RULE_META = {
   },
   "starship/stale-oxlint-config": {
     id: "starship/stale-oxlint-config",
-    why: "Starship compiles Oxlint config directly from starship.config.ts, so standalone Oxlint configs drift and mislead editors.",
+    why: "Once starship.config.ts enables Starship.core(), Starship.lintBugs(), Starship.lintStyle(), or Starship.oxlint(), Starship compiles the Oxlint config from it, so standalone Oxlint configs drift and mislead editors.",
     ways: [
       {
         safety: "safe",
         text: "Move ignorePatterns, rules, overrides, and externalImports into starship.config.ts (Starship.oxlint / Starship.externalImports) and delete the standalone Oxlint config.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunsets.yaml entry while packages migrate one by one: list the configs in its paths, such as packages/*/.oxlintrc.json, and add waiveLint: [{ rule: starship/stale-oxlint-config, path: packages/*/.oxlintrc.json }]. The waiver needs Starship.sunsets() and stops when the entry expires.",
       },
     ],
     example: {
@@ -182,7 +190,14 @@ export type CheckSetupOptions = {
   readonly checkLint?: boolean | undefined;
   readonly checkSkills?: boolean | undefined;
   readonly bunVersion?: string | undefined;
+  readonly today?: string | undefined;
+  readonly runCommands?: boolean | undefined;
+  readonly warnDue?: boolean | undefined;
 };
+
+export function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 function isSelfRepo(root: string): boolean {
   try {
@@ -200,26 +215,87 @@ function repoSearchDirs(root: string): ReadonlyArray<string> {
   return [...dirs].toSorted((a, b) => a.localeCompare(b));
 }
 
+function enablesLint(config: StarshipConfig): boolean {
+  const { lintBugs, lintStyle } = packLayers(config);
+  return (
+    lintBugs !== undefined ||
+    lintStyle !== undefined ||
+    config.packs.some((pack) => pack.pack === "oxlint")
+  );
+}
+
+function waivesStaleOxlint(entry: Sunset, file: string): boolean {
+  return sunsetWaivers([entry]).lintOverrides.some(
+    ({ files, rules }) =>
+      STALE_OXLINT_RULE in rules && files.some((pattern) => new Bun.Glob(pattern).match(file)),
+  );
+}
+
+type StaleOxlintVerdict = { readonly waived: boolean; readonly inactive: string };
+
+function staleOxlintJudge(
+  root: string,
+  config: StarshipConfig,
+  options: CheckSetupOptions,
+): (file: string) => StaleOxlintVerdict {
+  const sunsetsFile = sunsetsFileOf(config);
+  if (sunsetsFile === undefined || !existsSync(join(root, sunsetsFile))) {
+    return () => ({ waived: false, inactive: "" });
+  }
+  const { entries, active, findings } = checkSunsets(root, {
+    today: options.today ?? todayIsoDate(),
+    file: sunsetsFile,
+    runCommands: options.runCommands !== false,
+    warnDue: options.warnDue === true,
+  });
+  const failures = findings.filter(({ level }) => level === "fail");
+  const unreadable = failures.some(({ id }) => id === sunsetsFile)
+    ? `; ${sunsetsFile} is invalid, so it waives nothing`
+    : "";
+  return (file) => {
+    const blocked = entries.find((entry) => waivesStaleOxlint(entry, file));
+    const failure = failures.find(({ id }) => id === blocked?.id);
+    return {
+      waived: active.some((entry) => waivesStaleOxlint(entry, file)),
+      inactive:
+        failure === undefined
+          ? unreadable
+          : `; sunset ${failure.id} no longer waives it: ${failure.detail}`,
+    };
+  };
+}
+
 function staleOxlintFindings(
   root: string,
   dirs: ReadonlyArray<string>,
+  config: StarshipConfig,
+  options: CheckSetupOptions,
 ): ReadonlyArray<SetupFinding> {
-  const findings: Array<SetupFinding> = [];
-  for (const dir of dirs) {
-    for (const filename of LEGACY_OXLINT_CONFIGS) {
-      const rel = dir === "." ? filename : `${dir}/${filename}`;
-      if (existsSync(join(root, rel))) {
-        findings.push({
-          rule: "starship/stale-oxlint-config",
-          file: rel,
-          detail: `stale Oxlint config ${rel} conflicts with ${STARSHIP_CONFIG_FILE}`,
-          blocks: "none",
-          meta: SETUP_RULE_META["starship/stale-oxlint-config"],
-        });
-      }
-    }
+  const stale = enablesLint(config)
+    ? dirs
+        .flatMap((dir) =>
+          LEGACY_OXLINT_CONFIGS.map((filename) => (dir === "." ? filename : `${dir}/${filename}`)),
+        )
+        .filter((file) => existsSync(join(root, file)))
+    : [];
+  if (stale.length === 0) {
+    return [];
   }
-  return findings;
+  const judge = staleOxlintJudge(root, config, options);
+  return stale.flatMap((file): ReadonlyArray<SetupFinding> => {
+    const { waived, inactive } = judge(file);
+    return waived
+      ? []
+      : [
+          {
+            rule: STALE_OXLINT_RULE,
+            file,
+            detail: `stale Oxlint config ${file} conflicts with ${STARSHIP_CONFIG_FILE}${inactive}`,
+            blocks: "none",
+            meta: SETUP_RULE_META[STALE_OXLINT_RULE],
+          },
+        ];
+  });
 }
 
 function hasBunfigLintSection(path: string): boolean {
@@ -400,7 +476,10 @@ export function checkSetup(root: string, options: CheckSetupOptions = {}): Setup
   }
 
   const dirs = repoSearchDirs(root);
-  findings.push(...staleOxlintFindings(root, dirs), ...bunfigLintFindings(root, dirs));
+  findings.push(
+    ...staleOxlintFindings(root, dirs, config, options),
+    ...bunfigLintFindings(root, dirs),
+  );
 
   if (options.checkSkills !== false && !isSelfRepo(root)) {
     findings.push(...skillFindings(root), ...agentsImportFindings(root));

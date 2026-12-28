@@ -181,6 +181,10 @@ function reportOf(stdout: string): NextReport {
   return output;
 }
 
+async function nextOn(dir: string, today: string): Promise<NextReport> {
+  return reportOf((await runNext(dir, ["--json"], { today })).stdout);
+}
+
 type Diagnostic = {
   readonly code: string;
   readonly filename: string;
@@ -308,6 +312,50 @@ describe("starship next", () => {
     expect(installed.stdout).toContain("  run:     bunx starship init\n");
     expect(installed.stdout).not.toContain("bun add");
     expect(installed.stdout).toContain("  then:    starship next\n");
+  });
+
+  test("a legacy .oxlintrc.json blocks next only while Starship lint is on and no active sunset waives it", async () => {
+    const ledgers = ["Starship.sunsets(),", "Starship.papercuts(),", "Starship.context(),"];
+    const linted = ["Starship.boundaries(),", "Starship.lintBugs(),", ...ledgers];
+    const legacyRepo = (packs: ReadonlyArray<string>): string => {
+      const dir = makeRepo();
+      write(dir, { ".oxlintrc.json": "{}\n" });
+      writeConfigCode(dir, packs);
+      return dir;
+    };
+    const tsconfigRung = { _tag: "Rung", rung: "tsconfig" };
+
+    const unlinted = await nextOn(legacyRepo(["Starship.boundaries(),", ...ledgers]), TODAY);
+    expect(unlinted.objective).toMatchObject(tsconfigRung);
+    expect(unlinted.evaluated).toContain("lint");
+
+    const dir = legacyRepo(linted);
+    expect(await nextOn(dir, TODAY)).toMatchObject({
+      objective: { _tag: "Setup", rule: "starship/stale-oxlint-config", file: ".oxlintrc.json" },
+      evaluated: ["setup"],
+    });
+
+    write(dir, {
+      "sunsets.yaml": [
+        "- id: legacy-oxlint",
+        "  paths: [.oxlintrc.json]",
+        "  reason: Lint moves to Starship in its own PR.",
+        "  trigger: { kind: state, check: Lint moved }",
+        '  expires: "2026-07-01"',
+        "  remove: Delete .oxlintrc.json.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { rule: starship/stale-oxlint-config, path: .oxlintrc.json }",
+        "",
+      ].join("\n"),
+    });
+    expect((await nextOn(dir, TODAY)).objective).toMatchObject(tsconfigRung);
+    expect((await nextOn(dir, "2026-07-02")).objective).toMatchObject({
+      _tag: "Setup",
+      rule: "starship/stale-oxlint-config",
+      detail:
+        "stale Oxlint config .oxlintrc.json conflicts with starship.config.ts; sunset legacy-oxlint no longer waives it: expired on 2026-07-01 (today: 2026-07-02)",
+    });
   });
 
   test("an architecture lint cluster outranks a static one and keeps 5 files and 10 samples", async () => {

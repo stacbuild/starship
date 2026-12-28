@@ -1684,11 +1684,12 @@ fixed:   Bun 1.5.0 active on PATH
 
 ### `starship/stale-oxlint-config`
 
-Starship compiles Oxlint config directly from starship.config.ts, so standalone Oxlint configs drift and mislead editors.
+Once starship.config.ts enables Starship.core(), Starship.lintBugs(), Starship.lintStyle(), or Starship.oxlint(), Starship compiles the Oxlint config from it, so standalone Oxlint configs drift and mislead editors.
 
 Fixes:
 
 - `[safe]` Move ignorePatterns, rules, overrides, and externalImports into starship.config.ts (Starship.oxlint / Starship.externalImports) and delete the standalone Oxlint config.
+- `[person]` Ask the owner for a sunsets.yaml entry while packages migrate one by one: list the configs in its paths, such as packages/\*/.oxlintrc.json, and add waiveLint: \[{ rule: starship/stale-oxlint-config, path: packages/\*/.oxlintrc.json }\]. The waiver needs Starship.sunsets() and stops when the entry expires.
 
 Example:
 
