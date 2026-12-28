@@ -19,7 +19,7 @@ check:
       with:
         bun-version: 1.5.0
     - run: bun install --frozen-lockfile
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.10.3 # x-release-please-version
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.10.4 # x-release-please-version
     - run: bunx starship check
     - run: bunx turbo run test build
 ```
@@ -97,7 +97,7 @@ oracle:
       with:
         bun-version: 1.5.0
     - run: bun install --frozen-lockfile
-    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.10.3 # x-release-please-version
+    - uses: stacbuild/starship/actions/oracle-cache@starship-v0.10.4 # x-release-please-version
     - run: bunx starship oracle --contexts 4
 ```
 
