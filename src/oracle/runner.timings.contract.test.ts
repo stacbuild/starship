@@ -34,16 +34,24 @@ const TSCONFIG = JSON.stringify({
   include: ["src"],
 });
 
-const SLOW_LOAD = "const until = performance.now() + 60;\nwhile (performance.now() < until) {}\n";
-const SLOW_DRIVER =
-  '    for (let n = 0; n < 200_000; n += 1) {\n      Math.sqrt(n);\n    }\n    observe("result"';
+const OBSERVE_RESULT = '    observe("result", clamp(p.value, p.low, p.high));\n';
+const OBSERVE_DIGEST = lines(
+  "    let digest = p.value;",
+  "    for (let n = 0; n < 1_000_000; n += 1) {",
+  "      digest = Math.imul(digest ^ n, 16_777_619);",
+  "    }",
+  '    observe("digest", digest);',
+);
 
 const FILES = {
   "tsconfig.json": TSCONFIG,
   "src/adult.ts": ADULT,
   "src/adult.oracle.test.ts": adultOracle(),
   "src/clamp.ts": CLAMP,
-  "src/clamp.oracle.test.ts": `${clampOracle().replace('    observe("result"', SLOW_DRIVER)}\n${SLOW_LOAD}`,
+  "src/clamp.oracle.test.ts": clampOracle().replace(
+    OBSERVE_RESULT,
+    `${OBSERVE_RESULT}${OBSERVE_DIGEST}`,
+  ),
 };
 
 const WITHOUT_GAPS = {
