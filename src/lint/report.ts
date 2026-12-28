@@ -14,7 +14,10 @@ export const LintDiagnostic = Schema.Struct({
 
 export type LintDiagnostic = typeof LintDiagnostic.Type;
 
-export const LintReport = Schema.Struct({ diagnostics: Schema.Array(LintDiagnostic) });
+export const LintReport = Schema.Struct({
+  diagnostics: Schema.Array(LintDiagnostic),
+  number_of_files: Schema.optionalKey(Schema.Int),
+});
 
 export type LintReport = typeof LintReport.Type;
 

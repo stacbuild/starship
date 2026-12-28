@@ -19,6 +19,8 @@ import { distinctDiagnostics } from "./typecheck.ts";
 
 type Scope = NextFinding["scope"];
 
+export type WorkspaceKinds = Pick<CompiledPolicy, "workspaces">;
+
 type FindingInput = {
   readonly step: NextStep;
   readonly rule: string;
@@ -92,7 +94,7 @@ function finding(input: FindingInput): NextFinding {
   };
 }
 
-function scopeOf(policy: CompiledPolicy, file: string | undefined): Scope {
+function scopeOf(policy: WorkspaceKinds, file: string | undefined): Scope {
   const owner = file === undefined ? undefined : owningWorkspace(policy.workspaces, file);
   return owner === undefined ? {} : { workspace: owner.name, kind: owner.kind };
 }
@@ -261,7 +263,7 @@ function splitGuard(message: string): GuardedMessage {
 export function lintFindings(
   report: LintReport,
   root: string,
-  policy: CompiledPolicy,
+  policy: WorkspaceKinds,
 ): LintFindings {
   const guards = new Map<string, string>();
   const findings = report.diagnostics.flatMap((diagnostic) => {

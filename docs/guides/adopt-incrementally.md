@@ -75,6 +75,9 @@ into CI:
 2. Run `bun fmt` and commit the result on its own. List generated files in `ignorePatterns` of the
    `[fmt]` section in `bunfig.toml`.
 
+On a large repository, `bunx starship check --fast --summary` prints how many findings each rule and
+each workspace has instead of listing them all, so you see which rung or package to start with.
+
 Then run `starship check` in CI, uncached (see [CI](ci.md)), and delete the `typecheck`, `lint`,
 `format:check`, and `oracle` scripts and Turbo tasks it replaces.
 

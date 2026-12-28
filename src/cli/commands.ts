@@ -44,17 +44,20 @@ import {
   todayIsoDate,
 } from "./check.ts";
 import { runCheckSince } from "./check-since.ts";
+import { runCheckSummary } from "./check-summary.ts";
 import { E2E_RULE_META } from "./e2e.ts";
 import { checkFormat, FORMAT_RULE_META, runFormatCheck } from "./format.ts";
 import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
+import { runLintSummary, wantsSummary } from "./lint-summary.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
 import { oracleLockOf, sqlitePackagesOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { didYouMean } from "./rule-suggestions.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
+import type { StepTools } from "./step-findings.ts";
 import { lintReportOf, oracleReportOf } from "./tool-reports.ts";
 import { checkTypes, runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
 import type { UsageCommand } from "./usage.ts";
@@ -221,7 +224,11 @@ export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<numbe
     return Promise.resolve(0);
   }
   const root = findRepoRoot(cwd);
-  if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
+  const hasConfig = existsSync(join(root, STARSHIP_CONFIG_FILE));
+  if (wantsSummary(args)) {
+    return runLintSummary({ args, cwd, root, hasConfig, run: runLint, io: processIo });
+  }
+  if (!hasConfig) {
     return runStarshipLint(args, cwd);
   }
   const loaded = loadStarshipConfig(root);
@@ -348,7 +355,7 @@ export async function runCheckCommand(
     io.stdout(`${COMMAND_USAGE.check}\n`);
     return 0;
   }
-  const { fast, only, skipCommands, keepGoing, since, warnDue: warnFlag } = parsed.success;
+  const { fast, only, skipCommands, keepGoing, since, summary, warnDue: warnFlag } = parsed.success;
   const warnDue = shouldWarnDue(warnFlag);
   const root = findRepoRoot(cwd);
   const commit = since === undefined ? undefined : resolveCommit(root, since);
@@ -377,6 +384,14 @@ export async function runCheckCommand(
   };
   const fastResult = runFastCheck(root, options);
   const { config, evaluated } = fastResult;
+  const tools: StepTools = {
+    checkTypes,
+    checkFormat,
+    runLintReport: (dir) => lintReportOf(runLint, dir),
+    runOwnershipReport: (dir) =>
+      oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
+    runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
+  };
   if (commit !== undefined && config !== undefined && evaluated !== undefined) {
     const enabled = enabledCheckSteps(config);
     const rules = new Set(
@@ -391,15 +406,19 @@ export async function runCheckCommand(
       runs: (step) => selected.includes(step) && enabled.has(step),
       keepGoing,
       options,
-      tools: {
-        checkTypes,
-        checkFormat,
-        runLintReport: (dir) => lintReportOf(runLint, dir),
-        runOwnershipReport: (dir) =>
-          oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
-        runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
-      },
+      tools,
+      summary,
       explains: (rule) => rules.has(rule),
+      io,
+    });
+  }
+  if (summary && fastResult.stderr.length === 0) {
+    return runCheckSummary({
+      root,
+      fast: fastResult,
+      runs: (step, declared) => selected.includes(step) && enabledCheckSteps(declared).has(step),
+      keepGoing,
+      tools,
       io,
     });
   }
@@ -528,9 +547,10 @@ export function runCli(
     if (parsed.success.help) {
       return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
     }
-    const { only, since, skipCommands, warnDue: warnFlag } = parsed.success;
-    if (since !== undefined) {
-      return usageError("runCli cannot run --since; call runCheckCommand", COMMAND_USAGE.check);
+    const { only, since, skipCommands, summary, warnDue: warnFlag } = parsed.success;
+    if (since !== undefined || summary) {
+      const flag = summary ? "--summary" : "--since";
+      return usageError(`runCli cannot run ${flag}; call runCheckCommand`, COMMAND_USAGE.check);
     }
     return runCheck(findRepoRoot(cwd), {
       runCommands: !skipCommands,

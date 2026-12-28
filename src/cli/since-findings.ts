@@ -8,6 +8,7 @@ export type SinceFinding = {
   readonly file: string | undefined;
   readonly line: number | undefined;
   readonly message: string;
+  readonly workspace?: string | undefined;
 };
 
 export type TreeFindings = {
@@ -23,8 +24,19 @@ export type LabeledFindings = {
 
 const LOOSE_NUMBER = /(?<![\w.-])\d+(?![\w-])/g;
 
-export function fromNext(step: CheckStep, { rule, group, sample }: NextFinding): SinceFinding {
-  return { step, rule, group, file: sample.file, line: sample.line, message: sample.message };
+export function fromNext(
+  step: CheckStep,
+  { rule, group, scope, sample }: NextFinding,
+): SinceFinding {
+  return {
+    step,
+    rule,
+    group,
+    file: sample.file,
+    line: sample.line,
+    message: sample.message,
+    workspace: scope.workspace,
+  };
 }
 
 type Lines = (file: string) => ReadonlyArray<string>;
