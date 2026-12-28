@@ -13,7 +13,7 @@ by directory glob. No `package.json` carries it.
 | Kind | Holds |
 | :--- | :--- |
 | `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
-| `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. |
+| `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. `ui: { library: true }` marks components and hooks that several apps share. |
 | `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. |
@@ -21,9 +21,9 @@ by directory glob. No `package.json` carries it.
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
 Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
-`shared`, and `ui` -> `shared`. Files under `ui.serverPaths` may also import
-the packages `ui.allowServer` lists. Only `tooling` depends on a `service` or
-`ui`. A `domain` and a `vendor` never import each other: the calling
+`shared`, and `ui` -> ui library -> `shared`. Files under `ui.serverPaths` may
+also import the packages `ui.allowServer` lists. Only `tooling` depends on a
+`service` or an app `ui`. A `domain` and a `vendor` never import each other: the calling
 package declares a port, and the service wires the other package into it. Run
 `starship dag` to print the graph and `starship check` to verify it.
 `starship check` judges `package.json` edges; `starship lint` judges imports
@@ -208,7 +208,7 @@ Starship.thinShell({
 ### Second app: share one engine between web and mobile
 
 A mobile app is a second `ui` workspace. Both apps import `shared` packages
-only, so what they share moves there:
+and ui libraries only. Rules, state, and engines they share move to `shared`:
 
 ```ts
 "@acme/model": { kind: "shared", targets: ["browser", "hermes"] },
@@ -262,7 +262,8 @@ Decide where a file of the first app goes before you copy it to the second:
 | computes a view model, a filter, a layout, or a label | `shared`, as a pure function |
 | keeps state or orders steps, with no browser or native API | `shared`, as an atom or an engine function over ports |
 | calls `document`, storage, `expo-*`, or `react-native` | the app, as an adapter for a port |
-| is a hook that only reads an atom or returns JSX | each app |
+| is a component or a rendering hook that both apps can run | a ui library |
+| is a hook that only reads an atom or returns JSX for one app | that app |
 
 `no-pure-modules-in-shell` stays silent about a hook that holds rules, because
 importing React exempts the file. Look for those files yourself: a hook with no
@@ -271,6 +272,32 @@ browser API in it usually holds logic for `shared`.
 When `starship/runtime-targets` reports an API, such as `Intl.Segmenter` on
 `hermes`, take it as a parameter or a port, or import a portable implementation
 as a value. A polyfill that patches the global still fails.
+
+### Share components between apps: ui libraries
+
+When two or more apps render the same React components, put them in a `ui`
+package that declares `ui: { library: true }`:
+
+```ts
+"@acme/buttons": { kind: "ui", ui: { library: true }, targets: ["browser"] },
+"@acme/forms": { kind: "ui", ui: { library: true }, targets: ["browser"] },
+"@acme/web": { kind: "ui", targets: ["browser"] },
+"@acme/admin": { kind: "ui", targets: ["browser"] },
+```
+
+- A library imports `shared` packages and other libraries, never an app, a
+  `domain`, a `vendor`, a `platform`, or a `service` (`starship/kind-matrix`).
+  Take server data as props from the app that renders the component.
+- Any file of an app may import a library, and `ui.allowServer` never lists it.
+  A library declares no `serverPaths` and no `allowServer`.
+- Libraries stay a DAG: when two need each other, move the part both use into a
+  third library (`starship/cycle`).
+- A library is a thin shell too: formatting, validation, and view models go to
+  `shared`, where an oracle owns them. List every runtime of its apps in
+  `targets`.
+
+Never copy a component between apps, and never declare a component package
+`shared`: `starship/external-imports` bans React there.
 
 ### Local-first browser storage: pure query plans
 

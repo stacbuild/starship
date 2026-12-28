@@ -76,6 +76,41 @@ const serverPathsConfig = (serverPaths: readonly [string, ...Array<string>]): St
     packs: [Starship.core()],
   });
 
+const SHARED_COMPONENTS: StarshipConfig = Starship.define({
+  workspaces: {
+    packages: {
+      "@x/web": { kind: "ui", ui: { serverPaths: ["src/server.ts"], allowServer: ["@x/orders"] } },
+      "@x/admin": { kind: "ui" },
+      "@x/forms": { kind: "ui", ui: { library: true } },
+      "@x/buttons": { kind: "ui", ui: { library: true } },
+      "@x/orders": { kind: "domain" },
+      "@x/model": { kind: "shared" },
+      "@x/api": { kind: "service" },
+    },
+  },
+  packs: [Starship.core()],
+});
+
+const sharedComponents = (edges: Readonly<Record<string, ReadonlyArray<string>>>): string =>
+  makeRepo({
+    "package.json": ROOT,
+    "apps/web/src/server.ts": "export {};\n",
+    ...Object.fromEntries(
+      [
+        ["@x/web", "apps/web"],
+        ["@x/admin", "apps/admin"],
+        ["@x/api", "apps/api"],
+        ["@x/forms", "packages/forms"],
+        ["@x/buttons", "packages/buttons"],
+        ["@x/orders", "packages/orders"],
+        ["@x/model", "packages/model"],
+      ].map(([name = "", dir = ""]) => [
+        `${dir}/package.json`,
+        pkg(name, { dependencies: ws(...(edges[name] ?? [])) }),
+      ]),
+    ),
+  });
+
 const zoned = (
   zones: ReadonlyArray<{ readonly name: string; readonly paths: readonly [string] }>,
 ): StarshipConfig =>
@@ -444,6 +479,46 @@ describe("checkDag over starship.config.ts", () => {
     });
 
     expect(checkDag(repo, EVERYTHING).cycles).toEqual([["@x/a", "@x/b", "@x/a"]]);
+  });
+});
+
+describe("checkDag with ui libraries", () => {
+  test("passes two apps that share components through a chain of ui libraries down to shared", () => {
+    const report = checkDag(
+      sharedComponents({
+        "@x/web": ["@x/forms", "@x/buttons", "@x/orders", "@x/model"],
+        "@x/admin": ["@x/forms"],
+        "@x/forms": ["@x/buttons", "@x/model"],
+        "@x/buttons": ["@x/model"],
+      }),
+      SHARED_COMPONENTS,
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.edges).toHaveLength(8);
+  });
+
+  test("rejects an app or a kind above shared under a library, an app under an app, a service over a library, and a cycle of libraries", () => {
+    const report = checkDag(
+      sharedComponents({
+        "@x/web": ["@x/admin"],
+        "@x/api": ["@x/buttons"],
+        "@x/buttons": ["@x/forms"],
+        "@x/forms": ["@x/buttons", "@x/orders", "@x/web"],
+      }),
+      SHARED_COMPONENTS,
+    );
+    expect(
+      report.findings.map((finding) => [finding.rule, finding.edge?.from ?? "", finding.edge?.to]),
+    ).toEqual([
+      ["starship/kind-matrix", "@x/api", "@x/buttons"],
+      ["starship/kind-matrix", "@x/web", "@x/admin"],
+      ["starship/kind-matrix", "@x/forms", "@x/orders"],
+      ["starship/kind-matrix", "@x/forms", "@x/web"],
+      ["starship/cycle", "", undefined],
+    ]);
+    expect(report.findings.at(-1)?.detail).toBe(
+      "production dependency cycle: @x/buttons -> @x/forms -> @x/buttons",
+    );
   });
 });
 

@@ -12,6 +12,8 @@ import type {
   CustomRule,
   RuleSelector,
   StarshipKind,
+  UiServerConfig,
+  UiWorkspaceConfig,
 } from "./schema.ts";
 import type { StarshipConfig } from "./starship.ts";
 
@@ -67,6 +69,8 @@ const DOWNWARD = {
   shared: ["shared"],
   tooling: ["service", "ui", "domain", "vendor", "platform", "shared", "tooling"],
 } satisfies { readonly [Kind in StarshipKind]: ReadonlyArray<StarshipKind> };
+
+const LIBRARY_DOWNWARD: ReadonlyArray<StarshipKind> = ["shared"];
 
 const RUNTIME_MODULE = /^(?:node|bun):/;
 
@@ -140,6 +144,16 @@ export function workspaceOf(
   name: string | undefined,
 ): CompiledWorkspace | undefined {
   return policy.workspaces.find((workspace) => workspace.name === name);
+}
+
+type UiConfigured = { readonly ui?: UiWorkspaceConfig };
+
+export function isUiLibrary({ ui }: UiConfigured): boolean {
+  return ui !== undefined && "library" in ui;
+}
+
+export function uiServerOf({ ui }: UiConfigured): UiServerConfig | undefined {
+  return ui === undefined || "library" in ui ? undefined : ui;
 }
 
 function duplicateOwners(
@@ -261,6 +275,16 @@ function waived(
   );
 }
 
+function pointsDown(from: CompiledWorkspace, to: CompiledWorkspace): boolean {
+  if (isUiLibrary(to)) {
+    return from.kind === "ui" || from.kind === "tooling";
+  }
+  const allowed: ReadonlyArray<StarshipKind> = isUiLibrary(from)
+    ? LIBRARY_DOWNWARD
+    : DOWNWARD[from.kind];
+  return allowed.includes(to.kind);
+}
+
 function edgeFinding(
   policy: CompiledPolicy,
   from: CompiledWorkspace,
@@ -276,8 +300,7 @@ function edgeFinding(
           `${from.name} (${from.kind}) may use tooling package ${to.name} only from devDependencies or test files`,
         );
   }
-  const allowed: ReadonlyArray<StarshipKind> = DOWNWARD[from.kind];
-  if (!allowed.includes(to.kind)) {
+  if (!pointsDown(from, to)) {
     return ISOLATED_KINDS.includes(from.kind) && ISOLATED_KINDS.includes(to.kind)
       ? finding(
           "starship/domain-vendor-isolation",
@@ -285,13 +308,14 @@ function edgeFinding(
         )
       : finding(
           "starship/kind-matrix",
-          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package`,
+          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package`,
         );
   }
   if (
     from.kind === "ui" &&
     to.kind !== "shared" &&
-    !(server && from.ui?.allowServer.includes(to.name) === true)
+    to.kind !== "ui" &&
+    !(server && uiServerOf(from)?.allowServer.includes(to.name) === true)
   ) {
     return finding(
       "starship/ui-browser-boundary",
@@ -433,9 +457,9 @@ export function evaluateImport(
     return undefined;
   }
   const to = workspaceOf(policy, input.targetPackage);
-  const server =
-    from.ui !== undefined &&
-    from.ui.serverPaths.some((path) => matchGlobWithin(path, input.fromFileRelative));
+  const server = (uiServerOf(from)?.serverPaths ?? []).some((path) =>
+    matchGlobWithin(path, input.fromFileRelative),
+  );
   const found =
     runtimeImportFinding(policy, from, input) ??
     (to === undefined

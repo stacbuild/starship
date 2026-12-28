@@ -53,7 +53,7 @@ export type PolicyFinding = {
 export const CORE_RULE_META = {
   "starship/kind-matrix": {
     id: "starship/kind-matrix",
-    why: "Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.",
+    why: "Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.",
     ways: [
       { safety: "care", text: "Move the code both packages need into a package of a lower kind." },
       {
@@ -200,7 +200,7 @@ export const CORE_RULE_META = {
   },
   "starship/ui-browser-boundary": {
     id: "starship/ui-browser-boundary",
-    why: "Browser modules ship to users, so a ui package's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.",
+    why: "Browser modules ship to users, so a ui package's browser files import only shared and ui library packages, and only its server paths import the packages its ui.allowServer lists.",
     ways: [
       { safety: "safe", text: "Import the browser-safe values from a shared package." },
       { safety: "care", text: "Move the import into a file under the package's ui.serverPaths." },

@@ -65,7 +65,7 @@ check enforces only coverage and acyclicity. Give each workspace its real kind:
 | Kind | Holds |
 | :--- | :--- |
 | `service` | Deployable backend composition roots: APIs, workers, jobs |
-| `ui` | Web and mobile frontends, with an optional thin server under `ui.serverPaths` |
+| `ui` | Web and mobile frontends, with an optional thin server under `ui.serverPaths`, and component libraries they share (`ui: { library: true }`) |
 | `domain` | Transport-neutral business services, with an optional `db` slice |
 | `vendor` | External API clients and live adapters; with a `db` slice, a stateful vendor |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability |
@@ -205,9 +205,9 @@ Declaring real kinds usually surfaces the first finding. Here `@acme/model` (`sh
 `@acme/db` (`platform`):
 
 ```text
-✗ dag starship/kind-matrix: @acme/model (shared) must not use @acme/db (platform); dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package
+✗ dag starship/kind-matrix: @acme/model (shared) must not use @acme/db (platform); dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package
     file: packages/model/package.json
-    why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
+    why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
     fix:
       [care] Keep @acme/model (shared) pure: move the values it needs from @acme/db (platform) into @acme/model (shared), and make @acme/db (platform) depend on @acme/model (shared) instead.
       [care] Move the code both packages need into a package of a lower kind.

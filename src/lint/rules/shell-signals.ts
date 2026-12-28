@@ -199,11 +199,16 @@ function hasAssetType(node: AstNode): boolean {
 const isAssetImport = (use: ModuleUse): boolean =>
   !use.typeOnly && (ASSET_SPECIFIER.test(use.specifier) || hasAssetType(use.node));
 
-function isShellModule(use: ModuleUse, { sets, kinds, browserPackages }: ShellSearch): boolean {
+function isShellModule(
+  use: ModuleUse,
+  { sets, kinds, uiLibraries, browserPackages }: ShellSearch,
+): boolean {
+  const name = packageNameOf(use.specifier);
   return (
     moduleIoOf(sets, use) !== undefined ||
     isEffectRuntime(use) ||
-    kinds.get(packageNameOf(use.specifier)) === "platform" ||
+    kinds.get(name) === "platform" ||
+    uiLibraries.has(name) ||
     NODE_BUILTINS.has(use.specifier) ||
     RUNTIME_MODULES.some((pattern) => matchModulePattern(pattern, use.specifier)) ||
     [...UI_PACKAGES, ...BROWSER_ADAPTER_PACKAGES, ...browserPackages].some((pattern) =>
@@ -357,6 +362,7 @@ type ShellSearch = {
   readonly sets: IoSets;
   readonly workspace: { readonly name: string; readonly kind: StarshipKind };
   readonly kinds: ReadonlyMap<string, StarshipKind>;
+  readonly uiLibraries: ReadonlySet<string>;
   readonly packages: ReadonlyArray<ResolvablePackage>;
   readonly browserPackages: ReadonlyArray<string>;
   readonly inWorkspace: (path: string) => boolean;

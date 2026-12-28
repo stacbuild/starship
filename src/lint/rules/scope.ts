@@ -14,6 +14,7 @@ const ScopedWorkspace = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  uiLibrary: Schema.optionalKey(Schema.Boolean),
   targets: Schema.optionalKey(Schema.Array(RuntimeTarget)),
 });
 

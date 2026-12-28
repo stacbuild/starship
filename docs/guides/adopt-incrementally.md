@@ -29,7 +29,7 @@ commit with `Starship.core()`, which turns on `boundaries`, `tsconfig`, `lintBug
 | 18 | `oracle-strict` | `strict` is non-empty, or a `shared`, `domain`, or `vendor` workspace exists | never |
 | 19 | `oracle-lock` | `Starship.oracle()` is in `packs` without `lock: false` | never |
 | 20 | `oracle-law-hygiene` | `Starship.oracle()` sets neither `maxStatementChars` nor `banFakeAttribution` to `false` | never |
-| 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `service` or `ui` workspace |
+| 21 | `e2e` | `Starship.e2e()` is in `packs` | no E2E workspace and no `service` or app `ui` workspace |
 | 22 | `prose` | `Starship.prose()` or `Starship.core()` | never |
 | 23 | `context` | `Starship.context()` is in `packs` | never |
 
@@ -134,7 +134,11 @@ A backend that deploys on its own, such as an API or a worker, is a `service`. A
 is a `ui`, and imports only `shared` packages. When it also ships a thin server, declare
 `ui: { serverPaths, allowServer }`: only files under `serverPaths`, such as `src/server`, may import
 the packages `allowServer` lists. Only `tooling`, such as a deploy script, may
-depend on a `service` or a `ui`.
+depend on a `service` or an app `ui`.
+
+A package of components that several apps import is a `ui` with `ui: { library: true }`. Both apps may
+import it, and it imports only `shared` packages and other libraries. See
+[UI libraries](../reference/config.md#ui-libraries).
 
 ## 4. Database and ambient configuration
 

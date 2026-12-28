@@ -97,7 +97,9 @@ export {
   evaluateDependency,
   evaluateImport,
   evaluateWorkspaces,
+  isUiLibrary,
   strictOwnershipOf,
+  uiServerOf,
   workspaceOf,
 } from "./policy.ts";
 export type {
@@ -130,6 +132,8 @@ export {
   STRICT_KINDS,
   Subpath,
   SubpathPrefix,
+  UiLibraryConfig,
+  UiServerConfig,
   UiWorkspaceConfig,
   UnresolvedWorkspace,
   WorkspaceDecl,

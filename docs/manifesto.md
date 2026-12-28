@@ -109,7 +109,8 @@ one entry, every entry matches a workspace, and no `package.json` carries a
 
 ```text
 kind: "service"   Deployable backend composition roots ONLY (APIs, workers, jobs)
-kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer } adds a thin server)
+kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer } adds a thin server,
+                  ui: { library: true } marks components that several apps share)
 kind: "domain"    Transport-neutral server domains (Effect services + oracle files + CONTEXT.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
 kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)
@@ -144,8 +145,10 @@ option.
   exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example.
   `starship dag` prints the live graph:
   - Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
-    `shared`, and `ui` -> `shared`. Only `tooling`
-    depends on a `service` or a `ui`.
+    `shared`, and `ui` -> ui library -> `shared`. Only `tooling`
+    depends on a `service` or an app `ui`. A ui library
+    (`ui: { library: true }`) depends only on `shared` packages and other ui
+    libraries.
     `platform` and `shared` may use their own kind; `tooling` serves every kind
     from `devDependencies` and tests and never ships.
   - `shared` stays browser-safe: no `node:*` or `bun:*` outside tests.
@@ -168,7 +171,7 @@ option.
   - `service` and `ui` hold strictly thin shells. Lint bans ORM imports there
     outside tests, caps the complexity of every function, and rejects pure
     modules, so business logic cannot be smuggled out of `domain` packages. A
-    `ui` package's browser files import `shared` packages only; its
+    `ui` package's browser files import `shared` and ui library packages only; its
     `ui.serverPaths` may also import what `ui.allowServer` lists.
   - Any workspace may declare `zones`, which keep its internal layers apart,
     and `allowedPaths`, the only paths its linted files outside tests may

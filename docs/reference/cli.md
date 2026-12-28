@@ -285,7 +285,7 @@ rules `Starship.rules([...])` declares. The [rules reference](rules.md) holds th
 ```text
 $ starship explain starship/kind-matrix
 starship/kind-matrix
-  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
+  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
   fix:
     [care] Move the code both packages need into a package of a lower kind.
     [care] Invert the dependency: the lower package declares a port and the service wires it.

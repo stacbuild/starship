@@ -1,5 +1,5 @@
 import type { StarshipKind } from "../core/index.ts";
-import { StarshipKind as Kinds } from "../core/index.ts";
+import { isUiLibrary, StarshipKind as Kinds, uiServerOf } from "../core/index.ts";
 import type { DagReport, DagWorkspace } from "./check.ts";
 import { isProductionField } from "./workspaces.ts";
 
@@ -17,8 +17,12 @@ function traits(workspace: DagWorkspace): string {
   if (workspace.db !== undefined) {
     parts.push(`db "${workspace.db}"`);
   }
-  if (workspace.ui !== undefined) {
-    parts.push(`ui.serverPaths ${JSON.stringify(workspace.ui.serverPaths)}`);
+  const server = uiServerOf(workspace);
+  if (server !== undefined) {
+    parts.push(`ui.serverPaths ${JSON.stringify(server.serverPaths)}`);
+  }
+  if (isUiLibrary(workspace)) {
+    parts.push("ui.library");
   }
   return parts.join(", ");
 }

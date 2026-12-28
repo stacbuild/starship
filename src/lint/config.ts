@@ -1,5 +1,5 @@
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
-import { compilePolicy, packLayers } from "../core/index.ts";
+import { compilePolicy, isUiLibrary, packLayers, uiServerOf } from "../core/index.ts";
 import { Result } from "effect";
 import { boundariesLayer } from "./layers/boundaries.ts";
 import type { ImportWaiverOption } from "./layers/boundaries.ts";
@@ -81,17 +81,20 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
 function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
   return {
     root,
-    workspaces: policy.workspaces.map(({ name, dir, kind, db, ui, wire, targets }) =>
-      definedFields({
+    workspaces: policy.workspaces.map((workspace) => {
+      const { name, dir, kind, db, wire, targets } = workspace;
+      const server = uiServerOf(workspace);
+      return definedFields({
         name,
         dir,
         kind,
         db,
         wire,
         targets: targets === undefined ? undefined : [...targets],
-        uiServerPaths: ui?.serverPaths === undefined ? undefined : [...ui.serverPaths],
-      }),
-    ),
+        uiServerPaths: server === undefined ? undefined : [...server.serverPaths],
+        uiLibrary: isUiLibrary(workspace) ? true : undefined,
+      });
+    }),
   };
 }
 

@@ -18,7 +18,8 @@ finding:
 | Kind | May depend on | Must never import |
 | :--- | :--- | :--- |
 | `service` | `domain`, `vendor`, `platform`, `shared` | Any `service` or `ui`, ORM queries outside tests |
-| `ui` | `shared`; under `ui.serverPaths`, also the `ui.allowServer` packages | Any `service` or `ui`, ORM queries outside tests |
+| `ui` (an app) | ui libraries, `shared`; under `ui.serverPaths`, also the `ui.allowServer` packages | Any `service` or app `ui`, ORM queries outside tests |
+| `ui` with `ui: { library: true }` | other ui libraries, `shared` | Every other kind, any app `ui`, ORM queries outside tests |
 | `domain` | `platform` (its own `db` slice only), `shared` | Other `domain`s, `vendor`s, `service`, `ui`, `Effect.run*`, HTTP/worker/UI, raw `fetch` |
 | `vendor` | `platform`, `shared` | `domain`, other `vendor`s, `service`, `ui`, the database package without a `db` slice |
 | `platform` | `platform`, `shared` | `domain`, `vendor`, `service`, `ui` |

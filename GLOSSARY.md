@@ -12,6 +12,12 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   decides which kinds may depend on which.
 - **Shell:** a `service` or `ui` workspace: a composition root that wires I/O
   and holds no oracle tests, so pure logic lives in the packages it calls.
+- **UI library:** a `ui` workspace that declares `ui: { library: true }`:
+  components and hooks that several apps share. It depends only on `shared`
+  packages and other ui libraries, and only `ui` and `tooling` depend on it. It has no
+  server boundary and no page of its own for an E2E test to drive.
+- **App ui:** a `ui` workspace that is not a ui library, such as a web or a mobile app.
+  Only `tooling` depends on it.
 - **Cognitive complexity:** the SonarSource score of a function, where control
   flow costs more the deeper it nests. `thinShell` caps it.
 - **Pack:** a plain-data block in `starship.config.ts` that switches on a

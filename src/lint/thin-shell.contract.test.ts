@@ -25,6 +25,7 @@ const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = {
   "@acme/api": { kind: "service" },
   "@acme/web": { kind: "ui", ui: { serverPaths: ["src/server"], allowServer: [] } },
   "@acme/spa": { kind: "ui" },
+  "@acme/kit": { kind: "ui", ui: { library: true } },
   "@acme/orders": { kind: "domain" },
   "@acme/model": { kind: "shared" },
   "@acme/edge": { kind: "platform" },
@@ -50,6 +51,7 @@ const shellProject = (
     "apps/web/package.json": pkg("@acme/web"),
     "apps/spa/package.json": pkg("@acme/spa"),
     "packages/orders/package.json": pkg("@acme/orders"),
+    "packages/kit/package.json": pkg("@acme/kit"),
     "packages/model/package.json": pkg("@acme/model"),
     "packages/edge/package.json": pkg("@acme/edge"),
     ...files,
@@ -1189,6 +1191,34 @@ describe("no-pure-modules-in-shell", () => {
           "apps/api/src/domain.ts": 1,
           "apps/api/src/shared.ts": 1,
         });
+      },
+    ),
+  );
+
+  test(
+    "counts a value import of a ui library as UI, and holds the library itself to the pure-module ban and the ui complexity cap",
+    linted(
+      shellProject({
+        "apps/spa/src/dialog.ts": wraps("@acme/kit/dialog"),
+        "apps/spa/src/lookalike.ts": wraps("@acme/kit-tools"),
+        "apps/spa/src/typed.ts":
+          'import type { Dialog } from "@acme/kit";\nexport const run = (dialog: Dialog) => [dialog];\n',
+        "packages/kit/src/focus.ts": wraps("react"),
+        "packages/kit/src/price.ts": "export const price = (cents: number) => cents / 100;\n",
+        "packages/kit/src/pick.ts": lines(
+          'import { useRef } from "react";',
+          `export const pick = (MODE: number) => [useRef, ${rungs(4)}];`,
+        ),
+      }),
+      (diags) => {
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/spa/src/lookalike.ts": 1,
+          "apps/spa/src/typed.ts": 1,
+          "packages/kit/src/price.ts": 1,
+        });
+        expect(messageOf(diags, "starship(thin-shell)", "packages/kit/src/pick.ts")).toContain(
+          "over its thin-shell ui cap of 8",
+        );
       },
     ),
   );

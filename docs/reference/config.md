@@ -47,6 +47,7 @@ leading `/`, no drive letter, and no `..` segment. A path may be a file, a direc
   once;
 - a workspace declares `db` without `Starship.database()` in `packs`;
 - `db` sits on a kind other than `domain` or `vendor`, `ui` on a kind other than `ui`, or `wire` on a kind other than `shared`;
+- `ui` sets `library` to anything but `true`, or beside `serverPaths` or `allowServer`;
 - `targets` sits on a kind other than `shared` or `ui`, is empty, or names an unknown runtime;
 - a zone name repeats, or `allowZones` or `denyZones` names an undeclared zone;
 - a custom rule id repeats, starts with `starship/`, or denies an empty list;
@@ -62,7 +63,9 @@ leading `/`, no drive letter, and no `..` segment. A path may be a file, a direc
 type WorkspaceDecl = {
   readonly kind: Kind;
   readonly db?: string;
-  readonly ui?: { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> };
+  readonly ui?:
+    | { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> }
+    | { readonly library: true };
   readonly wire?: boolean;
   readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
@@ -82,9 +85,9 @@ type ZoneRule = {
 
 | Field | Meaning |
 | :--- | :--- |
-| `kind` | The workspace's layer. Dependencies point down: `service` -> `domain` or `vendor` -> `platform` -> `shared`, and `ui` -> `shared`. Only `tooling` depends on a `service` or `ui`. `tooling` serves every kind from `devDependencies` and tests. |
+| `kind` | The workspace's layer. Dependencies point down: `service` -> `domain` or `vendor` -> `platform` -> `shared`, and `ui` -> ui library -> `shared`. Only `tooling` depends on a `service` or an app `ui`. `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
-| `ui` | On kind `ui`, for a frontend with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared`. A `ui` without it runs only on the client, in a browser or a mobile app, and imports only `shared` packages. |
+| `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
@@ -116,6 +119,33 @@ export default Starship.define({
   packs: [Starship.core()],
 });
 ```
+
+## UI libraries
+
+Several apps can share React components, which `shared` packages must not hold. Put them in a `ui`
+package that declares `ui: { library: true }`:
+
+```ts
+"@acme/model": { kind: "shared", targets: ["browser"] },
+"@acme/buttons": { kind: "ui", ui: { library: true }, targets: ["browser"] },
+"@acme/forms": { kind: "ui", ui: { library: true }, targets: ["browser"] },
+"@acme/web": { kind: "ui", ui: { serverPaths: ["src/server"], allowServer: ["@acme/orders"] } },
+"@acme/admin": { kind: "ui" },
+```
+
+| Package | May depend on | Who may depend on it |
+| :--- | :--- | :--- |
+| App `ui` | ui library and `shared` packages; under `serverPaths`, also the `allowServer` packages | `tooling` |
+| UI library | other ui library packages and `shared` packages | `ui` and `tooling` |
+
+- An app imports a library from any file, browser or server, and `allowServer` never lists it.
+- An app that depends on an app, a library that depends on an app or on a `domain`, `vendor`,
+  `platform`, or `service`, and a `service` that depends on a library fail `starship/kind-matrix`.
+- Libraries that depend on each other in a circle fail `starship/cycle`.
+- A library is still a `ui`: `Starship.thinShell()` caps its functions and sends pure modules to
+  `shared`, it holds no tests, and `targets` limits the runtime APIs it calls.
+- `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
+  an E2E workspace. A library has no page of its own to drive.
 
 ## Runtime targets
 
@@ -760,7 +790,7 @@ relative path, by its own package name, or by a `#` subpath import, has a shell 
 
 - a value import of `node:*` or a bare Node builtin such as `crypto`, `bun:*`, `cloudflare:*`,
   a UI or browser adapter library (`react`, `react-dom`, `@tanstack/*`, `three`, `lowlight`,
-  `@effect/wa-sqlite`, etc.), a native module (`react-native`, `expo-*`, `react-native-*`, etc.), a package matching `browserPackages`, a `.wasm`/media/style asset
+  `@effect/wa-sqlite`, etc.), a ui library workspace, a native module (`react-native`, `expo-*`, `react-native-*`, etc.), a package matching `browserPackages`, a `.wasm`/media/style asset
   import, an `effect/http*` or `effect/ui` module, or a module of the database or HTTP set of
   [ioWalls](#iowalls);
 - a value import of `Effect`, `Layer`, `Context`, `ManagedRuntime`, `Config`, `Logger`, `Metric`,

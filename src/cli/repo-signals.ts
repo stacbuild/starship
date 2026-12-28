@@ -9,6 +9,7 @@ import {
   isOracleFile,
   isSourceFile,
   isTestSupportFile,
+  isUiLibrary,
   matchGlob,
   matchPackagePattern,
 } from "../core/index.ts";
@@ -128,6 +129,7 @@ export function repoSignals(
       name: workspace.name,
       kind: declared?.kind,
       ui: declared?.ui !== undefined,
+      library: declared !== undefined && isUiLibrary(declared),
       dependencies,
       serverPaths: serverPathsOf(root, workspace.dir),
       e2e:

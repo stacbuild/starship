@@ -43,21 +43,23 @@ dead-code-graph:
 dependency-edges:
   package: "@stacbuild/starship"
   statement: |-
-    A declared workspace dependency gets the first violation in order:
+    A dependency gets the first that applies:
     - tooling-no-prod-import: non-tooling needs tooling in production.
     - domain-vendor-isolation: domain or vendor needs another.
     - kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.
-    - ui-browser-boundary: ui needs another kind than shared or tooling, off its allowlist.
-    - db-owner-required: domain or vendor without a slice needs the database package.
+    - kind-matrix: ui library needs a kind above shared.
+    - ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.
+    - db-owner-required: domain or vendor without a slice needs the database.
     - wire-isolation: non-wire outside service, ui, and tooling needs a wire package.
-    - Custom rule denies it, unless it allows tests on a dev edge.
-    Platform and shared allow their kind. Tooling and undeclared sources pass.
-    Only an exact active waiver hides a finding. JSON round trips match.
+    - Custom rule denies it unless it allows dev edges.
+    Platform and shared allow their kind. Ui allows libraries.
+    Tooling and undeclared sources pass.
+    Only an exact active waiver hides a finding. JSON copies match.
   limits: >-
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
     and four waivers; dependency specs are names, not resolved paths.
-  bodyHash: "v1-74e2badd299ffa27"
+  bodyHash: "v1-917ee3889c86ce8d"
 
 dependency-resolution:
   package: "@stacbuild/starship"
@@ -132,7 +134,7 @@ import-boundaries:
     names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files,
     subpaths, and external specifiers; relative specifiers stand for cross-package
     paths.
-  bodyHash: "v1-5e09c12048994d15"
+  bodyHash: "v1-84e40630c4f0480c"
 
 module-specifiers:
   package: "@stacbuild/starship"
@@ -189,8 +191,8 @@ next-rung-ladder:
     Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.
     Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.
     Oracle lock, law hygiene, e2e, prose, and context come last.
-    The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or ui workspaces.
-    The next rung is the first missing one, or nothing.
+    The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or app ui workspaces.
+    The next rung is the first missing, or nothing.
     - It carries a layer, skill, verify command, and any missing oracle install.
     - Its snippet has no comments and takes repo sizes.
   limits: >-
@@ -198,7 +200,7 @@ next-rung-ladder:
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
     by wording; every config declares one fixed tooling workspace that the e2e pack and
     strict rules name.
-  bodyHash: "v1-8a0300e525f8a170"
+  bodyHash: "v1-94a56af966b308da"
 
 pack-layers:
   package: "@stacbuild/starship"
@@ -234,24 +236,25 @@ rule-diagnostics:
 starship-config-decode:
   package: "@stacbuild/starship"
   statement: |-
-    A valid config becomes plain data that keeps every option.
+    A valid config becomes plain data with every option.
     These throw a schema error:
     - Neither core nor boundaries.
-    - A repeated pack, rule id, or zone, or an unknown key.
-    - A database slice outside domain and vendor, or lacking its pack.
-    - A ui boundary outside ui, a wire flag outside shared, or targets outside both.
+    - A repeated pack, rule, or zone, or an unknown key.
+    - A slice outside domain and vendor, or lacking its pack.
+    - A ui config outside ui, wire outside shared, or targets outside both.
+    - A ui library with server paths or packages.
     - A zone naming an undeclared zone.
     - A malformed name, path, pattern, target, or allowed term, or an empty needed list.
-    - A strict rule selecting nothing, or anything but platform and tooling.
+    - A strict rule selecting nothing or anything but platform and tooling.
     - A limit, budget, or cap below 1.
     - A custom rule taking a starship id or denying nothing.
-    - An external ban or framework exception with no package.
-    - An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.
+    - An external ban or exception with no package.
+    - An e2e pack disabled without a reason, or with bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-d62c154648caaa00"
+  bodyHash: "v1-169c74e2705ebed6"
 
 strict-ownership:
   package: "@stacbuild/starship"

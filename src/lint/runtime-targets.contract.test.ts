@@ -32,6 +32,7 @@ const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = {
   },
   "@acme/mobile": { kind: "ui", targets: ["hermes"] },
   "@acme/kiosk": { kind: "ui" },
+  "@acme/kit": { kind: "ui", ui: { library: true }, targets: ["browser", "hermes"] },
 };
 
 const DIRS = {
@@ -42,6 +43,7 @@ const DIRS = {
   "@acme/web": "apps/web",
   "@acme/mobile": "apps/mobile",
   "@acme/kiosk": "apps/kiosk",
+  "@acme/kit": "packages/kit",
 };
 
 const project = (files: Readonly<Record<string, string>>): LintProject => ({
@@ -174,7 +176,7 @@ describe("starship/runtime-targets", () => {
   );
 
   test(
-    "holds a mobile ui to hermes and a web ui to browsers, except under ui.serverPaths",
+    "holds a mobile ui to hermes, a web ui to browsers except under ui.serverPaths, and a ui library to every target it lists",
     linted(
       project({
         ...within("apps/mobile", {
@@ -187,12 +189,19 @@ describe("starship/runtime-targets", () => {
           "bytes.ts": value('Buffer.from("a")'),
           "server/bytes.ts": value('Buffer.from("a")'),
         }),
+        ...within("packages/kit", {
+          "title.ts": value("document.title"),
+          "server/bytes.ts": value('Buffer.from("a")'),
+          "socket.ts": value('new WebSocket("wss://x")'),
+        }),
       }),
       (diags) => {
         expect(hitsFrom(diags, TARGETS)).toEqual({
           "apps/mobile/src/title.ts": 1,
           "apps/mobile/src/store.ts": 1,
           "apps/web/src/bytes.ts": 1,
+          "packages/kit/src/title.ts": 1,
+          "packages/kit/src/server/bytes.ts": 1,
         });
       },
     ),
