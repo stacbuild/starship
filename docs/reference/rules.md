@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 114 rules, grouped below by the export that reports them.
+Starship ships 115 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 32 |
+| `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 14 |
@@ -951,6 +951,23 @@ Example:
 ```text
 finding: packages/accounts/src/accounts.ts imports DbClient from "@acme/db"
 fixed:   packages/accounts/src/repo/accounts.ts owns the DbClient queries and exports the live Layer of the port that src/accounts.ts declares
+```
+
+### `starship/no-db-reexport`
+
+Lock A (starship/io-imports) finds SQL by the module a file imports. A package that re-exports drizzle-orm, kysely, @effect/sql, or a database driver gives that module a second name, so a file outside src/repo/ can build queries while it imports only a workspace package. Every workspace except tooling keeps database modules out of its exports. Type-only exports carry no I/O and pass. Until a re-export is gone, waived or not, Starship counts the package as a database module in starship/io-imports, starship/adapter-io, starship/contract-boundary, starship/no-pure-modules-in-shell, starship/file-size, and strict oracle ownership.
+
+Fixes:
+
+- `[care]` Delete the re-export and import the database module directly in each src/repo/ file that builds queries, or write `export type` when consumers need only its types.
+- `[care]` Export only the runtime client and the schema slices from a platform database package.
+- `[person]` Ask the owner for a sunset waiveLint entry while the consumers move. starship/io-imports still reports each consumer outside src/repo/.
+
+Example:
+
+```text
+finding: packages/db/src/index.ts has `export * from "drizzle-orm"`, and packages/orders/src/orders.ts imports { eq } from "@acme/db"
+fixed:   packages/db/src/index.ts exports DbClient, and packages/orders/src/repo/orders.ts imports { eq } from "drizzle-orm"
 ```
 
 ### `starship/runtime-targets`

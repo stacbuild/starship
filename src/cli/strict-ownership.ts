@@ -11,7 +11,11 @@ import {
 } from "../core/index.ts";
 import { holds, listRepoFiles, ownerDir } from "../dag/index.ts";
 import type { AdapterLockOptions } from "../lint/index.ts";
-import { evaluateAdapterLocks } from "../lint/index.ts";
+import {
+  databaseReexporters,
+  discoverLintWorkspaces,
+  evaluateAdapterLocks,
+} from "../lint/index.ts";
 import type { StrictOwnership } from "../oracle/runner.ts";
 import { discoverOracleFiles, productionSources } from "../oracle/runner.ts";
 import { sunsetOwnershipWaivers } from "../sunset/index.ts";
@@ -76,11 +80,18 @@ function passingAdapters(
   });
 }
 
-function adapterOptions(config: StarshipConfig, policy: CompiledPolicy): AdapterLockOptions {
+function adapterOptions(
+  root: string,
+  config: StarshipConfig,
+  policy: CompiledPolicy,
+): AdapterLockOptions {
   const ioWalls = ioWallsOf(config);
   return {
     databasePackage: policy.database?.package,
-    ormPackages: policy.ormPackages,
+    ormPackages: [
+      ...policy.ormPackages,
+      ...databaseReexporters(root, discoverLintWorkspaces(root), policy.ormPackages),
+    ],
     httpPackages: ioWalls?.httpPackages,
     maxBranches: ioWalls?.adapters?.maxBranches,
     maxFileBranches: ioWalls?.adapters?.maxFileBranches,
@@ -124,11 +135,9 @@ export function strictPackagesOf(
     return Result.fail(waivers.failure);
   }
   const dirs = policy.workspaces.map((workspace) => workspace.dir);
-  const files =
-    strict.some(({ workspace }) => hasAdapters(workspace)) || waivers.success.some(isGlob)
-      ? listRepoFiles(root)
-      : [];
-  const options = adapterOptions(config, policy);
+  const walled = strict.some(({ workspace }) => hasAdapters(workspace));
+  const files = walled || waivers.success.some(isGlob) ? listRepoFiles(root) : [];
+  const options = walled ? adapterOptions(root, config, policy) : {};
   return Result.succeed(
     new Map(
       strict.map(({ workspace, ownership }) => {

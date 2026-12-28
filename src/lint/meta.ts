@@ -1,4 +1,5 @@
 import type { FixWay, RuleMeta } from "../core/index.ts";
+import { DATABASE_LINT_RULE_META } from "./database-meta.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
 import { VITEST_LINT_RULE_META } from "./vitest-meta.ts";
@@ -260,6 +261,7 @@ export const LINT_RULE_META = {
         "packages/accounts/src/repo/accounts.ts owns the DbClient queries and exports the live Layer of the port that src/accounts.ts declares",
     },
   },
+  ...DATABASE_LINT_RULE_META,
   "starship/runtime-targets": {
     id: "starship/runtime-targets",
     why: "A shared package compiles against one set of type libraries and runs on several engines, so a missing API passes every type check and throws on the device. The targets of a workspace in starship.config.ts name its runtimes, and its code may use only what all of them provide. hermes means Hermes with the globals React Native adds.",

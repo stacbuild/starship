@@ -24,6 +24,10 @@ const PackageJson = Schema.Struct({
   imports: Schema.optionalKey(Schema.Unknown),
   main: Schema.optionalKey(Schema.String),
   module: Schema.optionalKey(Schema.String),
+  dependencies: Schema.optionalKey(Schema.Unknown),
+  devDependencies: Schema.optionalKey(Schema.Unknown),
+  optionalDependencies: Schema.optionalKey(Schema.Unknown),
+  peerDependencies: Schema.optionalKey(Schema.Unknown),
 });
 
 type PackageJson = typeof PackageJson.Type;
@@ -36,6 +40,16 @@ function readPackageJson(path: string): PackageJson | undefined {
   } catch {
     return undefined;
   }
+}
+
+export function dependencyNames(dir: string): ReadonlyArray<string> {
+  const manifest = readPackageJson(join(dir, "package.json"));
+  return [
+    manifest?.dependencies,
+    manifest?.devDependencies,
+    manifest?.optionalDependencies,
+    manifest?.peerDependencies,
+  ].flatMap((table) => (Predicate.isObject(table) ? Object.keys(table) : []));
 }
 
 function targetsOf(value: unknown): ReadonlyArray<string> {

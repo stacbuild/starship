@@ -315,6 +315,20 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
   return isNativeModule(use.specifier) ? "a native module" : undefined;
 }
 
+export const hasDatabaseModule = (
+  ormPackages: ReadonlyArray<string>,
+  packageName: string,
+): boolean =>
+  isDatabaseModule({ ormPackages }, packageName) ||
+  DATABASE_MODULES.some((module) => packageNameOf(module) === packageName);
+
+export const isDatabaseValue = (
+  ormPackages: ReadonlyArray<string>,
+  { specifier, imported }: { readonly specifier: string; readonly imported: string | undefined },
+): boolean =>
+  isDatabaseModule({ ormPackages }, specifier) ||
+  (imported !== undefined && bunDatabaseNames({ specifier, names: [imported] }).length > 0);
+
 export function globalIoOf(use: GlobalUse): IoClass {
   if (globalEngineOf(use) !== undefined) {
     return "database";

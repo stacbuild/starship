@@ -99,6 +99,20 @@ function lintedFiles(dir: string): ReadonlyArray<string> {
 
 const FRAMEWORK_BAN = { from: [{ kind: ["domain", "vendor", "platform", "shared"] }] };
 
+const lintSunset = (id: string, path: string, rule: string): string =>
+  [
+    `- id: ${id}`,
+    `  paths: [${path}]`,
+    "  reason: The consumers move into src/repo first.",
+    "  trigger: { kind: state, check: Removed }",
+    '  expires: "2099-01-01"',
+    "  remove: Import drizzle-orm in src/repo.",
+    "  owner: alice",
+    "  waiveLint:",
+    `    - { path: ${path}, rule: ${rule} }`,
+    "",
+  ].join("\n");
+
 describe("generated Oxlint config from starship.config.ts", () => {
   test("applies overrides, wildcard ignores, sunset waivers, UI hooks, and externalImports from root and nested workspaces", async () => {
     const tsconfig = JSON.stringify({
@@ -364,6 +378,54 @@ describe("generated Oxlint config from starship.config.ts", () => {
     expect(remaining).not.toContain("oxlint-0000000000000000.json");
     expect(remaining).not.toContain(".oxlint-1-deadbeef.tmp");
     expect(remaining).toContain("custom.json");
+  });
+
+  test("a sunset waiver on starship/no-db-reexport keeps the re-exporting package in the database set of starship/io-imports", async () => {
+    const neon = lintSunset("neon-reexport", "libs/neon/src/index.ts", "starship/no-db-reexport");
+    const dir = fixture({
+      "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["libs/*"] }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: "es2024",
+          module: "preserve",
+          paths: { "@libs/neon": ["./libs/neon/src/index.ts"], "drizzle-orm": ["./orm.d.ts"] },
+        },
+      }),
+      "starship.config.ts": [
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({",
+        "  workspaces: {",
+        '    packages: { "@libs/neon": { kind: "platform" }, "@domain/orders": { kind: "domain" } },',
+        "  },",
+        "  packs: [Starship.core(), Starship.sunsets()],",
+        "});",
+        "",
+      ].join("\n"),
+      "sunsets.yaml": "[]\n",
+      "orm.d.ts": "export declare const eq: (left: string, right: string) => boolean;\n",
+      "libs/neon/package.json": JSON.stringify({
+        name: "@libs/neon",
+        exports: { ".": "./src/index.ts" },
+        dependencies: { "drizzle-orm": "1.0.0" },
+      }),
+      "libs/neon/src/index.ts": 'export * from "drizzle-orm";\n',
+      "libs/orders/package.json": JSON.stringify({ name: "@domain/orders" }),
+      "libs/orders/src/orders.ts":
+        'import { eq } from "@libs/neon";\nexport const same = (id: string) => eq(id, id);\n',
+    });
+    expect(await runLint(["libs/neon"], dir)).toBe(1);
+    expect(await runLint(["libs/orders"], dir)).toBe(1);
+
+    writeFileSync(join(dir, "sunsets.yaml"), neon);
+    expect(await runLint(["libs/neon"], dir)).toBe(0);
+    expect(await runLint(["libs/orders"], dir)).toBe(1);
+
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      neon + lintSunset("orders-sql", "libs/orders/src/orders.ts", "starship/io-imports"),
+    );
+    expect(await runLint(["."], dir)).toBe(0);
   });
 
   test("sunset waiveLint for dead-code rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {

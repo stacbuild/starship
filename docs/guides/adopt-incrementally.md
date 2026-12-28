@@ -108,6 +108,11 @@ and `starship/adapter-branches` caps adapter branch points at 6 per function and
 Move the I/O, or record a sunset with `waiveLint` for the files that need their own PR.
 `Starship.ioWalls({ httpPackages, adapters })` adds your HTTP client package and tunes the caps.
 
+`starship/no-db-reexport` fails a package that re-exports an ORM or a database driver, such as
+`export * from "drizzle-orm"` in `@acme/db`. Waive it in `sunsets.yaml` while the consumers move:
+`starship/io-imports` still reports each import of `@acme/db` outside `src/repo/`. Import
+`drizzle-orm` directly in `src/repo/`, then delete the re-export.
+
 To clear a `starship/adapter-imports` finding, port one service at a time:
 
 1. Declare the port in the core as `class Orders extends Context.Service<Orders, Shape>()(id) {}`,
