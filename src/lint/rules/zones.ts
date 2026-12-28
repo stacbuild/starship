@@ -1,13 +1,17 @@
-import { dirname, resolve } from "node:path";
-import { evaluateZoneImport, formatOxlintMessage, ZoneRule } from "../../core/index.ts";
+import { resolve } from "node:path";
+import {
+  evaluateZoneImport,
+  formatOxlintMessage,
+  packageNameOf,
+  ZoneRule,
+} from "../../core/index.ts";
 import { Schema } from "effect";
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
-import { fileCandidates } from "./resolve.ts";
+import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
   isLintedFile,
-  isRelativeSpecifier,
   owningWorkspace,
   packageRelative,
   repoRelative,
@@ -22,6 +26,7 @@ const ZonedWorkspace = Schema.Struct({
 const ZoneOptions = Schema.Struct({
   root: Schema.String,
   workspaces: Schema.Array(ZonedWorkspace),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ZoneOptions));
@@ -31,7 +36,7 @@ export const importZone: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Enforce a workspace's zones from starship.config.ts on relative imports inside the workspace, through @stacbuild/starship/core's evaluateZoneImport.",
+        "Enforce a workspace's zones from starship.config.ts on imports inside the workspace by a relative path, a tsconfig paths alias, or a # subpath import, through @stacbuild/starship/core's evaluateZoneImport.",
     },
     schema: [
       {
@@ -39,6 +44,7 @@ export const importZone: RuleDefinition = {
         properties: {
           root: { type: "string" },
           workspaces: { type: "array", items: { type: "object" } },
+          packages: { type: "array", items: { type: "object" } },
         },
         additionalProperties: false,
       },
@@ -63,10 +69,10 @@ export const importZone: RuleDefinition = {
     }
     const from = packageRelative(current, rel);
     return moduleSourceListeners((node, specifier) => {
-      if (!isRelativeSpecifier(specifier)) {
+      if (packageNameOf(specifier) === current.name) {
         return;
       }
-      const [target] = fileCandidates(resolve(dirname(file), specifier));
+      const [target] = repositoryTargets(options, file, specifier);
       const targetRel = target === undefined ? undefined : repoRelative(options.root, target);
       if (targetRel === undefined || owningWorkspace(options.workspaces, targetRel) !== current) {
         return;

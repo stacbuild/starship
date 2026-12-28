@@ -343,6 +343,7 @@ function testKindRules(
       definedFields({
         ...scope,
         ...io,
+        packages,
         contractBoundaries,
       }),
     ],

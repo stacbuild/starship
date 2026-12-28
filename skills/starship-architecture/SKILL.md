@@ -28,14 +28,15 @@ package declares a port, and the service wires the other package into it. Run
 `starship dag` to print the graph and `starship check` to verify it.
 `starship check` judges `package.json` edges; `starship lint` judges imports
 with `starship/boundary-imports`, which also requires every cross-workspace
-import to use the package name, never a relative path into another
-workspace.
+import to use the package name, never a relative path or a `tsconfig.json`
+`paths` alias into another workspace.
 
 Inside one workspace:
 
 - `zones` name internal layers by path, and each zone's `allowZones` and
   `denyZones` say which zones it may import. `starship lint` checks relative
-  imports with `starship/import-zone`: search lint output for
+  imports, `paths` aliases, and `#` subpath imports with
+  `starship/import-zone`: search lint output for
   `starship(import-zone)` and run `starship explain starship/import-zone`.
   A file belongs to the first zone that holds it, so declare a specific zone
   before the broad zone that contains it; `starship check` reports a zone path

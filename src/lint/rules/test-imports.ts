@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { Schema } from "effect";
@@ -16,7 +16,7 @@ import { moduleSourceListeners } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
 import type { IoScan, IoSets, ModuleUse } from "./io-modules.ts";
 import { BUN_IO_MEMBERS, isDatabaseModule, isHttpModule, scanIo } from "./io-modules.ts";
-import { fileCandidates, ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
+import { repositoryTargets, ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -34,6 +34,7 @@ const ContractOptions = Schema.Struct({
   ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
   contractBoundaries: Schema.optionalKey(Schema.Array(Schema.String)),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
 });
 
 type ContractOptions = typeof ContractOptions.Type;
@@ -104,14 +105,10 @@ function scanFile(path: string): IoScan | undefined {
   }
 }
 
-function testkitsOf(file: string, scan: IoScan): ReadonlyArray<string> {
-  return scan.modules.flatMap((use) => {
-    if (use.typeOnly || !isRelativeSpecifier(use.specifier)) {
-      return [];
-    }
-    const [target] = fileCandidates(resolve(dirname(file), use.specifier));
-    return target !== undefined && isTestkitFile(target) ? [target] : [];
-  });
+function testkitsOf(file: string, scan: IoScan, options: ContractOptions): ReadonlyArray<string> {
+  return scan.modules.flatMap((use) =>
+    use.typeOnly ? [] : repositoryTargets(options, file, use.specifier).filter(isTestkitFile),
+  );
 }
 
 export const contractBoundary: RuleDefinition = {
@@ -119,7 +116,7 @@ export const contractBoundary: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one relative testkit import. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -130,6 +127,7 @@ export const contractBoundary: RuleDefinition = {
           ormPackages: { type: "array", items: { type: "string" } },
           httpPackages: { type: "array", items: { type: "string" } },
           contractBoundaries: { type: "array", items: { type: "string" } },
+          packages: { type: "array", items: { type: "object" } },
         },
         additionalProperties: false,
       },
@@ -152,7 +150,7 @@ export const contractBoundary: RuleDefinition = {
         const scan = scanIo(node);
         if (
           reachesBoundary(scan, options) ||
-          testkitsOf(file, scan).some((testkit) => {
+          testkitsOf(file, scan, options).some((testkit) => {
             const hop = scanFile(testkit);
             return hop !== undefined && reachesBoundary(hop, options);
           })
@@ -176,7 +174,7 @@ export const noTestImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow production files of service, ui, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require, including through a workspace package's exports.",
+        "Disallow production files of service, ui, domain, vendor, platform, and shared workspaces from importing a test file or a *.testkit.* module, by static import, re-export, dynamic import, or require, including through a tsconfig paths alias, a # subpath import, or a workspace package's exports.",
     },
     schema: [
       {

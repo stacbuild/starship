@@ -3,6 +3,8 @@ import { dirname, join, relative } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 import type { RuleOptionValue } from "./oxlint-types.ts";
 import { definedFields } from "./rule-entries.ts";
+import type { TsconfigPaths } from "./tsconfig-paths.ts";
+import { tsconfigPathsReader } from "./tsconfig-paths.ts";
 
 export type LintWorkspace = {
   readonly name: string;
@@ -10,6 +12,7 @@ export type LintWorkspace = {
   readonly exports: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly main?: string;
   readonly imports?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly paths?: TsconfigPaths;
 };
 
 const PackageJson = Schema.Struct({
@@ -169,6 +172,7 @@ function rootPackageDirs(root: string): ReadonlyArray<string> | undefined {
 
 export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspace> {
   const seen = new Set<string>();
+  const pathsOf = tsconfigPathsReader(canonicalPath(root) ?? root);
   return (rootPackageDirs(root) ?? workspaceDirs(root)).flatMap((dir) => {
     const manifest = readPackageJson(join(root, dir, "package.json"));
     const name = manifest?.name;
@@ -178,8 +182,10 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
     seen.add(name);
     const main = manifest.module ?? manifest.main;
     const imports = importsOf(manifest.imports);
+    const paths = pathsOf(dir);
     const base = { name, dir, exports: exportsOf(manifest.exports) };
-    const workspace = imports === undefined ? base : { ...base, imports };
+    const mapped = paths === undefined ? base : { ...base, paths };
+    const workspace = imports === undefined ? mapped : { ...mapped, imports };
     return [main === undefined ? workspace : { ...workspace, main }];
   });
 }
@@ -187,13 +193,17 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
 export function resolvablePackageOptions(
   discovered: ReadonlyArray<LintWorkspace>,
 ): Array<RuleOptionValue> {
-  return discovered.map(({ name, dir, exports, main, imports }) =>
+  return discovered.map(({ name, dir, exports, main, imports, paths }) =>
     definedFields({
       name,
       dir,
       exports: targetTable(exports),
       main,
       imports: imports === undefined ? undefined : targetTable(imports),
+      paths:
+        paths === undefined
+          ? undefined
+          : { base: paths.base, mappings: targetTable(paths.mappings) },
     }),
   );
 }

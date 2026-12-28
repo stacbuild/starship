@@ -25,6 +25,7 @@ function manifestPath(dir: string): string {
 
 export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
   const { root, policy, discovered } = options;
+  const packages = resolvablePackageOptions(discovered);
   const manifests = new Map(discovered.map(({ name, dir }) => [manifestPath(dir), name]));
   return {
     rules: {
@@ -33,7 +34,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
         {
           root,
           paths: [...options.quarantinePaths],
-          packages: resolvablePackageOptions(discovered),
+          packages,
         },
       ],
       "starship/boundary-imports": [
@@ -45,6 +46,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
             const from = manifests.get(waiver.manifest.replaceAll("\\", "/").replace(/^\.\//, ""));
             return from === undefined ? [] : [{ from, target: waiver.specifier }];
           }),
+          packages,
           guards: [...options.guards],
         },
       ],
@@ -55,6 +57,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
           workspaces: policy.workspaces.map(({ name, dir, zones }) =>
             definedFields({ name, dir, zones }),
           ),
+          packages,
         },
       ],
       "starship/allowed-paths": [
