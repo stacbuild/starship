@@ -245,7 +245,7 @@ describe("starship lint --summary", () => {
   test("counts the errors of a plain lint by rule and workspace, from any directory", async () => {
     const root = repo(BROKEN);
     const [plain, summary, nested] = await Promise.all([
-      lint(root),
+      lint(root, "--format=agent"),
       lint(root, "--summary"),
       lint(join(root, "packages/app"), "--summary", "src"),
     ]);
