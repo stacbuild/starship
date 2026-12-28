@@ -223,7 +223,7 @@ export async function checkTypes(root: string, config: StarshipConfig): Promise<
   };
 }
 
-function typecheckExitCode(run: TypecheckRun): number {
+export function typecheckExitCode(run: TypecheckRun): number {
   if (run.status === "refused") {
     return 2;
   }

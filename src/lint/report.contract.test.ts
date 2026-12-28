@@ -91,7 +91,9 @@ describe("bun lint JSON report", () => {
     expect(Result.isFailure(wrongShape)).toBe(true);
     expect(Result.merge(wrongShape)).toStartWith("the bun lint JSON report does not decode: ");
     expect(
-      Result.getOrThrow(decodeLintReport('{ "diagnostics": [], "number_of_files": 0 }')),
-    ).toEqual({ diagnostics: [] });
+      Result.getOrThrow(
+        decodeLintReport('{ "diagnostics": [], "number_of_files": 4, "threads_count": 8 }'),
+      ),
+    ).toEqual({ diagnostics: [], number_of_files: 4 });
   });
 });

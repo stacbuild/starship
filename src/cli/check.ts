@@ -117,7 +117,10 @@ export type FastCheckResult = CliResult & {
   readonly blocksLint: boolean;
   readonly failedSteps: ReadonlyArray<CheckStep>;
   readonly evaluated?: SyncEvaluation;
+  readonly blocked?: BlockedSetup;
 };
+
+type BlockedSetup = Pick<SyncEvaluation, "setup" | "sections">;
 
 export type SyncEvaluation = {
   readonly setup: SetupReport;
@@ -167,18 +170,23 @@ export function runFastCheck(root: string, options: RunCheckOptions = {}): FastC
     const skipped = requested.filter(
       (step) => step !== "setup" && (enabled === undefined || enabled.has(step)),
     );
-    const lines = [
-      ...setupLines(setup.findings),
-      ...(skipped.length === 0 ? [] : [`- skipped ${skipped.join(", ")} (setup failed)`]),
-    ];
+    const section: StepSection = {
+      step: "setup",
+      lines: [
+        ...setupLines(setup.findings),
+        ...(skipped.length === 0 ? [] : [`- skipped ${skipped.join(", ")} (setup failed)`]),
+      ],
+      failures: setup.findings.length,
+    };
     return {
       exitCode: 2,
-      stdout: `${lines.join("\n")}\n`,
+      stdout: `${section.lines.join("\n")}\n`,
       stderr: "",
       config: setup.config,
       blocksAll: true,
       blocksLint: true,
       failedSteps: ["setup"],
+      blocked: { setup, sections: [section] },
     };
   }
 

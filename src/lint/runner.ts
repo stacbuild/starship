@@ -215,6 +215,12 @@ export function hasExplicitConfig(args: ReadonlyArray<string>): boolean {
   return false;
 }
 
+export function lintDirectoryOf(args: ReadonlyArray<string>, cwd: string): string {
+  return hasExplicitConfig(args) || findLegacyOxlintConfig(cwd) !== undefined
+    ? cwd
+    : resolveFallbackRoot(cwd);
+}
+
 export function resolveOxlintConfigPath(cwd: string): string {
   return (
     findLegacyOxlintConfig(cwd) ??

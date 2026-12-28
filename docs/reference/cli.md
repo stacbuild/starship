@@ -34,7 +34,7 @@ An unknown command or flag prints the usage and exits 1; `next` exits 2.
 ## check
 
 ```text
-starship check [--only <steps> | --fast] [--since <commit>] [--keep-going] [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--since <commit>] [--summary] [--keep-going] [--skip-commands] [--warn-due]
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
@@ -83,6 +83,7 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 | `--fast` | Run every step but `oracle`, with `ownership` in it, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
 | `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `ownership`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
 | `--since <commit>` | Label each finding `[new]` or `[inherited]` by the findings of this commit: see [New and inherited findings](#new-and-inherited-findings). |
+| `--summary` | Print counts by rule and by workspace instead of each finding, with the same steps and exit codes: see [Counts by rule and workspace](#counts-by-rule-and-workspace). |
 | `--keep-going` | Run the `oracle` step even when an earlier step failed. |
 | `--skip-commands` | Do not run the `command` triggers in the sunsets ledger. |
 | `--warn-due` | Report a satisfied `semver` or `command` trigger, or a passed `expires` date, as a warning instead of a failure. Schema errors, orphaned paths, and failing commands still fail. |
@@ -90,6 +91,43 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 `starship check` also behaves as if `--warn-due` were passed when `STARSHIP_WARN_DUE_SUNSETS=1`,
 or when `GITHUB_REF` is `refs/heads/main` and `GITHUB_EVENT_NAME` is `push` or
 `workflow_dispatch`, so a sunset that falls due never blocks a hotfix deploy from `main`.
+
+### Counts by rule and workspace
+
+`starship check --summary` prints how many findings each rule and each workspace has, for a repository
+where the full list is too long to read:
+
+```text
+$ starship check --fast --summary
+✓ setup: valid
+✓ dag: 22 workspace(s), 55 production edge(s), acyclic
+✗ typecheck: 3 finding(s)
+  2  TS2322  packages/orders/src/refund.ts:12, packages/model/src/card.ts:4
+  1  TS2740  apps/web/src/cart.tsx:40
+✗ lint: 69 finding(s)
+  43  starship/no-pure-modules-in-shell  apps/api/src/address.ts:1, apps/web/src/settled.ts:26, apps/web/src/form.ts:54
+  26  starship/adapter-imports  packages/orders/src/orders.ts:2, packages/orders/src/payees.ts:3, packages/market/src/fees.ts:4
+
+Workspaces with findings: 5 of 22
+  43  @acme/web (apps/web)
+  20  @acme/orders (packages/orders)
+   7  @acme/market (packages/market)
+   1  @acme/api (apps/api)
+   1  @acme/model (packages/model)
+
+Run the same command without --summary for every finding, and `starship explain <rule-id>` for the fix of a rule.
+
+✗ check: failed with 72 finding(s) (exit 1)
+```
+
+- **Rules** come with the highest count first and up to three places, from different files when the rule
+  fails in more than one. Type errors count by TypeScript code, such as `TS2322`.
+- **Workspaces** come with the highest count first. The table lists 20, adds up the rest in one row, and
+  counts files that belong to no workspace, such as `starship.config.ts`, in a last row.
+- **Warnings and notes** of a step stop after three lines, and one more line counts the others. Lint
+  warnings count by rule, below the errors.
+- **With `--since`**, each step, rule, and workspace shows both counts, such as `3 new, 340 inherited`, and
+  the rules and workspaces with the most new findings come first.
 
 ### New and inherited findings
 
@@ -289,7 +327,7 @@ compiler; 2 when `starship.config.ts` does not load, `@effect/tsgo` is missing w
 ## lint
 
 ```text
-starship lint [bun lint arguments...]
+starship lint [--summary] [bun lint arguments...]
 ```
 
 Runs the `bun lint` built into the Bun that runs Starship, with
@@ -316,6 +354,11 @@ A passing run ends with `✓ starship lint: 345 file(s) linted, no errors`. A ru
 such as `--format=json`, or with a flag that prints information, such as `--list-files`, leaves that line out.
 `--no-inline-config` makes Oxlint ignore every `oxlint-disable` comment: turn a rule off only
 through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset `waiveLint` entry.
+
+`starship lint --summary` prints the errors as counts by rule and by workspace, in the form
+[`starship check --summary`](#counts-by-rule-and-workspace) uses, and exits with the code of a run without it.
+Files and other flags still go to `bun lint`. `--summary` exits 1 beside `--format`, `--output-file`, or a flag
+that prints information, such as `--list-files`.
 
 The `starship-lint` binary runs the same command.
 

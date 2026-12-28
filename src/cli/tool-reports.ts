@@ -9,7 +9,7 @@ import { OracleRunJson } from "./next-findings.ts";
 
 export type ToolRun = { readonly exitCode: number; readonly report: string };
 
-type RunLint = (args: ReadonlyArray<string>, cwd: string) => Promise<number>;
+export type RunLint = (args: ReadonlyArray<string>, cwd: string) => Promise<number>;
 
 type RunOracle = (args: ReadonlyArray<string>, cwd: string, io: OracleIo) => Promise<number>;
 
@@ -30,11 +30,15 @@ export function decodeOracle({ exitCode, report }: ToolRun): Result.Result<Oracl
       );
 }
 
-export async function lintReportOf(run: RunLint, root: string): Promise<ToolRun> {
+export async function lintReportOf(
+  run: RunLint,
+  cwd: string,
+  args: ReadonlyArray<string> = [],
+): Promise<ToolRun> {
   const dir = mkdtempSync(join(tmpdir(), "starship-lint-report-"));
   const file = join(dir, "lint.json");
   try {
-    const exitCode = await run(["--format=json", `--output-file=${file}`], root);
+    const exitCode = await run(["--format=json", `--output-file=${file}`, ...args], cwd);
     return { exitCode, report: existsSync(file) ? readFileSync(file, "utf8") : "" };
   } finally {
     rmSync(dir, { recursive: true, force: true });
