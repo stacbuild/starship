@@ -942,6 +942,54 @@ describe("@stacbuild/starship/cli", () => {
     expect(expired.stdout).toContain("✗ deadcode [src/legacy.ts] (starship/dead-file)");
   });
 
+  test("deadcode tells the reader to rename a misnamed E2E file, and a sunset whose waiveLint names the rule downgrades it to a warning", () => {
+    const dir = makeTempDir();
+    syncStarshipSkills(dir, true);
+    writeConfig(dir, {
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [{ pack: "boundaries" }, { pack: "deadCode" }, { pack: "sunsets" }],
+    });
+    writeWorkspace(dir, "package.json", { name: "acme" });
+    mkdirSync(join(dir, "e2e"));
+    writeFileSync(
+      join(dir, "e2e/login.e2e.ts"),
+      'import { login } from "./login-helper.ts";\nlogin();\n',
+    );
+    writeFileSync(join(dir, "e2e/login-helper.ts"), "export const login = () => 1;\n");
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+    const only = { today: "2026-06-01", steps: ["deadcode"], explicitOnly: ["deadcode"] } as const;
+
+    const misnamed = runCheck(dir, only);
+    expect(misnamed.exitCode).toBe(1);
+    expect(misnamed.stdout).toBe(
+      [
+        "✓ setup: valid",
+        "✗ deadcode [e2e/login.e2e.ts] (starship/misnamed-test-file): e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate",
+        "  explain: starship explain starship/misnamed-test-file",
+        "",
+      ].join("\n"),
+    );
+
+    writeFileSync(
+      join(dir, "sunsets.yaml"),
+      [
+        "- id: e2e-rename",
+        "  paths: [e2e/login.e2e.ts]",
+        "  reason: The E2E files wait for the rename to the canonical suffix.",
+        "  trigger: { kind: state, check: Files renamed }",
+        '  expires: "2026-07-01"',
+        "  remove: Rename e2e/login.e2e.ts to e2e/login.e2e.test.ts.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: e2e/login.e2e.ts, rule: starship/misnamed-test-file }",
+      ].join("\n"),
+    );
+    const waived = runCheck(dir, only);
+    expect(waived.exitCode).toBe(0);
+    expect(waived.stdout).toContain("! deadcode [e2e/login.e2e.ts] (starship/misnamed-test-file)");
+    expect(waived.stdout).toContain("    sunset:  e2e-rename (sunsets.yaml)");
+  });
+
   test("check, dag, and papercut triage read the files Starship.sunsets({ file }) and Starship.papercuts({ file }) name", () => {
     const dir = makeTempDir();
     syncStarshipSkills(dir, true);

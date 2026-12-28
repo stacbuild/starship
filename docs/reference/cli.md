@@ -50,7 +50,7 @@ enabled step in order:
 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | Every tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace resolves and meets the strict floor |
 | `context` | `Starship.context()` | Context-plane files, line caps (with a warning from 90% of the `CONTEXT.md` cap), links, and template placeholders |
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
-| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, and exports no reached module imports |
+| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, test files without a canonical test suffix, and exports no reached module imports |
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle()` without `lock: false` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
@@ -62,8 +62,8 @@ enabled step in order:
 `tsconfig`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
 git repository, a walk of the tree). The `context` step does not run the prose rules:
 `--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
-`waiveLint` names `starship/dead-file` or `starship/unused-export` for a path downgrades that
-`deadcode` finding to a `!` warning.
+`waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, or `starship/unused-export`
+for a path downgrades that `deadcode` finding to a `!` warning.
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking

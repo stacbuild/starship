@@ -54,7 +54,9 @@ function linesOf(report: DeadCodeReport): ReadonlyArray<string> {
   return report.findings.map((finding) =>
     finding.rule === "starship/dead-file"
       ? `${finding.level} dead ${finding.file}`
-      : `${finding.level} ${finding.detail.split(",")[0] ?? ""}`,
+      : finding.rule === "starship/misnamed-test-file"
+        ? `${finding.level} misnamed ${finding.file}`
+        : `${finding.level} ${finding.detail.split(",")[0] ?? ""}`,
   );
 }
 
@@ -349,6 +351,157 @@ describe("checkDeadCode", () => {
       "fail packages/lib/src/a.ts exports spare",
     ]);
     expect(report.findings[0]?.sunset).toBe("legacy-cleanup");
+  });
+});
+
+describe("misnamed test files", () => {
+  const BASE = {
+    "package.json": ROOT,
+    ...LIB,
+    "packages/lib/src/index.ts": "export const api = 1;\n",
+  };
+
+  const LOGIN = {
+    ...BASE,
+    "packages/lib/e2e/login.e2e.ts":
+      'import { login } from "./login-helper.ts";\nlogin();\nexport const suite = 1;\n',
+    "packages/lib/e2e/login-helper.ts":
+      'import { user } from "./user.ts";\nexport const login = () => user;\n',
+    "packages/lib/e2e/user.ts": "export const user = 1;\n",
+    "packages/lib/src/orphan.ts": "export const lost = 1;\n",
+  };
+
+  test("tells the reader to rename an unimported *.e2e.ts, never reports it or the helpers it loads as dead, and still reports an orphan", () => {
+    const report = run(LOGIN, ["@x/lib"]);
+
+    expect(report.findings).toEqual([
+      {
+        level: "fail",
+        rule: "starship/misnamed-test-file",
+        file: "packages/lib/e2e/login.e2e.ts",
+        detail:
+          "packages/lib/e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate",
+        meta: DEADCODE_RULE_META["starship/misnamed-test-file"],
+      },
+      {
+        level: "fail",
+        rule: "starship/dead-file",
+        file: "packages/lib/src/orphan.ts",
+        detail: "packages/lib/src/orphan.ts is reachable from no entry",
+        meta: DEADCODE_RULE_META["starship/dead-file"],
+      },
+    ]);
+    expect([report.files, report.reachable, report.unusedExports]).toEqual([5, 3, 0]);
+  });
+
+  test("reports nothing for a misnamed test that entry or ignore lists, or once it has the canonical suffix", () => {
+    const { "packages/lib/src/orphan.ts": _orphan, ...files } = LOGIN;
+    const { "packages/lib/e2e/login.e2e.ts": login, ...renamed } = files;
+    const listed = {
+      ...files,
+      "packages/lib/e2e/login.e2e.ts": login.replace("export const suite = 1;\n", ""),
+    };
+
+    expect(run(listed, ["@x/lib"], { entry: ["packages/lib/e2e/login.e2e.ts"] }).findings).toEqual(
+      [],
+    );
+    expect(run(files, ["@x/lib"], { ignore: ["packages/lib/e2e/login.e2e.ts"] }).findings).toEqual(
+      [],
+    );
+    expect(
+      run({ ...renamed, "packages/lib/e2e/login.e2e.test.ts": login }, ["@x/lib"]).findings,
+    ).toEqual([]);
+  });
+
+  test.each([
+    "bun:test",
+    "@playwright/test",
+    "@stacbuild/starship/testing",
+    "@stacbuild/starship/oracle",
+    "vitest",
+    "node:test",
+    "@jest/globals",
+    "@effect/vitest",
+  ])("reports an unimported file that imports %s as a misnamed test", (runner) => {
+    const report = run(
+      {
+        ...BASE,
+        "packages/lib/src/foo.checks.ts": `import { test } from "${runner}";\nimport { seed } from "./seed.ts";\ntest("x", () => seed);\n`,
+        "packages/lib/src/seed.ts": "export const seed = 1;\n",
+      },
+      ["@x/lib"],
+    );
+
+    expect(linesOf(report)).toEqual(["fail misnamed packages/lib/src/foo.checks.ts"]);
+    expect(report.findings[0]?.detail).toContain(
+      "do not delete it: rename it to a *.e2e.test.*, *.contract.test.*, or *.oracle.test.* name",
+    );
+  });
+
+  test.each([
+    ["Login.E2E.TSX", "Login.e2e.test.TSX"],
+    ["login.e2e.mts", "login.e2e.test.mts"],
+    ["app.e2e-spec.ts", "app.e2e.test.ts"],
+    ["app.e2e-test.js", "app.e2e.test.js"],
+  ])("names the canonical file for %s", (name, canonical) => {
+    const report = run({ ...BASE, [`packages/lib/e2e/${name}`]: "export {};\n" }, ["@x/lib"]);
+    expect(linesOf(report)).toEqual([`fail misnamed packages/lib/e2e/${name}`]);
+    expect(report.findings[0]?.detail).toContain(`rename it to ${canonical},`);
+  });
+
+  test("takes a runner import in a module another misnamed test loads as a helper, and in one only dead code loads as a test", () => {
+    const report = run(
+      {
+        ...BASE,
+        "packages/lib/e2e/b.e2e.ts": 'import { page } from "./page.ts";\npage();\n',
+        "packages/lib/e2e/page.ts":
+          'import { expect } from "@playwright/test";\nexport const page = () => expect(1);\n',
+        "packages/lib/e2e/suite.ts": 'import "./c.checks.ts";\n',
+        "packages/lib/e2e/c.checks.ts": 'import { test } from "bun:test";\ntest("c", () => {});\n',
+        "packages/lib/e2e/stale.testkit.ts":
+          'import { expect } from "bun:test";\nexport const check = expect;\n',
+      },
+      ["@x/lib"],
+    );
+
+    expect(linesOf(report)).toEqual([
+      "fail misnamed packages/lib/e2e/b.e2e.ts",
+      "fail misnamed packages/lib/e2e/c.checks.ts",
+      "fail dead packages/lib/e2e/stale.testkit.ts",
+      "fail dead packages/lib/e2e/suite.ts",
+    ]);
+  });
+
+  test("keeps reporting misnamed tests when only a misnamed test holds a non-literal import(), and none when production code does", () => {
+    const opening = "export const load = (name: string) => import(name);\n";
+    const files = { ...LOGIN, "packages/lib/e2e/open.e2e.ts": opening };
+
+    expect(linesOf(run(files, ["@x/lib"]))).toEqual([
+      "fail misnamed packages/lib/e2e/login.e2e.ts",
+      "fail misnamed packages/lib/e2e/open.e2e.ts",
+    ]);
+    expect(linesOf(run({ ...files, "packages/lib/src/index.ts": opening }, ["@x/lib"]))).toEqual(
+      [],
+    );
+  });
+
+  test("downgrades a misnamed test to waived under a sunset that names its rule, and keeps its helpers reached", () => {
+    const report = run(
+      LOGIN,
+      ["@x/lib"],
+      {},
+      {
+        waivers: [
+          { path: "packages/lib/e2e", rule: "starship/misnamed-test-file", sunset: "e2e-rename" },
+        ],
+      },
+    );
+
+    expect(linesOf(report)).toEqual([
+      "waived misnamed packages/lib/e2e/login.e2e.ts",
+      "fail dead packages/lib/src/orphan.ts",
+    ]);
+    expect(report.findings[0]?.sunset).toBe("e2e-rename");
   });
 });
 
