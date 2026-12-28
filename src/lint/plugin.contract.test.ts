@@ -394,6 +394,9 @@ describe("starship lint plugin rules", () => {
                   allowServer: ["@example/observability"],
                 },
               },
+              "@example/admin": { kind: "ui" },
+              "@example/forms": { kind: "ui", ui: { library: true } },
+              "@example/buttons": { kind: "ui", ui: { library: true } },
             },
           },
           packs: [{ pack: "core" }],
@@ -433,6 +436,18 @@ describe("starship lint plugin rules", () => {
           "apps/web/src/server/db.ts": 'export { db } from "@example/db";\n',
           "apps/web/src/edge.ts": 'export { report } from "@example/observability";\n',
           "apps/web/src/model.ts": 'export { model } from "@example/model";\n',
+          "apps/web/src/form.ts": 'export { form } from "@example/forms";\n',
+          "apps/web/src/server/form.ts": 'export { form } from "@example/forms";\n',
+          "apps/web/src/admin.ts": 'export { admin } from "@example/admin";\n',
+          "apps/admin/package.json": pkg("@example/admin"),
+          "apps/admin/index.ts": 'export { form as admin } from "@example/forms";\n',
+          "packages/forms/package.json": pkg("@example/forms"),
+          "packages/forms/index.ts": 'export { button as form } from "@example/buttons";\n',
+          "packages/forms/app.ts": 'export { admin } from "@example/admin";\n',
+          "packages/forms/billing.ts": 'export { billing } from "@example/billing";\n',
+          "packages/buttons/package.json": pkg("@example/buttons"),
+          "packages/buttons/index.ts": 'export { model as button } from "@example/model";\n',
+          "packages/orders/src/button.ts": 'export { button } from "@example/buttons";\n',
           "apps/web/src/web.test.ts": 'export { harness } from "@example/harness";\n',
         },
       },
@@ -450,6 +465,10 @@ describe("starship lint plugin rules", () => {
           "apps/web/src/client.ts",
           "apps/web/src/domain.ts",
           "apps/web/src/server/db.ts",
+          "apps/web/src/admin.ts",
+          "packages/forms/app.ts",
+          "packages/forms/billing.ts",
+          "packages/orders/src/button.ts",
         ]) {
           expect(hits.get(file), `expected one boundary violation in ${file}`).toBe(1);
         }
@@ -459,10 +478,23 @@ describe("starship lint plugin rules", () => {
           "apps/web/src/server/report.ts",
           "apps/web/src/edge.ts",
           "apps/web/src/model.ts",
+          "apps/web/src/form.ts",
+          "apps/web/src/server/form.ts",
+          "apps/admin/index.ts",
+          "packages/forms/index.ts",
+          "packages/buttons/index.ts",
           "apps/web/src/web.test.ts",
         ]) {
           expect(hits.has(file), `expected no boundary violation in ${file}`).toBe(false);
         }
+        expect(messageOf(diags, "starship(boundary-imports)", "apps/web/src/admin.ts")).toContain(
+          "[care] Move the components both need into a ui package that declares ui: { library: true }",
+        );
+        expect(
+          messageOf(diags, "starship(boundary-imports)", "packages/forms/billing.ts"),
+        ).toContain(
+          "[care] Keep @example/forms (ui) a ui library: take what it needs from @example/billing (domain) as props",
+        );
         expect(
           diags.find((diag) => diag.filename === "packages/orders/src/sibling.ts")?.message,
         ).toContain(

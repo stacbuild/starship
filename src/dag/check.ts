@@ -13,6 +13,7 @@ import {
   evaluateDependency,
   evaluateWorkspaces,
   evaluateZones,
+  uiServerOf,
 } from "../core/index.ts";
 import { Result } from "effect";
 import { loadStarshipConfig, STARSHIP_CONFIG_FILE } from "./config.ts";
@@ -150,7 +151,11 @@ export function checkDag(root: string, config?: StarshipConfig): DagReport {
       ),
     );
     for (const workspace of policy.workspaces) {
-      for (const detail of serverPathsProblems(root, workspace, workspace.ui?.serverPaths ?? [])) {
+      for (const detail of serverPathsProblems(
+        root,
+        workspace,
+        uiServerOf(workspace)?.serverPaths ?? [],
+      )) {
         findings.push(dagFinding("starship/ui-server-paths", STARSHIP_CONFIG_FILE, detail));
       }
     }

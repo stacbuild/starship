@@ -21,7 +21,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 ### `starship/kind-matrix`
 
-Dependencies point down service -> domain | vendor -> platform -> shared and ui -> shared, and only tooling depends on a service or ui package, so a change to a lower layer never has to know about the layers above it.
+Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
 
 Fixes:
 
@@ -168,7 +168,7 @@ fixed:   @acme/orders imports shared types from @acme/model, and @acme/api maps 
 
 ### `starship/ui-browser-boundary`
 
-Browser modules ship to users, so a ui package's browser files import only shared packages, and only its server paths import the packages its ui.allowServer lists.
+Browser modules ship to users, so a ui package's browser files import only shared and ui library packages, and only its server paths import the packages its ui.allowServer lists.
 
 Fixes:
 

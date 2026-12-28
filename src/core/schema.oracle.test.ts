@@ -38,22 +38,23 @@ import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
   statement: [
-    "A valid config becomes plain data that keeps every option.",
+    "A valid config becomes plain data with every option.",
     "These throw a schema error:",
     "- Neither core nor boundaries.",
-    "- A repeated pack, rule id, or zone, or an unknown key.",
-    "- A database slice outside domain and vendor, or lacking its pack.",
-    "- A ui boundary outside ui, a wire flag outside shared, or targets outside both.",
+    "- A repeated pack, rule, or zone, or an unknown key.",
+    "- A slice outside domain and vendor, or lacking its pack.",
+    "- A ui config outside ui, wire outside shared, or targets outside both.",
+    "- A ui library with server paths or packages.",
     "- A zone naming an undeclared zone.",
     "- A malformed name, path, pattern, target, or allowed term, or an empty needed list.",
-    "- A strict rule selecting nothing, or anything but platform and tooling.",
+    "- A strict rule selecting nothing or anything but platform and tooling.",
     "- A limit, budget, or cap below 1.",
     "- A custom rule taking a starship id or denying nothing.",
-    "- An external ban or framework exception with no package.",
-    "- An e2e pack lacking a reason when disabled, or naming bad workspaces or coverage.",
+    "- An external ban or exception with no package.",
+    "- An e2e pack disabled without a reason, or with bad workspaces or coverage.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
@@ -66,9 +67,7 @@ type IoWallsMode = PackMode | "branches";
 
 type OracleMode = PackMode | "disabled";
 
-type UiPlan = {
-  readonly allowServer: boolean;
-};
+type UiPlan = { readonly allowServer: boolean } | { readonly library: true };
 
 type TargetsPlan = "absent" | "mobile" | "every";
 
@@ -125,6 +124,11 @@ const CORRUPTIONS = [
   "db-on-shared",
   "ui-on-domain",
   "ui-on-service",
+  "ui-library-on-shared",
+  "ui-library-with-server-paths",
+  "ui-library-with-allow-server",
+  "ui-library-with-server-boundary",
+  "ui-library-turned-off",
   "wire-on-domain",
   "wire-on-service",
   "targets-on-domain",
@@ -210,7 +214,13 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
   fc.record({
     kind: fc.constant("ui"),
     db: fc.constant(false),
-    ui: fc.option(fc.record({ allowServer: fc.boolean() }), { nil: null }),
+    ui: fc.option(
+      fc.oneof(
+        fc.record({ allowServer: fc.boolean() }),
+        fc.record({ library: fc.constant<true>(true) }),
+      ),
+      { nil: null },
+    ),
     wire: fc.constant(null),
     targets: targetsArbitrary,
     ...layoutFields,
@@ -244,7 +254,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
 const modeArbitrary: fc.Arbitrary<PackMode> = fc.constantFrom("absent", "bare", "full");
 
 const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
-  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 8 }),
+  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 9 }),
   globs: fc.boolean(),
   core: fc.boolean(),
   packs: fc.record({
@@ -491,10 +501,13 @@ const e2eOptions = (
         ? E2E_DISABLED
         : E2E_FULL;
 
-const uiOf = (plan: UiPlan): UiWorkspaceConfig => ({
-  serverPaths: ["src/server", "./src/api/"],
-  allowServer: plan.allowServer ? [memberName(0)] : [],
-});
+const uiOf = (plan: UiPlan): UiWorkspaceConfig =>
+  "library" in plan
+    ? { library: true }
+    : {
+        serverPaths: ["src/server", "./src/api/"],
+        allowServer: plan.allowServer ? [memberName(0)] : [],
+      };
 
 const ZONES: NonNullable<WorkspaceDecl["zones"]> = [
   { name: "ui", paths: ["src/ui"], denyZones: ["server"], allowExternal: false },
@@ -833,6 +846,19 @@ const corruptedInput = (
         kind: "service",
         ui: { serverPaths: ["src/server"], allowServer: [] },
       });
+    case "ui-library-on-shared":
+      return withPackage({ kind: "shared", ui: { library: true } });
+    case "ui-library-with-server-paths":
+      return withPackage({ kind: "ui", ui: { library: true, serverPaths: ["src/server"] } });
+    case "ui-library-with-allow-server":
+      return withPackage({ kind: "ui", ui: { library: true, allowServer: [] } });
+    case "ui-library-with-server-boundary":
+      return withPackage({
+        kind: "ui",
+        ui: { library: true, serverPaths: ["src/server"], allowServer: [] },
+      });
+    case "ui-library-turned-off":
+      return withPackage({ kind: "ui", ui: withFalse({ library: true }, "library") });
     case "wire-on-domain":
       return withPackage({ kind: "domain", wire: true });
     case "wire-on-service":
@@ -1155,6 +1181,15 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     ui: null,
     wire: null,
     targets: "absent",
+    zones: false,
+    allowedPaths: false,
+  },
+  {
+    kind: "ui",
+    db: false,
+    ui: { library: true },
+    wire: null,
+    targets: "mobile",
     zones: false,
     allowedPaths: false,
   },

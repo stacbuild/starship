@@ -32,6 +32,7 @@ const SAMPLE = Starship.define({
         kind: "ui",
         ui: { serverPaths: ["src/server.ts", "src/api"], allowServer: ["@x/obs"] },
       },
+      "@x/kit": { kind: "ui", ui: { library: true } },
       "@x/model": { kind: "shared" },
       "@x/obs": { kind: "platform" },
       "@x/ledger": { kind: "vendor" },
@@ -47,11 +48,16 @@ function sampleReport(): DagReport {
       "package.json": JSON.stringify({ workspaces: ["apps/*", "packages/*"] }),
       "apps/web/package.json": JSON.stringify({
         name: "@x/web",
-        dependencies: { "@x/model": "workspace:*", "@x/obs": "workspace:*" },
+        dependencies: {
+          "@x/kit": "workspace:*",
+          "@x/model": "workspace:*",
+          "@x/obs": "workspace:*",
+        },
         devDependencies: { "@x/testing": "workspace:*" },
       }),
       "apps/web/src/server.ts": "export {};\n",
       "apps/web/src/api/load.ts": "export {};\n",
+      "packages/kit/package.json": JSON.stringify({ name: "@x/kit" }),
       "packages/model/package.json": JSON.stringify({ name: "@x/model" }),
       "packages/obs/package.json": JSON.stringify({
         name: "@x/obs",
@@ -69,10 +75,12 @@ describe("formatDag", () => {
   test("text groups workspaces by kind and lists only production edges with each target's traits", () => {
     expect(formatDag(sampleReport(), "text")).toBe(
       [
-        "Workspace DAG: 6 workspace(s), 3 production edge(s), acyclic",
+        "Workspace DAG: 7 workspace(s), 4 production edge(s), acyclic",
         "",
         "ui",
+        "  @x/kit (packages/kit; ui, ui.library)",
         '  @x/web (apps/web; ui, ui.serverPaths ["src/server.ts","src/api"])',
+        "    -> @x/kit [ui, ui.library]",
         "    -> @x/model [shared]",
         "    -> @x/obs [platform]",
         "",
@@ -158,6 +166,7 @@ describe("formatDag", () => {
       "@x/obs": "platform",
       "@x/ledger": "vendor",
       "@x/web": "ui",
+      "@x/kit": "ui",
       "@x/testing": "tooling",
       "@x/loose": "undeclared",
     });
@@ -167,6 +176,7 @@ describe("formatDag", () => {
     expect(lines.filter((line) => line.includes("-->")).toSorted()).toEqual(
       [
         `  ${id("@x/obs")} --> ${id("@x/model")}`,
+        `  ${id("@x/web")} --> ${id("@x/kit")}`,
         `  ${id("@x/web")} --> ${id("@x/model")}`,
         `  ${id("@x/web")} --> ${id("@x/obs")}`,
       ].toSorted(),

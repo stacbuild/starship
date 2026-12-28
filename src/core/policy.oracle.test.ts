@@ -800,6 +800,7 @@ type MemberPlan = {
   readonly db: boolean;
   readonly wire: boolean;
   readonly allowServer: ReadonlyArray<string> | null;
+  readonly library: boolean;
 };
 
 type SelectorPlan =
@@ -833,6 +834,7 @@ type ModelWorkspace = {
   readonly db: string | null;
   readonly wire: boolean;
   readonly allowServer: ReadonlyArray<string> | null;
+  readonly library: boolean;
 };
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
@@ -844,24 +846,35 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
       fc.uniqueArray(fc.constantFrom(...MEMBER_NAMES, DB_PACKAGE), { maxLength: 3 }),
       { nil: null },
     ),
+    library: fc.constant(false),
+  }),
+  fc.record({
+    kind: fc.constant("ui"),
+    db: fc.constant(false),
+    wire: fc.constant(false),
+    allowServer: fc.constant(null),
+    library: fc.constant(true),
   }),
   fc.record({
     kind: fc.constantFrom("domain", "vendor"),
     db: fc.boolean(),
     wire: fc.constant(false),
     allowServer: fc.constant(null),
+    library: fc.constant(false),
   }),
   fc.record({
     kind: fc.constant("shared"),
     db: fc.constant(false),
     wire: fc.boolean(),
     allowServer: fc.constant(null),
+    library: fc.constant(false),
   }),
   fc.record({
     kind: fc.constantFrom("service", "platform", "tooling"),
     db: fc.constant(false),
     wire: fc.constant(false),
     allowServer: fc.constant(null),
+    library: fc.constant(false),
   }),
 );
 
@@ -976,6 +989,7 @@ const DB_WORKSPACE: ModelWorkspace = {
   db: null,
   wire: false,
   allowServer: null,
+  library: false,
 };
 
 const modelWorkspaces = (
@@ -988,9 +1002,26 @@ const modelWorkspaces = (
     db: member.db && database ? `slice${index}` : null,
     wire: member.kind === "shared" && member.wire,
     allowServer: member.allowServer,
+    library: member.library,
   })),
   ...(database ? [DB_WORKSPACE] : []),
 ];
+
+const modelReachable = (from: ModelWorkspace, to: ModelWorkspace): boolean => {
+  if (from.kind === "tooling") {
+    return true;
+  }
+  if (to.library) {
+    return from.kind === "ui";
+  }
+  if (from.library) {
+    return to.kind === "shared";
+  }
+  const downward = to.kind !== "tooling" && LAYER[to.kind] < LAYER[from.kind];
+  return (
+    downward || (from.kind === to.kind && (from.kind === "platform" || from.kind === "shared"))
+  );
+};
 
 const modelEdge = (
   from: ModelWorkspace,
@@ -1002,18 +1033,15 @@ const modelEdge = (
   if (to.kind === "tooling") {
     return dev || from.kind === "tooling" ? undefined : "starship/tooling-no-prod-import";
   }
-  if (from.kind !== "tooling") {
-    const downward = LAYER[to.kind] < LAYER[from.kind];
-    const sibling = from.kind === to.kind && (from.kind === "platform" || from.kind === "shared");
-    if (!downward && !sibling) {
-      return isolated(from.kind) && isolated(to.kind)
-        ? "starship/domain-vendor-isolation"
-        : "starship/kind-matrix";
-    }
+  if (!modelReachable(from, to)) {
+    return isolated(from.kind) && isolated(to.kind)
+      ? "starship/domain-vendor-isolation"
+      : "starship/kind-matrix";
   }
   if (
     from.kind === "ui" &&
     to.kind !== "shared" &&
+    !to.library &&
     !(server && (from.allowServer ?? []).includes(to.name))
   ) {
     return "starship/ui-browser-boundary";
@@ -1077,9 +1105,11 @@ const configOf = (
       member.kind === "shared" && member.wire ? { ...base, wire: true } : base;
     return [
       MEMBER_NAMES[index] ?? GHOST,
-      member.allowServer === null
-        ? decl
-        : { ...decl, ui: { serverPaths: ["src/server"], allowServer: member.allowServer } },
+      member.library
+        ? { ...decl, ui: { library: true } }
+        : member.allowServer === null
+          ? decl
+          : { ...decl, ui: { serverPaths: ["src/server"], allowServer: member.allowServer } },
     ];
   });
   const dbEntry: [string, WorkspaceDecl] = [DB_PACKAGE, { kind: "platform" }];
@@ -1142,19 +1172,21 @@ const waivedBy = (
 
 const DEPENDENCY_LAW = {
   statement: [
-    "A declared workspace dependency gets the first violation in order:",
+    "A dependency gets the first that applies:",
     "- tooling-no-prod-import: non-tooling needs tooling in production.",
     "- domain-vendor-isolation: domain or vendor needs another.",
     "- kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.",
-    "- ui-browser-boundary: ui needs another kind than shared or tooling, off its allowlist.",
-    "- db-owner-required: domain or vendor without a slice needs the database package.",
+    "- kind-matrix: ui library needs a kind above shared.",
+    "- ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.",
+    "- db-owner-required: domain or vendor without a slice needs the database.",
     "- wire-isolation: non-wire outside service, ui, and tooling needs a wire package.",
-    "- Custom rule denies it, unless it allows tests on a dev edge.",
-    "Platform and shared allow their kind. Tooling and undeclared sources pass.",
-    "Only an exact active waiver hides a finding. JSON round trips match.",
+    "- Custom rule denies it unless it allows dev edges.",
+    "Platform and shared allow their kind. Ui allows libraries.",
+    "Tooling and undeclared sources pass.",
+    "Only an exact active waiver hides a finding. JSON copies match.",
   ].join("\n"),
   authority:
-    "Starship v2 blueprint, sections 1.1 (downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds that only tooling depends on); starship#88 (wire isolation below service, ui, and tooling).",
+    "Starship v2 blueprint, sections 1.1 (downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds that only tooling depends on); starship#88 (wire isolation below service, ui, and tooling); starship#171 and GLOSSARY.md, UI library (ui packages that several apps share).",
   limits:
     "Up to six declared packages, one database package, two custom rules whose deny is one selector or a list of exact names, scope globs, node:/bun: modules, and kinds, and four waivers; dependency specs are names, not resolved paths.",
 } satisfies OracleLaw;
@@ -1226,6 +1258,9 @@ const STATE_DEP_UI_ALLOWED = "ui-edge-in-allow-server-accepted";
 const STATE_DEP_UI_PURE = "ui-without-server-config-reaches-below-shared-rejected";
 const STATE_DEP_SHELL_TARGET = "edge-into-service-or-ui-rejected";
 const STATE_DEP_TOOLING_SHELL = "tooling-edge-into-service-or-ui-accepted";
+const STATE_DEP_LIBRARY_USED = "ui-edge-to-library-accepted";
+const STATE_DEP_LIBRARY_ABOVE = "library-edge-above-shared-rejected";
+const STATE_DEP_LIBRARY_HIDDEN = "non-ui-edge-to-library-rejected";
 const STATE_DEP_DB_OWNER = "database-edge-without-db-rejected";
 const STATE_DEP_WIRE_BLOCKED = "non-wire-below-shell-to-wire-rejected";
 const STATE_DEP_WIRE_ALLOWED = "shell-or-wire-to-wire-accepted";
@@ -1261,7 +1296,16 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
       ...(rule === "starship/ui-browser-boundary" && from.allowServer === null
         ? [STATE_DEP_UI_PURE]
         : []),
-      ...((to?.kind === "service" || to?.kind === "ui") && from.kind !== "tooling"
+      ...(to?.library === true && from.kind === "ui" && rule === undefined
+        ? [STATE_DEP_LIBRARY_USED]
+        : []),
+      ...(from.library && to?.library === false && rule === "starship/kind-matrix"
+        ? [STATE_DEP_LIBRARY_ABOVE]
+        : []),
+      ...(to?.library === true && from.kind !== "ui" && rule === "starship/kind-matrix"
+        ? [STATE_DEP_LIBRARY_HIDDEN]
+        : []),
+      ...((to?.kind === "service" || (to?.kind === "ui" && !to.library)) && from.kind !== "tooling"
         ? [STATE_DEP_SHELL_TARGET]
         : []),
       ...((to?.kind === "service" || to?.kind === "ui") && from.kind === "tooling"
@@ -1374,30 +1418,39 @@ const dependencyQueryArbitrary: fc.Arbitrary<DependencyQuery> = fc.record({
 const p = (index: number): string => MEMBER_NAMES[index] ?? GHOST;
 
 const SHOWCASE_MEMBERS: ReadonlyArray<MemberPlan> = [
-  { kind: "ui", db: false, wire: false, allowServer: [p(1), DB_PACKAGE] },
-  { kind: "domain", db: true, wire: false, allowServer: null },
-  { kind: "vendor", db: false, wire: false, allowServer: null },
-  { kind: "platform", db: false, wire: false, allowServer: null },
-  { kind: "shared", db: false, wire: false, allowServer: null },
-  { kind: "tooling", db: false, wire: false, allowServer: null },
+  { kind: "ui", db: false, wire: false, allowServer: [p(1), DB_PACKAGE], library: false },
+  { kind: "domain", db: true, wire: false, allowServer: null, library: false },
+  { kind: "vendor", db: false, wire: false, allowServer: null, library: false },
+  { kind: "platform", db: false, wire: false, allowServer: null, library: false },
+  { kind: "shared", db: false, wire: false, allowServer: null, library: false },
+  { kind: "tooling", db: false, wire: false, allowServer: null, library: false },
 ];
 
 const SHELL_MEMBERS: ReadonlyArray<MemberPlan> = [
-  { kind: "service", db: false, wire: false, allowServer: null },
-  { kind: "service", db: false, wire: false, allowServer: null },
-  { kind: "ui", db: false, wire: false, allowServer: null },
-  { kind: "tooling", db: false, wire: false, allowServer: null },
-  { kind: "domain", db: true, wire: false, allowServer: null },
-  { kind: "shared", db: false, wire: false, allowServer: null },
+  { kind: "service", db: false, wire: false, allowServer: null, library: false },
+  { kind: "service", db: false, wire: false, allowServer: null, library: false },
+  { kind: "ui", db: false, wire: false, allowServer: null, library: false },
+  { kind: "tooling", db: false, wire: false, allowServer: null, library: false },
+  { kind: "domain", db: true, wire: false, allowServer: null, library: false },
+  { kind: "shared", db: false, wire: false, allowServer: null, library: false },
+];
+
+const LIBRARY_MEMBERS: ReadonlyArray<MemberPlan> = [
+  { kind: "ui", db: false, wire: false, allowServer: [p(5)], library: false },
+  { kind: "ui", db: false, wire: false, allowServer: null, library: false },
+  { kind: "ui", db: false, wire: false, allowServer: null, library: true },
+  { kind: "ui", db: false, wire: false, allowServer: null, library: true },
+  { kind: "shared", db: false, wire: true, allowServer: null, library: false },
+  { kind: "domain", db: false, wire: false, allowServer: null, library: false },
 ];
 
 const WIRE_MEMBERS: ReadonlyArray<MemberPlan> = [
-  { kind: "service", db: false, wire: false, allowServer: null },
-  { kind: "ui", db: false, wire: false, allowServer: null },
-  { kind: "domain", db: false, wire: false, allowServer: null },
-  { kind: "shared", db: false, wire: false, allowServer: null },
-  { kind: "shared", db: false, wire: true, allowServer: null },
-  { kind: "shared", db: false, wire: true, allowServer: null },
+  { kind: "service", db: false, wire: false, allowServer: null, library: false },
+  { kind: "ui", db: false, wire: false, allowServer: null, library: false },
+  { kind: "domain", db: false, wire: false, allowServer: null, library: false },
+  { kind: "shared", db: false, wire: false, allowServer: null, library: false },
+  { kind: "shared", db: false, wire: true, allowServer: null, library: false },
+  { kind: "shared", db: false, wire: true, allowServer: null, library: false },
 ];
 
 oracleProperty({
@@ -1429,6 +1482,9 @@ oracleProperty({
       STATE_DEP_UI_PURE,
       STATE_DEP_SHELL_TARGET,
       STATE_DEP_TOOLING_SHELL,
+      STATE_DEP_LIBRARY_USED,
+      STATE_DEP_LIBRARY_ABOVE,
+      STATE_DEP_LIBRARY_HIDDEN,
       STATE_DEP_DB_OWNER,
       STATE_DEP_WIRE_BLOCKED,
       STATE_DEP_WIRE_ALLOWED,
@@ -1494,6 +1550,31 @@ oracleProperty({
             { from: p(2), to: p(5), field: "dependencies" },
             { from: p(3), to: p(0), field: "dependencies" },
             { from: p(3), to: p(2), field: "devDependencies" },
+          ],
+          waivers: [],
+        }),
+      },
+      {
+        name: "two apps share ui libraries that never reach an app or a kind above shared",
+        enters: [
+          STATE_DEP_LIBRARY_USED,
+          STATE_DEP_LIBRARY_ABOVE,
+          STATE_DEP_LIBRARY_HIDDEN,
+          STATE_DEP_SHELL_TARGET,
+        ],
+        build: () => ({
+          members: LIBRARY_MEMBERS,
+          database: true,
+          rules: [],
+          queries: [
+            { from: p(0), to: p(2), field: "dependencies" },
+            { from: p(2), to: p(3), field: "dependencies" },
+            { from: p(3), to: p(4), field: "dependencies" },
+            { from: p(0), to: p(1), field: "dependencies" },
+            { from: p(2), to: p(0), field: "devDependencies" },
+            { from: p(2), to: p(5), field: "dependencies" },
+            { from: p(2), to: DB_PACKAGE, field: "dependencies" },
+            { from: p(5), to: p(2), field: "dependencies" },
           ],
           waivers: [],
         }),
@@ -1902,6 +1983,8 @@ const STATE_IMPORT_SERVICE_RUNTIME = "service-runtime-import-accepted";
 const STATE_IMPORT_UI_RUNTIME = "ui-server-runtime-import-accepted";
 const STATE_IMPORT_BROWSER = "browser-file-import-rejected";
 const STATE_IMPORT_SERVER = "server-file-import-accepted";
+const STATE_IMPORT_LIBRARY = "browser-file-imports-library";
+const STATE_IMPORT_LIBRARY_SERVER = "server-file-imports-unlisted-library";
 const STATE_IMPORT_OWN_SLICE = "owner-imports-own-slice";
 const STATE_IMPORT_OTHER_SLICE = "owner-imports-other-slice";
 const STATE_IMPORT_ALLOWED_SUBPATH = "owner-imports-allowed-subpath";
@@ -1925,7 +2008,20 @@ const importStates = (history: ImportHistory): ReadonlyArray<string> => {
     const toDatabase = targetPackage === DB_PACKAGE && database !== null && from !== undefined;
     const sub = toDatabase ? specifier.slice(DB_PACKAGE.length + 1) : "";
     const runtime = database?.runtime === true ? "connect" : "runtime";
+    const library =
+      from?.kind === "ui" &&
+      rule === undefined &&
+      targetPackage !== query.from &&
+      workspaces.some((workspace) => workspace.name === targetPackage && workspace.library);
+    const served =
+      from?.allowServer !== null &&
+      from?.allowServer !== undefined &&
+      referenceGlob("src/server/**", query.file);
     const states = [
+      library && !served ? STATE_IMPORT_LIBRARY : "",
+      library && served && !from.allowServer.includes(targetPackage ?? "")
+        ? STATE_IMPORT_LIBRARY_SERVER
+        : "",
       rule === "starship/shared-browser-safe" ? STATE_IMPORT_SHARED_RUNTIME : "",
       from?.kind === "shared" && runtimeModule && query.isTest ? STATE_IMPORT_SHARED_TEST : "",
       rule === "starship/db-no-orm-in-shells" && from?.kind === "ui" ? STATE_IMPORT_ORM : "",
@@ -2013,6 +2109,8 @@ oracleProperty({
       STATE_IMPORT_UI_RUNTIME,
       STATE_IMPORT_BROWSER,
       STATE_IMPORT_SERVER,
+      STATE_IMPORT_LIBRARY,
+      STATE_IMPORT_LIBRARY_SERVER,
       STATE_IMPORT_OWN_SLICE,
       STATE_IMPORT_OTHER_SLICE,
       STATE_IMPORT_ALLOWED_SUBPATH,
@@ -2083,6 +2181,26 @@ oracleProperty({
         }),
       },
       {
+        name: "browser and server files of an app import a ui library that no list names",
+        enters: [STATE_IMPORT_LIBRARY, STATE_IMPORT_LIBRARY_SERVER, STATE_IMPORT_BROWSER],
+        build: () => ({
+          members: LIBRARY_MEMBERS,
+          database: null,
+          hosts: [],
+          rules: [],
+          queries: [
+            importQuery(p(0), workspaceTarget(p(2), "")),
+            importQuery(p(0), workspaceTarget(p(2), "/x"), "src/server/api.ts"),
+            importQuery(p(1), workspaceTarget(p(3), "")),
+            importQuery(p(2), workspaceTarget(p(3), ""), "src/server/api.ts"),
+            importQuery(p(2), workspaceTarget(p(5), ""), "src/server/api.ts"),
+            importQuery(p(0), workspaceTarget(p(5), "")),
+            importQuery(p(0), workspaceTarget(p(1), ""), "src/server/api.ts"),
+          ],
+          waivers: [],
+        }),
+      },
+      {
         name: "service and ui packages open the runtime but never the banned ORM",
         enters: [
           STATE_IMPORT_SERVICE_ORM,
@@ -2092,8 +2210,8 @@ oracleProperty({
         ],
         build: () => ({
           members: [
-            { kind: "service", db: false, wire: false, allowServer: null },
-            { kind: "ui", db: false, wire: false, allowServer: [DB_PACKAGE] },
+            { kind: "service", db: false, wire: false, allowServer: null, library: false },
+            { kind: "ui", db: false, wire: false, allowServer: [DB_PACKAGE], library: false },
           ],
           database: { prefix: false, runtime: false, allowed: false, orm: true },
           hosts: [],

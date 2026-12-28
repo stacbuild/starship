@@ -40,6 +40,7 @@ export type SignalWorkspace = {
   readonly name: string;
   readonly kind: StarshipKind | undefined;
   readonly ui: boolean;
+  readonly library: boolean;
   readonly dependencies: ReadonlyArray<string>;
   readonly serverPaths: ReadonlyArray<string>;
   readonly e2e: boolean;
@@ -135,6 +136,8 @@ const productKind = ({ kind }: SignalWorkspace): boolean =>
 
 const isShell = ({ kind }: SignalWorkspace): boolean =>
   kind !== undefined && SHELL_KINDS.includes(kind);
+
+const isApp = (workspace: SignalWorkspace): boolean => isShell(workspace) && !workspace.library;
 
 const oracleOwners = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
   signals.workspaces.filter((workspace) => workspace.oracleFiles > 0 && !isShell(workspace));
@@ -422,14 +425,14 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "e2e",
     layer: "specs",
-    why: "A service or ui workspace needs black-box E2E tests with Starship.e2e() (or an explicit disabled opt-out), so real journeys run without retries or internal imports.",
+    why: "A service or an app ui workspace needs black-box E2E tests with Starship.e2e() (or an explicit disabled opt-out), so real journeys run without retries or internal imports.",
     skill: "starship-architecture",
     verify: "starship check --only e2e",
     on: tagged("e2e"),
     applies: {
       when: ({ signals }) =>
-        signals.workspaces.some(({ e2e }) => e2e) || signals.workspaces.some(isShell),
-      reason: "no E2E workspace and no service or ui workspace",
+        signals.workspaces.some(({ e2e }) => e2e) || signals.workspaces.some(isApp),
+      reason: "no E2E workspace and no service or app ui workspace",
     },
     edit: ({ signals }) => {
       const e2eWorkspaces = signals.workspaces.filter(({ e2e }) => e2e);

@@ -277,6 +277,19 @@ function ladderRepo(packs: ReadonlyArray<string>): string {
   return dir;
 }
 
+const skippedFor = async (
+  decl: StarshipConfigInput["workspaces"]["packages"][string],
+): Promise<ReadonlyArray<string>> => {
+  const dir = makeRepo();
+  write(dir, {
+    "starship.config.ts": `export default ${JSON.stringify({
+      workspaces: { packages: { [APP]: decl } },
+      packs: BASE_PACKS,
+    })};\n`,
+  });
+  return reportOf((await runNext(dir)).stdout).rungs.skipped.map(({ rung }) => rung);
+};
+
 describe("starship next", () => {
   test("a repository without starship.config.ts gets the install and init commands as a Setup objective", async () => {
     const dir = tempDir();
@@ -858,6 +871,14 @@ describe("starship next", () => {
       rung: "thinShell",
       config: { at: "packs", snippet: "Starship.thinShell()," },
     });
+  });
+
+  test("a repository with only a ui library skips the ui and e2e rungs, and an app ui needs e2e", async () => {
+    const library = await skippedFor({ kind: "ui", ui: { library: true } });
+    expect(library).toContain("ui");
+    expect(library).toContain("e2e");
+    expect(library).not.toContain("thinShell");
+    expect(await skippedFor({ kind: "ui" })).not.toContain("e2e");
   });
 
   test("a specs/local lint diagnostic does not prevent oracle from running and surfacing a blocking oracle/failure", async () => {

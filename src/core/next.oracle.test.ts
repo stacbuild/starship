@@ -1071,13 +1071,13 @@ const LADDER_LAW = {
     "Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
     "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
     "Oracle lock, law hygiene, e2e, prose, and context come last.",
-    "The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or ui workspaces.",
-    "The next rung is the first missing one, or nothing.",
+    "The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or app ui workspaces.",
+    "The next rung is the first missing, or nothing.",
     "- It carries a layer, skill, verify command, and any missing oracle install.",
     "- Its snippet has no comments and takes repo sizes.",
   ].join("\n"),
   authority:
-    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists); starship#136 (vendor transport, the oracle lock, and law hygiene are on unless the config sets them to false).",
+    "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists); starship#171 and GLOSSARY.md, UI library (a repository of ui libraries alone has no app for an E2E test to drive); starship#136 (vendor transport, the oracle lock, and law hygiene are on unless the config sets them to false).",
   limits:
     "One to 24 repositories per history, each with one to four workspaces over a seven-entry dependency pool; why texts and skip reasons are judged as present, not by wording; every config declares one fixed tooling workspace that the e2e pack and strict rules name.",
 } satisfies OracleLaw;
@@ -1087,6 +1087,7 @@ type WorkspaceKind = StarshipKind | "none";
 type WorkspacePlan = {
   readonly kind: WorkspaceKind;
   readonly ui: boolean;
+  readonly library: boolean;
   readonly deps: ReadonlyArray<number>;
   readonly uses: ReadonlyArray<number>;
   readonly servers: number;
@@ -1189,6 +1190,7 @@ const signalsOf = (scenario: Scenario): RepoSignals => ({
     name: pick(WORKSPACE_NAMES, index),
     kind: workspace.kind === "none" ? undefined : workspace.kind,
     ui: workspace.ui,
+    library: workspace.library,
     dependencies: [
       ...workspace.deps.map((dep) => pick(DEPS, dep)),
       ...workspace.uses
@@ -1533,7 +1535,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
         on: packs.e2e,
         applies:
           workspaces.some(({ e2e }) => e2e) ||
-          workspaces.some(({ kind }) => kind === "service" || kind === "ui"),
+          workspaces.some(({ kind, library }) => kind === "service" || (kind === "ui" && !library)),
       },
       workspaces.some(({ e2e }) => e2e)
         ? inPacks(
@@ -1609,6 +1611,10 @@ const ladderStates = (plan: LadderPlan): ReadonlyArray<string> =>
       first === undefined ? "complete" : `next:${first.id}`,
       ...rungs.filter(({ on, applies }) => !on && !applies).map(({ id }) => `skipped:${id}`),
       ...(rungs.some(({ on, applies }) => on && !applies) ? ["on-without-signal"] : []),
+      ...(scenario.workspaces.some(({ library }) => library) &&
+      rungs.some(({ id, on, applies }) => id === "e2e" && !on && !applies)
+        ? ["libraries-without-app"]
+        : []),
     ];
   });
 
@@ -1666,6 +1672,7 @@ const workspaceArbitrary: fc.Arbitrary<WorkspacePlan> = fc.record({
     "tooling",
   ),
   ui: fc.boolean(),
+  library: fc.boolean(),
   deps: fc.uniqueArray(fc.nat({ max: DEPS.length - 1 }), { maxLength: 3 }),
   uses: fc.uniqueArray(fc.nat({ max: WORKSPACE_NAMES.length - 1 }), { maxLength: 2 }),
   servers: fc.integer({ min: 0, max: 2 }),
@@ -1726,6 +1733,7 @@ const ALL_PACKS: PackFlags = {
 const space = (kind: WorkspaceKind, overrides: Partial<WorkspacePlan> = {}): WorkspacePlan => ({
   kind,
   ui: false,
+  library: false,
   deps: [],
   uses: [],
   servers: 1,
@@ -1861,6 +1869,24 @@ const SIGNAL_FREE: Scenario = {
   install: false,
 };
 
+const LIBRARIES_ALONE: Scenario = without(
+  { e2e: false },
+  {
+    workspaces: [
+      space("ui", { ui: true, library: true, deps: [DEP.react, DEP.effect], servers: 0 }),
+      space("vendor", { oracleFiles: 1 }),
+    ],
+  },
+);
+
+const LIBRARIES_WITH_APP: Scenario = {
+  ...LIBRARIES_ALONE,
+  workspaces: [
+    ...LIBRARIES_ALONE.workspaces,
+    space("ui", { deps: [DEP.react], uses: [0], servers: 0 }),
+  ],
+};
+
 oracleProperty({
   id: "next-rung-ladder",
   owns: ["src/core/ladder.ts"],
@@ -1877,6 +1903,7 @@ oracleProperty({
       "complete",
       ...CONDITIONAL_RUNGS.map((id) => `skipped:${id}`),
       "on-without-signal",
+      "libraries-without-app",
     ],
     constructed: [
       {
@@ -1898,6 +1925,11 @@ oracleProperty({
           "skipped:e2e",
         ],
         build: (): LadderHistory => ({ scenarios: [STARSHIP_SHAPED, NO_EFFECT, FULL] }),
+      },
+      {
+        name: "ui libraries alone skip e2e, and an app beside them needs it",
+        enters: ["skipped:e2e", "next:e2e", "libraries-without-app"],
+        build: (): LadderHistory => ({ scenarios: [LIBRARIES_ALONE, LIBRARIES_WITH_APP] }),
       },
       {
         name: "a configured pack stays on without its repository signal",

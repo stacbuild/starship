@@ -45,6 +45,18 @@ const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
   },
   {
     rule: "starship/kind-matrix",
+    from: ["ui"],
+    to: ["ui"],
+    text: "Move the components both need into a ui package that declares ui: { library: true }, move plain values into a shared package, and have {from} and {to} depend on them.",
+  },
+  {
+    rule: "starship/kind-matrix",
+    from: ["ui"],
+    to: ["domain", "vendor", "platform"],
+    text: "Keep {from} a ui library: take what it needs from {to} as props from the app that renders it, and move plain values into a shared package.",
+  },
+  {
+    rule: "starship/kind-matrix",
     from: ["service", "ui"],
     to: ["service", "ui"],
     text: "Move the values both need into a shared package, and have {from} and {to} depend on it.",

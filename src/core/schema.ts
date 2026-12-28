@@ -59,10 +59,18 @@ export const ZoneRule = Schema.Struct({
 
 export type ZoneRule = typeof ZoneRule.Type;
 
-export const UiWorkspaceConfig = Schema.Struct({
+export const UiServerConfig = Schema.Struct({
   serverPaths: Schema.NonEmptyArray(RelativePath),
   allowServer: Schema.Array(PackageName),
 });
+
+export type UiServerConfig = typeof UiServerConfig.Type;
+
+export const UiLibraryConfig = Schema.Struct({ library: Schema.Literal(true) });
+
+export type UiLibraryConfig = typeof UiLibraryConfig.Type;
+
+export const UiWorkspaceConfig = Schema.Union([UiServerConfig, UiLibraryConfig]);
 
 export type UiWorkspaceConfig = typeof UiWorkspaceConfig.Type;
 
