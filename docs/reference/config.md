@@ -870,7 +870,7 @@ and preserving pack options when changing only severity), and file overrides thr
 
 ```ts
 Starship.oxlint({
-  ignorePatterns: ["**/routeTree.gen.ts"],
+  ignorePatterns: ["apps/api/src/generated.ts"],
   rules: {
     "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
   },
@@ -882,6 +882,16 @@ Starship.oxlint({
   ],
 }),
 ```
+
+`ignorePatterns` adds to the paths every config ignores:
+
+- **Dependencies and build output:** `**/node_modules/**`, `**/dist/**`, `**/.turbo/**`,
+  `**/.source/**`, `**/.alchemy/**`, and `**/.tanstack/**`.
+- **Agent skills:** `**/.agents/skills/**` and `**/.claude/skills/**`, symlinks included.
+- **Generated files:** `**/routeTree.gen.ts` (TanStack Router) and `**/worker-configuration.d.ts`
+  (Wrangler).
+
+List every other generated file yourself. Starship lints a file named `generated.ts`.
 
 `starship/consistent-type-definitions` replaces `typescript/consistent-type-definitions`, and
 exempts an `interface` inside `declare global` or `declare module`. An entry for the old name still
@@ -960,7 +970,7 @@ type ToOxlintOptions = {
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
 | `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
-| `ignorePatterns` | Globs added to the defaults (`**/node_modules/**`, `**/dist/**`, `**/.turbo/**`, `**/.source/**`, `**/.alchemy/**`, `**/.tanstack/**`). |
+| `ignorePatterns` | Globs added to [the defaults](#oxlint). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 
 When `Starship.sunsets({ file })` names another ledger, `starship lint` reads that file

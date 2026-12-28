@@ -19,6 +19,10 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/.source/**",
   "**/.alchemy/**",
   "**/.tanstack/**",
+  "**/.agents/skills/**",
+  "**/.claude/skills/**",
+  "**/routeTree.gen.ts",
+  "**/worker-configuration.d.ts",
 ];
 
 export const NATIVE_PLUGINS: ReadonlyMap<string, string> = new Map([

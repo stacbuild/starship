@@ -157,7 +157,7 @@ export default Starship.define({
     Starship.oracle(),
     Starship.sunsets(),
     Starship.oxlint({
-      ignorePatterns: ["**/routeTree.gen.ts"],
+      ignorePatterns: ["apps/api/src/generated.ts"],
       overrides: [{ files: ["apps/api/src/legacy.ts"], rules: { "no-console": "off" } }],
     }),
     Starship.externalImports([

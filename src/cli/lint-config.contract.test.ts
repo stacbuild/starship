@@ -5,13 +5,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Result } from "effect";
 import { Starship } from "../core/index.ts";
 import { GENERATED_LINT_DIR, toOxlintConfig } from "../lint/index.ts";
@@ -57,6 +58,43 @@ function floatingRepo(packs: string): string {
     "src/floating.ts":
       "declare function later(): Promise<number>;\nexport function run(): void {\n  later();\n}\n",
   });
+}
+
+const BAD_SOURCE = "export const bad = 1;\ndebugger;\n";
+const BAD_TYPES = "interface Env { readonly KEY: any }\n";
+
+function webRepo(packs: string, files: Readonly<Record<string, string>>): string {
+  const tsconfig = JSON.stringify({
+    compilerOptions: { strict: true, target: "es2024", module: "preserve", allowJs: true },
+  });
+  return fixture({
+    "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["apps/*"] }),
+    "tsconfig.json": tsconfig,
+    "starship.config.ts": [
+      'import { Starship } from "@stacbuild/starship";',
+      `export default Starship.define({ workspaces: { packages: { "@acme/web": { kind: "ui" } } }, packs: [${packs}] });`,
+      "",
+    ].join("\n"),
+    "apps/web/package.json": JSON.stringify({ name: "@acme/web" }),
+    "apps/web/tsconfig.json": tsconfig,
+    "apps/web/src/ok.ts": "export const ok = 1;\n",
+    ...files,
+  });
+}
+
+function lintedFiles(dir: string): ReadonlyArray<string> {
+  const { stdout, stderr, exitCode } = Bun.spawnSync(
+    [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), "lint", "--list-files", "."],
+    { cwd: dir, stdout: "pipe", stderr: "pipe" },
+  );
+  expect({ exitCode, errors: stderr.toString() }).toEqual({ exitCode: 0, errors: "" });
+  const root = realpathSync(dir);
+  return stdout
+    .toString()
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => relative(root, line))
+    .toSorted();
 }
 
 const FRAMEWORK_BAN = { from: [{ kind: ["domain", "vendor", "platform", "shared"] }] };
@@ -157,6 +195,41 @@ describe("generated Oxlint config from starship.config.ts", () => {
 
     writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
     expect(await runLint(["."], dir)).toBe(2);
+  });
+
+  test("ignores agent skills, their symlinks, routeTree.gen.ts, and worker-configuration.d.ts by default in the root and in workspaces", async () => {
+    const dir = webRepo("Starship.core()", {
+      ".agents/skills/vendor/bad.mjs": BAD_SOURCE,
+      ".agents/skills/vendor/scripts/bad.ts": BAD_SOURCE,
+      ".claude/skills/local/bad.js": BAD_SOURCE,
+      "apps/web/.agents/skills/vendor/bad.mjs": BAD_SOURCE,
+      "routeTree.gen.ts": BAD_SOURCE,
+      "worker-configuration.d.ts": BAD_TYPES,
+      "apps/web/src/routeTree.gen.ts": BAD_SOURCE,
+      "apps/web/worker-configuration.d.ts": BAD_TYPES,
+    });
+    symlinkSync("../../.agents/skills/vendor", join(dir, ".claude/skills/vendor"), "dir");
+    mkdirSync(join(dir, "apps/web/.claude"));
+    symlinkSync("../.agents/skills", join(dir, "apps/web/.claude/skills"), "dir");
+
+    expect(await runLint(["."], dir)).toBe(0);
+    expect(await runLint(["."], join(dir, "apps/web"))).toBe(0);
+  });
+
+  test("lints generated.ts, other declaration files, and files beside the skill directories until the host ignores them", () => {
+    const files = {
+      "src/generated.ts": BAD_SOURCE,
+      "apps/web/src/generated.ts": BAD_SOURCE,
+      "apps/web/src/env.d.ts": BAD_TYPES,
+      ".agents/bad.mjs": BAD_SOURCE,
+      ".claude/bad.mjs": BAD_SOURCE,
+    };
+    const always = ["apps/web/src/ok.ts", "starship.config.ts"];
+    const linted = lintedFiles(webRepo("Starship.core()", files));
+    expect(linted).toEqual([...always, ...Object.keys(files)].toSorted());
+    const ignorePatterns = JSON.stringify(Object.keys(files));
+    const packs = `Starship.core(), Starship.oxlint({ ignorePatterns: ${ignorePatterns} })`;
+    expect(lintedFiles(webRepo(packs, files))).toEqual(always);
   });
 
   test("Starship.lintBugs({ typeAware: false }) lints without type information, keeps the untyped bug rules, and passes the --doctor check", async () => {
