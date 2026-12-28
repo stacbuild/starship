@@ -8,8 +8,12 @@ import { createOracleJsPlugin } from "../oracle/lint.ts";
 import { quarantinedPaths, sunsetImportWaivers, sunsetLintOverrides } from "../sunset/index.ts";
 import { declaresEffect, declaresOracle, sunsetsFileOf } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
+import { STALE_OXLINT_RULE } from "./setup.ts";
 
-const CHECK_STEP_WAIVE_RULES: ReadonlySet<string> = new Set(Object.keys(DEADCODE_RULE_META));
+const CHECK_STEP_WAIVE_RULES: ReadonlySet<string> = new Set([
+  ...Object.keys(DEADCODE_RULE_META),
+  STALE_OXLINT_RULE,
+]);
 
 function lintOnlyOverrides(
   overrides: ReadonlyArray<OxlintOverride>,

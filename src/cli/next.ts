@@ -49,7 +49,7 @@ import { starshipVersion } from "./package-root.ts";
 import { declaresOracle } from "./packs.ts";
 import { repoSignals, rootDependencies } from "./repo-signals.ts";
 import type { SetupFinding, SetupRuleId } from "./setup.ts";
-import { checkSetup, SETUP_RULE_META } from "./setup.ts";
+import { checkSetup, SETUP_RULE_META, todayIsoDate } from "./setup.ts";
 import type { ToolRun } from "./tool-reports.ts";
 import { decodeLint, decodeOracle, lintReportOf, oracleReportOf } from "./tool-reports.ts";
 import type { TypecheckRun } from "./typecheck.ts";
@@ -226,6 +226,7 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
   const setup = checkSetup(root, {
     checkLint: true,
     bunVersion: session.bunVersion,
+    today: session.today,
   });
   const config = setup.config;
   const ways = waysOf(config);
@@ -389,10 +390,6 @@ function fail(io: OracleIo, json: boolean, error: string, usage = false): number
     );
   }
   return 2;
-}
-
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 export async function runNextCommand(

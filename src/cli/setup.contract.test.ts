@@ -49,6 +49,70 @@ function makeRepo(): string {
   return dir;
 }
 
+const STALE = "starship/stale-oxlint-config";
+
+const WAIVER_PATH = "packages/*/.oxlintrc.json";
+
+function staleRepo(packs: string, files: Readonly<Record<string, string>> = {}): string {
+  const dir = makeRepo();
+  const all = {
+    "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["packages/*"] }),
+    "packages/a/package.json": JSON.stringify({ name: "@acme/a" }),
+    "packages/b/package.json": JSON.stringify({ name: "@acme/b" }),
+    "packages/a/.oxlintrc.json": "{}\n",
+    "packages/b/.oxlintrc.json": "{}\n",
+    "starship.config.ts": [
+      'import { Starship } from "@stacbuild/starship";',
+      `export default Starship.define({ workspaces: { packages: { "@acme/a": { kind: "tooling" }, "@acme/b": { kind: "tooling" } } }, packs: [${packs}] });`,
+      "",
+    ].join("\n"),
+    ...files,
+  };
+  for (const [rel, text] of Object.entries(all)) {
+    mkdirSync(join(dir, rel, ".."), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  return dir;
+}
+
+function staleWaiver({
+  path = WAIVER_PATH,
+  rule = STALE,
+  trigger = "{ kind: state, check: Every package lints through Starship }",
+}: {
+  readonly path?: string;
+  readonly rule?: string;
+  readonly trigger?: string;
+} = {}): string {
+  return [
+    "- id: legacy-oxlint",
+    `  paths: ["${path}"]`,
+    "  reason: Packages move to Starship lint one by one.",
+    `  trigger: ${trigger}`,
+    '  expires: "2026-07-01"',
+    "  remove: Delete each .oxlintrc.json.",
+    "  owner: alice",
+    "  waiveLint:",
+    `    - { rule: ${rule}, path: "${path}" }`,
+    "",
+  ].join("\n");
+}
+
+function staleFiles(
+  dir: string,
+  options: Parameters<typeof checkSetup>[1] = {},
+): ReadonlyArray<string> {
+  return checkSetup(dir, { today: "2026-06-01", ...options })
+    .findings.filter(({ rule }) => rule === STALE)
+    .map(({ file }) => file);
+}
+
+function staleDetail(dir: string, today: string): string | undefined {
+  return checkSetup(dir, { today }).findings.find(({ rule }) => rule === STALE)?.detail;
+}
+
+const BOTH_CONFIGS = ["packages/a/.oxlintrc.json", "packages/b/.oxlintrc.json"];
+
 function captureIo() {
   const out: Array<string> = [];
   const err: Array<string> = [];
@@ -293,6 +357,85 @@ describe("setup self-check and unified check command", () => {
       'import { Starship } from "@stacbuild/starship";\nexport default Starship.define({ workspaces: { packages: {} }, packs: [Starship.core(), Starship.oxlint({ overrides: [{ files: ["src/a.ts"], rules: { "no-console": "loud" } }] })] });\n',
     );
     expect(checkSetup(badOxlintDir)).toMatchObject({ blocksAll: true });
+  });
+
+  test("reports a stale Oxlint config only once a pack enables Starship lint, and a bunfig [lint] section always", () => {
+    const enabled = {
+      "Starship.boundaries()": false,
+      "Starship.boundaries(), Starship.tsconfig(), Starship.sunsets()": false,
+      "Starship.core()": true,
+      "Starship.boundaries(), Starship.lintBugs()": true,
+      "Starship.boundaries(), Starship.lintStyle()": true,
+      "Starship.boundaries(), Starship.oxlint({})": true,
+    };
+    for (const [packs, reports] of Object.entries(enabled)) {
+      const dir = staleRepo(packs);
+      expect({ packs, stale: staleFiles(dir) }).toEqual({
+        packs,
+        stale: reports ? BOTH_CONFIGS : [],
+      });
+      writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
+      expect(checkSetup(dir).findings.map(({ rule }) => rule)).toContain("starship/bunfig-lint");
+    }
+  });
+
+  test("an active sunset waiveLint entry waives the stale Oxlint configs its path matches, in the setup and ledgers steps", () => {
+    const packs = "Starship.boundaries(), Starship.lintBugs(), Starship.sunsets()";
+    for (const path of [WAIVER_PATH, "**/.oxlintrc.json", "./packages/*/.oxlintrc.json"]) {
+      const dir = staleRepo(packs, { "sunsets.yaml": staleWaiver({ path }) });
+      expect(checkSetup(dir, { today: "2026-06-01" }).findings).toEqual([]);
+      const checked = runCheck(dir, { today: "2026-06-01", steps: ["ledgers"] });
+      expect({ path, exitCode: checked.exitCode, stdout: checked.stdout }).toMatchObject({
+        path,
+        exitCode: 0,
+      });
+      expect(checked.stdout).not.toContain("✗");
+    }
+
+    const one = staleRepo(packs, {
+      "sunsets.yaml": staleWaiver({ path: "packages/a" }),
+      ".oxlintrc.json": "{}\n",
+    });
+    expect(staleFiles(one)).toEqual([".oxlintrc.json", "packages/b/.oxlintrc.json"]);
+  });
+
+  test("an expired, triggered, invalid, unrelated, or undeclared sunset waives no stale Oxlint config, and the finding names why", () => {
+    const packs = "Starship.boundaries(), Starship.lintBugs(), Starship.sunsets()";
+    const plain = "stale Oxlint config packages/a/.oxlintrc.json conflicts with starship.config.ts";
+
+    const expiring = staleRepo(packs, { "sunsets.yaml": staleWaiver() });
+    expect(staleFiles(expiring, { today: "2026-06-30" })).toEqual([]);
+    expect(staleFiles(expiring, { today: "2026-07-01" })).toEqual(BOTH_CONFIGS);
+    expect(staleDetail(expiring, "2026-07-02")).toBe(
+      `${plain}; sunset legacy-oxlint no longer waives it: expired on 2026-07-01 (today: 2026-07-02)`,
+    );
+    expect(runCheck(expiring, { today: "2026-07-02", steps: ["ledgers"] }).exitCode).toBe(1);
+    expect(staleFiles(expiring, { today: "2026-07-02", warnDue: true })).toEqual([]);
+
+    const triggered = staleRepo(packs, {
+      "sunsets.yaml": staleWaiver({ trigger: '{ kind: command, run: "true" }' }),
+    });
+    expect(staleFiles(triggered)).toEqual(BOTH_CONFIGS);
+    expect(staleFiles(triggered, { runCommands: false })).toEqual([]);
+
+    const invalid = staleRepo(packs, {
+      "sunsets.yaml": staleWaiver().replace("  owner: alice\n", ""),
+    });
+    expect(staleFiles(invalid)).toEqual(BOTH_CONFIGS);
+    expect(staleDetail(invalid, "2026-06-01")).toBe(
+      `${plain}; sunsets.yaml is invalid, so it waives nothing`,
+    );
+
+    const unrelated = [
+      staleRepo(packs, { "sunsets.yaml": staleWaiver({ rule: "no-console" }) }),
+      staleRepo(packs, { "sunsets.yaml": staleWaiver({ path: "packages/*/package.json" }) }),
+      staleRepo(packs, { "sunsets.yaml": "[]\n" }),
+      staleRepo("Starship.boundaries(), Starship.lintBugs()", { "sunsets.yaml": staleWaiver() }),
+    ];
+    for (const dir of unrelated) {
+      expect(staleFiles(dir)).toEqual(BOTH_CONFIGS);
+      expect(staleDetail(dir, "2026-06-01")).toBe(plain);
+    }
   });
 
   test("flags the retired starship/no-em-dash rule in Starship.oxlint rules and overrides and in sunset waiveLint, and blocks lint only", () => {

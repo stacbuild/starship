@@ -454,8 +454,18 @@ describe("generated Oxlint config from starship.config.ts", () => {
         "  waiveLint:",
         "    - { path: src/legacy.ts, rule: starship/dead-file }",
         "    - { path: src/legacy.ts, rule: starship/unused-export }",
+        "- id: legacy-oxlint",
+        "  paths: [.oxlintrc.json]",
+        "  reason: Kept during migration.",
+        "  trigger: { kind: state, check: Lint moved }",
+        '  expires: "2099-01-01"',
+        "  remove: Delete .oxlintrc.json.",
+        "  owner: alice",
+        "  waiveLint:",
+        "    - { path: .oxlintrc.json, rule: starship/stale-oxlint-config }",
         "",
       ].join("\n"),
+      ".oxlintrc.json": "{}\n",
       "src/legacy.ts": "export const legacy = 1;\n",
     });
 
