@@ -88,8 +88,9 @@ from here on goes into `sunsets.yaml` with a retirement trigger, instead of a di
 
 - `waiveDagEdges` downgrades an exact manifest edge to a warning while the entry is active.
 - `waiveImports` lets `starship/boundary-imports` allow an exact import.
-- `waiveLint` turns one rule off for exact paths. For `starship/dead-file` and
-  `starship/unused-export`, it downgrades the `deadcode` finding to a warning.
+- `waiveLint` turns one rule off for exact paths. For `starship/dead-file`,
+  `starship/misnamed-test-file`, and `starship/unused-export`, it downgrades the `deadcode` finding
+  to a warning.
 - `quarantine: true` blocks new imports of the entry's paths.
 
 `Starship.papercuts()` adds a ledger for friction your agents hit; it never blocks a PR. Use the
@@ -177,16 +178,19 @@ prefixes, and the `unicorn/prefer-*` opinions. Many of them fix themselves with
 ## 7. Dead code
 
 `Starship.deadCode()` turns on the `deadcode` step: `starship/dead-file` for a workspace source
-file no entry reaches, and `starship/unused-export` for an export no reached module imports.
+file no entry reaches, `starship/misnamed-test-file` for a test file without a canonical test
+suffix, and `starship/unused-export` for an export no reached module imports.
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
 targets, the files root and workspace `scripts` name, `scripts/*`, `*.config.*` files and
 `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, and files a tool loads by
 path. Stage it:
 
-1. `Starship.deadCode({ exports: false })` reports dead files only.
-2. Delete each dead file, or add the path a tool loads to `entry`; `ignore` skips templates and
+1. `Starship.deadCode({ exports: false })` reports dead files and misnamed test files only.
+2. Rename each misnamed test file, such as `login.e2e.ts` to `login.e2e.test.ts`. Do not delete it.
+   While you migrate many files, add their paths to `entry`.
+3. Delete each dead file, or add the path a tool loads to `entry`; `ignore` skips templates and
    fixtures.
-3. Drop `exports: false` and remove each unused export. Most fixes are `[safe]`: drop the `export`
+4. Drop `exports: false` and remove each unused export. Most fixes are `[safe]`: drop the `export`
    keyword when the file still uses the name.
 
 `types: false` leaves type-only exports out, and `packageExports: "internal"` also reports the

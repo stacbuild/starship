@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 115 rules, grouped below by the export that reports them.
+Starship ships 116 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -11,7 +11,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/core` | 25 |
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
-| `@stacbuild/starship/deadcode` | 2 |
+| `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
@@ -648,6 +648,23 @@ Example:
 ```text
 finding: packages/orders/src/legacy.ts is reachable from no entry
 fixed:   packages/orders/src/legacy.ts is deleted
+```
+
+### `starship/misnamed-test-file`
+
+Do not delete this file: it is a test. No entry reaches it because its name lacks a canonical test suffix, so Starship's test rules skip it. A file counts as a misnamed test when it is named \*.e2e.\*, \*.e2e-spec.\*, or \*.e2e-test.\*, or when it imports a test runner such as bun:test, @playwright/test, or vitest. The files it imports count as reached.
+
+Fixes:
+
+- `[safe]` Rename the file to the suffix of its kind: \*.e2e.test.\* for an end-to-end test, \*.contract.test.\* for a contract test, or \*.oracle.test.\* for an oracle. Update the file pattern of the test runner, such as testMatch in playwright.config.ts, in the same change.
+- `[care]` While you migrate many files, add their paths to Starship.deadCode({ entry }), and remove each path once its files are renamed.
+- `[person]` Ask the owner for a sunset waiveLint entry when the rename has to wait.
+
+Example:
+
+```text
+finding: apps/web/e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate
+fixed:   apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts
 ```
 
 ### `starship/unused-export`

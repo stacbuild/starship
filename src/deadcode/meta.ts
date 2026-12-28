@@ -20,6 +20,29 @@ export const DEADCODE_RULE_META = {
       fixed: "packages/orders/src/legacy.ts is deleted",
     },
   },
+  "starship/misnamed-test-file": {
+    id: "starship/misnamed-test-file",
+    why: "Do not delete this file: it is a test. No entry reaches it because its name lacks a canonical test suffix, so Starship's test rules skip it. A file counts as a misnamed test when it is named *.e2e.*, *.e2e-spec.*, or *.e2e-test.*, or when it imports a test runner such as bun:test, @playwright/test, or vitest. The files it imports count as reached.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Rename the file to the suffix of its kind: *.e2e.test.* for an end-to-end test, *.contract.test.* for a contract test, or *.oracle.test.* for an oracle. Update the file pattern of the test runner, such as testMatch in playwright.config.ts, in the same change.",
+      },
+      {
+        safety: "care",
+        text: "While you migrate many files, add their paths to Starship.deadCode({ entry }), and remove each path once its files are renamed.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunset waiveLint entry when the rename has to wait.",
+      },
+    ],
+    example: {
+      finding:
+        "apps/web/e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate",
+      fixed: "apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts",
+    },
+  },
   "starship/unused-export": {
     id: "starship/unused-export",
     why: "A module exports only what another reached module imports, so its public surface shows what callers rely on and a refactor never keeps an export alive for nobody.",

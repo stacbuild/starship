@@ -302,6 +302,7 @@ Turns on the `deadcode` step over every tracked source file in a declared worksp
 | Rule | Reports |
 | :--- | :--- |
 | `starship/dead-file` | A file no chain of imports, re-exports, dynamic imports, or path references reaches from an entry. |
+| `starship/misnamed-test-file` | An unreached test file without a canonical suffix: one named `*.e2e.*`, `*.e2e-spec.*`, or `*.e2e-test.*`, or one that imports a test runner. Rename it to `*.e2e.test.*`, `*.contract.test.*`, or `*.oracle.test.*`; do not delete it. |
 | `starship/unused-export` | An export of a reached, non-public file that no reached module imports. |
 
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
@@ -312,17 +313,24 @@ file, or an `ignore` path counts as used. Add `entry` for Vite `index.html` scri
 `bunfig.toml` `[test] preload` files, or source entrypoints when `package.json` points only at an
 untracked `dist/` build output.
 
+The files a misnamed test imports count as reached, so the step never reports its helpers as dead.
+The test runners are `bun:test`, `@playwright/test`, `@stacbuild/starship/testing`,
+`@stacbuild/starship/oracle`, `vitest`, `node:test`, `@jest/globals`, and `@effect/vitest`. A
+module that imports one and that only a misnamed test loads is a helper, not a misnamed test. An
+`entry` or `ignore` path that names the test file turns its finding off.
+
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
 | `entry` | `[]` | More entry paths, such as a file a tool loads by name. |
 | `ignore` | `[]` | Paths never reported, such as templates and fixtures. |
-| `exports` | `true` | `false` reports dead files only. |
+| `exports` | `true` | `false` reports dead files and misnamed test files only. |
 | `types` | `true` | `false` leaves type-only exports out. |
 | `packageExports` | `"public"` | `"internal"` stops counting package `exports` targets as public, so their unused exports are reported too. |
 
-A non-literal `import()` in a workspace's production code turns off dead-file findings there and
-prints a note. An active sunset whose `waiveLint` names either rule for a path downgrades the
-finding to a warning.
+A non-literal `import()` in a workspace's production code turns off dead-file and misnamed-test
+findings there and prints a note. One in a misnamed test turns off only the dead-file findings. An
+active sunset whose `waiveLint` names one of these rules for a path downgrades the finding to a
+warning.
 
 ### testing
 

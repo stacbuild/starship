@@ -16,9 +16,10 @@ import { discoverWorkspaces, listRepoFiles } from "../dag/index.ts";
 import { tsconfigResolver } from "../tsconfig/index.ts";
 import { deadCodeEntries, isModuleFile } from "./entries.ts";
 import { ALL_NAMES, findDeadCode } from "./graph.ts";
-import type { GraphEdge, GraphModule } from "./graph.ts";
+import type { DeadCodeGraph, GraphEdge, GraphModule } from "./graph.ts";
 import type { DeadCodeRuleId } from "./meta.ts";
 import { DEADCODE_RULE_META } from "./meta.ts";
+import { findMisnamedTests, misnamedTestDetail } from "./misnamed-tests.ts";
 import type { Resolver } from "./resolve.ts";
 import { createResolver } from "./resolve.ts";
 import type { ScannedExport, ScannedModule } from "./scan.ts";
@@ -220,32 +221,44 @@ export function checkDeadCode(
   const linked = scanned.map((entry) => linkedOf(resolver, entry, reportable(entry.file)));
   const links = new Set(linked.flatMap((entry) => entry.links));
   const modules = linked.map((entry) => entry.module);
-  const graph = findDeadCode(
-    modules,
-    deadCodeEntries({
-      files,
-      sources,
-      workspaces,
-      rootScripts: rootScripts(root),
-      reportable,
-      pathTargets: linked.flatMap((entry) => entry.paths).filter((path) => !links.has(path)),
-      resolver,
-      options: {
-        entry: pack?.entry ?? [],
-        ignore,
-        packageExports: pack?.packageExports ?? "public",
-      },
-    }),
-    { types: pack?.types ?? true },
-  );
-  const open = new Map(
-    scanned.flatMap(({ file, scan }) => {
-      const owner = resolver.workspaceOf(file);
-      return scan.open && !isTestSupportFile(file) && owner !== undefined
-        ? [[owner, file] as const]
-        : [];
-    }),
-  );
+  const entries = deadCodeEntries({
+    files,
+    sources,
+    workspaces,
+    rootScripts: rootScripts(root),
+    reportable,
+    pathTargets: linked.flatMap((entry) => entry.paths).filter((path) => !links.has(path)),
+    resolver,
+    options: {
+      entry: pack?.entry ?? [],
+      ignore,
+      packageExports: pack?.packageExports ?? "public",
+    },
+  });
+  const graphWith = (seeds: ReadonlyArray<string>): DeadCodeGraph =>
+    findDeadCode(modules, [...entries, ...seeds.map((file) => ({ file, public: true }))], {
+      types: pack?.types ?? true,
+    });
+  const unseeded = graphWith([]);
+  const unreached = new Set(unseeded.dead);
+  const misnamed = findMisnamedTests({
+    candidates: scanned.filter(({ file }) => unreached.has(file)),
+    imported: links,
+    deadWith: (seeds) => graphWith(seeds).dead,
+  });
+  const graph = misnamed.length === 0 ? unseeded : graphWith(misnamed);
+  const openers = scanned.flatMap(({ file, scan }) => {
+    const owner = resolver.workspaceOf(file);
+    return scan.open && !isTestSupportFile(file) && owner !== undefined
+      ? [[owner, file] as const]
+      : [];
+  });
+  const open = new Map(openers);
+  const openInProduction = new Map(openers.filter(([, file]) => !misnamed.includes(file)));
+  const closed = (file: string, opened: ReadonlyMap<string, string>): boolean => {
+    const owner = resolver.workspaceOf(file);
+    return owner === undefined || !opened.has(owner);
+  };
   const byFile = new Map(scanned.map(({ file, scan }) => [file, scan] as const));
   const waived = (rule: DeadCodeRuleId, file: string): DeadCodeWaiver | undefined =>
     (options.waivers ?? []).find(
@@ -263,15 +276,15 @@ export function checkDeadCode(
   const reportableCount = modules.filter((module) => module.reportable).length;
   return {
     files: reportableCount,
-    reachable: reportableCount - graph.dead.length,
+    reachable: reportableCount - graph.dead.length - misnamed.length,
     unusedExports: unused.length,
     findings: [
-      ...graph.dead.flatMap((file) => {
-        const owner = resolver.workspaceOf(file);
-        return owner !== undefined && open.has(owner)
-          ? []
-          : [finding("starship/dead-file", file, `${file} is reachable from no entry`)];
-      }),
+      ...misnamed
+        .filter((file) => closed(file, openInProduction))
+        .map((file) => finding("starship/misnamed-test-file", file, misnamedTestDetail(file))),
+      ...graph.dead
+        .filter((file) => closed(file, open))
+        .map((file) => finding("starship/dead-file", file, `${file} is reachable from no entry`)),
       ...unused.map((entry) =>
         finding(
           "starship/unused-export",

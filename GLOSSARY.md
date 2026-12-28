@@ -66,6 +66,9 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   script, config, test, or a file a tool loads by path.
 - **Dead file:** a workspace source file no chain of imports reaches from an
   entry.
+- **Misnamed test file:** a test file no entry reaches because its name lacks a
+  canonical suffix, such as `login.e2e.ts` for `login.e2e.test.ts`. Rename it;
+  it is not a dead file.
 - **Unused export:** an export of a reached, non-public module that no reached
   module imports.
 - **Retired rule:** a lint rule Starship removed; `starship check` flags a
