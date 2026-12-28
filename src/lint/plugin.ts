@@ -28,6 +28,7 @@ import {
   noSourceReadsInTests,
   noTestDoubles,
 } from "./rules/tests.ts";
+import { runtimeTargets } from "./rules/runtime-targets.ts";
 import { thinShell } from "./rules/thin-shell.ts";
 import { validatorNotFunction } from "./rules/validator.ts";
 import { importZone } from "./rules/zones.ts";
@@ -76,6 +77,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "consistent-type-definitions": consistentTypeDefinitions,
     "no-pure-modules-in-shell": noPureModulesInShell,
     "io-imports": ioImports,
+    "runtime-targets": runtimeTargets,
     "adapter-imports": adapterImports,
     "adapter-io": adapterIo,
     "adapter-branches": adapterBranches,

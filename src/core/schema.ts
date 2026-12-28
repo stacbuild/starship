@@ -19,6 +19,12 @@ export const SHELL_KINDS: ReadonlyArray<StarshipKind> = ["service", "ui"];
 
 export const STRICT_KINDS: ReadonlyArray<StarshipKind> = ["shared", "domain", "vendor"];
 
+export const RuntimeTarget = Schema.Literals(["node", "workerd", "browser", "hermes"]);
+
+export type RuntimeTarget = typeof RuntimeTarget.Type;
+
+export const TARGETED_KINDS: ReadonlyArray<StarshipKind> = ["shared", "ui"];
+
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
 const SLUG = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/;
@@ -65,6 +71,7 @@ export const WorkspaceDecl = Schema.Struct({
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
   wire: Schema.optionalKey(Schema.Boolean),
+  targets: Schema.optionalKey(Schema.NonEmptyArray(RuntimeTarget)),
   zones: Schema.optionalKey(Schema.Array(ZoneRule)),
   allowedPaths: Schema.optionalKey(Schema.NonEmptyArray(RelativePath)),
 });

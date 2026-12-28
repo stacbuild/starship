@@ -1,8 +1,9 @@
 import { matchModulePattern, matchPackagePattern, packageNameOf } from "../../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
-import { declaringScope } from "./bindings.ts";
-import { FUNCTION_TYPES, walkAst } from "./branches.ts";
+import { inTypeContext, isBinding, isReference, scopeNames } from "./bindings.ts";
+import { walkAst } from "./branches.ts";
+import { UI_FRAMEWORK_PACKAGES } from "./ui-frameworks.ts";
 
 export type IoSets = {
   readonly databasePackage?: string | undefined;
@@ -27,7 +28,7 @@ export type IoScan = {
   readonly globals: ReadonlyArray<GlobalUse>;
 };
 
-export type IoClass = "database" | "HTTP" | "other I/O";
+export type IoClass = "database" | "HTTP" | "other I/O" | "a native module";
 
 const ORM_PACKAGES: ReadonlyArray<string> = ["drizzle-orm", "kysely"];
 
@@ -49,6 +50,14 @@ const EMBEDDED_SQLITE_MODULES: ReadonlyArray<string> = [
   "drizzle-orm/bun-sqlite",
   "drizzle-orm/node-sqlite",
   "drizzle-orm/sql-js",
+  "expo-sqlite",
+  "react-native-sqlite-storage",
+  "react-native-quick-sqlite",
+  "react-native-nitro-sqlite",
+  "@op-engineering/op-sqlite",
+  "nitro-sqlite",
+  "drizzle-orm/expo-sqlite",
+  "drizzle-orm/op-sqlite",
 ];
 
 const DATABASE_ENGINE_MODULES: ReadonlyArray<string> = [
@@ -105,6 +114,8 @@ const HTTP_PACKAGES: ReadonlyArray<string> = [
 const HTTP_MODULES: ReadonlyArray<string> = [
   "effect/http",
   "effect/unstable/http",
+  "expo/fetch",
+  "nitro-networking",
   "node:http",
   "node:https",
   "node:http2",
@@ -125,6 +136,24 @@ const OTHER_IO_MODULES: ReadonlyArray<string> = [
   "cloudflare:*",
 ];
 
+export const NATIVE_PACKAGES: ReadonlyArray<string> = [
+  "react-native",
+  "react-native-*",
+  "@react-native/*",
+  "@react-native-*/*",
+  "@react-navigation/*",
+  "expo",
+  "expo-*",
+  "@expo/*",
+  "@gorhom/bottom-sheet",
+  "@shopify/flash-list",
+  "@shopify/react-native-skia",
+  "nitro-core",
+  "nitro-links",
+  "nitro-ui-*",
+  "@nitro-webview/*",
+];
+
 const PLATFORM_PACKAGE = /^@effect\/platform(?:-[a-z0-9-]+)?$/;
 
 const PLATFORM_HTTP_MODULE = /^(?!HttpApi)[A-Za-z]*Http[A-Za-z]*$/;
@@ -135,7 +164,12 @@ const HTTP_API_CLIENT = "HttpApiClient";
 
 const HTTP_GLOBALS: ReadonlySet<string> = new Set(["fetch", "XMLHttpRequest", "WebSocket"]);
 
-const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
+export const GLOBAL_OBJECTS: ReadonlySet<string> = new Set([
+  "globalThis",
+  "window",
+  "self",
+  "global",
+]);
 
 const BUN = "Bun";
 
@@ -156,33 +190,6 @@ const BUN_DATABASE_MEMBERS: ReadonlySet<string> = new Set([
   "postgres",
   "redis",
   "RedisClient",
-]);
-
-const TYPE_CONTEXTS: ReadonlySet<string> = new Set([
-  "TSTypeAnnotation",
-  "TSTypeReference",
-  "TSTypeQuery",
-  "TSTypeAliasDeclaration",
-  "TSInterfaceDeclaration",
-  "TSTypeParameterInstantiation",
-  "TSTypeParameterDeclaration",
-  "TSClassImplements",
-  "TSInterfaceHeritage",
-  "TSQualifiedName",
-  "TSDeclareFunction",
-  "TSTypeLiteral",
-  "TSImportType",
-]);
-
-const NON_REFERENCE_PARENTS: ReadonlySet<string> = new Set([
-  "ImportSpecifier",
-  "ImportDefaultSpecifier",
-  "ImportNamespaceSpecifier",
-  "ExportSpecifier",
-  "LabeledStatement",
-  "BreakStatement",
-  "ContinueStatement",
-  "MetaProperty",
 ]);
 
 const ADAPTER_DIRS: ReadonlyArray<readonly ["repo" | "http", string]> = [
@@ -289,6 +296,9 @@ function isOtherIoModule(specifier: string): boolean {
   return anyModule(OTHER_IO_MODULES, specifier);
 }
 
+const isNativeModule = (specifier: string): boolean =>
+  anyPackage(NATIVE_PACKAGES, specifier) && !anyPackage(UI_FRAMEWORK_PACKAGES, specifier);
+
 export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
   if (use.typeOnly) {
     return undefined;
@@ -299,7 +309,10 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
   if (isHttpModule(sets, use)) {
     return "HTTP";
   }
-  return isOtherIoModule(use.specifier) ? "other I/O" : undefined;
+  if (isOtherIoModule(use.specifier)) {
+    return "other I/O";
+  }
+  return isNativeModule(use.specifier) ? "a native module" : undefined;
 }
 
 export function globalIoOf(use: GlobalUse): IoClass {
@@ -381,71 +394,6 @@ function moduleUseOf(node: AstNode, parent: AstNode | undefined): ModuleUse | un
   }
 }
 
-function inPattern(node: AstNode, parent: AstNode, grandparent: AstNode | undefined): boolean {
-  switch (parent.type) {
-    case "ArrayPattern":
-    case "RestElement":
-      return true;
-    case "AssignmentPattern":
-      return parent.left === node;
-    case "Property":
-      return grandparent?.type === "ObjectPattern" && parent.value === node;
-    default:
-      return false;
-  }
-}
-
-export function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
-  const parent = ancestors.at(-1);
-  if (parent === undefined) {
-    return false;
-  }
-  if (FUNCTION_TYPES.has(parent.type)) {
-    return parent.id === node || (parent.params ?? []).includes(node);
-  }
-  switch (parent.type) {
-    case "VariableDeclarator":
-      return parent.id === node;
-    case "ClassDeclaration":
-    case "ClassExpression":
-      return parent.id === node;
-    case "ImportSpecifier":
-    case "ImportDefaultSpecifier":
-    case "ImportNamespaceSpecifier":
-      return parent.local === node;
-    case "CatchClause":
-      return parent.param === node;
-    case "TSParameterProperty":
-      return parent.parameter === node;
-    default:
-      return inPattern(node, parent, ancestors.at(-2));
-  }
-}
-
-export function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
-  const parent = ancestors.at(-1);
-  if (parent === undefined) {
-    return true;
-  }
-  if (NON_REFERENCE_PARENTS.has(parent.type)) {
-    return false;
-  }
-  switch (parent.type) {
-    case "MemberExpression":
-      return parent.object === node || parent.computed === true;
-    case "Property":
-      return parent.value === node || (parent.computed === true && parent.key === node);
-    case "MethodDefinition":
-    case "PropertyDefinition":
-      return parent.key !== node || parent.computed === true;
-    default:
-      return true;
-  }
-}
-
-export const inTypeContext = (ancestors: ReadonlyArray<AstNode>): boolean =>
-  ancestors.some((ancestor) => TYPE_CONTEXTS.has(ancestor.type));
-
 function holderUse(node: AstNode, holder: string, member: string): GlobalUse | undefined {
   if (GLOBAL_OBJECTS.has(holder) && HTTP_GLOBALS.has(member)) {
     return { node, name: `${holder}.${member}` };
@@ -511,27 +459,6 @@ type GlobalCandidate = {
   readonly use: GlobalUse;
   readonly chain: ReadonlyArray<AstNode>;
 };
-
-type ScopeNames = {
-  readonly declare: (node: AstNode, ancestors: ReadonlyArray<AstNode>) => void;
-  readonly shadows: (name: string, chain: ReadonlyArray<AstNode>) => boolean;
-};
-
-export function scopeNames(): ScopeNames {
-  const declared = new Map<AstNode, Set<string>>();
-  return {
-    declare: (node, ancestors) => {
-      const scope =
-        node.type === "Identifier" && node.name !== undefined && isBinding(node, ancestors)
-          ? declaringScope(node, ancestors)
-          : undefined;
-      if (scope !== undefined && node.name !== undefined) {
-        declared.set(scope, (declared.get(scope) ?? new Set()).add(node.name));
-      }
-    },
-    shadows: (name, chain) => chain.some((scope) => declared.get(scope)?.has(name) === true),
-  };
-}
 
 export function scanIo(program: AstNode): IoScan {
   const modules: Array<ModuleUse> = [];

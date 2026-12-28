@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 112 rules, grouped below by the export that reports them.
+Starship ships 113 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 30 |
+| `@stacbuild/starship/lint` | 31 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 14 |
@@ -936,13 +936,14 @@ fixed:   packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it
 
 ### `starship/io-imports`
 
-I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all. Type-only imports carry no I/O and pass.
+I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
 
 Fixes:
 
 - `[safe]` Change an import used only for types to `import type`.
 - `[care]` Move the code that reaches the database into src/repo/, or the code that speaks HTTP into src/http/, behind a service the rest of the package requires.
 - `[care]` Move I/O out of a shared package into the platform, domain, or vendor package that owns it, or return pure { sql, params } query plans from shared for a thin worker executor.
+- `[care]` Move native modules and browser state into the ui workspace of the app that has them, and pass their values or an interface into the shared function.
 - `[person]` Ask the owner for a sunset waiveLint entry while the move lands.
 
 Example:
@@ -950,6 +951,24 @@ Example:
 ```text
 finding: packages/accounts/src/accounts.ts imports DbClient from "@acme/db"
 fixed:   packages/accounts/src/repo/accounts.ts owns the DbClient queries and exports the live Layer of the port that src/accounts.ts declares
+```
+
+### `starship/runtime-targets`
+
+A shared package compiles against one set of type libraries and runs on several engines, so a missing API passes every type check and throws on the device. The targets of a workspace in starship.config.ts name its runtimes, and its code may use only what all of them provide. hermes means Hermes with the globals React Native adds.
+
+Fixes:
+
+- `[care]` Take the capability as a parameter or an interface, and let the ui or service workspace of each app pass its own implementation.
+- `[care]` Import a portable implementation as a value, such as Segmenter from @formatjs/intl-segmenter, instead of using the global. A polyfill that patches the global still fails this rule.
+- `[care]` Replace the API with one every target provides, such as DateTime from effect instead of Temporal.
+- `[person]` Ask the owner to remove a runtime the package never runs on from its targets, or to record a sunset waiveLint entry while the move lands.
+
+Example:
+
+```text
+finding: new Intl.Segmenter() in @acme/model, which declares targets: ["browser", "hermes"]
+fixed:   export const clip = (segment: (text: string) => Iterable<string>, text: string) => ..., and each app passes its own segment
 ```
 
 ### `starship/adapter-imports`

@@ -124,6 +124,7 @@ export {
   RelativePath,
   RuleExample,
   RuleSelector,
+  RuntimeTarget,
   SHELL_KINDS,
   StarshipKind,
   STRICT_KINDS,

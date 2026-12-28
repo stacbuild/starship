@@ -30,6 +30,9 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   `src/http/` (and out of `shared`), while Lock B requires every file there to
   import real I/O and stay within branch caps. Only `src/index.ts` and the
   adapters import an adapter; the core imports ports.
+- **Runtime target:** a runtime (`node`, `workerd`, `browser`, or `hermes`) that
+  a `shared` or `ui` workspace declares in `targets`. Its code uses only the
+  APIs every declared target has.
 - **Port:** an abstract `Context.Service<Port, Shape>()(id)` that the core of a
   `domain` or `vendor` package declares and an adapter implements with a live
   `Layer`. An oracle provides an in-memory `Layer` for it.

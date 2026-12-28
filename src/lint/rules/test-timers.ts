@@ -1,7 +1,7 @@
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
 import { childNodes, FUNCTION_TYPES, walkAst } from "./branches.ts";
-import { inTypeContext, isBinding, isReference, scopeNames } from "./io-modules.ts";
+import { inTypeContext, isBinding, isReference, scopeNames } from "./bindings.ts";
 
 type LiveWait = {
   readonly node: AstNode;

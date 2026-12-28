@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, and dead code, and split work across parallel agents. Use when adding a package, directory, file, test, export, or type, when splitting a large file, when a lead agent branches subagents from a shared commit, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, dead code, and what a web and a mobile app share, and split work across parallel agents. Use when adding a package, directory, file, test, export, or type, when splitting a large file, when adding a second app, when a lead agent branches subagents from a shared commit, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, runtime-targets, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -13,11 +13,11 @@ by directory glob. No `package.json` carries it.
 | Kind | Holds |
 | :--- | :--- |
 | `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
-| `ui` | Browser frontends. `ui.serverPaths` adds a thin server. |
+| `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. |
 | `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. |
-| `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). |
+| `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
 Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
@@ -106,7 +106,7 @@ rules hold the walls on production files of every `domain`, `vendor`, and
 
 | Lock | Rule | Fails |
 | :--- | :--- | :--- |
-| A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import. |
+| A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, `cloudflare:*`, React Native, or Expo import, and any use of `document`, `window`, `navigator`, or browser storage. |
 | Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts`. An import of the package's own `src/index.ts`, by path or by package name, counts when that file re-exports an adapter: import the module that declares the value. |
 | B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
@@ -185,7 +185,8 @@ No oracle owns a `service` or `ui` file, so no decision may stay there.
   or `ui` workspace that exports functions while reaching no I/O, Effect
   service, `platform` package, browser adapter library, runtime global, or UI.
   Async code and a module that composes two or more `domain` or `vendor`
-  packages belong in the shell. Add repo-specific browser or WebGL/WASM adapter
+  packages belong in the shell. React Native, Expo, and Nitro UI packages count
+  as UI already. Add repo-specific browser, WebGL/WASM, or native adapter
   packages to `Starship.thinShell({ browserPackages })` rather than disabling
   `checkUiBrowserPureModules`.
 
@@ -202,6 +203,73 @@ Starship.thinShell({
   budgets: [{ maxComplexity: 12, paths: ["apps/api/src/handlers/legacy/**"] }],
 }),
 ```
+
+### Second app: share one engine between web and mobile
+
+A mobile app is a second `ui` workspace. Both apps import `shared` packages
+only, so what they share moves there:
+
+```ts
+"@acme/model": { kind: "shared", targets: ["browser", "hermes"] },
+"@acme/notes": { kind: "shared", targets: ["browser", "hermes"] },
+"@acme/web": { kind: "ui", targets: ["browser"] },
+"@acme/mobile": { kind: "ui", targets: ["hermes"] },
+```
+
+1. **Put the engine behind interfaces.** Declare each capability the apps
+   implement differently (disk, clock, share sheet, text segmentation) as an
+   abstract port in the shared package. The engine requires the ports, and an
+   oracle runs it on in-memory Layers.
+
+   ```ts
+   // packages/notes/src/disk.ts
+   export class Disk extends Context.Service<
+     Disk,
+     { readonly load: Effect.Effect<ReadonlyArray<string>> }
+   >()("acme/Disk") {}
+   ```
+
+2. **Build the state atoms in the shared package.** `Atom` from
+   `effect/reactivity` has no React in it. Export a function from the app's
+   Layer to the atoms:
+
+   ```ts
+   // packages/notes/src/atoms.ts
+   export const makeNotesAtoms = (disk: Layer.Layer<Disk>) => {
+     const load = Effect.gen(function* () {
+       const { load } = yield* Disk;
+       return yield* load;
+     });
+     return { query: Atom.make(""), notes: Atom.runtime(disk).atom(load) };
+   };
+   ```
+
+3. **Keep each app to adapters and thin hooks.** `apps/web` implements `Disk`
+   with `@effect/wa-sqlite`, and `apps/mobile` with `expo-sqlite`. Each builds
+   the atoms once and reads them in a hook with no decision in it:
+
+   ```ts
+   // apps/mobile/src/notes.ts
+   const atoms = makeNotesAtoms(diskLive);
+   export const useNotes = () => useAtomValue(atoms.notes);
+   ```
+
+Decide where a file of the first app goes before you copy it to the second:
+
+| The file | Goes to |
+| :--- | :--- |
+| computes a view model, a filter, a layout, or a label | `shared`, as a pure function |
+| keeps state or orders steps, with no browser or native API | `shared`, as an atom or an engine function over ports |
+| calls `document`, storage, `expo-*`, or `react-native` | the app, as an adapter for a port |
+| is a hook that only reads an atom or returns JSX | each app |
+
+`no-pure-modules-in-shell` stays silent about a hook that holds rules, because
+importing React exempts the file. Look for those files yourself: a hook with no
+browser API in it usually holds logic for `shared`.
+
+When `starship/runtime-targets` reports an API, such as `Intl.Segmenter` on
+`hermes`, take it as a parameter or a port, or import a portable implementation
+as a value. A polyfill that patches the global still fails.
 
 ### Local-first browser storage: pure query plans
 
@@ -288,6 +356,7 @@ id lists every rule.
   `starship/max-lines-per-function`, `starship/no-pure-modules-in-shell`
 - `starship/external-imports` (UI and HTTP server frameworks stay in `service`
   and `ui`; `Starship.externalImports([], { allowFrameworks })` lists exceptions)
+- `starship/runtime-targets` (APIs a declared runtime lacks)
 - `starship/io-imports`, `starship/adapter-imports`, `starship/adapter-io`,
   `starship/adapter-branches`
 - `oracle/require-oracle-tests`, `starship/no-test-imports`,
