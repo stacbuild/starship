@@ -1,5 +1,5 @@
 import { dirname, resolve } from "node:path";
-import type { CompiledPolicy, CompiledWorkspace, WaiverRecord } from "../../core/index.ts";
+import type { CompiledWorkspace, WaiverRecord } from "../../core/index.ts";
 import {
   CompiledPolicy as CompiledPolicySchema,
   CORE_RULE_META,
@@ -15,6 +15,7 @@ import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners, withCallListener } from "./ast.ts";
+import { ResolvablePackage, tsconfigPathTarget } from "./resolve.ts";
 import {
   cachedOptions,
   isLintedFile,
@@ -30,30 +31,48 @@ const BoundaryOptions = Schema.Struct({
   root: Schema.String,
   policy: CompiledPolicySchema,
   waivers: Schema.optionalKey(Schema.Array(ImportWaiver)),
+  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
   ...GuardsField,
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(BoundaryOptions));
 
+type BoundaryOptions = typeof BoundaryOptions.Type;
+
 type Target = {
   readonly workspace: CompiledWorkspace | undefined;
-  readonly relative: boolean;
+  readonly unnamed?: "relative path" | "tsconfig paths alias";
 };
 
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+
+function workspaceAt(
+  { policy, root }: BoundaryOptions,
+  path: string,
+): CompiledWorkspace | undefined {
+  const rel = repoRelative(root, path);
+  return rel === undefined ? undefined : owningWorkspace(policy.workspaces, rel);
+}
+
 function targetOf(
-  policy: CompiledPolicy,
-  root: string,
+  options: BoundaryOptions,
+  current: CompiledWorkspace,
   fromFile: string,
   specifier: string,
 ): Target {
-  if (!isRelativeSpecifier(specifier)) {
-    return { workspace: workspaceOf(policy, packageNameOf(specifier)), relative: false };
+  if (isRelativeSpecifier(specifier)) {
+    const path = resolve(dirname(fromFile), specifier);
+    return { workspace: workspaceAt(options, path), unnamed: "relative path" };
   }
-  const rel = repoRelative(root, resolve(dirname(fromFile), specifier));
-  return {
-    workspace: rel === undefined ? undefined : owningWorkspace(policy.workspaces, rel),
-    relative: true,
-  };
+  const named = workspaceOf(options.policy, packageNameOf(specifier));
+  const path = named === undefined ? tsconfigPathTarget(options, fromFile, specifier) : undefined;
+  if (path === undefined || DECLARATION_FILE.test(path)) {
+    return { workspace: named };
+  }
+  const aliased = workspaceAt(options, path);
+  return aliased === current
+    ? { workspace: undefined }
+    : { workspace: aliased, unnamed: "tsconfig paths alias" };
 }
 
 export const boundaryImports: RuleDefinition = {
@@ -61,7 +80,7 @@ export const boundaryImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Enforce the starship.config.ts kind boundaries, database slices, UI browser boundary, and custom rules on every import, through @stacbuild/starship/core's evaluateImport.",
+        "Enforce the starship.config.ts kind boundaries, database slices, UI browser boundary, and custom rules on every import, through @stacbuild/starship/core's evaluateImport. An import that reaches another workspace by a relative path or a tsconfig paths alias is reported too: only the package name crosses a workspace boundary.",
     },
     schema: [
       {
@@ -70,6 +89,7 @@ export const boundaryImports: RuleDefinition = {
           root: { type: "string" },
           policy: { type: "object" },
           waivers: { type: "array", items: { type: "object" } },
+          packages: { type: "array", items: { type: "object" } },
           ...GUARDS_SCHEMA_PROPERTY,
         },
         additionalProperties: false,
@@ -99,7 +119,7 @@ export const boundaryImports: RuleDefinition = {
       withGuardNote(message, "starship/boundary-imports", options.guards, rel);
 
     const checkImport = (node: AstNode, specifier: string): void => {
-      const target = targetOf(options.policy, options.root, file, specifier);
+      const target = targetOf(options, current, file, specifier);
       const targetPackage = target.workspace?.name;
       const input = {
         fromPackage: current.name,
@@ -120,12 +140,16 @@ export const boundaryImports: RuleDefinition = {
         context.report({ node, message: guarded(formatOxlintMessage(found.detail, meta)) });
         return;
       }
-      if (target.relative && targetPackage !== undefined && targetPackage !== current.name) {
+      if (
+        target.unnamed !== undefined &&
+        targetPackage !== undefined &&
+        targetPackage !== current.name
+      ) {
         context.report({
           node,
           message: guarded(
             formatOxlintMessage(
-              `Import ${targetPackage} by its package name, not by the relative path "${specifier}".`,
+              `Import ${targetPackage} by its package name, not by the ${target.unnamed} "${specifier}".`,
               LINT_RULE_META["starship/boundary-imports"],
             ),
           ),

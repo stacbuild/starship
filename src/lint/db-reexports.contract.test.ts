@@ -234,7 +234,7 @@ const reexporters = (
 };
 
 describe("databaseReexporters", () => {
-  test("follows relative barrels, subpath imports, wildcard exports, main, the src/index default, and build output back to its source", () => {
+  test("follows relative barrels, subpath imports, tsconfig paths aliases, wildcard exports, main, the src/index default, and build output back to its source", () => {
     const orm = lines('export { eq } from "drizzle-orm";');
     expect(
       reexporters({
@@ -251,6 +251,12 @@ describe("databaseReexporters", () => {
         }),
         "libs/hash/src/index.ts": lines('export * from "#sql";'),
         "libs/hash/src/sql.ts": orm,
+        "libs/alias/package.json": pkg("@libs/alias", NEON),
+        "libs/alias/tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: { "@/*": ["./src/*"] } },
+        }),
+        "libs/alias/src/index.ts": lines('export * from "@/sql";'),
+        "libs/alias/src/sql.ts": orm,
         "libs/wild/package.json": pkg("@libs/wild", {
           ...DRIZZLE,
           exports: { "./*": "./src/*.ts" },
@@ -267,6 +273,7 @@ describe("databaseReexporters", () => {
         "libs/built/src/index.ts": lines('export { sql } from "kysely";'),
       }),
     ).toEqual([
+      "@libs/alias",
       "@libs/bare",
       "@libs/barrel",
       "@libs/built",

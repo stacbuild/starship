@@ -3078,18 +3078,19 @@ describe("E2E workspaces", () => {
         { name: "@example/e2e", dir: "tooling/e2e", kind: "tooling", tests: false },
       ],
     });
-    expect(optionsOf(built.rules?.["starship/contract-boundary"])).toEqual({
-      ...scope,
-      databasePackage: "@example/db",
-      ormPackages: ["orm"],
-      httpPackages: ["@example/http"],
-      contractBoundaries: ["@stacbuild/starship/testing/postgres", "@example/testing/postgres"],
-    });
     const packages = [
       { name: "@example/web", dir: "apps/web", exports: {} },
       { name: "@example/db", dir: "packages/db", exports: {} },
       { name: "@example/e2e", dir: "tooling/e2e", exports: {} },
     ];
+    expect(optionsOf(built.rules?.["starship/contract-boundary"])).toEqual({
+      ...scope,
+      packages,
+      databasePackage: "@example/db",
+      ormPackages: ["orm"],
+      httpPackages: ["@example/http"],
+      contractBoundaries: ["@stacbuild/starship/testing/postgres", "@example/testing/postgres"],
+    });
     for (const rule of ["starship/no-test-imports", "starship/adapter-imports"]) {
       expect(optionsOf(built.rules?.[rule]), rule).toEqual({ ...scope, packages });
     }

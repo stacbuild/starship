@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import type { StarshipKind } from "../../core/index.ts";
 import {
@@ -25,7 +24,7 @@ import type { IoSets, ModuleUse } from "./io-modules.ts";
 import { inTypeContext, isBinding, isReference, scopeNames } from "./bindings.ts";
 import { moduleIoOf, NATIVE_PACKAGES, scanIo } from "./io-modules.ts";
 import type { ResolvablePackage } from "./resolve.ts";
-import { fileCandidates, resolveModuleTargets, subpathImportTargets } from "./resolve.ts";
+import { resolveModuleTargets, subpathImportTargets } from "./resolve.ts";
 import { isRelativeSpecifier } from "./scope.ts";
 
 const RUNTIME_MODULES: ReadonlyArray<string> = ["node:*", "bun:*", "cloudflare:*"];
@@ -365,7 +364,7 @@ type ShellSearch = {
   readonly uiLibraries: ReadonlySet<string>;
   readonly packages: ReadonlyArray<ResolvablePackage>;
   readonly browserPackages: ReadonlyArray<string>;
-  readonly inWorkspace: (path: string) => boolean;
+  readonly ownerOf: (path: string) => string | undefined;
 };
 
 type Reach = {
@@ -376,31 +375,40 @@ type Reach = {
 const productionFile = (candidates: ReadonlyArray<string>): ReadonlyArray<string> =>
   candidates.filter(isProductionFile).slice(0, 1);
 
-function reachOf(use: ModuleUse, file: string, search: ShellSearch): Reach {
-  const { packages, root, workspace } = search;
-  if (use.typeOnly) {
-    return { uses: [], files: [] };
+function namedModules(
+  specifier: string,
+  { packages, workspace }: ShellSearch,
+): ReadonlyArray<string> {
+  if (!specifier.startsWith("#")) {
+    return [specifier];
   }
   const own = packages.find(({ name }) => name === workspace.name);
-  if (use.specifier.startsWith("#")) {
-    const targets = own === undefined ? [] : subpathImportTargets(own, use.specifier);
-    return {
-      uses: targets.flatMap((target) =>
-        isRelativeSpecifier(target) ? [] : [{ ...use, specifier: target }],
-      ),
-      files: targets.flatMap((target) =>
-        isRelativeSpecifier(target) && own !== undefined
-          ? productionFile(fileCandidates(resolve(root, own.dir, target)))
-          : [],
-      ),
-    };
+  return own === undefined
+    ? []
+    : subpathImportTargets(own, specifier).filter((target) => !isRelativeSpecifier(target));
+}
+
+function reachOf(use: ModuleUse, file: string, search: ShellSearch): Reach {
+  const { packages, root, workspace, ownerOf } = search;
+  const { specifier, typeOnly } = use;
+  if (typeOnly) {
+    return { uses: [], files: [] };
   }
-  return isRelativeSpecifier(use.specifier) || packageNameOf(use.specifier) === workspace.name
-    ? {
-        uses: [],
-        files: resolveModuleTargets(file, use.specifier, packages, root).flatMap(productionFile),
-      }
-    : { uses: [use], files: [] };
+  const files = resolveModuleTargets(file, specifier, packages, root).flatMap(productionFile);
+  const name = packageNameOf(specifier);
+  if (isRelativeSpecifier(specifier) || name === workspace.name) {
+    return { uses: [], files };
+  }
+  const aliased = files
+    .flatMap((target) => ownerOf(target) ?? [])
+    .filter((owner) => owner !== name && owner !== workspace.name);
+  return {
+    uses: [...namedModules(specifier, search), ...aliased].map((module) => ({
+      ...use,
+      specifier: module,
+    })),
+    files,
+  };
 }
 
 export function reachesShell(program: AstNode, search: ShellSearch): boolean {
@@ -433,7 +441,7 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
       return true;
     }
     for (const target of reaches.flatMap(({ files }) => files)) {
-      if (!seen.has(target) && search.inWorkspace(target)) {
+      if (!seen.has(target) && search.ownerOf(target) === search.workspace.name) {
         seen.add(target);
         const next = parseModule(target);
         if (next !== undefined) {

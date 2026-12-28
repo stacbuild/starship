@@ -90,7 +90,7 @@ type ZoneRule = {
 | `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
-| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
+| `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports, `tsconfig.json` `paths` aliases, and `#` subpath imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
 
 Discovery reads the root `package.json` `"workspaces"` field. Every discovered workspace must
@@ -490,8 +490,10 @@ It also fails a testkit that registers a test, and a production file outside `to
 rules run in every config: `starship/no-test-imports` fails a production file outside `tooling`
 that imports a test file or a testkit, and `starship/contract-boundary` fails a contract file in a
 `service`, `ui`, `domain`, `vendor`, or `shared` workspace that value-imports no boundary module, directly
-or through one relative testkit import. `platform` and `tooling` workspaces are exempt: their
-boundary is an SDK, a host runtime, or the toolchain. The boundary modules are the database and HTTP sets of
+or through one testkit it imports. Both rules follow relative paths, the `paths` aliases of the
+workspace's `tsconfig.json` (inherited through `extends` too), `#` subpath imports, and the
+`exports` of workspace packages. `platform` and `tooling` workspaces are exempt: their boundary is
+an SDK, a host runtime, or the toolchain. The boundary modules are the database and HTTP sets of
 [ioWalls](#iowalls), `node:fs`, `node:net`, `node:child_process`, `node:http`, `node:https`, Bun
 I/O (`Bun.spawn`, `Bun.file`, `Bun.write`, `Bun.serve`, `Bun.$`), `cloudflare:test`, `miniflare`,
 `wrangler`, `@alchemy.run/*`, and `contractBoundaries`.
@@ -786,7 +788,8 @@ in its files.
 function counts as exported directly, inside an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
 (`export const f = memo((x) => ...)`). A file passes when it exports only types, constants, schemas,
 classes, or re-exports. It also passes when it, or a module of the same workspace it value-imports by
-relative path, by its own package name, or by a `#` subpath import, has a shell signal:
+relative path, by its own package name, by a `tsconfig.json` `paths` alias, or by a `#` subpath import,
+has a shell signal:
 
 - a value import of `node:*` or a bare Node builtin such as `crypto`, `bun:*`, `cloudflare:*`,
   a UI or browser adapter library (`react`, `react-dom`, `@tanstack/*`, `three`, `lowlight`,
