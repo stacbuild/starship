@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.4](https://github.com/stacbuild/starship/compare/starship-v0.10.3...starship-v0.10.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **lint:** resolve tsconfig paths aliases and # imports in file-resolving rules ([#186](https://github.com/stacbuild/starship/issues/186)) ([90fca09](https://github.com/stacbuild/starship/commit/90fca09cfc18983cd7eb28c71cea4fdba8959eab))
+
 ## [0.10.3](https://github.com/stacbuild/starship/compare/starship-v0.10.2...starship-v0.10.3) (2026-12-28)
 
 
