@@ -22,6 +22,8 @@ import {
 
 const preset: OxlintConfig = cloudflarePreset;
 
+const DROPPED_RULES: ReadonlySet<string> = new Set(["vitest/require-awaited-expect-poll"]);
+
 const BUCKETS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
   ["bugs", BUG_RULES],
   ["style", STYLE_RULES],
@@ -77,8 +79,11 @@ describe("upstream lint partition", () => {
     expect(dropped[0]?.rules?.["typescript/no-explicit-any"]).toBe("off");
   });
 
-  test("files every upstream rule, top level and kept overrides, in exactly one of the bugs, style, and testing buckets", () => {
-    const names = namesOf(preset.rules, UPSTREAM_OVERRIDES);
+  test("files every upstream rule, top level and kept overrides, in exactly one of the bugs, style, and testing buckets, except the dropped Vitest rule", () => {
+    const upstream = namesOf(preset.rules, UPSTREAM_OVERRIDES);
+    const names = upstream.filter((name) => !DROPPED_RULES.has(name));
+    expect(upstream.length - names.length).toBe(DROPPED_RULES.size);
+    expect([...DROPPED_RULES].flatMap(homesOf)).toEqual([]);
     const unclassified = names.filter(
       (name) => homesOf(REPLACED_RULES.get(name) ?? name).length === 0,
     );

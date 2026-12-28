@@ -1489,9 +1489,10 @@ describe("pyramid lint layers", () => {
     expect(untyped.options?.typeAware).toBe(false);
   });
 
-  test("testing keeps every test rule, no-only-tests included, in the test-file overrides, puts the Starship test rules on testkits too, and adds testBlocks to the Effect test blocks", () => {
+  test("testing keeps every test rule but no-vitest, no-only-tests included, in the test-file overrides, turns no-vitest on for every file, loads no Vitest plugin, puts the Starship test rules on testkits too, and adds testBlocks to the Effect test blocks", () => {
     const built = builtFor([Starship.boundaries(), Starship.testing({ testBlocks: ["it.prop"] })]);
-    expect(bucketed(Object.keys(built.rules ?? {}), TESTING_RULES)).toEqual([]);
+    expect(bucketed(Object.keys(built.rules ?? {}), TESTING_RULES)).toEqual(["starship/no-vitest"]);
+    expect(built.plugins).not.toContain("vitest");
     const tests = (built.overrides ?? []).filter((override) =>
       TEST_FILES.every((glob) => override.files.includes(glob)),
     );
@@ -1501,7 +1502,7 @@ describe("pyramid lint layers", () => {
         tests.flatMap((override) => Object.keys(override.rules ?? {})),
         TESTING_RULES,
       ),
-    ).toHaveLength(TESTING_RULES.size);
+    ).toHaveLength(TESTING_RULES.size - 1);
     const runner = tests.find((override) => !override.files.includes(TESTKIT_FILES_GLOB));
     const support = tests.find((override) =>
       TEST_SUPPORT_FILES.every((glob) => override.files.includes(glob)),
@@ -1571,7 +1572,7 @@ describe("pyramid lint layers", () => {
     const tests = (blocks.overrides ?? []).find((override) =>
       TEST_FILES.every((glob) => override.files.includes(glob)),
     );
-    expect(tests?.rules?.["vitest/expect-expect"]).toEqual([
+    expect(tests?.rules?.["bun:test/expect-expect"]).toEqual([
       "error",
       { additionalTestBlockFunctions: ["it.effect", "it.scoped", "it.live", "it.prop"] },
     ]);
@@ -2276,6 +2277,107 @@ describe("ports in the core and oracles without a database", () => {
 });
 
 describe("test kinds", () => {
+  test(
+    "no-vitest bans every import form of vitest, @vitest/*, @effect/vitest, and @fast-check/vitest in tests, testkits, configs, and production files, and names the Bun module to use",
+    linted(
+      {
+        config: baseConfig(),
+        files: {
+          "tsconfig.json": TSCONFIG,
+          "legacy.test.ts": lines(
+            'import { expect, test } from "vitest";',
+            'test("legacy", () => {',
+            "  expect(1).toBe(1);",
+            "});",
+          ),
+          "effect.test.ts": lines(
+            'import { it } from "@effect/vitest";',
+            'it("effect", () => undefined);',
+          ),
+          "props.test.ts": lines(
+            'import { test } from "@fast-check/vitest";',
+            'test("props", () => undefined);',
+          ),
+          "world.testkit.ts": 'export { vi } from "vitest";\n',
+          "vitest.config.ts": lines(
+            'import { defineConfig } from "vitest/config";',
+            "export default defineConfig({});",
+          ),
+          "src/forms.ts": lines(
+            'import type { Mock } from "vitest";',
+            'import { type Assertion } from "vitest";',
+            'import "@vitest/expect";',
+            'import legacy = require("vitest");',
+            'export * from "@vitest/spy/dist";',
+            'export type { Vi } from "vitest";',
+            'export const later = () => import("vitest");',
+            'export const cjs = require("vitest");',
+            'export type Inline = import("vitest").Mock;',
+            "export const all = legacy;",
+            "export type Both = Mock | Assertion;",
+          ),
+          "src/clean.ts": lines(
+            'import { expect, test } from "bun:test";',
+            'import { it } from "@stacbuild/starship/testing";',
+            'import plugin from "eslint-plugin-vitest";',
+            'import local from "./vitest";',
+            'export type Inline = import("bun:test").Mock<() => void>;',
+            "export const all = [expect, test, it, plugin, local];",
+          ),
+        },
+      },
+      (diags) => {
+        const code = "starship(no-vitest)";
+        expect(hitsFrom(diags, code)).toEqual({
+          "effect.test.ts": 1,
+          "legacy.test.ts": 1,
+          "props.test.ts": 1,
+          "src/forms.ts": 9,
+          "vitest.config.ts": 1,
+          "world.testkit.ts": 1,
+        });
+        expect(messageOf(diags, code, "legacy.test.ts")).toBe(
+          'Tests run on Bun, so no file imports "vitest". [care] Import test, it, describe, expect, and the hooks from bun:test, and it.effect from @stacbuild/starship/testing instead of @effect/vitest. (run `starship explain starship/no-vitest`)',
+        );
+        expect(messageOf(diags, code, "props.test.ts")).toContain(
+          "state its properties with oracleProperty and fc from @stacbuild/starship/oracle.",
+        );
+        expect(diags.filter((diag) => diag.code.startsWith("vitest("))).toEqual([]);
+        expect(hitsFrom(diags, "starship(no-real-timers-in-tests)")).toEqual({});
+      },
+    ),
+  );
+
+  test(
+    "bun:test/valid-expect accepts a failure message as the second argument of expect and rejects expect without a value",
+    linted(
+      {
+        config: baseConfig(),
+        files: {
+          "tsconfig.json": TSCONFIG,
+          "message.test.ts": lines(
+            'import { expect, test } from "bun:test";',
+            'const label = "one";',
+            'test("messages", () => {',
+            '  expect(1, "must equal 1").toBe(1);',
+            "  expect(1, label).toBe(1);",
+            "  expect(1, `${label} must equal 1`).toBe(1);",
+            "});",
+          ),
+          "empty.test.ts": lines(
+            'import { expect, test } from "bun:test";',
+            'test("no value", () => {',
+            "  expect().toBe(1);",
+            "});",
+          ),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, "bun:test(valid-expect)")).toEqual({ "empty.test.ts": 1 });
+      },
+    ),
+  );
+
   test(
     "no-test-doubles bans runner spies, mock functions, and call-recording matchers by import binding in tests and testkits, and lets Effect's Layer.mock and look-alike local imports pass",
     linted(

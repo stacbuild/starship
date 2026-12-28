@@ -179,11 +179,6 @@ export const noRealTimersInTests: RuleDefinition = {
       ...moduleSourceListeners((node, specifier) => {
         if (BANNED_TIMER_IMPORTS.has(specifier)) {
           context.report({ node, message: timer });
-        } else if (specifier === "@effect/vitest") {
-          context.report({
-            node,
-            message: realTime("Bun tests must not import `@effect/vitest`."),
-          });
         }
       }),
       Identifier(node) {

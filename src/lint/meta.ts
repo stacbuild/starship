@@ -1,6 +1,7 @@
 import type { FixWay, RuleMeta } from "../core/index.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
+import { VITEST_LINT_RULE_META } from "./vitest-meta.ts";
 
 export const MOVE_TO_UI: FixWay = {
   safety: "care",
@@ -33,7 +34,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper, instead of @effect/vitest.",
+        text: "Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper.",
       },
     ],
     example: {
@@ -485,6 +486,7 @@ export const LINT_RULE_META = {
     },
   },
   ...E2E_LINT_RULE_META,
+  ...VITEST_LINT_RULE_META,
 } satisfies { readonly [id: string]: RuleMeta };
 
 export type LintRuleId = keyof typeof LINT_RULE_META;

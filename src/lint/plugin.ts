@@ -28,6 +28,7 @@ import {
   noSourceReadsInTests,
   noTestDoubles,
 } from "./rules/tests.ts";
+import { noVitest } from "./rules/no-vitest.ts";
 import { runtimeTargets } from "./rules/runtime-targets.ts";
 import { thinShell } from "./rules/thin-shell.ts";
 import { validatorNotFunction } from "./rules/validator.ts";
@@ -84,6 +85,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-test-doubles": noTestDoubles,
     "no-snapshot-tests": noSnapshotTests,
     "no-dom-render-tests": noDomRenderTests,
+    "no-vitest": noVitest,
     "contract-boundary": contractBoundary,
     "no-test-imports": noTestImports,
     "oracle-purity": oraclePurity,

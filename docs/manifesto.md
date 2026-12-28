@@ -317,7 +317,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     source files in tests, and inline lint disables in tests; enforce native
     test correctness rules (`no-disabled-tests`, `no-focused-tests`,
     `expect-expect`, `no-conditional-expect`, `valid-expect`) and seeded
-    property randomness.
+    property randomness. `starship/no-vitest` bans Vitest imports in every
+    file, so all tests run on Bun.
   - **Anti-tautology:** in every test file and every `*.testkit.*` module,
     `starship/no-test-doubles` bans spy and mock functions (`spyOn`, `vi.fn`,
     `jest.fn`, and the rest, resolved by import binding so Effect's

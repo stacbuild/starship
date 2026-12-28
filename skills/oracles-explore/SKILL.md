@@ -138,8 +138,9 @@ Until the developer wants to keep the work and finish setting up, change only:
 
 - the package's `@stacbuild/starship` dev dependency, when the package does not
   declare it yet (`oracles-setup` step 2). Never install or import
-  `@tanstack/oracles`, `fast-check`, or `vitest` directly: `@stacbuild/starship/oracle`
-  re-exports the runtime and `fc`.
+  `@tanstack/oracles` or `fast-check` directly: `@stacbuild/starship/oracle`
+  re-exports the runtime and `fc`. Never install or import `vitest`: oracles run
+  on Bun.
 - oracle files, with their laws
 - the smallest production fix for a bug the developer confirmed, after the
   oracle fails on it (step 5)

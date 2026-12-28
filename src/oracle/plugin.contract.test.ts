@@ -200,7 +200,7 @@ describe("oracle Oxlint plugin", () => {
   });
 
   describe("oracle/no-direct-tanstack", () => {
-    test("blocks every direct import form of the oracle runtime, fast-check, and Vitest outside @stacbuild/starship/oracle", () => {
+    test("blocks every direct import form of the oracle runtime and fast-check outside @stacbuild/starship/oracle", () => {
       const dir = packageDir({ name: "@example/orders" });
       const messages = lint(
         "no-direct-tanstack",
@@ -211,8 +211,6 @@ describe("oracle Oxlint plugin", () => {
           'import fc from "fast-check";',
           'import type { Arbitrary } from "fast-check";',
           'import { test } from "@fast-check/vitest";',
-          'import { describe } from "vitest";',
-          'import { defineConfig } from "vitest/config";',
           'export * from "@tanstack/oracles";',
           'export const later = () => import("fast-check");',
           'const cjs = require("@tanstack/oracles");',
@@ -221,12 +219,28 @@ describe("oracle Oxlint plugin", () => {
           'const wrapped = require("fast-check" as string);',
           'import legacy = require("fast-check");',
           'export type Gen = import("fast-check").Arbitrary<number>;',
-          "void [oracleProperty, oracleRoute, fc, test, describe, defineConfig, cjs, viaModule, viaGlobal, wrapped, legacy];",
+          "void [oracleProperty, oracleRoute, fc, test, cjs, viaModule, viaGlobal, wrapped, legacy];",
           "export type Other = Arbitrary<number>;",
         ),
       );
-      expect(messages).toHaveLength(15);
+      expect(messages).toHaveLength(13);
       expect(messages[0]).toContain("@stacbuild/starship/oracle");
+    });
+
+    test("leaves Vitest, which @stacbuild/starship/oracle does not re-export, to starship/no-vitest", () => {
+      const dir = packageDir({ name: "@example/orders" });
+      expect(
+        lint(
+          "no-direct-tanstack",
+          join(dir, "src/orders.contract.test.ts"),
+          lines(
+            'import { describe } from "vitest";',
+            'import { defineConfig } from "vitest/config";',
+            'import { it } from "@effect/vitest";',
+            "void [describe, defineConfig, it];",
+          ),
+        ),
+      ).toEqual([]);
     });
 
     test("allows @stacbuild/starship/oracle imports, a local require, and direct imports inside the facade's src/oracle directory", () => {

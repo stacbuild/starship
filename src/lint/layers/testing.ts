@@ -28,11 +28,6 @@ function testFileRules(testBlocks: ReadonlyArray<string>): ReadonlyArray<TestFil
         "bun:test/expect-expect": expectExpect,
         "bun:test/no-conditional-expect": "error",
         "bun:test/valid-expect": "error",
-        "vitest/no-disabled-tests": "error",
-        "vitest/no-focused-tests": "error",
-        "vitest/expect-expect": expectExpect,
-        "vitest/no-conditional-expect": "error",
-        "vitest/valid-expect": "error",
         ...pickAnywhere(TESTING_RULES),
       },
     },
@@ -53,7 +48,7 @@ function testFileRules(testBlocks: ReadonlyArray<string>): ReadonlyArray<TestFil
 
 export function testingLayer(options: TestingLayerOptions): LintLayer {
   return {
-    rules: {},
+    rules: { "starship/no-vitest": "error" },
     overrides: testFileRules(options.testBlocks).map(({ files, rules }): OxlintOverride => ({
       files: [...files],
       rules,

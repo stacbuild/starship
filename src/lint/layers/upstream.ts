@@ -277,11 +277,6 @@ export const TESTING_RULES: ReadonlySet<string> = new Set([
   "bun:test/expect-expect",
   "bun:test/no-conditional-expect",
   "bun:test/valid-expect",
-  "vitest/no-disabled-tests",
-  "vitest/no-focused-tests",
-  "vitest/expect-expect",
-  "vitest/no-conditional-expect",
-  "vitest/valid-expect",
   "starship/no-module-mock",
   "starship/no-real-timers-in-tests",
   "starship/no-source-reads-in-tests",
@@ -290,7 +285,7 @@ export const TESTING_RULES: ReadonlySet<string> = new Set([
   "starship/no-snapshot-tests",
   "starship/no-dom-render-tests",
   "no-only-tests/no-only-tests",
-  "vitest/require-awaited-expect-poll",
+  "starship/no-vitest",
 ]);
 
 export const REPLACED_RULES: ReadonlyMap<string, string> = new Map([

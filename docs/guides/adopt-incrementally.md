@@ -189,7 +189,7 @@ exports of package entry files that no workspace imports.
 `Starship.testing()` adds the test-integrity rules to test files and `*.testkit.*` modules: no
 module mocks, no real timers, no source reads, no inline lint disables, no spies or mock
 functions, no snapshots, and no DOM render tests; and in test files, no focused or skipped tests
-and an assertion in every test. `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
+and an assertion in every test. It also rejects Vitest imports in every file (`starship/no-vitest`). `testBlocks` names the repository's own test helpers, such as `it.prop`, beside the
 Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 
 `it.effect` from `@stacbuild/starship/testing` runs Effect tests on `bun test`; see
