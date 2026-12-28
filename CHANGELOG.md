@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.3](https://github.com/stacbuild/starship/compare/starship-v0.10.2...starship-v0.10.3) (2026-12-28)
+
+
+### Features
+
+* **cli:** add --summary grouped output to starship check and starship lint ([#180](https://github.com/stacbuild/starship/issues/180)) ([40cf24e](https://github.com/stacbuild/starship/commit/40cf24e4638f9dbdc50410bbc3a874e1da21ea7d))
+* **lint:** ban database re-exports and keep re-exporting packages inside Lock A ([#178](https://github.com/stacbuild/starship/issues/178)) ([b4362c5](https://github.com/stacbuild/starship/commit/b4362c5af48c86bb9f6fc190d58642ec8aa5f4c8))
+* **ui:** support shared UI component libraries via ui: { library: true } ([#184](https://github.com/stacbuild/starship/issues/184)) ([2b3eafc](https://github.com/stacbuild/starship/commit/2b3eafc92471f58e2d1fc4ee48b116a99b794534))
+
+
+### Bug Fixes
+
+* **deadcode:** ask to rename misnamed test files instead of deleting them ([#183](https://github.com/stacbuild/starship/issues/183)) ([cb3819c](https://github.com/stacbuild/starship/commit/cb3819c557d4ea21b8074b969894f8c0b1e5bfd1))
+* **lint:** ignore agent skills, routeTree.gen.ts, and worker-configuration.d.ts by default ([#176](https://github.com/stacbuild/starship/issues/176)) ([3f23465](https://github.com/stacbuild/starship/commit/3f234656e602aafedbd35e0da14faefe49beb8ba))
+* **setup:** only flag stale Oxlint configs while Starship lint is on, and respect sunset waivers ([#179](https://github.com/stacbuild/starship/issues/179)) ([f839a46](https://github.com/stacbuild/starship/commit/f839a46427bb6ee5033a56749a27818ce0ffa3f1))
+* **testing:** ban Vitest imports and drop the leftover vitest lint rules ([#172](https://github.com/stacbuild/starship/issues/172)) ([eb40c0d](https://github.com/stacbuild/starship/commit/eb40c0d14bc5a9eac858a1c818a93eb669c0e83c))
+
 ## [0.10.2](https://github.com/stacbuild/starship/compare/starship-v0.10.1...starship-v0.10.2) (2026-12-28)
 
 
