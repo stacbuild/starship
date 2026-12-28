@@ -60,7 +60,7 @@ const FACADE_PACKAGE = "@stacbuild/starship";
 
 const FACADE_DIR = "src/oracle/";
 
-const DIRECT_IMPORT = /^(?:@tanstack\/oracles|fast-check|@fast-check\/vitest|vitest)(?:\/.*)?$/;
+const DIRECT_IMPORT = /^(?:@tanstack\/oracles|fast-check|@fast-check\/vitest)(?:\/.*)?$/;
 
 const TEST_RUNNERS: ReadonlySet<string> = new Set([
   "vitest",
@@ -366,7 +366,7 @@ const noDirectTanstack: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Import the oracle runtime and fast-check through @stacbuild/starship/oracle, never @tanstack/oracles, fast-check, @fast-check/vitest, or vitest directly.",
+        "Import the oracle runtime and fast-check through @stacbuild/starship/oracle, never @tanstack/oracles, fast-check, or @fast-check/vitest directly.",
     },
     schema: [],
   },

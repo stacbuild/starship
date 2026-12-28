@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 113 rules, grouped below by the export that reports them.
+Starship ships 114 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 2 |
-| `@stacbuild/starship/lint` | 31 |
+| `@stacbuild/starship/lint` | 32 |
 | `@stacbuild/starship/effect` | 16 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 14 |
@@ -693,7 +693,7 @@ Tests that wait for real time (including live-clock Effect.sleep or Effect.delay
 Fixes:
 
 - `[safe]` Run Effect sleeps under it.effect or TestClock.layer() and advance TestClock instead of waiting on the live clock.
-- `[care]` Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper, instead of @effect/vitest.
+- `[care]` Take it.effect from @stacbuild/starship/testing, or from the repository's Bun test helper.
 
 Example:
 
@@ -1186,6 +1186,23 @@ Example:
 ```text
 finding: import { expect, test } from "@playwright/test"
 fixed:   import { expect } from "e2e"; import { test } from "@e2e-dev/web"
+```
+
+### `starship/no-vitest`
+
+Starship runs every test on Bun: contract tests on bun:test, Effect tests on @stacbuild/starship/testing, and laws on the oracle engine. A file that imports Vitest needs a second test runner, and the lint rules for bun:test do not check it.
+
+Fixes:
+
+- `[care]` Import test, it, describe, expect, and the hooks from bun:test, and it.effect from @stacbuild/starship/testing instead of @effect/vitest.
+- `[care]` State a property from @fast-check/vitest as a law with oracleProperty and fc from @stacbuild/starship/oracle.
+- `[care]` Delete the Vitest config, move the settings you still need to \[test\] in bunfig.toml, and remove the Vitest packages from package.json.
+
+Example:
+
+```text
+finding: import { expect, test } from "vitest"
+fixed:   import { expect, test } from "bun:test"
 ```
 
 ## `@stacbuild/starship/effect`

@@ -58,11 +58,15 @@ oracles before Starship 0.5.0 also declares `@tanstack/oracles`, `vitest`,
 `fast-check`, and `esbuild` for them: remove each one that nothing else in the
 repository uses.
 
-- Never import `@tanstack/oracles`, `fast-check`, `vitest`, or
-  `@fast-check/vitest` directly, and never add `@fast-check/vitest`.
-  `@stacbuild/starship/oracle` re-exports what oracle files need. Lint reports
-  a direct import of any of them, `vitest/config` included, in every file
-  outside `@stacbuild/starship/oracle` (`oracle/no-direct-tanstack`).
+- Never import `@tanstack/oracles`, `fast-check`, or `@fast-check/vitest`
+  directly, and never add `@fast-check/vitest`. `@stacbuild/starship/oracle`
+  re-exports what oracle files need. Lint reports a direct import of any of
+  them in every file outside `@stacbuild/starship/oracle`
+  (`oracle/no-direct-tanstack`).
+- Never import `vitest`, `@vitest/*`, or `@effect/vitest`. Contract tests run
+  on `bun:test` and `@stacbuild/starship/testing`. With `Starship.testing()`,
+  lint reports an import of any of them, `vitest/config` and type imports
+  included, in every file (`starship/no-vitest`).
 - Never install `eslint` or `@tanstack/eslint-plugin-oracles`. Starship lints
   oracle files with Oxlint (step 3).
 - Never add, upgrade, or downgrade the repository's `typescript`. The gap
@@ -210,7 +214,7 @@ one off, and only the developer decides that.
 
 | Rule | Applies to | Rejects |
 | :--- | :--- | :--- |
-| `oracle/no-direct-tanstack` | every file outside `@stacbuild/starship/oracle` | imports of `@tanstack/oracles`, `fast-check`, `@fast-check/vitest`, or `vitest` and their subpaths (static, dynamic, type, `import x = require`, or `require` through `module` or `globalThis`) |
+| `oracle/no-direct-tanstack` | every file outside `@stacbuild/starship/oracle` | imports of `@tanstack/oracles`, `fast-check`, or `@fast-check/vitest` and their subpaths (static, dynamic, type, `import x = require`, or `require` through `module` or `globalThis`) |
 | `oracle/no-unit-test` | oracle files | `it` and `test` registrations from a test runner, a test harness, or the global scope, through aliases, namespaces, and local consts; only `oracleProperty` registers tests (`it.todo` and `describe` are allowed) |
 | `oracle/oracle-property-only` | oracle files | raw campaigns (`fc.assert`, `fc.check`, `.prop`), through destructuring, aliases, and `call`, `apply`, or `bind`, and the retired `createOracleReach` and `runOracleCampaign` |
 | `oracle/pure-model` | oracle files | `Date.now`, `Date()`, `new Date()`, `Math.random`, `performance.now`, `crypto.randomUUID`, `crypto.getRandomValues`, the random functions of `node:crypto`, `process.hrtime`, `process.uptime`, and timers inside `model`, `check`, `reached`, and `predict`, directly, through `globalThis` or an alias, or through a helper in the same file |

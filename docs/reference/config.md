@@ -243,7 +243,7 @@ The seven pyramid packs each own one rung of the policy: a disjoint set of lint 
 | `lintBugs` | The bug lint rules: correctness, soundness bans (`no-explicit-any`, `no-non-null-assertion`, `no-unsafe-*`), `eqeqeq`, React correctness and the hook rules, and every rule that needs type information | `typeAware: true` |
 | `lintStyle` | The style lint rules, including `starship/consistent-type-definitions` and `starship/no-junk-drawer-files`. None needs type information. | none |
 | `deadCode` | The `deadcode` step | `entry: []`, `ignore: []`, `exports: true`, `types: true`, `packageExports: "public"` |
-| `testing` | The test-integrity and anti-tautology rules in the test-file and testkit overrides | `testBlocks: []` |
+| `testing` | The test-integrity and anti-tautology rules in the test-file and testkit overrides, and `starship/no-vitest` in every file | `testBlocks: []` |
 | `prose` | The `prose` step and the lint rule `starship/no-prose-comments` | `exclude: []`, `comments: true` |
 
 Every config also gets the lint base: `categories: { correctness: "off" }`, the upstream `env`,
@@ -335,6 +335,11 @@ snapshot matchers (`starship/no-snapshot-tests`), and no DOM renderers such as `
 also: no focused or skipped tests, and no test without an assertion. `testBlocks` adds the
 repository's own test helpers to `it.effect`, `it.scoped`, and `it.live`, the blocks that count as
 tests for `expect-expect`.
+
+In every linted file, production code and configs included, `starship/no-vitest` rejects each import
+of `vitest`, `@vitest/*`, `@effect/vitest`, and `@fast-check/vitest` and their subpaths: static,
+dynamic, `require`, `export from`, and type imports. Tests run on `bun:test`,
+`@stacbuild/starship/testing`, and `@stacbuild/starship/oracle`.
 
 ### prose
 
