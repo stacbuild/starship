@@ -76,6 +76,33 @@ function flaggedLaws(dir: string, oracleFile: string): ReadonlyArray<string> {
   );
 }
 
+const flaggedWith = (exports: unknown, index = "export {};"): ReadonlyArray<string> => {
+  const dir = pkg({
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@acme/worker",
+        exports,
+      }),
+    ),
+    "src/index.ts": lines(index),
+    "src/barrel.ts": 'export { helper } from "./helper.ts";\n',
+    "src/helper.ts": lines(
+      "export type Help = string;",
+      "export const helper = (n: number) => n + 1;",
+    ),
+    "src/run.ts": lines(
+      'import { helper } from "./helper.ts";',
+      "export const run = (n: number) => helper(n);",
+    ),
+    "src/laws.oracle.test.ts": lines(
+      IMPORT,
+      law("run", ["src/run.ts#run"]),
+      law("helper", ["src/helper.ts"]),
+    ),
+  });
+  return flaggedLaws(dir, "src/laws.oracle.test.ts");
+};
+
 describe("oracle/no-redundant-callee-law", () => {
   test("is on by default and reads every law's owns list statically", () => {
     expect(ORACLE_RULES["oracle/no-redundant-callee-law"]).toBe("error");
@@ -280,7 +307,11 @@ describe("oracle/no-redundant-callee-law", () => {
       ),
     });
 
-    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual(["partner", "local"]);
+    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual([
+      "partner",
+      "local",
+      "rules-module",
+    ]);
     const [, local = ""] = findings(dir, "src/laws.oracle.test.ts");
     expect(local).toContain('src/admin.ts#local is in src/admin.ts, which law "admin" owns whole');
     writeFiles(dir, {
@@ -347,6 +378,122 @@ describe("oracle/no-redundant-callee-law", () => {
     expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual([]);
     expect(flaggedLaws(dir, "partial/src/laws.oracle.test.ts")).toEqual([]);
     expect(flaggedLaws(dir, "nested/src/laws.oracle.test.ts")).toEqual([]);
+  });
+
+  test("flags a whole-file law over an internal file only one other law reaches, across several owns entries of that law", () => {
+    const helper = lines(
+      "const trimmed = (raw: string) => raw.trim();",
+      "export const address = (raw: string) => trimmed(raw).toLowerCase();",
+      'export const domain = Effect.fn("domain")(function* (raw: string) { return raw; });',
+    );
+    const callers = lines(
+      'import { address, domain } from "./address.ts";',
+      "export const signUp = (raw: string) => address(raw);",
+      "export const invite = (raw: string) => domain(raw);",
+    );
+    const named = pkg({
+      "src/address.ts": helper,
+      "src/members.ts": callers,
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("members", ["src/members.ts#signUp", "src/members.ts#invite"]),
+        law("address", ["src/address.ts"]),
+      ),
+    });
+    const [message = ""] = findings(named, "src/laws.oracle.test.ts");
+    expect(flaggedLaws(named, "src/laws.oracle.test.ts")).toEqual(["address"]);
+    expect(message).toContain(
+      'every function of src/address.ts is in the call tree of src/members.ts#signUp and src/members.ts#invite, no law but "members" reaches it, and package.json exports no part of it',
+    );
+    expect(message).toContain("already judges these mutants");
+
+    const partly = pkg({
+      "src/address.ts": helper,
+      "src/members.ts": callers,
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("members", ["src/members.ts#signUp"]),
+        law("address", ["src/address.ts"]),
+      ),
+    });
+    expect(flaggedLaws(partly, "src/laws.oracle.test.ts")).toEqual([]);
+
+    const whole = (owns: ReadonlyArray<string>): string =>
+      pkg({
+        "src/address.ts": helper,
+        "src/members.ts": callers,
+        "src/laws.oracle.test.ts": lines(
+          IMPORT,
+          law("members", owns),
+          law("address", ["src/address.ts"]),
+        ),
+      });
+    expect(findings(whole(["src/members.ts"]), "src/laws.oracle.test.ts")[0]).toContain(
+      'so add src/address.ts to the owns list of "members"',
+    );
+    expect(
+      findings(whole(["src/members.ts", "src/address.ts"]), "src/laws.oracle.test.ts")[0],
+    ).not.toContain("so add");
+  });
+
+  test("keeps a whole-file law over a file two laws reach, a file that calls back, and a file with functions no caller can own by name", () => {
+    const dir = pkg({
+      "src/glob.ts": "export const matches = (path: string) => path.length > 0;\n",
+      "src/zones.ts": lines(
+        'import { matches } from "./glob.ts";',
+        "export const zone = (path: string) => matches(path);",
+        "export const policy = (path: string) => !matches(path);",
+      ),
+      "src/ping.ts": lines(
+        'import { pong } from "./pong.ts";',
+        "export const ping = (n: number): number => (n === 0 ? 0 : pong(n - 1));",
+      ),
+      "src/pong.ts": lines(
+        'import { ping } from "./ping.ts";',
+        "export const pong = (n: number): number => (n === 0 ? 1 : ping(n - 1));",
+      ),
+      "src/table.ts": lines(
+        "export const TABLE = { a: () => 1, b: () => 2 };",
+        "export const pick = () => 3;",
+      ),
+      "src/table-user.ts": lines(
+        'import { pick, TABLE } from "./table.ts";',
+        "export const useTable = () => TABLE.a() + pick();",
+      ),
+      "src/constants.ts": "export const LIMIT = 3;\n",
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        law("zone", ["src/zones.ts#zone"]),
+        law("policy", ["src/zones.ts#policy"]),
+        law("glob", ["src/glob.ts"]),
+        law("ping", ["src/ping.ts#ping"]),
+        law("pong", ["src/pong.ts"]),
+        law("table-user", ["src/table-user.ts#useTable"]),
+        law("table", ["src/table.ts"]),
+        law("constants", ["src/constants.ts"]),
+        law("missing", ["src/missing.ts"]),
+      ),
+    });
+    expect(flaggedLaws(dir, "src/laws.oracle.test.ts")).toEqual([]);
+  });
+
+  test("keeps a whole-file law over a file package.json exports directly, by pattern, by condition, or through a re-export", () => {
+    const index = { ".": "./src/index.ts" };
+
+    expect(flaggedWith(undefined)).toEqual(["helper"]);
+    expect(flaggedWith(index)).toEqual(["helper"]);
+    expect(flaggedWith({ ...index, "./run": "./src/run.ts" })).toEqual(["helper"]);
+    expect(flaggedWith(index, 'export type { Help } from "./helper.ts";')).toEqual(["helper"]);
+    expect(flaggedWith(index, 'export { type Help } from "./helper.ts";')).toEqual(["helper"]);
+
+    expect(flaggedWith("./src/helper.ts")).toEqual([]);
+    expect(flaggedWith({ ...index, "./helper": { import: ["./src/helper.ts"] } })).toEqual([]);
+    expect(flaggedWith({ ...index, "./*": "./src/*.ts" })).toEqual([]);
+    expect(flaggedWith(index, 'export * from "./barrel.ts";')).toEqual([]);
+    expect(flaggedWith(index, 'export * as Help from "./helper.ts";')).toEqual([]);
+    expect(
+      flaggedWith(index, 'import { helper } from "./barrel.ts";\nexport { helper as assist };'),
+    ).toEqual([]);
   });
 
   test("ignores names a caller shadows, reads only as a type or a property, or keeps inside object-literal methods", () => {

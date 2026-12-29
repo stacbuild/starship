@@ -1,0 +1,272 @@
+import { Array, Result, Schema } from "effect";
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
+import { parseProgram } from "./law-calls.ts";
+import { ORACLE_RULES } from "./lint.ts";
+import { clearOraclePluginCaches, oraclePlugin } from "./plugin.ts";
+import { lines, scratchDirs, writeFiles } from "./runner.testkit.ts";
+
+const scratch = scratchDirs();
+
+afterEach(() => {
+  clearOraclePluginCaches();
+  scratch.dispose();
+});
+
+const RULE = "no-declaration-only-law";
+
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
+
+function findings(
+  files: Readonly<Record<string, string>>,
+  owns: ReadonlyArray<string>,
+  oracleFile = "src/laws.oracle.test.ts",
+): ReadonlyArray<string> {
+  const dir = scratch.make();
+  writeFiles(dir, {
+    "package.json": json({ name: "@acme/membership-contracts" }),
+    ...files,
+    [oracleFile]: lines(
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `oracleProperty({ id: "law", owns: ${json(owns)}, law: { statement: "It holds." } });`,
+    ),
+  });
+  const path = join(dir, oracleFile);
+  const program = parseProgram(path, readFileSync(path, "utf8"));
+  if (program === undefined) {
+    throw new Error("the oracle file does not parse");
+  }
+  const messages: Array<string> = [];
+  oraclePlugin.rules[RULE]?.create({
+    filename: path,
+    report: ({ message }) => messages.push(message),
+  }).Program?.(program);
+  return messages;
+}
+
+const flags = (code: string, owns: ReadonlyArray<string> = ["src/code.ts"]): boolean =>
+  findings({ "src/code.ts": code }, owns).length > 0;
+
+const EFFECT = 'import { Layer, Schema } from "effect";';
+
+const EVENTS = lines(
+  'import { event } from "@acme/event-contracts";',
+  "export const started = event<{ requestId: string; code: string }>()(",
+  '  "membership-request/verification.started",',
+  ");",
+  "export const checkRequested = event<{ requestId: string }>()(",
+  '  "membership-request/verification.check-requested",',
+  ");",
+);
+
+describe("oracle/no-declaration-only-law", () => {
+  test("is on by default, and rejects the law over custom event wrappers while they stay non-declarative", () => {
+    expect(ORACLE_RULES[`oracle/${RULE}`]).toBe("error");
+    expect(isDeclarativeModule("/repo/src/events.ts", EVENTS)).toBe(false);
+    expect([...declarativeBindings("/repo/src/events.ts", EVENTS)]).toEqual([]);
+
+    const [message = "", ...rest] = findings({ "src/events.ts": EVENTS }, ["src/events.ts"]);
+    expect(rest).toEqual([]);
+    expect(message).toContain('Law "law" owns only declarations: src/events.ts holds no function');
+    expect(message).toContain('delete "law"');
+    expect(message).toContain("Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll");
+    expect(message).toEndWith(`(run \`starship explain oracle/${RULE}\`)`);
+  });
+
+  test("steers to a standard form that needs no owner and no law", () => {
+    const tagged = lines(
+      EFFECT,
+      'export const Started = Schema.TaggedStruct("membership-request/verification.started", { requestId: Schema.String, code: Schema.String });',
+      'export const CheckRequested = Schema.TaggedStruct("membership-request/verification.check-requested", { requestId: Schema.String });',
+    );
+    expect(isDeclarativeModule("/repo/src/events.ts", tagged)).toBe(true);
+    expect(flags(tagged)).toBe(true);
+  });
+
+  test("rejects constants, schemas without checks, static Layers, types, and barrels", () => {
+    for (const code of [
+      'export const EVENT = "started";',
+      "export const LIMITS = { max: 3, names: ['a'] } as const;",
+      `${EFFECT} export const Row = Schema.Struct({ id: Schema.String, kind: Schema.Literals(["a"]) });`,
+      `${EFFECT} export class Row extends Schema.Opaque<Row>()(Schema.Struct({ id: Schema.String })) {}`,
+      `${EFFECT} import { A, B } from "./layers.ts"; export const Live = Layer.mergeAll(A, B);`,
+      "export type Check = (value: string) => boolean; export interface Port { run(): void }",
+      "export declare function run(): void;",
+      'export * from "./other.ts";',
+      'export const path = "/not/a/regex";',
+      "export const checked = policy.check;",
+    ]) {
+      expect(flags(code), code).toBe(true);
+    }
+  });
+
+  test("allows a function, a method, a regular expression, a schema check, or a schema filter", () => {
+    for (const code of [
+      "export function run() { return 1; }",
+      "export const run = () => 1;",
+      "export const run = Effect.fn('run')(function* () { yield* step; });",
+      "export const TABLE = { run() { return 1; } };",
+      "export const TABLE = { get size() { return 1; } };",
+      "export class Runner { run() { return 1; } }",
+      "export const CODE = /^ACME-[A-Z0-9]{5}$/;",
+      'export const CODE = new RegExp("^ACME-");',
+      'export const CODE = RegExp("^ACME-");',
+      `${EFFECT} export const Age = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));`,
+      `${EFFECT} export const Row = Schema.Struct({ n: Schema.String.check(isCode) });`,
+      `${EFFECT} export const Row = Schema.String.pipe(Schema.check(isCode));`,
+      `${EFFECT} export const Row = Schema.String.pipe(Schema.filter(isCode));`,
+      `${EFFECT} export const isCode = Schema.makeFilter(matches);`,
+      'import * as S from "effect/Schema"; export const isShort = S.isMaxLength(5);',
+      ...Array.map(
+        [
+          "isPattern",
+          "isGreaterThan",
+          "isGreaterThanOrEqualTo",
+          "isLessThan",
+          "isLessThanOrEqualTo",
+          "isLengthBetween",
+          "isMinLength",
+          "isMaxLength",
+          "isInt",
+          "isFinite",
+          "isNonEmpty",
+        ],
+        (name) => `${EFFECT} export const rule = Schema.${name}(1);`,
+      ),
+    ]) {
+      expect(flags(code), code).toBe(false);
+    }
+  });
+
+  test("resolves a file#export entry to its own declaration and what that declaration refers to", () => {
+    const code = lines(
+      EFFECT,
+      'import { Code } from "./code-schema.ts";',
+      'export const NAME = "started";',
+      "export const run = () => NAME;",
+      "const Age = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));",
+      "export const Person = Schema.Struct({ age: Age });",
+      "export const Request = Schema.Struct({ code: Code });",
+      "export const Plain = Schema.Struct({ run: Schema.String, age: Schema.Int });",
+      "export class Runner { static label = 'x'; run() { return 1; } }",
+      "export const [first] = [1];",
+      "export default { name: NAME };",
+    );
+    const verdict = (...owns: ReadonlyArray<string>): boolean =>
+      findings(
+        {
+          "src/code.ts": code,
+          "src/code-schema.ts": lines(
+            EFFECT,
+            "export const Code = Schema.String.check(Schema.isPattern(/^ACME/));",
+          ),
+        },
+        owns,
+      ).length > 0;
+
+    expect(verdict("src/code.ts#NAME")).toBe(true);
+    expect(verdict("./src/code.ts#Plain")).toBe(true);
+    expect(verdict("src/code.ts#first")).toBe(true);
+    expect(verdict("src/code.ts#default")).toBe(true);
+    expect(verdict("src/code.ts#NAME", "src/code.ts#Plain")).toBe(true);
+
+    expect(verdict("src/code.ts#run")).toBe(false);
+    expect(verdict("src/code.ts#Person")).toBe(false);
+    expect(verdict("src/code.ts#Request")).toBe(false);
+    expect(verdict("src/code.ts#Runner.run")).toBe(false);
+    expect(verdict("src/code.ts#NAME", "src/code.ts#run")).toBe(false);
+    expect(verdict("src/code.ts#NAME", "src/code-schema.ts")).toBe(false);
+  });
+
+  test("stays silent when it cannot read the owned code, when no owns list exists, and outside oracle files", () => {
+    const constant = 'export const NAME = "started";';
+    expect(flags(constant, ["src/missing.ts"])).toBe(false);
+    expect(flags(constant, ["src/code.ts#gone"])).toBe(false);
+    expect(flags(constant, ["src/code.ts", "src/missing.ts"])).toBe(false);
+    expect(flags(constant, ["../other/src/code.ts"])).toBe(false);
+    expect(flags("export const = 1;")).toBe(false);
+    expect(flags(constant, [])).toBe(false);
+    expect(
+      findings({ "src/code.ts": constant }, ["src/code.ts"], "src/laws.contract.test.ts"),
+    ).toEqual([]);
+  });
+});
+
+describe("static Layer composition", () => {
+  const HEADER = lines(
+    'import { Effect, Layer } from "effect";',
+    'import { ApiLive, DbLive, Mail, makeLive } from "./layers.ts";',
+  );
+  const declarative = (expression: string, header = HEADER): boolean =>
+    isDeclarativeModule("/repo/src/live.ts", `${header}export const Live = ${expression};\n`);
+
+  test("counts the four combinators over names, members, and each other as declarative", () => {
+    for (const expression of [
+      "Layer.mergeAll(ApiLive, DbLive, Mail.Live)",
+      "Layer.merge(ApiLive, DbLive)",
+      "Layer.provide(ApiLive, DbLive)",
+      "Layer.provideMerge(ApiLive, Mail.layers.Live)",
+      "Layer.provide(Layer.mergeAll(ApiLive, Mail.Live), DbLive)",
+      "Layer.mergeAll(ApiLive, Mail.Live).pipe(Layer.provide(DbLive))",
+      "ApiLive.pipe(Layer.provideMerge(Mail.Live), Layer.provide(Layer.merge(DbLive, Mail.Live)))",
+      "Layer.merge(ApiLive.pipe(Layer.provide(DbLive)), Mail.Live) satisfies Layer.Layer<never>",
+    ]) {
+      expect(declarative(expression), expression).toBe(true);
+      expect(flags(`${HEADER}export const Live = ${expression};`), expression).toBe(true);
+    }
+    expect(
+      declarative(
+        "L.mergeAll(ApiLive, DbLive)",
+        'import * as L from "effect/Layer";\nimport { ApiLive, DbLive } from "./layers.ts";\n',
+      ),
+    ).toBe(true);
+    expect([
+      ...declarativeBindings(
+        "/repo/src/live.ts",
+        `${HEADER}export const Live = Layer.merge(ApiLive, DbLive);\nexport const Made = Layer.effect(Mail, Effect.void);\n`,
+      ),
+    ]).toEqual(["Live"]);
+  });
+
+  test("never counts a Layer constructor, a function, a condition, or another call as declarative", () => {
+    for (const expression of [
+      "Layer.effect(Mail, Effect.void)",
+      "Layer.scoped(Mail, Effect.void)",
+      "Layer.sync(Mail, make)",
+      "Layer.succeed(Mail, ApiLive)",
+      "Layer.unwrapEffect(ApiLive)",
+      "Layer.unwrap(ApiLive)",
+      "Layer.mergeAll()",
+      "Layer.mergeAll(ApiLive, Layer.effect(Mail, Effect.void))",
+      "Layer.mergeAll(ApiLive, makeLive())",
+      "Layer.mergeAll(ApiLive, makeLive().Live)",
+      "Layer.mergeAll(...[ApiLive, DbLive])",
+      "Layer.mergeAll(ApiLive, new Mail())",
+      "Layer.mergeAll(ApiLive, process.env.CI ? DbLive : Mail.Live)",
+      "Layer.mergeAll(ApiLive, Mail[process.env.CI])",
+      "Layer.mergeAll(ApiLive, Mail?.Live)",
+      "Layer.provide(ApiLive, () => DbLive)",
+      "Layer.provide(ApiLive, function () { return DbLive; })",
+      "Layer[process.env.CI](ApiLive, DbLive)",
+      "ApiLive.pipe(Layer.provide(DbLive), Layer.orDie)",
+      "ApiLive.pipe(Layer.provide(DbLive), (live) => live)",
+      "ApiLive.pipe(Layer.provide(makeLive()))",
+      "ApiLive.pipe()",
+      "makeLive().pipe(Layer.provide(DbLive))",
+      "process.env.CI ? ApiLive : DbLive",
+      "ApiLive.provide(DbLive)",
+      "Effect.merge(ApiLive, DbLive)",
+    ]) {
+      expect(declarative(expression), expression).toBe(false);
+    }
+    expect(
+      declarative(
+        "Layer.mergeAll(ApiLive, DbLive)",
+        'import { ApiLive, DbLive, Layer } from "./layers.ts";\n',
+      ),
+    ).toBe(false);
+  });
+});

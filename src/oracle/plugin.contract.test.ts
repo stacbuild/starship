@@ -158,6 +158,17 @@ const readability = (
     options,
   );
 
+const readmeAuthority = (text: string, file = ORACLE_FILE): ReadonlyArray<string> =>
+  lint(
+    "no-readme-authority",
+    file,
+    lines(
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `const SOURCE = ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(text))};`,
+      "oracleProperty({ id: 'law', law: { statement: 's', authority: `${SOURCE}` } });",
+    ),
+  );
+
 describe("oracle Oxlint plugin", () => {
   test("ORACLE_RULES and oracleRules name exactly the rules the plugin defines, and allow the probe's short circuit", () => {
     const defined = Array.sort(
@@ -1228,6 +1239,72 @@ describe("oracle Oxlint plugin", () => {
       expect(named[0]).toEndWith("(run `starship explain oracle/law-readability`)");
     });
 
+    test("reports the passive of an action that hides who acts", () => {
+      for (const action of Array.map(
+        String.split(
+          "approved revoked sent reported logged created saved refused accepted declined skipped ignored dropped returned cleared written charged billed dispatched emitted published notified retried queued cancelled canceled read",
+          " ",
+        ),
+        (participle) => `is ${participle}`,
+      )) {
+        expect(readability(`The request ${action} once.`), action).toEqual([
+          expect.stringContaining(`uses the passive voice (\`${action}\`); name who acts`),
+        ]);
+      }
+      for (const phrase of [
+        "must be sent",
+        "will be charged",
+        "may be read",
+        "should not be sent",
+        "could have been sent",
+      ]) {
+        expect(readability(`The email ${phrase} once.`), phrase).toHaveLength(1);
+      }
+    });
+
+    test("accepts a state and an ability in plain English", () => {
+      for (const phrase of [
+        ...Array.map(
+          String.split(
+            "deleted expired verified blocked found known set held paid reached closed open locked signed linked matched",
+            " ",
+          ),
+          (state) => `is ${state}`,
+        ),
+        "is not found",
+        "was never paid",
+        "is no longer blocked",
+        "must be verified",
+        "cannot be read",
+        "can be read",
+        "can not be read",
+        "can't be read",
+        "can only be read",
+        "cannot be decoded",
+        "cannot be reached",
+        "cannot be parsed",
+        "could not be read",
+        "couldn't be read",
+      ]) {
+        expect(readability(`The bio ${phrase} today.`), phrase).toEqual([]);
+      }
+      expect(
+        readability(
+          Array.join(
+            [
+              "A check approves a Membership Request when a linked bio holds its code.",
+              "- Acme reads the bios in turn and stops at the first with the code.",
+              "- An expired code approves nothing.",
+              "- A request that Acme already approved or denied is closed to the check.",
+              "- Acme withdraws the request when its account is deleted, and reads no bio.",
+              "- The request stays pending while Stripe or Instagram cannot be reached.",
+            ],
+            "\n",
+          ),
+        ),
+      ).toEqual([]);
+    });
+
     test("adds allowTerms to the built-in terms, ignores other files, and fails closed when law, law.statement, or law.limits is imported or non-static", () => {
       const options = [{ allowTerms: ["priceMinor"] }];
       expect(readability("The offer copies priceMinor in base64url.", options)).toEqual([]);
@@ -1241,7 +1318,7 @@ describe("oracle Oxlint plugin", () => {
             'import { oracleProperty } from "@stacbuild/starship/oracle";',
             'import { IMPORTED_LAW, IMPORTED_LIMITS, IMPORTED_SPEC, IMPORTED_STATEMENT } from "./shared.testkit.ts";',
             globalThis.String
-              .raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
+              .raw`const RULES = ["Orders ship once", "Fees are sent"].join("\n- ");`,
             "oracleProperty({ id: 'const', law: { statement: RULES } });",
             "oracleProperty({ id: 'imported-law', law: IMPORTED_LAW });",
             "oracleProperty({ id: 'imported-statement', law: { statement: IMPORTED_STATEMENT } });",
@@ -1255,7 +1332,7 @@ describe("oracle Oxlint plugin", () => {
           ),
         ),
       ).toEqual([
-        expect.stringContaining('"Fees are paid" uses the passive voice (`are paid`)'),
+        expect.stringContaining('"Fees are sent" uses the passive voice (`are sent`)'),
         expect.stringContaining(
           'oracleProperty "imported-law" has no statically resolvable `law`.',
         ),
@@ -1296,6 +1373,60 @@ describe("oracle Oxlint plugin", () => {
         expect.stringContaining("This law.authority carries a person's approval stamp"),
       ]);
       expect(messages[0]).toContain("(run `starship explain oracle/no-fake-attribution`)");
+    });
+  });
+
+  describe("oracle/no-readme-authority", () => {
+    test("is on by default and reports a repository README.md as the authority", () => {
+      expect(ORACLE_RULES["oracle/no-readme-authority"]).toBe("error");
+      for (const text of [
+        "README.md",
+        "./README.md",
+        "readme.md",
+        "packages/domains/profile/README.md#rules",
+        "packages/domains/profile/README.md:12",
+        globalThis.String.raw`packages\domains\profile\Readme.MD`,
+        "packages/domains/membership/README.md, A check of the bios",
+        "The rule is in README.md.",
+        "RFC 9110 and (packages/orders/README.md)",
+      ]) {
+        expect(readmeAuthority(text), text).toEqual([
+          expect.stringContaining("This law.authority points at a README.md."),
+        ]);
+      }
+      expect(readmeAuthority("README.md")[0]).toEndWith(
+        "(run `starship explain oracle/no-readme-authority`)",
+      );
+    });
+
+    test("allows other sources, an upstream README, a missing or computed authority, and other files", () => {
+      for (const text of [
+        "docs/adr/0012-bio-verification.md, Decision",
+        "GLOSSARY.md, Membership Request",
+        "RFC 9110, section 15.5.5",
+        "https://github.com/ulid/spec/blob/master/README.md",
+        "node_modules/@standard-schema/spec/README.md",
+        "docs/NOT-README.md",
+        "docs/OLDREADME.md",
+        "docs/README.mdx",
+        "README.md.txt",
+        "The README names no rule",
+      ]) {
+        expect(readmeAuthority(text), text).toEqual([]);
+      }
+      expect(readmeAuthority("README.md", "/repo/src/clamp.contract.test.ts")).toEqual([]);
+      expect(
+        lint(
+          "no-readme-authority",
+          ORACLE_FILE,
+          lines(
+            'import { oracleProperty } from "@stacbuild/starship/oracle";',
+            "oracleProperty({ id: 'none', law: { statement: 's' } });",
+            "oracleProperty({ id: 'computed', law: { statement: 's', authority: make('README.md') } });",
+            "notOracle({ law: { statement: 's', authority: 'README.md' } });",
+          ),
+        ),
+      ).toEqual([]);
     });
   });
 });

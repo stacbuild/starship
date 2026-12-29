@@ -159,6 +159,7 @@ function oracleRules(
     ],
     "oracle/law-concise": maxChars === false ? "off" : ["error", { maxChars }],
     "oracle/no-fake-attribution": pack.banFakeAttribution === false ? "off" : "error",
+    "oracle/no-readme-authority": "error",
     "oracle/law-readability":
       maxWords === undefined && allowTerms === undefined
         ? "error"
@@ -169,6 +170,7 @@ function oracleRules(
               allowTerms: allowTerms === undefined ? undefined : [...allowTerms],
             }),
           ],
+    "oracle/no-declaration-only-law": "error",
     "oracle/no-redundant-callee-law": "error",
     "oracle/no-sibling-law-sprawl":
       maxChars === false ? "error" : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
