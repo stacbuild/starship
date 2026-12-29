@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-be13faa130c59373"
+  bodyHash: "v1-1f91a6b6dafd9f94"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
