@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
@@ -43,7 +43,7 @@ export const maxLinesPerFunction: RuleDefinition = {
     let code: ReadonlyArray<number> | undefined;
     const codeLines = (start: number, end: number): number => {
       code ??= codeLineNumbers(context.sourceCode.getText(), context.sourceCode.getAllComments());
-      return code.filter((line) => line >= start && line <= end).length;
+      return Array.filter(code, (line) => line >= start && line <= end).length;
     };
     const check = (fn: AstNode): void => {
       const { start, end } = fn.loc ?? {};

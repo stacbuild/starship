@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { RuleMeta } from "../core/index.ts";
 import { bunVersionProblem } from "../lint/index.ts";
 import type { OracleIo } from "../oracle/runner.ts";
@@ -42,7 +43,7 @@ export async function checkFormat(root: string): Promise<FormatRun> {
   if (unsupported !== undefined) {
     return { exitCode: 2, files: [], problem: unsupported };
   }
-  const ignored = skillDirectories(root).map((dir) => `--ignore-pattern=${dir}/**`);
+  const ignored = Array.map(skillDirectories(root), (dir) => `--ignore-pattern=${dir}/**`);
   const child = Bun.spawn([process.execPath, ...FORMAT_ARGS, ...ignored], {
     cwd: root,
     env: { ...process.env, BUN_BE_BUN: "1" },
@@ -57,28 +58,37 @@ export async function checkFormat(root: string): Promise<FormatRun> {
   ]);
   return {
     exitCode,
-    files: exitCode === 0 ? [] : stdout.split("\n").filter((line) => line.trim() !== ""),
-    problem: exitCode > 1 ? stderr.trim() : "",
+    files:
+      exitCode === 0
+        ? []
+        : Array.filter(String.split(stdout, "\n"), (line) => String.trim(line) !== ""),
+    problem: exitCode > 1 ? String.trim(stderr) : "",
   };
 }
 
-export async function runFormatCheck(root: string, io: OracleIo): Promise<number> {
+export const runFormatCheck: {
+  (io: OracleIo): (root: string) => Promise<number>;
+  (root: string, io: OracleIo): Promise<number>;
+} = Function.dual(2, async (root: string, io: OracleIo): Promise<number> => {
   const { exitCode, files, problem } = await checkFormat(root);
   if (exitCode === 0) {
     io.stdout("✓ format: every file is formatted\n");
     return 0;
   }
   io.stdout(
-    [
-      ...(files.length === 0
-        ? []
-        : [
-            `✗ format: ${files.length} file(s) need formatting; run \`bun fmt --no-script\``,
-            ...files.map((file) => `    ${file}`),
-          ]),
-      ...(problem === "" ? [] : [`✗ format: bun fmt cannot check every file\n${problem}`]),
-      "",
-    ].join("\n"),
+    Array.join(
+      [
+        ...(files.length === 0
+          ? []
+          : [
+              `✗ format: ${files.length} file(s) need formatting; run \`bun fmt --no-script\``,
+              ...Array.map(files, (file) => `    ${file}`),
+            ]),
+        ...(problem === "" ? [] : [`✗ format: bun fmt cannot check every file\n${problem}`]),
+        "",
+      ],
+      "\n",
+    ),
   );
   return exitCode;
-}
+});

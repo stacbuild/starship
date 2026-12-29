@@ -1,6 +1,6 @@
 import { basename, resolve } from "node:path";
 import { formatOxlintMessage } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Schema, String } from "effect";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
@@ -37,8 +37,10 @@ function junkDrawerStem(filename: string): string | undefined {
   if (!SOURCE_EXTENSION.test(name) || DECLARATION_FILE.test(name) || isTestSupportFile(name)) {
     return undefined;
   }
-  const stem = name.replace(SOURCE_EXTENSION, "");
-  return JUNK_DRAWER_NAMES.has(stem.toLowerCase()) || PART_SPLIT.test(stem) ? stem : undefined;
+  const stem = String.replace(SOURCE_EXTENSION, "")(name);
+  return JUNK_DRAWER_NAMES.has(String.toLowerCase(stem)) || PART_SPLIT.test(stem)
+    ? stem
+    : undefined;
 }
 
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };

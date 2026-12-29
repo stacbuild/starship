@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { posix } from "node:path";
 import { isE2eFile, isProductionFile, isTestkitFile } from "../core/index.ts";
 import { discoverWorkspaces } from "../dag/index.ts";
@@ -14,33 +15,46 @@ const isHelper = ({ file }: SourceFile): boolean =>
 function specifiersOf({ file, source }: SourceFile): ReadonlyArray<string> {
   const { references, exports, stars } = scanModule(file, source);
   return [
-    ...references.map(({ specifier }) => specifier),
-    ...exports.flatMap(({ from }) => (from === undefined ? [] : [from.specifier])),
+    ...Array.map(references, ({ specifier }) => specifier),
+    ...Array.flatMap(exports, ({ from }) => (from === undefined ? [] : [from.specifier])),
     ...stars,
   ];
 }
 
-export function e2eSources(
-  root: string,
-  files: ReadonlyArray<string>,
-  owned: ReadonlyArray<SourceFile>,
-): ReadonlyArray<SourceFile> {
-  const resolver = repoResolver(root, files, discoverWorkspaces(root).workspaces);
-  const waiting = new Map(
-    owned.flatMap((source) => (isHelper(source) ? [[source.file, source] as const] : [])),
-  );
-  const reached: Array<SourceFile> = owned.filter(isEntry);
-  for (const module of reached) {
-    for (const specifier of specifiersOf(module)) {
-      const targets = resolver.specifier(module.file, specifier);
-      for (const target of targets === "external" ? [] : targets) {
-        const helper = waiting.get(target);
-        if (helper !== undefined) {
-          waiting.delete(target);
-          reached.push(helper);
+export const e2eSources: {
+  (
+    files: ReadonlyArray<string>,
+    owned: ReadonlyArray<SourceFile>,
+  ): (root: string) => ReadonlyArray<SourceFile>;
+  (
+    root: string,
+    files: ReadonlyArray<string>,
+    owned: ReadonlyArray<SourceFile>,
+  ): ReadonlyArray<SourceFile>;
+} = Function.dual(
+  3,
+  (
+    root: string,
+    files: ReadonlyArray<string>,
+    owned: ReadonlyArray<SourceFile>,
+  ): ReadonlyArray<SourceFile> => {
+    const resolver = repoResolver(root, files, discoverWorkspaces(root).workspaces);
+    const waiting = new Map(
+      Array.flatMap(owned, (source) => (isHelper(source) ? [[source.file, source] as const] : [])),
+    );
+    const reached: Array<SourceFile> = Array.filter(owned, isEntry);
+    for (const module of reached) {
+      for (const specifier of specifiersOf(module)) {
+        const targets = resolver.specifier(module.file, specifier);
+        for (const target of targets === "external" ? [] : targets) {
+          const helper = waiting.get(target);
+          if (helper !== undefined) {
+            waiting.delete(target);
+            reached.push(helper);
+          }
         }
       }
     }
-  }
-  return reached;
-}
+    return reached;
+  },
+);

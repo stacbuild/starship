@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { collectImports, effectNames, httpStatusProperty } from "./http-api-errors.ts";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
@@ -37,14 +38,14 @@ function isBelowShell({ scope, workspace }: ScopedFile): boolean {
     BELOW_SHELL_KINDS.has(workspace.kind) ||
     (workspace.kind === "shared" &&
       workspace.wire !== true &&
-      scope.workspaces.some(({ wire }) => wire === true))
+      Array.some(scope.workspaces, ({ wire }) => wire === true))
   );
 }
 
 function declarationModule(source: string): string | undefined {
-  const slash = source.lastIndexOf("/");
-  const parent = source.slice(0, slash);
-  const name = source.slice(slash + 1);
+  const slash = Option.getOrElse(String.lastIndexOf("/")(source), () => -1);
+  const parent = String.slice(0, slash)(source);
+  const name = String.slice(slash + 1)(source);
   return (HTTP_API_MODULES.has(parent) || parent === MIXED_MODULE) && DECLARATIONS.has(name)
     ? name
     : undefined;

@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -17,13 +18,25 @@ type SampleRun = {
 type Environment = Readonly<Record<string, string | undefined>>;
 
 const unescape = (text: string): string =>
-  text
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
+  String.replaceAll(
+    "&amp;",
+    "&",
+  )(
+    String.replaceAll(
+      "&gt;",
+      ">",
+    )(
+      String.replaceAll(
+        "&lt;",
+        "<",
+      )(
+        String.replaceAll(
+          "&#39;",
+          "'",
+        )(String.replaceAll("&apos;", "'")(String.replaceAll("&quot;", '"')(text))),
+      ),
+    ),
+  );
 
 export const samplePath = (name: string): string =>
   isAbsolute(name) ? name : join(import.meta.dir, "samples", name);
@@ -32,13 +45,13 @@ function resultsOf(report: string): Pick<SampleRun, "passed" | "failed"> {
   const passed: Array<string> = [];
   const failed: Array<string> = [];
   const xml = existsSync(report) ? readFileSync(report, "utf8") : "";
-  for (const match of xml.matchAll(
+  for (const match of String.matchAll(
     /<testcase name="([^"]*)"[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g,
-  )) {
-    const isFailure = (match[3] ?? "").includes("<failure");
+  )(xml)) {
+    const isFailure = String.includes("<failure")(match[3] ?? "");
     (isFailure ? failed : passed).push(unescape(match[1] ?? ""));
   }
-  return { passed: passed.toSorted(), failed: failed.toSorted() };
+  return { passed: Array.sort(passed, Order.String), failed: Array.sort(failed, Order.String) };
 }
 
 async function runReported(
@@ -71,11 +84,23 @@ export const runSample = (name: string): Promise<SampleRun> =>
     {},
   );
 
-export const runCli = (
-  args: ReadonlyArray<string>,
-  options: { readonly cwd?: string; readonly env?: Environment } = {},
-): Promise<SampleRun> =>
-  runReported([CLI, ...args], options.cwd ?? process.cwd(), options.env ?? {});
+export const runCli: {
+  (options?: {
+    readonly cwd?: string;
+    readonly env?: Environment;
+  }): (args: ReadonlyArray<string>) => Promise<SampleRun>;
+  (
+    args: ReadonlyArray<string>,
+    options?: { readonly cwd?: string; readonly env?: Environment },
+  ): Promise<SampleRun>;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  (
+    args: ReadonlyArray<string>,
+    options: { readonly cwd?: string; readonly env?: Environment } = {},
+  ): Promise<SampleRun> =>
+    runReported([CLI, ...args], options.cwd ?? process.cwd(), options.env ?? {}),
+);
 
 export const shell = (script: string, ...args: ReadonlyArray<string>): Promise<number> =>
   Bun.spawn(["/bin/sh", "-c", script, "sh", ...args]).exited;
@@ -89,7 +114,7 @@ export const untilWritten = (file: string): Promise<number> =>
 const ANY_ALIVE = 'for p in "$@"; do ps -o stat= -p "$p" | grep -qv Z && exit 0; done; exit 1';
 
 export async function haveEnded(...pids: ReadonlyArray<number>): Promise<boolean> {
-  const args = pids.map(String);
+  const args = Array.map(pids, globalThis.String);
   await shell(
     `i=0; while (${ANY_ALIVE}) && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done`,
     ...args,
@@ -108,4 +133,5 @@ const hasPostgres = (major: number): boolean => {
   }
 };
 
-export const installedMajor = (): number | undefined => MAJORS.find(hasPostgres);
+export const installedMajor = (): number | undefined =>
+  Option.getOrUndefined(Array.findFirst(MAJORS, hasPostgres));

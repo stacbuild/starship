@@ -1,21 +1,24 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Schema } from "effect";
+import { Array, Option, Order, Record, Result, Schema } from "effect";
 import { packLayers, PYRAMID_TAGS } from "./layers.ts";
 import type { PackLayers } from "./layers.ts";
 import type { Pack } from "./packs.ts";
 import { Starship, StarshipConfig } from "./starship.ts";
 
 const LAW = {
-  statement: [
-    "Each pyramid layer resolves to one pack or to nothing.",
-    "- A pack the config declares for the layer wins.",
-    "- Without one, the core pack supplies the layer's default.",
-    "- Without either, the layer has no pack.",
-    "The layers are boundaries, tsconfig, lint bugs, lint style, testing, prose, and dead code.",
-    "Packs outside the pyramid never change the result.",
-    "A config resolves the same way after a JSON round trip.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "Each pyramid layer resolves to one pack or to nothing.",
+      "- A pack the config declares for the layer wins.",
+      "- Without one, the core pack supplies the layer's default.",
+      "- Without either, the layer has no pack.",
+      "The layers are boundaries, tsconfig, lint bugs, lint style, testing, prose, and dead code.",
+      "Packs outside the pyramid never change the result.",
+      "A config resolves the same way after a JSON round trip.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M2 blueprint, sections 0 (D2: Starship.core() is every pyramid pack at its defaults, and an explicit pack replaces that one default) and 1.1 (pack table and packLayers).",
   limits:
@@ -81,7 +84,9 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const modeOf = (history: LayersHistory, tag: Tag): Mode =>
   tag === "boundaries" && !history.core && history.modes.boundaries === "absent"
@@ -94,11 +99,11 @@ const declaredPack = (tag: Tag, mode: Mode): Pack | null =>
 const packsOf = (history: LayersHistory): ReadonlyArray<Pack> => {
   const packs = [
     ...(history.core ? [Starship.core()] : []),
-    ...TAGS.flatMap((tag) => {
+    ...Array.flatMap(TAGS, (tag) => {
       const pack = declaredPack(tag, modeOf(history, tag));
       return pack === null ? [] : [pack];
     }),
-    ...history.others.flatMap((index) => OTHERS.slice(index, index + 1)),
+    ...Array.flatMap(history.others, (index) => OTHERS.slice(index, index + 1)),
   ];
   const cut = history.rotation % packs.length;
   return [...packs.slice(cut), ...packs.slice(0, cut)];
@@ -107,16 +112,25 @@ const packsOf = (history: LayersHistory): ReadonlyArray<Pack> => {
 const configOf = (packs: ReadonlyArray<Pack>): StarshipConfig =>
   Starship.define({ workspaces: { packages: { "@acme/a": { kind: "shared" } } }, packs });
 
+const byTag = Order.mapInput(Order.String, ([tag]: readonly [string, Pack | null]) => tag);
+
 const resolvedOf = (layers: PackLayers): Resolved =>
-  Object.entries(layers)
-    .map(([tag, pack]): readonly [string, Pack | null] => [tag, pack ?? null])
-    .toSorted(([left], [right]) => left.localeCompare(right));
+  Array.sort(
+    Array.map(Record.toEntries(layers), ([tag, pack]): readonly [string, Pack | null] => [
+      tag,
+      pack ?? null,
+    ]),
+    byTag,
+  );
 
 const modelResolved = (history: LayersHistory): Resolved =>
-  TAGS.map((tag): readonly [string, Pack | null] => [
-    tag,
-    declaredPack(tag, modeOf(history, tag)) ?? (history.core ? { pack: tag } : null),
-  ]).toSorted(([left], [right]) => left.localeCompare(right));
+  Array.sort(
+    Array.map(TAGS, (tag): readonly [string, Pack | null] => [
+      tag,
+      declaredPack(tag, modeOf(history, tag)) ?? (history.core ? { pack: tag } : null),
+    ]),
+    byTag,
+  );
 
 const STATE_DECLARED_OVER_CORE = "declared-pack-replaces-core-default";
 const STATE_CORE_DEFAULT = "core-fills-undeclared-tag";
@@ -125,7 +139,7 @@ const STATE_DECLARED_ALONE = "declared-pack-without-core";
 const STATE_OTHERS = "packs-outside-the-pyramid-present";
 
 const historyStates = (history: LayersHistory): ReadonlyArray<string> => [
-  ...TAGS.map((tag) => {
+  ...Array.map(TAGS, (tag) => {
     const mode = modeOf(history, tag);
     return mode === "absent"
       ? history.core
@@ -212,7 +226,7 @@ oracleProperty({
   model: (history): Resolved => modelResolved(history),
   driver: (history, observe) => {
     const config = attempt(() => configOf(packsOf(history)));
-    observe("tags", [...PYRAMID_TAGS].toSorted());
+    observe("tags", Array.sort([...PYRAMID_TAGS], Order.String));
     observe("layers", config === "threw" ? "threw" : attempt(() => resolvedOf(packLayers(config))));
     observe(
       "pyramid-only",
@@ -221,8 +235,9 @@ oracleProperty({
         : attempt(() =>
             resolvedOf(
               packLayers({
-                packs: config.packs.filter(
-                  (pack) => !OTHERS.some((other) => other.pack === pack.pack),
+                packs: Array.filter(
+                  config.packs,
+                  (pack) => !Array.some(OTHERS, (other) => other.pack === pack.pack),
                 ),
               }),
             ),
@@ -232,17 +247,21 @@ oracleProperty({
       "round-trip",
       config === "threw"
         ? "threw"
-        : attempt(() =>
-            resolvedOf(
-              packLayers(
-                Schema.decodeSync(Schema.fromJsonString(StarshipConfig))(JSON.stringify(config)),
-              ),
-            ),
-          ),
+        : attempt(() => {
+            const codec = Schema.fromJsonString(StarshipConfig);
+            const encoded = Result.getOrThrow(Schema.encodeResult(codec)(config));
+            const decoded = Result.getOrThrow(Schema.decodeResult(codec)(encoded));
+            return resolvedOf(packLayers(decoded));
+          }),
     );
   },
   check: (_history, observations, expected) =>
-    differs("tags", "pyramid tags", observed(observations, "tags")?.value, [...TAGS].toSorted()) ??
+    differs(
+      "tags",
+      "pyramid tags",
+      observed(observations, "tags")?.value,
+      Array.sort([...TAGS], Order.String),
+    ) ??
     differs("layers", "pack layers", observed(observations, "layers")?.value, expected) ??
     differs(
       "pyramid-only",
@@ -266,11 +285,11 @@ oracleProperty({
         constructed: "core with some declared pyramid packs and packs outside the pyramid",
       },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "layers"
             ? {
                 ...observation,
-                value: [...TAGS].toSorted().map((tag) => [tag, null]),
+                value: Array.map(Array.sort([...TAGS], Order.String), (tag) => [tag, null]),
               }
             : observation,
         ),

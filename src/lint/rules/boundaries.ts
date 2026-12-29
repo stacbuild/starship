@@ -8,7 +8,7 @@ import {
   packageNameOf,
   workspaceOf,
 } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { withKindMove } from "../kind-moves.ts";
 import { LINT_RULE_META } from "../meta.ts";
@@ -30,8 +30,8 @@ const ImportWaiver = Schema.Struct({ from: Schema.String, target: Schema.String 
 const BoundaryOptions = Schema.Struct({
   root: Schema.String,
   policy: CompiledPolicySchema,
-  waivers: Schema.optionalKey(Schema.Array(ImportWaiver)),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  waivers: ImportWaiver.pipe(Schema.Array, Schema.optionalKey),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
   ...GuardsField,
 });
 
@@ -108,7 +108,7 @@ export const boundaryImports: RuleDefinition = {
       return {};
     }
     const inTest = isTestSupportFile(file);
-    const waivers: ReadonlyArray<WaiverRecord> = (options.waivers ?? []).map((waiver) => ({
+    const waivers: ReadonlyArray<WaiverRecord> = Array.map(options.waivers ?? [], (waiver) => ({
       status: "active",
       kind: "import",
       from: waiver.from,

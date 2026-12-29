@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import mutationSwitch from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
 import type { InstrumentedSites } from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
@@ -38,17 +39,22 @@ const answersOf = (sites: InstrumentedSites, calls: Calls): ReadonlyArray<unknow
 };
 
 const answers = (sites: typeof lean, histories: ReadonlyArray<Calls>) =>
-  histories.map((calls) => ACTIVE.map((active) => [...answersOf(sites(active), calls)]));
+  Array.map(histories, (calls) =>
+    Array.map(ACTIVE, (active) => [...answersOf(sites(active), calls)]),
+  );
 
 describe("the lean mutant switch", () => {
   test("compares, negates, and chooses as the original does, for each mutant", () => {
     const histories: ReadonlyArray<Calls> = [
-      ...OPERANDS.map(
+      ...Array.map(
+        OPERANDS,
         (a): Calls =>
           ({ cmp }) =>
-            OPERATORS.flatMap((operator) => OPERANDS.map((b) => cmp(SITE, a, b, operator))),
+            Array.flatMap(OPERATORS, (operator) =>
+              Array.map(OPERANDS, (b) => cmp(SITE, a, b, operator)),
+            ),
       ),
-      ...VALUES.map((value): Calls => ({ m, v, not, cond }) => [
+      ...Array.map(VALUES, (value): Calls => ({ m, v, not, cond }) => [
         m(SITE),
         v(value),
         not(SITE, value),
@@ -60,7 +66,7 @@ describe("the lean mutant switch", () => {
   });
 
   test("reads an optional chain as the original does, past a link or a call that never ran", () => {
-    const histories = VALUES.flatMap((value): ReadonlyArray<Calls> => [
+    const histories = Array.flatMap(VALUES, (value): ReadonlyArray<Calls> => [
       ({ chain }) => [chain(SITE, value), chain(OTHER_SITE, value, SITE)],
       ({ chain, open, ran }) => {
         open("call");

@@ -1,4 +1,5 @@
-import type { FinishedUnit, TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
+import { Array, Option, Order } from "effect";
+import type { FinishedUnit, TestResult, TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { backstopMs, callBudget } from "@tanstack/oracles/oracle-gaps/plan.mjs";
 import type { CaseTable } from "./case-table.ts";
 import { buildCaseTable } from "./case-table.ts";
@@ -40,7 +41,7 @@ const CALLS_FOR_ONE_HISTORY = 0.1;
 const AGREEING_RUNS = 3;
 
 const testRows = ({ unit }: FinishedCopy): ReadonlyMap<string, TestRow> =>
-  new Map((unit.rows ?? []).filter(([, row]) => row.background !== true));
+  new Map(Array.filter(unit.rows ?? [], ([, row]) => row.background !== true));
 
 const agrees = (one: FinishedCopy, other: FinishedCopy): boolean => {
   const rows = testRows(other);
@@ -48,7 +49,7 @@ const agrees = (one: FinishedCopy, other: FinishedCopy): boolean => {
     !one.unit.timedOut &&
     !other.unit.timedOut &&
     testRows(one).size === rows.size &&
-    [...testRows(one)].every(([key, { hash, observed, state }]) => {
+    Array.every([...testRows(one)], ([key, { hash, observed, state }]) => {
       const row = rows.get(key);
       return row?.hash === hash && row?.observed === observed && row?.state === state;
     })
@@ -56,22 +57,30 @@ const agrees = (one: FinishedCopy, other: FinishedCopy): boolean => {
 };
 
 const joinParts = (file: string, parts: ReadonlyArray<FinishedCopy>): FinishedCopy => {
-  const cut = parts.find(({ unit }) => unit.timedOut);
+  const cut = Option.getOrUndefined(Array.findFirst(parts, ({ unit }) => unit.timedOut));
   if (cut !== undefined) {
     return cut;
   }
-  const units = parts.flatMap(({ unit }): ReadonlyArray<FinishedUnit> =>
+  const units = Array.flatMap(parts, ({ unit }): ReadonlyArray<FinishedUnit> =>
     unit.timedOut ? [] : [unit],
   );
-  const recorded = parts
-    .flatMap((part) => part.recorded)
-    .toSorted((a, b) => a.position - b.position);
-  const rows = new Map(units.flatMap((unit) => unit.rows));
-  const tests = units.flatMap((unit) => unit.tests);
-  const places = new Map(recorded.map(({ key }, place) => [key, place]));
-  const seconds = units.reduce((sum, unit) => sum + unit.seconds, 0);
-  const inOrder = [...rows].toSorted(
-    ([a], [b]) => (places.get(a) ?? Infinity) - (places.get(b) ?? Infinity) || 0,
+  const recorded = Array.sort(
+    Array.flatMap(parts, (part) => part.recorded),
+    Order.make<RecordedTest>((a, b) => {
+      const diff = a.position - b.position;
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
+  const rows = new Map(Array.flatMap(units, (unit) => unit.rows));
+  const tests = Array.flatMap(units, (unit) => unit.tests);
+  const places = new Map(Array.map(recorded, ({ key }, place) => [key, place]));
+  const seconds = Array.reduce(units, 0, (sum, unit) => sum + unit.seconds);
+  const inOrder = Array.sort(
+    [...rows],
+    Order.make<readonly [string, TestRow]>(([a], [b]) => {
+      const diff = (places.get(a) ?? Infinity) - (places.get(b) ?? Infinity);
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
   );
   return {
     unit: {
@@ -79,12 +88,18 @@ const joinParts = (file: string, parts: ReadonlyArray<FinishedCopy>): FinishedCo
       timedOut: false,
       seconds,
       duration: seconds,
-      setupErrors: units.find((unit) => unit.setupErrors.length > 0)?.setupErrors ?? [],
+      setupErrors:
+        Option.getOrUndefined(Array.findFirst(units, (unit) => unit.setupErrors.length > 0))
+          ?.setupErrors ?? [],
       hooks: [],
-      tests: tests.toSorted(
-        (a, b) => (places.get(a.key) ?? Infinity) - (places.get(b.key) ?? Infinity) || 0,
+      tests: Array.sort(
+        tests,
+        Order.make<TestResult>((a, b) => {
+          const diff = (places.get(a.key) ?? Infinity) - (places.get(b.key) ?? Infinity);
+          return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+        }),
       ),
-      unhandled: units.flatMap((unit) => unit.unhandled),
+      unhandled: Array.flatMap(units, (unit) => unit.unhandled),
       rows: inOrder,
       killed: false,
     },
@@ -122,9 +137,9 @@ export const openOracleFile = ({
   const readCases = (copy: FinishedCopy): FileCases => {
     const rows = copy.unit.rows ?? [];
     const recorded = new Map(
-      copy.recorded.map((test): readonly [string, RecordedTest] => [test.key, test]),
+      Array.map(copy.recorded, (test): readonly [string, RecordedTest] => [test.key, test]),
     );
-    const calls = rows.map(([, row]) => row.calls ?? 0);
+    const calls = Array.map(rows, ([, row]) => row.calls ?? 0);
     return {
       table: buildCaseTable(rows, recorded, mutants),
       ms: copy.unit.seconds * 1000,
@@ -142,7 +157,7 @@ export const openOracleFile = ({
         return;
       }
       parts.push(part);
-      const ran = parts.reduce((sum, { unit }) => sum + (unit.tests?.length ?? 0), 0);
+      const ran = Array.reduce(parts, 0, (sum, { unit }) => sum + (unit.tests?.length ?? 0));
       const isBroken = part.unit.timedOut || part.unit.setupErrors.length > 0;
       if (isBroken || ran === testsOfSharedRun(counters)) {
         shared = joinParts(file, parts);
@@ -166,7 +181,7 @@ export const openOracleFile = ({
     const before = shared === undefined ? undefined : testRows(shared);
     return (
       first !== undefined &&
-      [...testRows(first)].some(([key, row]) => before?.get(key)?.[field] !== row[field])
+      Array.some([...testRows(first)], ([key, row]) => before?.get(key)?.[field] !== row[field])
     );
   };
 

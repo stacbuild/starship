@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { CaseTable } from "./case-table.ts";
 import type {
   Bundle,
@@ -53,7 +54,7 @@ const spinningSince = (since: number): Spent => {
 
 const cutReply = ({ task, limit }: QueuedTask, spent: Spent): TaskReply => {
   if (task.kind === "search") {
-    const unclear = task.mutants.map(({ number }) => number);
+    const unclear = Array.map(task.mutants, ({ number }) => number);
     const share = { wallMs: spent.wallMs / unclear.length, cpuMs: spent.cpuMs / unclear.length };
     return {
       spent,
@@ -64,7 +65,7 @@ const cutReply = ({ task, limit }: QueuedTask, spent: Spent): TaskReply => {
         unclear,
         notStarted: [],
         tried: 0,
-        spent: unclear.map((mutant) => ({ mutant, ...share })),
+        spent: Array.map(unclear, (mutant) => ({ mutant, ...share })),
       },
     };
   }
@@ -83,7 +84,8 @@ const madeNoProgress = (reply: TaskReply): boolean =>
   reply.kind === "finished" && reply.copy.unit.cause === "no progress";
 
 const defaultWorkerUrl = (): string =>
-  new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url).href;
+  new URL(String.endsWith(".ts")(import.meta.url) ? "./worker.ts" : "./worker.js", import.meta.url)
+    .href;
 
 const startWorker = (url: string): Worker => new Worker(url);
 
@@ -93,201 +95,207 @@ const post = ({ worker }: Runner, request: RunnerRequest): void => {
   worker.postMessage(request);
 };
 
-export const startRunners = (
-  count: number,
-  { onReply, onRead, onSpent, workerUrl = defaultWorkerUrl() }: RunnersListener,
-): Runners => {
-  const scheduler = createScheduler();
-  const bundles = new Map<string, Bundle>();
-  const tables = new Map<string, CaseTable>();
-  const setups = new Map<number, PackageSetup>();
-  let isFeedPlanned = false;
-  let nextLook: ReturnType<typeof setTimeout> | undefined;
+export const startRunners: {
+  (arg1: RunnersListener): (count: number) => Runners;
+  (count: number, arg1: RunnersListener): Runners;
+} = Function.dual(
+  2,
+  (
+    count: number,
+    { onReply, onRead, onSpent, workerUrl = defaultWorkerUrl() }: RunnersListener,
+  ): Runners => {
+    const scheduler = createScheduler();
+    const bundles = new Map<string, Bundle>();
+    const tables = new Map<string, CaseTable>();
+    const setups = new Map<number, PackageSetup>();
+    let isFeedPlanned = false;
+    let nextLook: ReturnType<typeof setTimeout> | undefined;
 
-  const finish = (runner: Runner, reply: TaskReply): void => {
-    const { running } = runner;
-    runner.running = undefined;
-    if (running !== undefined) {
-      scheduler.finished(running.queued, performance.now() - running.since);
-      onSpent?.(running.queued, reply);
-      if (running.cancelledAt === undefined) {
-        onReply(running.queued, reply);
-      }
-      feedAfterExclusive(running);
-    }
-  };
-
-  const feedAfterExclusive = ({ queued }: RunningTask): void => {
-    if (queued.isExclusive === true) {
-      feedSoon();
-    }
-  };
-
-  const connect = (runner: Runner): void => {
-    const { worker } = runner;
-    worker.onmessage = ({ data }: MessageEvent<TaskReply | FileRead>) => {
-      if (runner.worker !== worker) {
-        return;
-      }
-      if (data.kind === "read") {
-        if (runner.running !== undefined && runner.running.cancelledAt === undefined) {
-          onRead(runner.running.queued.package, data.path);
-        }
-      } else {
-        finish(runner, data);
-        if (madeNoProgress(data)) {
-          replace(runner);
-        }
-        feed(runner);
-      }
-    };
-    worker.onerror = ({ message }) => {
-      if (runner.worker === worker) {
-        finish(runner, { kind: "failed", error: `a worker failed: ${message}` });
-        replace(runner);
-        feed(runner);
-      }
-    };
-    post(runner, { kind: "signal", signal: runner.signal });
-    for (const [owner, setup] of setups) {
-      post(runner, { kind: "package", package: owner, setup });
-    }
-  };
-
-  const replace = (runner: Runner): void => {
-    void runner.worker.terminate();
-    runner.worker = startWorker(workerUrl);
-    runner.signal = createCancelSignal();
-    runner.bundles = new Set();
-    runner.cases = new Set();
-    connect(runner);
-  };
-
-  const start = (runner: Runner, queued: QueuedTask): void => {
-    const { task } = queued;
-    const needsBundle = !runner.bundles.has(task.bundle);
-    const needsCases = task.kind === "search" && !runner.cases.has(task.bundle);
-    Atomics.store(runner.signal, 0, 0);
-    runner.running = { queued, since: performance.now(), cancelledAt: undefined };
-    runner.bundles.add(task.bundle);
-    if (needsCases) {
-      runner.cases.add(task.bundle);
-    }
-    post(runner, {
-      kind: "task",
-      package: queued.package,
-      task,
-      bundle: needsBundle ? bundles.get(task.bundle) : undefined,
-      cases: needsCases ? tables.get(task.bundle) : undefined,
-    });
-  };
-
-  const feed = (runner: Runner): void => {
-    if (runner.running !== undefined) {
-      return;
-    }
-    for (const needless of scheduler.removeNeedlessShares()) {
-      onReply(needless, NOTHING_LEFT);
-    }
-    const choice = scheduler.choose(runner, runners, performance.now());
-    if (choice.kind === "run") {
-      start(runner, choice.queued);
-    } else if (choice.kind === "wait") {
-      clearTimeout(nextLook);
-      nextLook = setTimeout(feedAll, Math.max(1, choice.ms));
-    }
-  };
-
-  const feedAll = (): void => {
-    for (const runner of runners) {
-      feed(runner);
-    }
-  };
-
-  const feedSoon = (): void => {
-    if (!isFeedPlanned) {
-      isFeedPlanned = true;
-      queueMicrotask(() => {
-        isFeedPlanned = false;
-        feedAll();
-      });
-    }
-  };
-
-  const runners = Array.from({ length: count }, (): Runner => {
-    const runner = {
-      worker: startWorker(workerUrl),
-      signal: createCancelSignal(),
-      bundles: new Set<string>(),
-      cases: new Set<string>(),
-      running: undefined,
-    };
-    connect(runner);
-    return runner;
-  });
-
-  const cancelMatching = (matches: (queued: QueuedTask) => boolean): void => {
-    scheduler.remove(matches);
-    const now = performance.now();
-    for (const runner of runners) {
-      if (runner.running !== undefined && matches(runner.running.queued)) {
-        Atomics.store(runner.signal, 0, 1);
-        runner.running.cancelledAt ??= now;
-      }
-    }
-  };
-
-  setInterval(() => {
-    const now = performance.now();
-    for (const runner of runners) {
+    const finish = (runner: Runner, reply: TaskReply): void => {
       const { running } = runner;
-      if (running === undefined) {
-        continue;
+      runner.running = undefined;
+      if (running !== undefined) {
+        scheduler.finished(running.queued, performance.now() - running.since);
+        onSpent?.(running.queued, reply);
+        if (running.cancelledAt === undefined) {
+          onReply(running.queued, reply);
+        }
+        feedAfterExclusive(running);
       }
-      if (running.cancelledAt !== undefined) {
-        if (now - running.cancelledAt >= CANCEL_GRACE_MS) {
-          runner.running = undefined;
-          onSpent?.(running.queued, cutReply(running.queued, spinningSince(running.since)));
+    };
+
+    const feedAfterExclusive = ({ queued }: RunningTask): void => {
+      if (queued.isExclusive === true) {
+        feedSoon();
+      }
+    };
+
+    const connect = (runner: Runner): void => {
+      const { worker } = runner;
+      worker.onmessage = ({ data }: MessageEvent<TaskReply | FileRead>) => {
+        if (runner.worker !== worker) {
+          return;
+        }
+        if (data.kind === "read") {
+          if (runner.running !== undefined && runner.running.cancelledAt === undefined) {
+            onRead(runner.running.queued.package, data.path);
+          }
+        } else {
+          finish(runner, data);
+          if (madeNoProgress(data)) {
+            replace(runner);
+          }
+          feed(runner);
+        }
+      };
+      worker.onerror = ({ message }) => {
+        if (runner.worker === worker) {
+          finish(runner, { kind: "failed", error: `a worker failed: ${message}` });
           replace(runner);
           feed(runner);
-          feedAfterExclusive(running);
         }
-      } else if (now - running.since > running.queued.limit.ms) {
-        finish(runner, cutReply(running.queued, spinningSince(running.since)));
-        replace(runner);
-        feed(runner);
-      }
-    }
-  }, LOOK_EVERY_MS).unref();
-
-  return {
-    setUp: (owner, setup) => {
-      setups.set(owner, setup);
-      for (const runner of runners) {
+      };
+      post(runner, { kind: "signal", signal: runner.signal });
+      for (const [owner, setup] of setups) {
         post(runner, { kind: "package", package: owner, setup });
       }
-    },
-    provide: (bundle) => {
-      bundles.set(bundle.id, bundle);
-    },
-    provideCases: (bundle, table) => {
-      tables.set(bundle, table);
-    },
-    drop: (bundle) => {
-      bundles.delete(bundle);
-      for (const runner of runners.filter((each) => each.bundles.delete(bundle))) {
-        post(runner, { kind: "drop", bundle });
+    };
+
+    const replace = (runner: Runner): void => {
+      void runner.worker.terminate();
+      runner.worker = startWorker(workerUrl);
+      runner.signal = createCancelSignal();
+      runner.bundles = new Set();
+      runner.cases = new Set();
+      connect(runner);
+    };
+
+    const start = (runner: Runner, queued: QueuedTask): void => {
+      const { task } = queued;
+      const needsBundle = !runner.bundles.has(task.bundle);
+      const needsCases = task.kind === "search" && !runner.cases.has(task.bundle);
+      Atomics.store(runner.signal, 0, 0);
+      runner.running = { queued, since: performance.now(), cancelledAt: undefined };
+      runner.bundles.add(task.bundle);
+      if (needsCases) {
+        runner.cases.add(task.bundle);
       }
-    },
-    add: (queued) => {
-      scheduler.add(queued);
-      feedSoon();
-    },
-    cancel: (owner, id) => {
-      cancelMatching((queued) => queued.package === owner && queued.id === id);
-    },
-    leave: (owner) => {
-      cancelMatching((queued) => queued.package === owner);
-    },
-  };
-};
+      post(runner, {
+        kind: "task",
+        package: queued.package,
+        task,
+        bundle: needsBundle ? bundles.get(task.bundle) : undefined,
+        cases: needsCases ? tables.get(task.bundle) : undefined,
+      });
+    };
+
+    const feed = (runner: Runner): void => {
+      if (runner.running !== undefined) {
+        return;
+      }
+      for (const needless of scheduler.removeNeedlessShares()) {
+        onReply(needless, NOTHING_LEFT);
+      }
+      const choice = scheduler.choose(runner, runners, performance.now());
+      if (choice.kind === "run") {
+        start(runner, choice.queued);
+      } else if (choice.kind === "wait") {
+        clearTimeout(nextLook);
+        nextLook = setTimeout(feedAll, Math.max(1, choice.ms));
+      }
+    };
+
+    const feedAll = (): void => {
+      for (const runner of runners) {
+        feed(runner);
+      }
+    };
+
+    const feedSoon = (): void => {
+      if (!isFeedPlanned) {
+        isFeedPlanned = true;
+        queueMicrotask(() => {
+          isFeedPlanned = false;
+          feedAll();
+        });
+      }
+    };
+
+    const runners = globalThis.Array.from({ length: count }, (): Runner => {
+      const runner = {
+        worker: startWorker(workerUrl),
+        signal: createCancelSignal(),
+        bundles: new Set<string>(),
+        cases: new Set<string>(),
+        running: undefined,
+      };
+      connect(runner);
+      return runner;
+    });
+
+    const cancelMatching = (matches: (queued: QueuedTask) => boolean): void => {
+      scheduler.remove(matches);
+      const now = performance.now();
+      for (const runner of runners) {
+        if (runner.running !== undefined && matches(runner.running.queued)) {
+          Atomics.store(runner.signal, 0, 1);
+          runner.running.cancelledAt ??= now;
+        }
+      }
+    };
+
+    setInterval(() => {
+      const now = performance.now();
+      for (const runner of runners) {
+        const { running } = runner;
+        if (running === undefined) {
+          continue;
+        }
+        if (running.cancelledAt !== undefined) {
+          if (now - running.cancelledAt >= CANCEL_GRACE_MS) {
+            runner.running = undefined;
+            onSpent?.(running.queued, cutReply(running.queued, spinningSince(running.since)));
+            replace(runner);
+            feed(runner);
+            feedAfterExclusive(running);
+          }
+        } else if (now - running.since > running.queued.limit.ms) {
+          finish(runner, cutReply(running.queued, spinningSince(running.since)));
+          replace(runner);
+          feed(runner);
+        }
+      }
+    }, LOOK_EVERY_MS).unref();
+
+    return {
+      setUp: (owner, setup) => {
+        setups.set(owner, setup);
+        for (const runner of runners) {
+          post(runner, { kind: "package", package: owner, setup });
+        }
+      },
+      provide: (bundle) => {
+        bundles.set(bundle.id, bundle);
+      },
+      provideCases: (bundle, table) => {
+        tables.set(bundle, table);
+      },
+      drop: (bundle) => {
+        bundles.delete(bundle);
+        for (const runner of Array.filter(runners, (each) => each.bundles.delete(bundle))) {
+          post(runner, { kind: "drop", bundle });
+        }
+      },
+      add: (queued) => {
+        scheduler.add(queued);
+        feedSoon();
+      },
+      cancel: (owner, id) => {
+        cancelMatching((queued) => queued.package === owner && queued.id === id);
+      },
+      leave: (owner) => {
+        cancelMatching((queued) => queued.package === owner);
+      },
+    };
+  },
+);

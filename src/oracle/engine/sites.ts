@@ -1,3 +1,4 @@
+import { String } from "effect";
 import type { InstrumentedSites } from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
 
 export type CopySites = {
@@ -15,6 +16,7 @@ export type LeanSites = CopySites & {
 export const SITES = "__oracleSites$";
 
 export const callLocalSites = (code: string): string =>
-  code
-    .replaceAll("globalThis.__oracleGaps.v(", "(0, ")
-    .replaceAll("globalThis.__oracleGaps", SITES);
+  String.replaceAll(
+    "globalThis.__oracleGaps",
+    SITES,
+  )(String.replaceAll("globalThis.__oracleGaps.v(", "(0, ")(code));

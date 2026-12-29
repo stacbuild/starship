@@ -1,43 +1,38 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
 import type { StarshipKind } from "./schema.ts";
-import {
-  CONTRACT_FILES_GLOB,
-  E2E_FILES_GLOB,
-  evaluateTestPlacement,
-  isContractFile,
-  isDeclarationFile,
-  isE2eFile,
-  isOracleFile,
-  isProductionFile,
-  isSourceFile,
-  isTestFile,
-  isTestkitFile,
-  isTestSupportFile,
-  ORACLE_FILES_GLOB,
-  TEST_FILES_GLOB,
-  TESTKIT_FILES_GLOB,
-  testKindOf,
-} from "./test-kinds.ts";
 import type { TestPlacement } from "./test-kinds.ts";
 
+const loaded = async <A>(load: () => Promise<A>): Promise<A | "threw"> => {
+  try {
+    return await load();
+  } catch {
+    return "threw";
+  }
+};
+
+const testKinds = await loaded(() => import("./test-kinds.ts"));
+
 const LAW = {
-  statement: [
-    "A test file's name gives its kind, in any letter case.",
-    "- An oracle, contract, or e2e part before the test suffix sets it.",
-    "- Any other test or spec file is generic.",
-    "- Other files have no kind and go anywhere.",
-    "Each file glob matches exactly what its predicate accepts.",
-    "Production files are source files but not declarations, tests, or testkits.",
-    "E2E workspaces take only e2e tests. Others refuse those and generic tests:",
-    "- Platform and tooling allow the rest.",
-    "- Domain and vendor limit contract tests to src/repo and src/http.",
-    "- Shared allows only oracle tests, and service only contract tests.",
-    "- Ui allows only contract tests under its server paths.",
-    "A refusal gives a reason, the file, and allowed paths.",
-    "A generic refusal suggests only allowed kinds.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A test file's name gives its kind, in any letter case.",
+      "- An oracle, contract, or e2e part before the test suffix sets it.",
+      "- Any other test or spec file is generic.",
+      "- Other files have no kind and go anywhere.",
+      "Each file glob matches exactly what its predicate accepts.",
+      "Production files are source files but not declarations, tests, or testkits.",
+      "E2E workspaces take only e2e tests. Others refuse those and generic tests:",
+      "- Platform and tooling allow the rest.",
+      "- Domain and vendor limit contract tests to src/repo and src/http.",
+      "- Shared allows only oracle tests, and service only contract tests.",
+      "- Ui allows only contract tests under its server paths.",
+      "A refusal gives a reason, the file, and allowed paths.",
+      "A generic refusal suggests only allowed kinds.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace); starship#48, items 3 and 4 (service and ui kinds, which hold no oracle tests).",
   limits:
@@ -142,14 +137,17 @@ type History = {
 };
 
 const titled = (name: string): string =>
-  name
-    .split(".")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(".");
+  Array.join(
+    Array.map(
+      String.split(name, "."),
+      (part) => String.toUpperCase(String.slice(0, 1)(part)) + String.slice(1)(part),
+    ),
+    ".",
+  );
 
 const CASED: Readonly<Record<Casing, (name: string) => string>> = {
   lower: (name) => name,
-  upper: (name) => name.toUpperCase(),
+  upper: (name) => String.toUpperCase(name),
   title: titled,
 };
 
@@ -168,14 +166,17 @@ type Grammar = {
 };
 
 const grammarOf = (path: string): Grammar => {
-  const parts = (path.split("/").at(-1) ?? "").toLowerCase().split(".");
+  const parts = String.split(String.toLowerCase(String.split(path, "/").at(-1) ?? ""), ".");
   const named = parts.slice(0, -1);
   const last = named.at(-1) ?? "";
   const sourceExtension = named.length > 0 && SOURCE_EXTENSIONS.includes(parts.at(-1) ?? "");
   const dotted = (word: string): boolean => named.length > 1 && last === word;
   const test =
     sourceExtension &&
-    (dotted("test") || dotted("spec") || last.endsWith("_test") || last.endsWith("_spec"));
+    (dotted("test") ||
+      dotted("spec") ||
+      String.endsWith("_test")(last) ||
+      String.endsWith("_spec")(last));
   const word = dotted("test") && named.length > 2 ? named.at(-2) : undefined;
   const kind: Kind | null = test
     ? ((word === undefined ? undefined : KIND_WORDS.get(word)) ?? "generic")
@@ -236,11 +237,11 @@ const REFUSAL_OF_KIND: Readonly<Record<Kind, string>> = {
 const ADAPTER_DIRS = ["src/repo", "src/http"];
 
 const segmentsOf = (path: string): ReadonlyArray<string> =>
-  path.split("/").filter((segment) => segment !== "" && segment !== ".");
+  Array.filter(String.split(path, "/"), (segment) => segment !== "" && segment !== ".");
 
 const segmentMatches = (pattern: string, segment: string): boolean =>
   new RegExp(
-    `^${pattern.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`).replaceAll("*", ".*")}$`,
+    `^${String.replaceAll("*", ".*")(String.replaceAll(/[.+^${}()|[\]\\]/g, globalThis.String.raw`\$&`)(pattern))}$`,
   ).test(segment);
 
 const within = (prefix: string, path: string): boolean => {
@@ -248,7 +249,7 @@ const within = (prefix: string, path: string): boolean => {
   const segments = segmentsOf(path);
   return (
     head.length <= segments.length &&
-    head.every((pattern, index) => segmentMatches(pattern, segments[index] ?? ""))
+    Array.every(head, (pattern, index) => segmentMatches(pattern, segments[index] ?? ""))
   );
 };
 
@@ -296,7 +297,7 @@ const mentionsOf = (query: Query): Mentions => {
       ? (query.ui ?? []).length > 0
       : PLACEMENT_TABLE[column][name] !== "nowhere";
   const suggested = (allowed: boolean): ReadonlyArray<string> =>
-    SUGGESTED_KINDS.flatMap((name) =>
+    Array.flatMap(SUGGESTED_KINDS, (name) =>
       allows(name) === allowed ? [`<name>.${name}.test.<ext>`] : [],
     );
   const names = suggested(true);
@@ -316,8 +317,8 @@ const placementOf = (query: Query): PlacementVerdict => {
   const place = PLACEMENT_TABLE[column][kind];
   const allowed =
     place === "anywhere" ||
-    (place === "server-paths" && (query.ui ?? []).some((prefix) => within(prefix, path))) ||
-    (place === "adapter-paths" && ADAPTER_DIRS.some((prefix) => within(prefix, path)));
+    (place === "server-paths" && Array.some(query.ui ?? [], (prefix) => within(prefix, path))) ||
+    (place === "adapter-paths" && Array.some(ADAPTER_DIRS, (prefix) => within(prefix, path)));
   return allowed
     ? { allowed: true }
     : {
@@ -348,7 +349,9 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const GLOB_SPECIAL = /[.+?^$()|\\]/g;
 
@@ -356,22 +359,28 @@ const globSource = (glob: string): string => {
   let source = "";
   let index = 0;
   while (index < glob.length) {
-    const rest = glob.slice(index);
-    const close = rest.indexOf(rest.startsWith("[") ? "]" : "}");
-    if (rest.startsWith("**/")) {
+    const rest = String.slice(index)(glob);
+    const close = Option.getOrElse(
+      String.indexOf(String.startsWith("[")(rest) ? "]" : "}")(rest),
+      () => -1,
+    );
+    if (String.startsWith("**/")(rest)) {
       source += "(?:[^/]*/)*";
       index += 3;
-    } else if (rest.startsWith("*")) {
+    } else if (String.startsWith("*")(rest)) {
       source += "[^/]*";
       index += 1;
-    } else if (rest.startsWith("{") && close > 0) {
-      source += `(?:${rest.slice(1, close).split(",").map(globSource).join("|")})`;
+    } else if (String.startsWith("{")(rest) && close > 0) {
+      source += `(?:${Array.join(Array.map(String.split(String.slice(1, close)(rest), ","), globSource), "|")})`;
       index += close + 1;
-    } else if (rest.startsWith("[") && close > 0) {
-      source += rest.slice(0, close + 1);
+    } else if (String.startsWith("[")(rest) && close > 0) {
+      source += String.slice(0, close + 1)(rest);
       index += close + 1;
     } else {
-      source += rest.charAt(0).replaceAll(GLOB_SPECIAL, String.raw`\$&`);
+      source += String.replaceAll(
+        GLOB_SPECIAL,
+        globalThis.String.raw`\$&`,
+      )(String.slice(0, 1)(rest));
       index += 1;
     }
   }
@@ -409,12 +418,12 @@ const verdictOf = (value: unknown, mentions: Mentions): ObservedVerdict => {
     : {
         allowed: record.allowed,
         reason: record.reason,
-        missing: mentions.needs.filter((mention) => !detail.includes(mention)),
+        missing: Array.filter(mentions.needs, (mention) => !String.includes(mention)(detail)),
         clean:
           record.detail !== null &&
-          !detail.includes("undefined") &&
-          !detail.includes("\n") &&
-          !mentions.bans.some((ban) => detail.includes(ban)),
+          !String.includes("undefined")(detail) &&
+          !String.includes("\n")(detail) &&
+          !Array.some(mentions.bans, (ban) => String.includes(ban)(detail)),
       };
 };
 
@@ -425,7 +434,9 @@ const verdictsOf = (
   expected: Expected,
 ): ReadonlyArray<ObservedVerdict> | "unreadable" =>
   Array.isArray(value)
-    ? value.map((item: unknown, index) => verdictOf(item, expected.mentions[index] ?? NO_MENTIONS))
+    ? Array.map(value, (item: unknown, index) =>
+        verdictOf(item, expected.mentions[index] ?? NO_MENTIONS),
+      )
     : "unreadable";
 
 type PlacementInput = {
@@ -485,7 +496,7 @@ const grammarStates = (query: Query, grammar: Grammar): ReadonlyArray<string> =>
     grammar.kind === "generic" && grammar.last === "test" && grammar.named > 2 ? G_OTHER_WORD : "",
     grammar.kind === "generic" && grammar.last === "test" && grammar.named === 2 ? G_PLAIN : "",
     grammar.kind === "generic" && grammar.last === "spec" ? G_SPEC : "",
-    grammar.kind === "generic" && grammar.last.includes("_") ? G_UNDERSCORE : "",
+    grammar.kind === "generic" && String.includes("_")(grammar.last) ? G_UNDERSCORE : "",
     grammar.testkit ? G_TESTKIT : "",
     grammar.declaration ? G_DECLARATION : "",
     !SOURCE_EXTENSIONS.includes(extension) && ["test", "testkit"].includes(grammar.last)
@@ -502,7 +513,7 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
   const expected = placementOf(query);
   const path = pathOf(query.file);
   const place = grammar.kind === null ? null : PLACEMENT_TABLE[columnOf(query)][grammar.kind];
-  const lookalike = ["src/repository", "src/httpd"].some((prefix) => within(prefix, path));
+  const lookalike = Array.some(["src/repository", "src/httpd"], (prefix) => within(prefix, path));
   return [
     grammar.kind === null ? P_UNKINDED : "",
     query.e2e === true && grammar.kind === "e2e" ? P_E2E_HOME : "",
@@ -527,12 +538,12 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
       ? P_CONTRACT_FREE
       : "",
     place === "server-paths" && grammar.kind === "contract"
-      ? expected.allowed
+      ? expected.allowed === true
         ? P_CONTRACT_SERVER
         : P_CONTRACT_OFF_SERVER
       : "",
     place === "adapter-paths" && grammar.kind === "contract"
-      ? expected.allowed
+      ? expected.allowed === true
         ? P_CONTRACT_ADAPTER
         : lookalike
           ? P_CONTRACT_LOOKALIKE
@@ -545,7 +556,7 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
     query.kind !== "ui" &&
     query.ui !== null &&
     grammar.kind === "contract" &&
-    !(query.ui ?? []).some((prefix) => within(prefix, path)) &&
+    !Array.some(query.ui ?? [], (prefix) => within(prefix, path)) &&
     place !== "nowhere"
       ? P_UI_IGNORED
       : "",
@@ -554,7 +565,8 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
 
 const statesOf = (query: Query): ReadonlyArray<string> => {
   const grammar = grammarOf(pathOf(query.file));
-  return [...grammarStates(query, grammar), ...placementStates(query, grammar)].filter(
+  return Array.filter(
+    [...grammarStates(query, grammar), ...placementStates(query, grammar)],
     (state) => state !== "",
   );
 };
@@ -609,7 +621,7 @@ const HOOK: History = {
 const UI_CHOICES: ReadonlyArray<ReadonlyArray<string> | null> = [null, ...UI_PATHS];
 
 const BROWSER_ONLY: History = {
-  queries: UI_CHOICES.map((ui): Query => ({
+  queries: Array.map(UI_CHOICES, (ui): Query => ({
     file: file("src", "a", ".test"),
     kind: "ui",
     ui,
@@ -618,9 +630,9 @@ const BROWSER_ONLY: History = {
 };
 
 const EVERY_NAME: History = {
-  queries: STEMS.flatMap((stem) =>
-    SUFFIXES.flatMap((suffix) =>
-      EXTENSIONS.map((extension, index): Query => ({
+  queries: Array.flatMap(STEMS, (stem) =>
+    Array.flatMap(SUFFIXES, (suffix) =>
+      Array.map(EXTENSIONS, (extension, index): Query => ({
         file: { dir: "src", stem, suffix, extension, casing: CASINGS[index % 3] ?? "lower" },
         kind: "platform",
         ui: null,
@@ -641,11 +653,11 @@ const PLACEMENT_FILES: ReadonlyArray<readonly [string, string]> = [
 const E2E_CHOICES: ReadonlyArray<boolean | null> = [null, false, true];
 
 const EVERY_PLACEMENT: History = {
-  queries: WORKSPACE_KINDS.flatMap((kind) =>
-    UI_CHOICES.flatMap((ui) =>
-      E2E_CHOICES.flatMap((e2e) =>
-        DIRS.flatMap((dir) =>
-          PLACEMENT_FILES.map(([stem, suffix]): Query => ({
+  queries: Array.flatMap(WORKSPACE_KINDS, (kind) =>
+    Array.flatMap(UI_CHOICES, (ui) =>
+      Array.flatMap(E2E_CHOICES, (e2e) =>
+        Array.flatMap(DIRS, (dir) =>
+          Array.map(PLACEMENT_FILES, ([stem, suffix]): Query => ({
             file: file(dir, stem, suffix),
             kind,
             ui,
@@ -657,18 +669,10 @@ const EVERY_PLACEMENT: History = {
   ),
 };
 
-const GLOBS = [
-  TEST_FILES_GLOB,
-  ORACLE_FILES_GLOB,
-  CONTRACT_FILES_GLOB,
-  E2E_FILES_GLOB,
-  TESTKIT_FILES_GLOB,
-];
-
 const replaced =
   <A>(checkpoint: string, value: (plan: History) => A) =>
   (observations: ReadonlyArray<Observation>, plan: History): ReadonlyArray<Observation> =>
-    observations.map((observation) =>
+    Array.map(observations, (observation) =>
       observation.checkpoint === checkpoint ? { ...observation, value: value(plan) } : observation,
     );
 
@@ -769,24 +773,56 @@ oracleProperty({
     ],
   },
   model: (history): Expected => {
-    const grammars = history.queries.map((query) => grammarOf(pathOf(query.file)));
+    const grammars = Array.map(history.queries, (query) => grammarOf(pathOf(query.file)));
     return {
-      kinds: grammars.map((grammar) => grammar.kind),
-      flags: grammars.map(flagsOf),
-      globs: grammars.map(globVerdictsOf),
-      placements: history.queries.map(placementOf),
-      mentions: history.queries.map(mentionsOf),
+      kinds: Array.map(grammars, (grammar) => grammar.kind),
+      flags: Array.map(grammars, flagsOf),
+      globs: Array.map(grammars, globVerdictsOf),
+      placements: Array.map(history.queries, placementOf),
+      mentions: Array.map(history.queries, mentionsOf),
     };
   },
   driver: (history, observe) => {
-    const paths = history.queries.map((query) => pathOf(query.file));
+    if (testKinds === "threw") {
+      observe("kinds", "threw");
+      observe("flags", "threw");
+      observe("globs", "threw");
+      observe("placements", "threw");
+      return;
+    }
+    const {
+      CONTRACT_FILES_GLOB,
+      E2E_FILES_GLOB,
+      evaluateTestPlacement,
+      isContractFile,
+      isDeclarationFile,
+      isE2eFile,
+      isOracleFile,
+      isProductionFile,
+      isSourceFile,
+      isTestFile,
+      isTestkitFile,
+      isTestSupportFile,
+      ORACLE_FILES_GLOB,
+      TEST_FILES_GLOB,
+      TESTKIT_FILES_GLOB,
+      testKindOf,
+    } = testKinds;
+    const globs = [
+      TEST_FILES_GLOB,
+      ORACLE_FILES_GLOB,
+      CONTRACT_FILES_GLOB,
+      E2E_FILES_GLOB,
+      TESTKIT_FILES_GLOB,
+    ];
+    const paths = Array.map(history.queries, (query) => pathOf(query.file));
     observe(
       "kinds",
-      paths.map((path) => attempt(() => testKindOf(path) ?? null)),
+      Array.map(paths, (path) => attempt(() => testKindOf(path) ?? null)),
     );
     observe(
       "flags",
-      paths.map((path) =>
+      Array.map(paths, (path) =>
         attempt(() => [
           isTestFile(path),
           isOracleFile(path),
@@ -800,16 +836,16 @@ oracleProperty({
         ]),
       ),
     );
-    const matchers = attempt(() => GLOBS.map(globMatches));
+    const matchers = attempt(() => Array.map(globs, globMatches));
     observe(
       "globs",
-      paths.map((path) =>
-        matchers === "threw" ? "threw" : matchers.map((matches) => matches(path)),
+      Array.map(paths, (path) =>
+        matchers === "threw" ? "threw" : Array.map(matchers, (matches) => matches(path)),
       ),
     );
     observe(
       "placements",
-      history.queries.map((query) =>
+      Array.map(history.queries, (query) =>
         attempt(() => recordOf(evaluateTestPlacement(inputOf(query)))),
       ),
     );
@@ -825,7 +861,7 @@ oracleProperty({
       expected.placements,
     ) ??
     pass,
-  reached: (history) => history.queries.flatMap(statesOf),
+  reached: (history) => Array.flatMap(history.queries, statesOf),
   calibrations: [
     {
       name: "reading an oracle-x test as an oracle file fails",
@@ -834,7 +870,7 @@ oracleProperty({
         constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
       },
       corrupt: replaced("kinds", (plan) =>
-        plan.queries.map((query) => {
+        Array.map(plan.queries, (query) => {
           const kind = grammarOf(pathOf(query.file)).kind;
           return kind === "generic" ? "oracle" : kind;
         }),
@@ -845,7 +881,7 @@ oracleProperty({
       law: "file globs",
       history: { constructed: "every stem, suffix, extension, and casing" },
       corrupt: replaced("globs", (plan) =>
-        plan.queries.map((query) =>
+        Array.map(plan.queries, (query) =>
           query.file.casing === "lower"
             ? globVerdictsOf(grammarOf(pathOf(query.file)))
             : [false, false, false, false, false],
@@ -859,10 +895,14 @@ oracleProperty({
         constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
       },
       corrupt: replaced("placements", (plan) =>
-        plan.queries.map((query) => {
+        Array.map(plan.queries, (query) => {
           const path = pathOf(query.file);
           return grammarOf(path).kind === "generic"
-            ? { allowed: false, reason: "generic-name", detail: mentionsOf(query).needs.join(" ") }
+            ? {
+                allowed: false,
+                reason: "generic-name",
+                detail: Array.join(mentionsOf(query).needs, " "),
+              }
             : { allowed: true, reason: null, detail: null };
         }),
       ),
@@ -872,10 +912,10 @@ oracleProperty({
       law: "placement",
       history: { constructed: "a generic test in a ui workspace without server paths" },
       corrupt: replaced("placements", (plan) =>
-        plan.queries.map((query) => ({
+        Array.map(plan.queries, (query) => ({
           allowed: false,
           reason: "generic-name",
-          detail: `${mentionsOf(query).needs.join(" ")} <name>.contract.test.<ext>`,
+          detail: `${Array.join(mentionsOf(query).needs, " ")} <name>.contract.test.<ext>`,
         })),
       ),
     },
@@ -886,7 +926,7 @@ oracleProperty({
         constructed: "an oracle-x test is generic beside a real oracle and an adapter contract",
       },
       corrupt: replaced("placements", (plan) =>
-        plan.queries.map((query) => {
+        Array.map(plan.queries, (query) => {
           const path = pathOf(query.file);
           const verdict = placementOf(query);
           return verdict.allowed === true

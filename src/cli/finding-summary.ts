@@ -1,3 +1,4 @@
+import { Array, Function, Order, String } from "effect";
 import { NEXT_RULES } from "../core/index.ts";
 import { owningWorkspace } from "../lint/rules/scope.ts";
 import type { LockWorkspace, OracleLockCheck } from "../oracle/lock.ts";
@@ -46,8 +47,8 @@ function placeOf({ file, line, message }: SinceFinding): string {
   if (file !== undefined) {
     return line === undefined ? file : `${file}:${line}`;
   }
-  const [first = ""] = message.split("\n", 1);
-  return first.length > MAX_MESSAGE ? `${first.slice(0, MAX_MESSAGE)}...` : first;
+  const [first = ""] = String.split(message, "\n");
+  return first.length > MAX_MESSAGE ? `${String.slice(0, MAX_MESSAGE)(first)}...` : first;
 }
 
 function samplesOf(findings: ReadonlyArray<SinceFinding>): string {
@@ -64,7 +65,7 @@ function samplesOf(findings: ReadonlyArray<SinceFinding>): string {
       break;
     }
   }
-  return [...new Set([...byFile.values(), ...places])].slice(0, MAX_SAMPLES).join(", ");
+  return Array.join([...new Set([...byFile.values(), ...places])].slice(0, MAX_SAMPLES), ", ");
 }
 
 function tallies(
@@ -80,14 +81,23 @@ function tallies(
     tally.findings.push(finding);
   };
   for (const { fresh } of labeled) {
-    fresh.forEach((finding) => count(finding, "fresh"));
+    Array.forEach(fresh, (finding) => count(finding, "fresh"));
   }
   for (const { inherited } of labeled) {
-    inherited.forEach((finding) => count(finding, "inherited"));
+    Array.forEach(inherited, (finding) => count(finding, "inherited"));
   }
-  return [...byName.values()].toSorted(
-    (a, b) => b.fresh - a.fresh || b.inherited - a.inherited || a.name.localeCompare(b.name),
+  const tallyOrder: Order.Order<Tally> = Order.make((a, b) =>
+    a.fresh !== b.fresh
+      ? a.fresh > b.fresh
+        ? -1
+        : 1
+      : a.inherited !== b.inherited
+        ? a.inherited > b.inherited
+          ? -1
+          : 1
+        : String.localeCompare(b.name)(a.name),
   );
+  return Array.sort([...byName.values()], tallyOrder);
 }
 
 function rows(
@@ -96,18 +106,18 @@ function rows(
   textOf: (tally: Tally) => string,
 ): ReadonlyArray<string> {
   const width = (label: "fresh" | "inherited"): number =>
-    Math.max(0, ...counted.map((tally) => String(tally[label]).length));
+    Math.max(0, ...Array.map(counted, (tally) => globalThis.String(tally[label]).length));
   const [fresh, inherited] = [width("fresh"), width("inherited")];
-  return counted.map((tally) => {
-    const count = String(tally.fresh).padStart(fresh);
+  return Array.map(counted, (tally) => {
+    const count = String.padStart(fresh)(globalThis.String(tally.fresh));
     return isCompared
-      ? `  ${count} new, ${String(tally.inherited).padStart(inherited)} inherited  ${textOf(tally)}`
+      ? `  ${count} new, ${String.padStart(inherited)(globalThis.String(tally.inherited))} inherited  ${textOf(tally)}`
       : `  ${count}  ${textOf(tally)}`;
   });
 }
 
 function capped(lines: ReadonlyArray<string>, mark: string): ReadonlyArray<string> {
-  const marked = lines.filter((line) => line.startsWith(`${mark} `));
+  const marked = Array.filter(lines, (line) => String.startsWith(`${mark} `)(line));
   const hidden = marked.length - MAX_NOTES;
   return [
     ...marked.slice(0, MAX_NOTES),
@@ -116,33 +126,38 @@ function capped(lines: ReadonlyArray<string>, mark: string): ReadonlyArray<strin
 }
 
 function statusLines(sections: ReadonlyArray<StepSection>): ReadonlyArray<string> {
-  const lines = sections.flatMap((section) => section.lines);
+  const lines = Array.flatMap(sections, (section) => section.lines);
   return [
-    ...lines.filter((line) => line.startsWith("✓ ")),
+    ...Array.filter(lines, (line) => String.startsWith("✓ ")(line)),
     ...capped(lines, "!"),
     ...capped(lines, "-"),
   ];
 }
 
-export function ruleSummary(labeled: LabeledFindings, isCompared: boolean): ReadonlyArray<string> {
-  return rows(
+export const ruleSummary: {
+  (isCompared: boolean): (labeled: LabeledFindings) => ReadonlyArray<string>;
+  (labeled: LabeledFindings, isCompared: boolean): ReadonlyArray<string>;
+} = Function.dual(2, (labeled: LabeledFindings, isCompared: boolean): ReadonlyArray<string> =>
+  rows(
     tallies([labeled], ruleOf),
     isCompared,
     ({ name, findings }) => `${name}  ${samplesOf(findings)}`,
-  );
-}
+  ),
+);
 
-export function warningSummary(
-  step: string,
-  warnings: ReadonlyArray<SinceFinding>,
-): ReadonlyArray<string> {
-  return warnings.length === 0
-    ? []
-    : [
-        `! ${step}: ${warnings.length} warning(s)`,
-        ...ruleSummary({ fresh: warnings, inherited: [] }, false),
-      ];
-}
+export const warningSummary: {
+  (warnings: ReadonlyArray<SinceFinding>): (step: string) => ReadonlyArray<string>;
+  (step: string, warnings: ReadonlyArray<SinceFinding>): ReadonlyArray<string>;
+} = Function.dual(
+  2,
+  (step: string, warnings: ReadonlyArray<SinceFinding>): ReadonlyArray<string> =>
+    warnings.length === 0
+      ? []
+      : [
+          `! ${step}: ${warnings.length} warning(s)`,
+          ...ruleSummary({ fresh: warnings, inherited: [] }, false),
+        ],
+);
 
 function headerOf({ step, fresh, inherited, isCompared }: StepSummary): string {
   return isCompared
@@ -152,7 +167,7 @@ function headerOf({ step, fresh, inherited, isCompared }: StepSummary): string {
 
 export function stepSummary(summary: StepSummary): ReadonlyArray<string> {
   const { step, fresh, inherited, isCompared, lock, exitCode } = summary;
-  const sections = summary.sections.filter((section) => section.step === step);
+  const sections = Array.filter(summary.sections, (section) => section.step === step);
   const warnings = warningSummary(step, summary.warnings);
   if (fresh.length + inherited.length === 0) {
     return exitCode > 0
@@ -171,48 +186,61 @@ export function stepSummary(summary: StepSummary): ReadonlyArray<string> {
   ];
 }
 
-export function workspaceSummary(
-  labeled: ReadonlyArray<LabeledFindings>,
-  workspaces: ReadonlyArray<LockWorkspace>,
-  isCompared: boolean,
-): ReadonlyArray<string> {
-  const dirs = new Map(workspaces.map(({ name, dir }) => [name, dir]));
-  const owners = new Map<string, string>();
-  const ownerOf = ({ file, workspace }: SinceFinding): string => {
-    if (workspace !== undefined && dirs.has(workspace)) {
-      return workspace;
-    }
-    if (file === undefined) {
-      return OUTSIDE;
-    }
-    const owner = owners.get(file) ?? owningWorkspace(workspaces, file)?.name ?? OUTSIDE;
-    owners.set(file, owner);
-    return owner;
-  };
-  const counted = tallies(labeled, ownerOf);
-  const owned = counted.filter(({ name }) => name !== OUTSIDE);
-  const shown = owned.slice(0, MAX_WORKSPACES);
-  const rest = owned.slice(MAX_WORKSPACES);
-  const hidden: Tally = {
-    name: `in ${rest.length} more workspace(s)`,
-    fresh: rest.reduce((sum, { fresh }) => sum + fresh, 0),
-    inherited: rest.reduce((sum, { inherited }) => sum + inherited, 0),
-    findings: [],
-  };
-  const top = rest.length > 0 ? `, top ${shown.length}` : "";
-  return [
-    `Workspaces with findings: ${owned.length} of ${workspaces.length}${top}`,
-    ...rows(
-      [
-        ...shown,
-        ...(rest.length > 0 ? [hidden] : []),
-        ...counted.filter(({ name }) => name === OUTSIDE),
-      ],
-      isCompared,
-      ({ name }) => {
-        const dir = dirs.get(name);
-        return dir === undefined ? name : `${name} (${dir})`;
-      },
-    ),
-  ];
-}
+export const workspaceSummary: {
+  (
+    workspaces: ReadonlyArray<LockWorkspace>,
+    isCompared: boolean,
+  ): (labeled: ReadonlyArray<LabeledFindings>) => ReadonlyArray<string>;
+  (
+    labeled: ReadonlyArray<LabeledFindings>,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    isCompared: boolean,
+  ): ReadonlyArray<string>;
+} = Function.dual(
+  3,
+  (
+    labeled: ReadonlyArray<LabeledFindings>,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    isCompared: boolean,
+  ): ReadonlyArray<string> => {
+    const dirs = new Map(Array.map(workspaces, ({ name, dir }) => [name, dir]));
+    const owners = new Map<string, string>();
+    const ownerOf = ({ file, workspace }: SinceFinding): string => {
+      if (workspace !== undefined && dirs.has(workspace)) {
+        return workspace;
+      }
+      if (file === undefined) {
+        return OUTSIDE;
+      }
+      const owner = owners.get(file) ?? owningWorkspace(workspaces, file)?.name ?? OUTSIDE;
+      owners.set(file, owner);
+      return owner;
+    };
+    const counted = tallies(labeled, ownerOf);
+    const owned = Array.filter(counted, ({ name }) => name !== OUTSIDE);
+    const shown = owned.slice(0, MAX_WORKSPACES);
+    const rest = owned.slice(MAX_WORKSPACES);
+    const hidden: Tally = {
+      name: `in ${rest.length} more workspace(s)`,
+      fresh: Array.reduce(rest, 0, (sum, { fresh }) => sum + fresh),
+      inherited: Array.reduce(rest, 0, (sum, { inherited }) => sum + inherited),
+      findings: [],
+    };
+    const top = rest.length > 0 ? `, top ${shown.length}` : "";
+    return [
+      `Workspaces with findings: ${owned.length} of ${workspaces.length}${top}`,
+      ...rows(
+        [
+          ...shown,
+          ...(rest.length > 0 ? [hidden] : []),
+          ...Array.filter(counted, ({ name }) => name === OUTSIDE),
+        ],
+        isCompared,
+        ({ name }) => {
+          const dir = dirs.get(name);
+          return dir === undefined ? name : `${name} (${dir})`;
+        },
+      ),
+    ];
+  },
+);

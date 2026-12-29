@@ -10,9 +10,9 @@ async function run<A, E>(effect: Effect.Effect<A, E, Scope.Scope>): Promise<void
   let testEnded = false;
   onTestFinished(() => {
     testEnded = true;
-    return Effect.runPromise(Fiber.interrupt(fiber));
+    return fiber.pipe(Fiber.interrupt, Effect.runPromise);
   });
-  const exit = await Effect.runPromise(Fiber.await(fiber));
+  const exit = await fiber.pipe(Fiber.await, Effect.runPromise);
   if (testEnded || Exit.isSuccess(exit)) {
     return;
   }

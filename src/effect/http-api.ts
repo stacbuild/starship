@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { memberAccess, TEST_FILE_PATTERN } from "./rule.ts";
@@ -20,8 +21,8 @@ function groupName(node: AstNode, index: number): string | undefined {
 }
 
 function describeCalls(constructor: string, calls: ReadonlyArray<GroupCall>): string {
-  const names = calls.flatMap((call) => (call.name === undefined ? [] : [call.name]));
-  const named = names.length === calls.length ? ` (${names.join(", ")})` : "";
+  const names = Array.flatMap(calls, (call) => (call.name === undefined ? [] : [call.name]));
+  const named = names.length === calls.length ? ` (${Array.join(names, ", ")})` : "";
   return `\`${constructor}\` ${calls.length} times${named}`;
 }
 
@@ -53,7 +54,7 @@ export const oneHttpApiGroup: RuleDefinition = {
         ]);
       },
       "Program:exit"() {
-        const repeated = [...seen].filter(([, calls]) => calls.length > 1);
+        const repeated = Array.filter([...seen], ([, calls]) => calls.length > 1);
         const extra = repeated[0]?.[1][1];
         if (extra === undefined) {
           return;
@@ -61,7 +62,10 @@ export const oneHttpApiGroup: RuleDefinition = {
         context.report({
           node: extra.node,
           message: effectMessage(
-            `This file calls ${repeated.map(([constructor, calls]) => describeCalls(constructor, calls)).join(" and ")}; keep one group per file.`,
+            `This file calls ${Array.join(
+              Array.map(repeated, ([constructor, calls]) => describeCalls(constructor, calls)),
+              " and ",
+            )}; keep one group per file.`,
             "starship-effect/one-http-api-group",
           ),
         });

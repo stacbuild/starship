@@ -1,3 +1,4 @@
+import { Array, Function, Option, Result, Schema, String } from "effect";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,7 +62,7 @@ type Reading = SchemaSource & {
 };
 
 const argumentsOf = (call: AstNode): ReadonlyArray<AstNode> =>
-  (call.arguments ?? []).flatMap((argument) => argument ?? []);
+  Array.flatMap(call.arguments ?? [], (argument) => (argument === null ? [] : [argument]));
 
 const curriedCallee = (call: AstNode): AstNode | undefined => {
   let callee = unwrap(call.callee);
@@ -117,7 +118,7 @@ const changesNothing = (step: AstNode, reading: Reading): boolean => {
   return (
     name !== undefined &&
     (TYPE_ONLY_STEPS.has(name) ||
-      (name === "check" && (call?.args ?? []).every((check) => isFilter(check, reading))))
+      (name === "check" && Array.every(call?.args ?? [], (check) => isFilter(check, reading))))
   );
 };
 
@@ -131,7 +132,7 @@ const methodMistakes = (
   if (
     receiver === undefined ||
     reading.namespaces.has(unwrap(receiver)?.name ?? "") ||
-    !(hasSchemaRoot(receiver, reading) || args.some((arg) => hasSchemaRoot(arg, reading)))
+    !(hasSchemaRoot(receiver, reading) || Array.some(args, (arg) => hasSchemaRoot(arg, reading)))
   ) {
     return undefined;
   }
@@ -141,12 +142,17 @@ const methodMistakes = (
     case "annotateEncoded":
       return [];
     case "check":
-      return args.every((check) => isFilter(check, reading))
+      return Array.every(args, (check) => isFilter(check, reading))
         ? []
         : [checksGone(reading.textOf(receiver))];
     case "pipe": {
-      const dropped = args.findLast((step) => !changesNothing(step, reading));
-      const kept = args.filter((step) => step !== dropped).map(reading.textOf);
+      const dropped = Option.getOrUndefined(
+        Array.findLast(args, (step) => !changesNothing(step, reading)),
+      );
+      const kept = Array.map(
+        Array.filter(args, (step) => step !== dropped),
+        reading.textOf,
+      );
       return dropped === undefined ? [] : [stepGone(reading.textOf(receiver), kept)];
     }
     default:
@@ -179,12 +185,16 @@ const mistakesAt = (
 const spanOf = (node: AstNode): Span => ({ start: node.start ?? 0, end: node.end ?? 0 });
 
 const declaredSpans = (program: AstNode, names: ReadonlySet<string>): ReadonlyArray<Span> =>
-  programStatements(program).flatMap((raw) => {
+  Array.flatMap(programStatements(program), (raw) => {
     const statement = single(raw.declaration) ?? raw;
     const declared = statement.type === "ClassDeclaration" ? [statement] : statement.declarations;
-    return (declared ?? [])
-      .filter(({ id }) => id?.type === "Identifier" && names.has(id.name ?? ""))
-      .map(spanOf);
+    return Array.map(
+      Array.filter(
+        declared ?? [],
+        ({ id }) => id?.type === "Identifier" && names.has(id.name ?? ""),
+      ),
+      spanOf,
+    );
   });
 
 const pipeSteps = (call: AstNode, reading: Reading): ReadonlyArray<AstNode> =>
@@ -192,7 +202,10 @@ const pipeSteps = (call: AstNode, reading: Reading): ReadonlyArray<AstNode> =>
     ? argumentsOf(call)
     : [];
 
-export const schemaSites = (file: string, code: string): ReadonlyArray<SchemaSite> => {
+export const schemaSites: {
+  (code: string): (file: string) => ReadonlyArray<SchemaSite>;
+  (file: string, code: string): ReadonlyArray<SchemaSite>;
+} = Function.dual(2, (file: string, code: string): ReadonlyArray<SchemaSite> => {
   const program = parseProgram(file, code);
   const namespaces =
     program === undefined ? new Set<string>() : importedEffectModule(program, "Schema");
@@ -205,10 +218,10 @@ export const schemaSites = (file: string, code: string): ReadonlyArray<SchemaSit
   const reading: Reading = {
     namespaces,
     effects: importedEffectModule(program, "Effect"),
-    textOf: (node) => code.slice(node.start, node.end),
+    textOf: (node) => String.slice(node.start, node.end)(code),
     constOf: (node) => consts.get(node?.name ?? ""),
     isDeclared: (node) =>
-      spans.some(({ start, end }) => start <= (node.start ?? 0) && (node.end ?? 0) <= end),
+      Array.some(spans, ({ start, end }) => start <= (node.start ?? 0) && (node.end ?? 0) <= end),
   };
   const sites: Array<SchemaSite> = [];
   const steps = new Set<AstNode>();
@@ -225,13 +238,16 @@ export const schemaSites = (file: string, code: string): ReadonlyArray<SchemaSit
     return true;
   });
   return sites;
-};
+});
 
 const hashOf = (text: string): string => createHash("sha1").update(text).digest("hex");
 
-export const writeSchemaMistakes = (pkg: string, sources: ReadonlyArray<string>): void => {
+export const writeSchemaMistakes: {
+  (sources: ReadonlyArray<string>): (pkg: string) => void;
+  (pkg: string, sources: ReadonlyArray<string>): void;
+} = Function.dual(2, (pkg: string, sources: ReadonlyArray<string>): void => {
   const mistakes: Record<string, SchemaMistakes[string]> = {};
-  for (const source of sources.filter((name) => existsSync(join(pkg, name)))) {
+  for (const source of Array.filter(sources, (name) => existsSync(join(pkg, name)))) {
     const file = join(pkg, source);
     const code = readFileSync(file, "utf8");
     const sites = schemaSites(file, code);
@@ -242,6 +258,9 @@ export const writeSchemaMistakes = (pkg: string, sources: ReadonlyArray<string>)
   const target = join(pkg, SCHEMA_MISTAKES);
   const writing = `${target}.${process.pid}`;
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(writing, JSON.stringify(mistakes));
+  writeFileSync(
+    writing,
+    Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(mistakes)),
+  );
   renameSync(writing, target);
-};
+});

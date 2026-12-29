@@ -1,6 +1,7 @@
 import { basename, join, resolve } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import type { AstNode } from "./ast.ts";
+import { isRecord } from "./ast.ts";
 import { codeKey } from "./callee-graph.ts";
 import { isOracleFile } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
@@ -25,20 +26,52 @@ const SprawlOptions = Schema.Struct({
 const decodeOptions = Schema.decodeUnknownOption(SprawlOptions);
 
 function ownsKey(owns: ReadonlyArray<string>): string | undefined {
-  const codes = owns.flatMap((entry) => ownedCode(entry) ?? []);
+  const codes = Array.flatMap(owns, (entry) => {
+    const code = ownedCode(entry);
+    return code === undefined ? [] : [code];
+  });
   return codes.length === 0 || codes.length !== owns.length
     ? undefined
-    : [...new Set(codes.map(codeKey))].toSorted((a, b) => a.localeCompare(b)).join("\n");
+    : Array.join(
+        Array.sort(
+          [...new Set(Array.map(codes, codeKey))],
+          Order.make<string>((a, b) => String.localeCompare(b)(a)),
+        ),
+        "\n",
+      );
+}
+
+function stripPositions(value: unknown): Schema.Json {
+  if (typeof value === "bigint") {
+    return globalThis.String(value);
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items: ReadonlyArray<unknown> = value;
+    return Array.map(items, stripPositions);
+  }
+  if (isRecord(value)) {
+    return Record.fromEntries(
+      Array.flatMap(Record.toEntries(value), ([key, entry]) =>
+        POSITION_KEYS.has(key) || entry === undefined
+          ? []
+          : [[key, stripPositions(entry)] as const],
+      ),
+    );
+  }
+  return null;
 }
 
 function fingerprint(node: AstNode): string {
-  return JSON.stringify(node, (key, value: unknown) =>
-    POSITION_KEYS.has(key) ? undefined : typeof value === "bigint" ? String(value) : value,
+  return Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(stripPositions(node)),
   );
 }
 
 function soleFile(law: OwnedLaw): string | undefined {
-  const files = new Set(law.owns.map((entry) => ownedCode(entry)?.file));
+  const files = new Set(Array.map(law.owns, (entry) => ownedCode(entry)?.file));
   return files.size === 1 ? [...files][0] : undefined;
 }
 
@@ -53,22 +86,25 @@ function groupsBy<A>(
       groups.set(key, [...(groups.get(key) ?? []), item]);
     }
   }
-  return [...groups].filter(([, group]) => group.length > 1);
+  return Array.filter([...groups], ([, group]) => group.length > 1);
 }
 
 function shortestTwo<A extends OwnedLaw>(
   laws: ReadonlyArray<A>,
 ): readonly [A, A, number] | undefined {
-  const sized = laws
-    .flatMap((law) =>
+  const sized = Array.sort(
+    Array.flatMap(laws, (law) =>
       law.statementLength === undefined ? [] : [{ law, length: law.statementLength }],
-    )
-    .toSorted(
-      (a, b) =>
-        a.length - b.length ||
-        a.law.path.localeCompare(b.law.path) ||
-        a.law.id.localeCompare(b.law.id),
-    );
+    ),
+    Order.make<{ readonly law: A; readonly length: number }>((a, b) => {
+      const diff = a.length - b.length;
+      if (diff !== 0) {
+        return diff < 0 ? -1 : 1;
+      }
+      const byPath = String.localeCompare(b.law.path)(a.law.path);
+      return byPath !== 0 ? byPath : String.localeCompare(b.law.id)(a.law.id);
+    }),
+  );
   const [first, second] = sized;
   if (first === undefined || second === undefined) {
     return undefined;
@@ -79,12 +115,15 @@ function shortestTwo<A extends OwnedLaw>(
     : [second.law, first.law, total];
 }
 
-function byPlace(a: OwnedLaw, b: OwnedLaw): number {
-  return a.path.localeCompare(b.path);
-}
+const byPlaceOrder: Order.Order<OwnedLaw> = Order.make((a, b) =>
+  String.localeCompare(b.path)(a.path),
+);
 
 function lawList(laws: ReadonlyArray<OwnedLaw>): string {
-  return laws.map((law) => `"${law.id}"`).join(", ");
+  return Array.join(
+    Array.map(laws, (law) => `"${law.id}"`),
+    ", ",
+  );
 }
 
 function lawKey(law: Pick<OwnedLaw, "path" | "id">): string {
@@ -112,8 +151,8 @@ function harnessSprawl(
     }
     if (group.length > MAX_HARNESS_LAWS) {
       const reason = `more than ${MAX_HARNESS_LAWS} laws run one harness`;
-      const allSized = group.every((law) => law.statementLength !== undefined);
-      const totalChars = group.reduce((sum, law) => sum + (law.statementLength ?? 0), 0);
+      const allSized = Array.every(group, (law) => law.statementLength !== undefined);
+      const totalChars = Array.reduce(group, 0, (sum, law) => sum + (law.statementLength ?? 0));
       const fitsOne = allSized && totalChars <= maxPairChars;
       for (const law of group.slice(1)) {
         const advice = fitsOne
@@ -145,7 +184,7 @@ function moduleSprawl(
   maxPairChars: number,
 ): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
-  for (const [file, group] of groupsBy(laws.toSorted(byPlace), soleFile)) {
+  for (const [file, group] of groupsBy(Array.sort(laws, byPlaceOrder), soleFile)) {
     const lines = nonBlankLines(join(packageDir, file));
     const pair = shortestTwo(group);
     if (

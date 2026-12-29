@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 const WATCHED_GLOBALS: ReadonlyArray<string> = [
   "AbortController",
   "AbortSignal",
@@ -34,15 +35,18 @@ const WATCHED_GLOBALS: ReadonlyArray<string> = [
 type Watched = ReadonlyArray<readonly [name: string, property: PropertyDescriptor | undefined]>;
 
 const watchedNow = (): Watched =>
-  WATCHED_GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  Array.map(WATCHED_GLOBALS, (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 
 const restoreEnvironment = (before: NodeJS.ProcessEnv): void => {
-  for (const name of Object.keys(process.env)) {
+  for (const name of Array.filter(
+    Reflect.ownKeys(process.env),
+    (key): key is string => typeof key === "string",
+  )) {
     if (!(name in before)) {
       delete process.env[name];
     }
   }
-  for (const [name, value] of Object.entries(before)) {
+  for (const [name, value] of Record.toEntries(before)) {
     if (process.env[name] !== value) {
       process.env[name] = value;
     }

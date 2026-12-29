@@ -1,3 +1,4 @@
+import { Array, Order } from "effect";
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -52,10 +53,16 @@ export const oracleCache = (settings: CacheSettings): OracleCache => {
 
 export const removeUnused = ({ directory, most = Number.POSITIVE_INFINITY }: Unused): void => {
   const oldest = Date.now() - UNUSED_MS;
-  const newestFirst = readdirSync(directory)
-    .map((name) => join(directory, name))
-    .map((path) => ({ path, usedAt: statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .toSorted((a, b) => b.usedAt - a.usedAt);
+  const newestFirst = Array.sort(
+    Array.map(
+      Array.map(readdirSync(directory), (name) => join(directory, name)),
+      (path) => ({ path, usedAt: statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0 }),
+    ),
+    Order.make<{ readonly path: string; readonly usedAt: number }>((a, b) => {
+      const diff = b.usedAt - a.usedAt;
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
   for (const [index, { path, usedAt }] of newestFirst.entries()) {
     if (index >= most || usedAt < oldest) {
       rmSync(path, { recursive: true, force: true });

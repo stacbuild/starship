@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import type { StarshipConfigInput } from "../core/index.ts";
 import {
@@ -34,15 +35,15 @@ const KINDS = ["domain", "vendor", "platform", "shared", "tooling", "service", "
 
 type Kind = (typeof KINDS)[number];
 
-const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = Object.fromEntries(
-  KINDS.map((kind) => [`@acme/${kind}`, { kind }]),
+const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = Record.fromEntries(
+  Array.map(KINDS, (kind) => [`@acme/${kind}`, { kind }]),
 );
 
 const MANIFESTS = {
   "package.json": ROOT("packages/*", "apps/*"),
   "tsconfig.json": TSCONFIG,
-  ...Object.fromEntries(
-    KINDS.map((kind) => [`${KIND_DIRS[kind]}/package.json`, pkg(`@acme/${kind}`)]),
+  ...Record.fromEntries(
+    Array.map(KINDS, (kind) => [`${KIND_DIRS[kind]}/package.json`, pkg(`@acme/${kind}`)]),
   ),
 };
 
@@ -51,19 +52,24 @@ const inKinds = (
   file: string,
   text: string,
 ): Readonly<Record<string, string>> =>
-  Object.fromEntries(kinds.map((kind) => [`${KIND_DIRS[kind]}/${file}`, text]));
+  Record.fromEntries(Array.map(kinds, (kind) => [`${KIND_DIRS[kind]}/${file}`, text]));
 
 const hitsIn = (kinds: ReadonlyArray<Kind>, file: string): Readonly<Record<string, number>> =>
-  Object.fromEntries(kinds.map((kind) => [`${KIND_DIRS[kind]}/${file}`, 1]));
+  Record.fromEntries(Array.map(kinds, (kind) => [`${KIND_DIRS[kind]}/${file}`, 1]));
 
 const usesFind = (specifier: string): string =>
   `import { find } from "${specifier}";\nexport const use = () => find;\n`;
 
 const statements = (count: number): string =>
-  Array.from({ length: count }, (_, index) => `  use(${index});\n`).join("");
+  Array.join(
+    globalThis.Array.from({ length: count }, (_, index) => `  use(${index});\n`),
+    "",
+  );
 
 const inWeb = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/web/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/web/src/${name}`, text]),
+  );
 
 const thinShell = (options: Readonly<Record<string, number>>): StarshipConfigInput => ({
   workspaces: { packages: PACKAGES },
@@ -356,7 +362,9 @@ describe("consistent-type-definitions --fix", () => {
   test("rewrites an interface to a type that keeps its bases and parameters, and leaves one that TypeScript merges, or that names this, to a person", () => {
     const dir = scratchProject({
       "tsconfig.json": TSCONFIG,
-      ".oxlintrc.json": JSON.stringify(baseConfig()()),
+      ".oxlintrc.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(baseConfig()()),
+      ),
       "src/order.ts": lines(
         "interface Base<T> { readonly value: T }",
         "interface Tagged { readonly tag: string }",
@@ -380,8 +388,10 @@ describe("consistent-type-definitions --fix", () => {
     const run = (...args: ReadonlyArray<string>) =>
       Bun.spawnSync([process.execPath, ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
     const flagged = (file: string): number =>
-      run("lint", "--format=unix", file).stdout.toString().split("consistent-type-definitions)")
-        .length - 1;
+      String.split(
+        run("lint", "--format=unix", file).stdout.toString(),
+        "consistent-type-definitions)",
+      ).length - 1;
     expect([flagged("src/order.ts"), flagged("src/kept.ts")]).toEqual([3, 4]);
     run("lint", "--fix", "src");
     expect([flagged("src/order.ts"), flagged("src/kept.ts")]).toEqual([0, 4]);

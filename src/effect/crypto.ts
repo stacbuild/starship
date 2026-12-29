@@ -1,3 +1,4 @@
+import { Array, Function, Record, String } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { propertyName } from "./rule.ts";
@@ -46,7 +47,7 @@ const STATIC_KEYS: ReadonlyMap<string, string> = new Map([
 
 function isRuntimeNode(node: SyntaxNode): boolean {
   return (
-    (!node.type.startsWith("TS") || RUNTIME_TS_NODES.has(node.type)) &&
+    (!String.startsWith("TS")(node.type) || RUNTIME_TS_NODES.has(node.type)) &&
     node.type !== "ImportDeclaration" &&
     node.type !== "ExportAllDeclaration" &&
     node.declare !== true
@@ -54,12 +55,13 @@ function isRuntimeNode(node: SyntaxNode): boolean {
 }
 
 function childNodes(node: AstNode, skip: (key: string) => boolean): ReadonlyArray<AstNode> {
-  return Object.entries(node).flatMap(([key, value]) => {
+  const fields: Readonly<Record<string, unknown>> = node;
+  return Array.flatMap(Record.toEntries(fields), ([key, value]) => {
     if (key === "parent" || skip(key)) {
       return [];
     }
     const items: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
-    return items.filter(isAstNode);
+    return Array.filter(items, isAstNode);
   });
 }
 
@@ -70,7 +72,8 @@ function valueNode(property: AstNode): AstNode | null | undefined {
 function runtimeChildren(node: AstNode): ReadonlyArray<AstNode> {
   const names = NAME_ONLY_CHILDREN.get(node.type);
   const staticKey = node.computed === true ? undefined : STATIC_KEYS.get(node.type);
-  return childNodes(node, (key) => key === staticKey || names?.has(key) === true).filter(
+  return Array.filter(
+    childNodes(node, (key) => key === staticKey || names?.has(key) === true),
     isRuntimeNode,
   );
 }
@@ -87,7 +90,7 @@ function patternNames(pattern: AstNode | null | undefined): ReadonlyArray<string
     case "AssignmentPattern":
       return patternNames(pattern.left);
     default:
-      return runtimeChildren(pattern).flatMap(patternNames);
+      return Array.flatMap(runtimeChildren(pattern), patternNames);
   }
 }
 
@@ -116,11 +119,11 @@ const SCOPE_NODES: ReadonlySet<string> = new Set([
 ]);
 
 function declaredNames(node: AstNode): ReadonlyArray<string> {
-  return (node.declarations ?? []).flatMap((declarator) => patternNames(declarator.id));
+  return Array.flatMap(node.declarations ?? [], (declarator) => patternNames(declarator.id));
 }
 
 function varNames(node: AstNode): ReadonlyArray<string> {
-  return runtimeChildren(node).flatMap((child) => {
+  return Array.flatMap(runtimeChildren(node), (child) => {
     if (VAR_SCOPE_NODES.has(child.type)) {
       return [];
     }
@@ -139,9 +142,11 @@ function statementNames(statement: SyntaxNode): ReadonlyArray<string> {
       return declaration === undefined || declaration === null ? [] : statementNames(declaration);
     }
     case "ImportDeclaration":
-      return (statement.specifiers ?? []).flatMap((specifier) => patternNames(specifier?.local));
+      return Array.flatMap(statement.specifiers ?? [], (specifier) =>
+        patternNames(specifier?.local),
+      );
     case "SwitchCase":
-      return runtimeChildren(statement).flatMap(statementNames);
+      return Array.flatMap(runtimeChildren(statement), statementNames);
     case "VariableDeclaration":
       return statement.declare === true ? [] : declaredNames(statement);
     case "FunctionDeclaration":
@@ -158,7 +163,7 @@ function statementNames(statement: SyntaxNode): ReadonlyArray<string> {
 function scopeNames(node: SyntaxNode): ReadonlyArray<string> {
   if (FUNCTION_NODES.has(node.type)) {
     return [
-      ...(node.params ?? []).flatMap(patternNames),
+      ...Array.flatMap(node.params ?? [], patternNames),
       ...(node.type === "FunctionExpression" ? patternNames(node.id) : []),
       ...varNames(node),
     ];
@@ -170,7 +175,10 @@ function scopeNames(node: SyntaxNode): ReadonlyArray<string> {
     return patternNames(node.id);
   }
   return [
-    ...childNodes(node, () => false).flatMap(statementNames),
+    ...Array.flatMap(
+      childNodes(node, () => false),
+      statementNames,
+    ),
     ...(node.type === "Program" || VAR_SCOPE_NODES.has(node.type) ? varNames(node) : []),
   ];
 }
@@ -228,12 +236,16 @@ function globalPath(node: AstNode | null | undefined, scope: LexicalScope): Glob
   return base === undefined ? undefined : withoutGlobalObject([...base, ...rest]);
 }
 
-export function globalReads(program: AstNode, target: string): ReadonlyArray<GlobalRead> {
-  const wanted = target.split(".");
+export const globalReads: {
+  (target: string): (program: AstNode) => ReadonlyArray<GlobalRead>;
+  (program: AstNode, target: string): ReadonlyArray<GlobalRead>;
+} = Function.dual(2, (program: AstNode, target: string): ReadonlyArray<GlobalRead> => {
+  const wanted = String.split(target, ".");
   const reads: Array<GlobalRead> = [];
-  const matches = (path: GlobalPath | undefined): boolean => path?.join(".") === target;
+  const matches = (path: GlobalPath | undefined): boolean =>
+    path !== undefined && Array.join(path, ".") === target;
   const leadsToTarget = (path: GlobalPath): boolean =>
-    path.length < wanted.length && path.every((name, index) => name === wanted[index]);
+    path.length < wanted.length && Array.every(path, (name, index) => name === wanted[index]);
 
   const bind = (
     pattern: AstNode | null | undefined,
@@ -269,13 +281,13 @@ export function globalReads(program: AstNode, target: string): ReadonlyArray<Glo
   const visit = (node: AstNode, outer: LexicalScope | undefined): void => {
     const scope: LexicalScope =
       outer === undefined || SCOPE_NODES.has(node.type)
-        ? { names: new Map(scopeNames(node).map((name) => [name, undefined])), outer }
+        ? { names: new Map(Array.map(scopeNames(node), (name) => [name, undefined])), outer }
         : outer;
     if (
       (node.type === "Identifier" || node.type === "MemberExpression") &&
       matches(globalPath(node, scope))
     ) {
-      reads.push({ node, text: (writtenPath(node) ?? wanted).join(".") });
+      reads.push({ node, text: Array.join(writtenPath(node) ?? wanted, ".") });
       return;
     }
     for (const child of runtimeChildren(node)) {
@@ -289,7 +301,7 @@ export function globalReads(program: AstNode, target: string): ReadonlyArray<Glo
   };
   visit(program, undefined);
   return reads;
-}
+});
 
 const NODE_CRYPTO_MODULES: ReadonlySet<string> = new Set(["node:crypto", "crypto"]);
 

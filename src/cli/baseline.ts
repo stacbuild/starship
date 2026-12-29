@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { Result } from "effect";
+import { Array, Function, Record, Result, String } from "effect";
 import { discoverWorkspaces } from "../dag/index.ts";
 import { processSignals } from "../oracle/signals.ts";
 
@@ -52,8 +52,8 @@ function git(cwd: string, ...args: ReadonlyArray<string>): GitRun {
   const run = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd,
     env: {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(([name]) => !HOOK_VARIABLES.has(name)),
+      ...Record.fromEntries(
+        Array.filter(Record.toEntries(process.env), ([name]) => !HOOK_VARIABLES.has(name)),
       ),
       GIT_LFS_SKIP_SMUDGE: "1",
     },
@@ -62,17 +62,20 @@ function git(cwd: string, ...args: ReadonlyArray<string>): GitRun {
   });
   return {
     exitCode: run.exitCode,
-    out: run.stdout.toString("utf8").trimEnd(),
-    error: run.stderr.toString("utf8").trim(),
+    out: String.trimEnd(run.stdout.toString("utf8")),
+    error: String.trim(run.stderr.toString("utf8")),
   };
 }
 
-export function resolveCommit(root: string, revision: string): Result.Result<Commit, string> {
+export const resolveCommit: {
+  (revision: string): (root: string) => Result.Result<Commit, string>;
+  (root: string, revision: string): Result.Result<Commit, string>;
+} = Function.dual(2, (root: string, revision: string): Result.Result<Commit, string> => {
   const place = git(root, "rev-parse", "--show-toplevel", "--show-prefix");
   if (place.exitCode !== 0) {
     return Result.fail(`--since needs a git repository: ${place.error}`);
   }
-  const [topLevel = root, prefix = ""] = place.out.split("\n");
+  const [topLevel = root, prefix = ""] = String.split(place.out, "\n");
   const shown = git(
     root,
     "log",
@@ -82,13 +85,13 @@ export function resolveCommit(root: string, revision: string): Result.Result<Com
     "--end-of-options",
     `${revision}^{commit}`,
   );
-  const [sha = "", short = "", subject = ""] = shown.out.split("\n");
+  const [sha = "", short = "", subject = ""] = String.split(shown.out, "\n");
   return shown.exitCode === 0 && sha !== ""
     ? Result.succeed({ sha, short, subject, topLevel: realpathSync(topLevel), prefix })
     : Result.fail(
         `--since names no commit in this repository: ${revision}. In a shallow clone, fetch it first.`,
       );
-}
+});
 
 function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -97,17 +100,19 @@ function isDirectory(path: string): boolean {
 function linkTarget(path: string, { from, to }: Trees): string {
   const real = realpathSync(path);
   const inside = relative(from, real);
-  return inside.startsWith("..") || inside.split("/").includes(PACKAGES) ? real : join(to, inside);
+  return String.startsWith("..")(inside) || String.split(inside, "/").includes(PACKAGES)
+    ? real
+    : join(to, inside);
 }
 
 function linkPackages(source: string, target: string, trees: Trees): void {
   mkdirSync(target, { recursive: true });
   for (const { name } of readdirSync(source, { withFileTypes: true })) {
     const path = join(source, name);
-    if ((name.startsWith(".") && name !== ".bin") || !existsSync(path)) {
+    if ((String.startsWith(".")(name) && name !== ".bin") || !existsSync(path)) {
       continue;
     }
-    if (name.startsWith("@")) {
+    if (String.startsWith("@")(name)) {
       linkPackages(path, join(target, name), trees);
       continue;
     }
@@ -121,7 +126,7 @@ function linkPackages(source: string, target: string, trees: Trees): void {
 function packageDirs(root: string, prefix: string): ReadonlySet<string> {
   return new Set([
     ".",
-    ...discoverWorkspaces(root).workspaces.map(({ dir }) => join(prefix, dir)),
+    ...Array.map(discoverWorkspaces(root).workspaces, ({ dir }) => join(prefix, dir)),
     join(prefix, "."),
   ]);
 }
@@ -146,14 +151,16 @@ async function installPackages(root: string): Promise<string | undefined> {
     stderr: "pipe",
   });
   const [error, exitCode] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-  return exitCode === 0 ? undefined : (error.trim().split("\n").at(-1) ?? `exit ${exitCode}`);
+  return exitCode === 0
+    ? undefined
+    : (String.split(String.trim(error), "\n").at(-1) ?? `exit ${exitCode}`);
 }
 
 async function addPackages(trees: Trees, commit: Commit): Promise<string | undefined> {
   const root = join(trees.to, commit.prefix);
   const dirs = packageDirs(root, commit.prefix);
   const changed =
-    LOCKFILES.some((file) => existsSync(join(root, file))) &&
+    Array.some(LOCKFILES, (file) => existsSync(join(root, file))) &&
     git(
       join(trees.from, commit.prefix),
       "diff",
@@ -176,7 +183,7 @@ export async function checkoutBaseline(commit: Commit): Promise<Result.Result<Ba
   const { topLevel, prefix } = commit;
   const parent = realpathSync(mkdtempSync(join(tmpdir(), "starship-since-")));
   const tree = join(parent, "tree");
-  const listeners = STOPS.map(({ signal, exitCode }) => ({
+  const listeners = Array.map(STOPS, ({ signal, exitCode }) => ({
     signal,
     listener: (): void => {
       dispose();
@@ -204,7 +211,7 @@ export async function checkoutBaseline(commit: Commit): Promise<Result.Result<Ba
   } catch (error) {
     dispose();
     return Result.fail(
-      `cannot prepare ${commit.short}: ${error instanceof Error ? error.message : String(error)}`,
+      `cannot prepare ${commit.short}: ${error instanceof Error ? error.message : globalThis.String(error)}`,
     );
   }
 }

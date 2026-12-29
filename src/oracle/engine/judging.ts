@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import {
   blockedOr,
   blockersOf,
@@ -90,7 +91,7 @@ export const createJudge = (input: JudgeInput): Judge => {
   };
 
   const runAloneOnce = (step: Step, { isExclusive }: Judged): Promise<FinishedCopy> => {
-    const key = `${isExclusive}\0${step.file}\0${step.select?.join("\0") ?? ""}`;
+    const key = `${isExclusive}\0${step.file}\0${step.select === null ? "" : Array.join(step.select, "\0")}`;
     const running = alone.get(key) ?? runAlone(step, isExclusive);
     alone.set(key, running);
     return running;
@@ -121,19 +122,16 @@ export const createJudge = (input: JudgeInput): Judge => {
   };
 
   const testsIn = (file: string): ReadonlyArray<string> =>
-    input
-      .evidence()
-      .ofFile(file)
-      .tests.map(({ key }) => key);
+    Array.map(input.evidence().ofFile(file).tests, ({ key }) => key);
 
   const stepsOf = ({ targets }: Judged): ReadonlyArray<Step> =>
-    targets.oracleTargets.flatMap((file) => {
+    Array.flatMap(targets.oracleTargets, (file) => {
       const chunks = judgeSequence({
         tests: input.evidence().ofFile(file).tests,
-        reaching: targets.oracleKeys.filter((key) => fileOf(key) === file),
+        reaching: Array.filter(targets.oracleKeys, (key) => fileOf(key) === file),
         background: targets.oracleKeys.includes(backgroundOf(file)),
       });
-      return (chunks ?? [null]).map((select) => ({ file, select }));
+      return Array.map(chunks ?? [null], (select) => ({ file, select }));
     });
 
   const widerStep = async (judged: Judged, file: string): Promise<Step> => {
@@ -141,7 +139,10 @@ export const createJudge = (input: JudgeInput): Judge => {
     const whole: Step = { file, select: null };
     const keys = testsIn(file);
     const reaching = new Set(targets.oracleKeys);
-    const start = keys.findIndex((key) => reaching.has(key));
+    const start = Option.getOrElse(
+      Array.findFirstIndex(keys, (key) => reaching.has(key)),
+      () => -1,
+    );
     if (start <= 0 || reaching.has(backgroundOf(file))) {
       return whole;
     }
@@ -149,24 +150,31 @@ export const createJudge = (input: JudgeInput): Judge => {
     const { unit } = await runAloneOnce(step, judged);
     const evidence = input.evidence();
     return passesAlone(evidence, unit) &&
-      step.select.every((key) => sameTest(unit, evidence.first, key))
+      Array.every(step.select, (key) => sameTest(unit, evidence.first, key))
       ? step
       : whole;
   };
 
   const cutOf = ({ targets }: Judged, steps: ReadonlyArray<Step>, at: number): MutantCut => {
-    const reaching = targets.oracleKeys.filter((key) => key !== backgroundOf(fileOf(key)));
-    const ran = steps
-      .slice(0, at)
-      .reduce((sum, { file, select }) => sum + (select ?? testsIn(file)).length, 0);
+    const reaching = Array.filter(targets.oracleKeys, (key) => key !== backgroundOf(fileOf(key)));
+    const ran = Array.reduce(
+      steps.slice(0, at),
+      0,
+      (sum, { file, select }) => sum + (select ?? testsIn(file)).length,
+    );
     const count = { ran: Math.min(ran, reaching.length), of: reaching.length };
     const { file = "", select = null } = steps[at] ?? {};
     const next = (select ?? testsIn(file))[0];
     if (next === undefined) {
       return { ...count, next: relative(file) };
     }
-    const names = next.split(" > ").slice(1);
-    return { ...count, next: [relative(file), ...names].join(" > "), file: relative(file), names };
+    const names = String.split(next, " > ").slice(1);
+    return {
+      ...count,
+      next: Array.join([relative(file), ...names], " > "),
+      file: relative(file),
+      names,
+    };
   };
 
   const judgementOf = (judged: Judged, units: ReadonlyArray<Unit>) =>
@@ -202,15 +210,15 @@ export const createJudge = (input: JudgeInput): Judge => {
     steps: ReadonlyArray<Step>,
   ): Promise<ReadonlyArray<FinishedCopy>> => {
     const start = (step: Step) => startCopy(judged, step, !isExhaustive);
-    const first = steps.slice(0, 1).map(start);
+    const first = Array.map(steps.slice(0, 1), start);
     if (!judged.wasCut) {
       const copy = await first[0]?.done;
       if (copy !== undefined && endsJudging(copy)) {
         return [copy];
       }
     }
-    const running = [...first, ...steps.slice(1).map(start)];
-    const cancelAfter = running.map(async ({ done }, at) => {
+    const running = [...first, ...Array.map(steps.slice(1), start)];
+    const cancelAfter = Array.map(running, async ({ done }, at) => {
       const copy = await done;
       if (copy !== undefined && endsJudging(copy)) {
         for (const { cancel } of running.slice(at + 1)) {
@@ -245,9 +253,9 @@ export const createJudge = (input: JudgeInput): Judge => {
     const evidence = input.evidence();
     const { baseline, failingLaws, fileWork } = evidence;
     const { units, overBudget } = await countedCopies(
-      copies.map(({ unit }) => ({ file: unit.file, unit })),
+      Array.map(copies, ({ unit }) => ({ file: unit.file, unit })),
       {
-        budget: workBudget(judged.targets.oracleTargets.map((file) => fileWork.get(file))),
+        budget: workBudget(Array.map(judged.targets.oracleTargets, (file) => fileWork.get(file))),
         work: baseline.work,
         failingLaws,
         kills: (unit) => kills(evidence, unit),
@@ -267,7 +275,7 @@ export const createJudge = (input: JudgeInput): Judge => {
       !passesAlone(evidence, (await runAloneOnce(step, judged)).unit)
     ) {
       const wider = await Promise.all(
-        judged.targets.oracleTargets.map((file) => widerStep(judged, file)),
+        Array.map(judged.targets.oracleTargets, (file) => widerStep(judged, file)),
       );
       await judgeByCopies(judged, wider, true);
       return;
@@ -276,12 +284,12 @@ export const createJudge = (input: JudgeInput): Judge => {
   };
 
   const runInOrderTwice = async (targets: ReadonlyArray<string>): Promise<void> => {
-    const differing = targets.flatMap((target) => {
+    const differing = Array.flatMap(targets, (target) => {
       const file = files.get(target);
       return file?.differsInCalls() === true ? [file] : [];
     });
     if (differing.length > 0) {
-      await Promise.all(differing.map((file) => file.runInOrderTwice()));
+      await Promise.all(Array.map(differing, (file) => file.runInOrderTwice()));
       input.readAgain();
     }
   };
@@ -290,7 +298,9 @@ export const createJudge = (input: JudgeInput): Judge => {
     const table = files.get(file)?.cases()?.table;
     const key = table?.tests[table.testOf[rejection.place] ?? -1];
     const { unit } = files.get(file)?.runs()[1] ?? {};
-    const test = unit?.tests?.find((each) => each.key === key);
+    const test = Option.getOrUndefined(
+      Array.findFirst(unit?.tests ?? [], (each) => each.key === key),
+    );
     if (key === undefined || test === undefined) {
       return undefined;
     }
@@ -327,7 +337,7 @@ export const createJudge = (input: JudgeInput): Judge => {
     const { mutant, owners, targets } = judged;
     const { unmutated, valueChanges, baseline } = input.evidence();
     const unmutatedUnits = (): ReadonlyArray<Unit> =>
-      targets.oracleTargets.flatMap((file) => {
+      Array.flatMap(targets.oracleTargets, (file) => {
         const run = unmutated.get(file);
         return run === undefined ? [] : [{ ...run, seconds: 0 }];
       });
@@ -352,17 +362,25 @@ export const createJudge = (input: JudgeInput): Judge => {
       targets: targetsOf(mutant, input.evidence().baseline, owners, input.oracleFiles),
     };
     const steps = isUnchanged
-      ? targets.oracleTargets.map((file) => ({ file, select: null }))
+      ? Array.map(targets.oracleTargets, (file) => ({ file, select: null }))
       : stepsOf(exact);
     await judgeByCopies(exact, steps, isUnchanged);
   };
 
   const steady = async ({ oracleKeys }: Targets): Promise<void> => {
     const { nondeterministic } = input.evidence().baseline;
-    const unsteady = new Set(oracleKeys.filter((key) => nondeterministic.has(key)).map(fileOf));
+    const unsteady = new Set(
+      Array.map(
+        Array.filter(oracleKeys, (key) => nondeterministic.has(key)),
+        fileOf,
+      ),
+    );
     if (unsteady.size > 0) {
-      const varying = [...unsteady].flatMap((file) => files.get(file) ?? []);
-      await Promise.all(varying.map((file) => file.runAgainAlone()));
+      const varying = Array.flatMap([...unsteady], (file) => {
+        const found = files.get(file);
+        return found === undefined ? [] : [found];
+      });
+      await Promise.all(Array.map(varying, (file) => file.runAgainAlone()));
       input.readAgain();
     }
   };
@@ -371,7 +389,7 @@ export const createJudge = (input: JudgeInput): Judge => {
     await steady(judged.targets);
     const { baseline } = input.evidence();
     const targets = targetsOf(judged.mutant, baseline, judged.owners, input.oracleFiles);
-    if (targets.oracleKeys.every((key) => baseline.leftOut.has(key))) {
+    if (Array.every(targets.oracleKeys, (key) => baseline.leftOut.has(key))) {
       input.onResult(result);
       return;
     }

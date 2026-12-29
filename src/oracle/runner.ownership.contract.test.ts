@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -78,7 +79,12 @@ describe("starship oracle mutates the owned call tree across files", () => {
       expect(result.exitCode).toBe(1);
       expect(report?.sources).toEqual(["src/bounds.ts", "src/clamp.ts"]);
       expect(
-        report?.gaps.map((gap) => [gap.source, gap.outcome, gap.original, gap.replacement]),
+        Array.map(report?.gaps ?? [], (gap) => [
+          gap.source,
+          gap.outcome,
+          gap.original,
+          gap.replacement,
+        ]),
       ).toContainEqual(["src/bounds.ts", "survived", "<", "<="]);
       expect(report?.unowned).toBe(0);
     },
@@ -276,7 +282,7 @@ describe("--strict-ownership", () => {
       expect(strict.exitCode).toBe(1);
       expect(strict.packages[0]?.status).toBe("failed");
       expect(strict.packages[0]?.unowned).toBe(report?.unowned);
-      expect(strict.packages[0]?.problems.join("\n")).toContain(
+      expect(Array.join(strict.packages[0]?.problems ?? [], "\n")).toContain(
         `--strict-ownership: ${report?.unowned ?? 0} mutant(s)`,
       );
     },
@@ -289,14 +295,16 @@ describe("--strict-ownership", () => {
       const root = scratch.make();
       const pkg = partlyOwned(root);
       writeFiles(root, {
-        "mutants/orphan.json": JSON.stringify({
-          id: "double-to-triple",
-          source: "src/orphan.ts",
-          find: "value * 2",
-          replace: "value * 3",
-          intent: "triple instead of double",
-          author: "fixture",
-        }),
+        "mutants/orphan.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            id: "double-to-triple",
+            source: "src/orphan.ts",
+            find: "value * 2",
+            replace: "value * 3",
+            intent: "triple instead of double",
+            author: "fixture",
+          }),
+        ),
       });
       const result = await run(root, {
         cwd: pkg,
@@ -304,10 +312,9 @@ describe("--strict-ownership", () => {
         authored: join(root, "mutants"),
       });
       expect(result.exitCode).toBe(1);
-      expect(result.packages[0]?.gaps.map((gap) => [gap.id, gap.outcome])).toContainEqual([
-        "authored:double-to-triple",
-        "unowned",
-      ]);
+      expect(
+        Array.map(result.packages[0]?.gaps ?? [], (gap) => [gap.id, gap.outcome]),
+      ).toContainEqual(["authored:double-to-triple", "unowned"]);
     },
     E2E_TIMEOUT_MS,
   );
@@ -348,7 +355,11 @@ function strictRun(
   return run(root, {
     cwd: pkg,
     io: output.io,
-    fake: { results: JSON.stringify(report) },
+    fake: {
+      results: Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(report),
+      ),
+    },
     strictPackages,
     strictOwnership,
   }).then((result) => ({
@@ -378,7 +389,7 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
       unownedFunctions: ["src/adult.ts#isSenior"],
       gaps: [],
     });
-    expect(strict.report?.problems.join("\n")).toContain(
+    expect(Array.join(strict.report?.problems ?? [], "\n")).toContain(
       "strict ownership (Starship.oracle strict in starship.config.ts): 2 mutant(s) in functions no oracle owns: src/adult.ts#isSenior",
     );
     expect(strict.stdout).toContain(
@@ -406,7 +417,7 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
       everything,
     );
     expect(survived.exitCode).toBe(1);
-    expect(survived.report?.gaps.map((gap) => gap.id)).toEqual(["http.ts:M2"]);
+    expect(Array.map(survived.report?.gaps ?? [], (gap) => gap.id)).toEqual(["http.ts:M2"]);
   });
 
   test("leaves a package no rule selects lenient, and lets --strict-ownership add every package", async () => {
@@ -425,7 +436,9 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
     const flagged = await strictRun(root, pkg, OWNED_AND_ORPHANED, other, true);
     expect(flagged.exitCode).toBe(1);
     expect(flagged.report).toMatchObject({ strictOwnership: true, strictExclude: [], unowned: 4 });
-    expect(flagged.report?.problems.join("\n")).toContain("--strict-ownership: 4 mutant(s)");
+    expect(Array.join(flagged.report?.problems ?? [], "\n")).toContain(
+      "--strict-ownership: 4 mutant(s)",
+    );
   });
 });
 
@@ -448,7 +461,9 @@ describe("strict ownership of a package with no oracle files", () => {
     const json = capture();
     const result = await run(root, { cwd: pkg, io: json.io, json: true, strictPackages });
     expect(result.exitCode).toBe(1);
-    const parsed: unknown = JSON.parse(json.stdout());
+    const parsed: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json.stdout()),
+    );
     expect(parsed).toMatchObject({
       exitCode: 1,
       packages: [
@@ -491,7 +506,7 @@ describe("strict ownership of a package with no oracle files", () => {
     );
     for (const report of [packages[0], owned.report]) {
       expect(report?.status).toBe("failed");
-      const problems = report?.problems.join("\n");
+      const problems = Array.join(report?.problems ?? [], "\n");
       expect(problems).toContain("to the waiveOwnership of a temporary sunsets.yaml entry");
       expect(problems).not.toContain("the rule's exclude");
     }
@@ -595,7 +610,7 @@ describe("starship oracle mutates production files only", () => {
     const result = await strictRun(root, pkg, killed, new Map());
     expect(result.exitCode).toBe(0);
     expect(result.report?.sources).toEqual(["src/adult.ts"]);
-    expect(checksAsked(pkg)[0]?.args.join("\n")).not.toContain("ages.testkit.ts");
+    expect(Array.join(checksAsked(pkg)[0]?.args ?? [], "\n")).not.toContain("ages.testkit.ts");
   });
 });
 

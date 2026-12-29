@@ -1,13 +1,21 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "./strict.base.json",
+  "extends": "./effect.hybrid.json",
   "compilerOptions": {
     "plugins": [
       {
         "name": "@effect/language-service",
-        "ignoreEffectSuggestionsInTscExitCode": false,
         "diagnosticSeverity": {
-          "unstableApiUsage": "off"
+          "asyncFunction": "error",
+          "cryptoRandomUUID": "error",
+          "globalConsole": "error",
+          "globalDate": "error",
+          "globalFetch": "error",
+          "globalRandom": "error",
+          "globalTimers": "error",
+          "newPromise": "error",
+          "nodeBuiltinImport": "error",
+          "processEnv": "error"
         }
       }
     ]

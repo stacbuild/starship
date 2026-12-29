@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage, matchGlobWithin } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
@@ -22,11 +22,11 @@ import { reachesShell } from "./shell-signals.ts";
 const PureModulesOptions = Schema.Struct({
   ...ScopeFields,
   databasePackage: Schema.optionalKey(Schema.String),
-  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
-  httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  ormPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  httpPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
-  browserPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  browserPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   ...GuardsField,
 });
 
@@ -51,7 +51,7 @@ function inScope(options: PureModulesOptions, { workspace, rel }: Omit<ShellFile
     case "ui":
       return (
         options.checkUiBrowserPureModules !== false ||
-        (workspace.uiServerPaths ?? []).some((path) =>
+        Array.some(workspace.uiServerPaths ?? [], (path) =>
           matchGlobWithin(path, packageRelative(workspace, rel)),
         )
       );
@@ -72,9 +72,9 @@ function shellFile(filename: string, options: PureModulesOptions): ShellFile | u
 }
 
 function nameList(names: ReadonlyArray<string>): string {
-  const listed = names.slice(0, MAX_LISTED_NAMES).map((name) => `\`${name}\``);
+  const listed = Array.map(names.slice(0, MAX_LISTED_NAMES), (name) => `\`${name}\``);
   const more = names.length - MAX_LISTED_NAMES;
-  return [...listed, ...(more > 0 ? [`and ${more} more`] : [])].join(", ");
+  return Array.join([...listed, ...(more > 0 ? [`and ${more} more`] : [])], ", ");
 }
 
 export const noPureModulesInShell: RuleDefinition = {
@@ -118,9 +118,9 @@ export const noPureModulesInShell: RuleDefinition = {
       root: sets.root,
       sets,
       workspace,
-      kinds: new Map(sets.workspaces.map(({ name, kind }) => [name, kind])),
+      kinds: new Map(Array.map(sets.workspaces, ({ name, kind }) => [name, kind])),
       uiLibraries: new Set(
-        sets.workspaces.flatMap(({ name, uiLibrary }) => (uiLibrary === true ? [name] : [])),
+        Array.flatMap(sets.workspaces, ({ name, uiLibrary }) => (uiLibrary === true ? [name] : [])),
       ),
       packages: sets.packages ?? [],
       browserPackages: sets.browserPackages ?? [],
@@ -133,7 +133,7 @@ export const noPureModulesInShell: RuleDefinition = {
         if (first === undefined || reachesShell(program, search)) {
           return;
         }
-        const names = nameList(functions.map(({ name }) => name));
+        const names = nameList(Array.map(functions, ({ name }) => name));
         const detail = `${rel} is a pure module in ${describeWorkspace(workspace)}: it exports ${names} and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.`;
         context.report({
           node: first.node,

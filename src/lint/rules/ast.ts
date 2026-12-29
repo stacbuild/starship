@@ -1,3 +1,4 @@
+import { Function } from "effect";
 export type SourcePosition = {
   readonly line: number;
   readonly column: number;
@@ -219,15 +220,16 @@ export function moduleSourceListeners(
   };
 }
 
-export function withCallListener(
-  listeners: ModuleSourceListeners,
-  onCall: RuleListener,
-): ModuleSourceListeners {
-  return {
+export const withCallListener: {
+  (onCall: RuleListener): (listeners: ModuleSourceListeners) => ModuleSourceListeners;
+  (listeners: ModuleSourceListeners, onCall: RuleListener): ModuleSourceListeners;
+} = Function.dual(
+  2,
+  (listeners: ModuleSourceListeners, onCall: RuleListener): ModuleSourceListeners => ({
     ...listeners,
     CallExpression(node) {
       listeners.CallExpression(node);
       onCall(node);
     },
-  };
-}
+  }),
+);

@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, unwrapTypeWrappers } from "./ast.ts";
 import { childNodes, FUNCTION_TYPES, isAstNode } from "./branches.ts";
@@ -61,7 +62,7 @@ function callRendersJsx(call: AstNode, search: Search): boolean {
   return name === PORTAL
     ? rendersJsx(first, search)
     : callee?.type === "Identifier" &&
-        (search.locals.get(callee.name ?? "") ?? []).some((value) => {
+        Array.some(search.locals.get(callee.name ?? "") ?? [], (value) => {
           const local = unwrapTypeWrappers(value);
           return (
             local !== undefined && FUNCTION_TYPES.has(local.type) && functionRenders(local, search)
@@ -80,13 +81,18 @@ function rendersJsx(value: AstNode | null | undefined, search: Search): boolean 
     case "JSXFragment":
       return true;
     case "ConditionalExpression":
-      return childNodes(node).some((child) => child !== node.test && rendersJsx(child, inner));
+      return Array.some(
+        childNodes(node),
+        (child) => child !== node.test && rendersJsx(child, inner),
+      );
     case "LogicalExpression":
       return rendersJsx(node.left, inner) || rendersJsx(node.right, inner);
     case "ArrayExpression":
-      return (node.elements ?? []).some((element) => rendersJsx(element, inner));
+      return Array.some(node.elements ?? [], (element) => rendersJsx(element, inner));
     case "Identifier":
-      return (search.locals.get(node.name ?? "") ?? []).some((local) => rendersJsx(local, inner));
+      return Array.some(search.locals.get(node.name ?? "") ?? [], (local) =>
+        rendersJsx(local, inner),
+      );
     case "CallExpression":
       return callRendersJsx(node, inner);
     default:
@@ -106,7 +112,10 @@ function functionRenders(fn: AstNode, search: Search): boolean {
   const body = isAstNode(fn.body) ? fn.body : undefined;
   return body !== undefined && body.type !== "BlockStatement"
     ? rendersJsx(body, inner)
-    : nodes.some((node) => node.type === "ReturnStatement" && rendersJsx(node.argument, inner));
+    : Array.some(
+        nodes,
+        (node) => node.type === "ReturnStatement" && rendersJsx(node.argument, inner),
+      );
 }
 
 export const returnsJsx = (fn: AstNode): boolean =>

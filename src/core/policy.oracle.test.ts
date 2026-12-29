@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { CORE_RULE_META } from "./diagnostics.ts";
 import type { CoreRuleId, DependencyField, PolicyEdge } from "./diagnostics.ts";
 import { matchGlob, matchGlobWithin, pathSegments } from "./glob.ts";
@@ -43,25 +43,26 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const referenceSegments = (path: string): ReadonlyArray<string> =>
-  path.split(/[\\/]/).filter((segment) => segment !== "" && segment !== ".");
+  Array.filter(String.split(path, /[\\/]/), (segment) => segment !== "" && segment !== ".");
 
 const referenceGlob = (pattern: string, path: string): boolean => {
-  const source = referenceSegments(pattern)
-    .map((segment) =>
+  const source = Array.join(
+    Array.map(referenceSegments(pattern), (segment) =>
       segment === "**"
         ? "(?:/[^/]+)*"
-        : `/${segment
-            .replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`)
-            .replaceAll("*", "[^/]*")
-            .replaceAll("?", "[^/]")}`,
-    )
-    .join("");
-  const subject = referenceSegments(path)
-    .map((segment) => `/${segment}`)
-    .join("");
+        : `/${String.replaceAll("?", "[^/]")(String.replaceAll("*", "[^/]*")(String.replaceAll(/[.+^${}()|[\]\\]/g, globalThis.String.raw`\$&`)(segment)))}`,
+    ),
+    "",
+  );
+  const subject = Array.join(
+    Array.map(referenceSegments(path), (segment) => `/${segment}`),
+    "",
+  );
   return new RegExp(`^${source}$`).test(subject);
 };
 
@@ -110,8 +111,8 @@ const summarize = (value: unknown, mentions: ReadonlyArray<string>): FindingSumm
   const { detail, ...rest } = decoded.success;
   return {
     ...rest,
-    missing: mentions.filter((mention) => !detail.includes(mention)),
-    clean: !detail.includes("undefined") && !detail.includes("\n"),
+    missing: Array.filter(mentions, (mention) => !String.includes(mention)(detail)),
+    clean: !String.includes("undefined")(detail) && !String.includes("\n")(detail),
   };
 };
 
@@ -126,7 +127,7 @@ const judged = (
 ): ReadonlyArray<FindingSummary> | "malformed" => {
   const decoded = Schema.decodeUnknownResult(UnknownList)(value);
   return Result.isSuccess(decoded)
-    ? decoded.success.map((item, index) => summarize(item, expected[index]?.mentions ?? []))
+    ? Array.map(decoded.success, (item, index) => summarize(item, expected[index]?.mentions ?? []))
     : "malformed";
 };
 
@@ -136,20 +137,26 @@ const coreFinding = (
   extra: { readonly file?: string; readonly edge?: PolicyEdge } = {},
 ): ExpectedFinding => ({ finding: { rule, meta: CORE_RULE_META[rule], ...extra }, mentions });
 
-const roundTrip = (policy: CompiledPolicy): CompiledPolicy =>
-  Schema.decodeSync(Schema.fromJsonString(CompiledPolicy))(JSON.stringify(policy));
+const roundTrip = (policy: CompiledPolicy): CompiledPolicy => {
+  const codec = Schema.fromJsonString(CompiledPolicy);
+  const encoded = Result.getOrThrow(Schema.encodeResult(codec)(policy));
+  return Result.getOrThrow(Schema.decodeResult(codec)(encoded));
+};
 
 const GLOB_LAW = {
-  statement: [
-    "A glob matches a path exactly when its segments match the path's segments.",
-    "- Both split on slashes and backslashes, and drop empty and single-dot segments.",
-    "- A star matches any run of characters within one segment.",
-    "- A question mark matches one character.",
-    "- A double star matches zero or more whole segments.",
-    "- Every other character matches itself.",
-    "A glob holds a path when the glob, extended by a double-star segment, matches the path.",
-    "Splitting a path returns exactly these segments.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A glob matches a path exactly when its segments match the path's segments.",
+      "- Both split on slashes and backslashes, and drop empty and single-dot segments.",
+      "- A star matches any run of characters within one segment.",
+      "- A question mark matches one character.",
+      "- A double star matches zero or more whole segments.",
+      "- Every other character matches itself.",
+      "A glob holds a path when the glob, extended by a double-star segment, matches the path.",
+      "Splitting a path returns exactly these segments.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.1 (globs and ui.serverPaths), approved for SV1: a pure, dependency-free matcher.",
   limits:
@@ -171,12 +178,12 @@ type GlobHistory = {
 
 const styled = (segments: ReadonlyArray<string>, style: PathStyle): string =>
   style === "dot"
-    ? `./${segments.join("/")}`
+    ? `./${Array.join(segments, "/")}`
     : style === "trailing"
-      ? `${segments.join("/")}/`
+      ? `${Array.join(segments, "/")}/`
       : style === "backslash"
-        ? segments.join("\\")
-        : segments.join("/");
+        ? Array.join(segments, "\\")
+        : Array.join(segments, "/");
 
 const styleArbitrary: fc.Arbitrary<PathStyle> = fc.constantFrom(
   "plain",
@@ -330,10 +337,13 @@ oracleProperty({
       const span = history.path.length - (history.pattern.length - 1);
       hit.push(...(span === 0 ? [STATE_SPAN_ZERO] : span > 1 ? [STATE_SPAN_MANY] : []));
     }
-    if (expected.exact && history.pattern.some((token) => token.includes("*") && token !== "**")) {
+    if (
+      expected.exact &&
+      Array.some(history.pattern, (token) => String.includes("*")(token) && token !== "**")
+    ) {
       hit.push(STATE_STAR);
     }
-    if (expected.exact && history.pattern.some((token) => token.includes("?"))) {
+    if (expected.exact && Array.some(history.pattern, (token) => String.includes("?")(token))) {
       hit.push(STATE_QUESTION);
     }
     if (!expected.exact && history.pattern.includes("a.ts") && history.path.includes("axts")) {
@@ -353,7 +363,7 @@ oracleProperty({
       law: "matchGlob",
       history: { constructed: "a.ts does not match axts" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "exact" ? { ...observation, value: true } : observation,
         ),
     },
@@ -361,15 +371,18 @@ oracleProperty({
 });
 
 const ZONE_LAW = {
-  statement: [
-    "A file belongs to the first zone with a path that holds it.",
-    "- A file outside every zone may import any file.",
-    "- Files of one zone may import each other.",
-    "- A zone may import a file outside every zone, unless it forbids external files.",
-    "- A zone may import another zone, unless it denies that zone or its allow list omits it.",
-    "Any other import is an import-zone finding.",
-    "The finding names both files and carries the rule's metadata.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A file belongs to the first zone with a path that holds it.",
+      "- A file outside every zone may import any file.",
+      "- Files of one zone may import each other.",
+      "- A zone may import a file outside every zone, unless it forbids external files.",
+      "- A zone may import another zone, unless it denies that zone or its allow list omits it.",
+      "Any other import is an import-zone finding.",
+      "The finding names both files and carries the rule's metadata.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.1 (ui zones), approved for SV1 as intra-package import-zones.",
   limits:
@@ -400,14 +413,16 @@ const zoneFile = (zone: number | null, deep: boolean): ReadonlyArray<string> =>
   zone === null ? ["lib", "f.ts"] : ["src", zoneName(zone), ...(deep ? ["deep"] : []), "f.ts"];
 
 const zonesOf = (history: ZoneHistory): ReadonlyArray<ZoneRule> =>
-  history.zones.map((zone, index) => {
+  Array.map(history.zones, (zone, index) => {
     const base: ZoneRule = {
       name: zoneName(index),
       paths: [`src/${zoneName(index)}`],
-      denyZones: zone.denyZones.map(zoneName),
+      denyZones: Array.map(zone.denyZones, zoneName),
     };
     const allow: ZoneRule =
-      zone.allowZones === null ? base : { ...base, allowZones: zone.allowZones.map(zoneName) };
+      zone.allowZones === null
+        ? base
+        : { ...base, allowZones: Array.map(zone.allowZones, zoneName) };
     return zone.allowExternal === null ? allow : { ...allow, allowExternal: zone.allowExternal };
   });
 
@@ -420,7 +435,7 @@ type ZoneFiles = {
 
 const zoneQueryFiles = (query: ZoneQuery): ZoneFiles => ({
   from: styled(zoneFile(query.from, false), query.fromStyle),
-  to: zoneFile(query.to, query.deep).join("/"),
+  to: Array.join(zoneFile(query.to, query.deep), "/"),
 });
 
 const STATE_ZONE_DENY = "zone-denies-zone";
@@ -534,7 +549,7 @@ oracleProperty({
     ],
   },
   model: (history: ZoneHistory): ReadonlyArray<ExpectedFinding | undefined> =>
-    history.queries.map((query) => {
+    Array.map(history.queries, (query) => {
       const files = zoneQueryFiles(query);
       return ZONE_BLOCKED.has(zoneVerdict(history, query))
         ? coreFinding("starship/import-zone", [
@@ -548,7 +563,7 @@ oracleProperty({
     const zones = zonesOf(history);
     observe(
       "zones",
-      history.queries.map((query) => {
+      Array.map(history.queries, (query) => {
         const files = zoneQueryFiles(query);
         return attempt(() => evaluateZoneImport(zones, files.from, files.to));
       }),
@@ -559,16 +574,16 @@ oracleProperty({
       "zones",
       "zone verdicts",
       judged(observed(observations, "zones")?.value, expected),
-      expected.map(owed),
+      Array.map(expected, owed),
     ) ?? pass,
-  reached: (history) => history.queries.map((query) => zoneVerdict(history, query)),
+  reached: (history) => Array.map(history.queries, (query) => zoneVerdict(history, query)),
   calibrations: [
     {
       name: "allowing an import into a denied zone fails",
       law: "zone verdicts",
       history: { constructed: "every zone verdict in one package" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "zones" ? { ...observation, value: [undefined] } : observation,
         ),
     },
@@ -576,14 +591,17 @@ oracleProperty({
 });
 
 const ALLOWED_LAW = {
-  statement: [
-    "A workspace that declares no allowed paths accepts every file.",
-    "Every workspace accepts its test files.",
-    "A workspace with allowed paths accepts any other file exactly when one path holds it.",
-    "- A path names a file, a directory, or a glob of either.",
-    "- A file outside them becomes an allowed-paths finding with that rule's metadata.",
-    "- The finding names the file, the workspace, and the allowed paths joined by commas.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A workspace that declares no allowed paths accepts every file.",
+      "Every workspace accepts its test files.",
+      "A workspace with allowed paths accepts any other file exactly when one path holds it.",
+      "- A path names a file, a directory, or a glob of either.",
+      "- A file outside them becomes an allowed-paths finding with that rule's metadata.",
+      "- The finding names the file, the workspace, and the allowed paths joined by commas.",
+    ],
+    "\n",
+  ),
   authority:
     "Track E F0 brief: allowedPaths on any workspace entry, enforced on every linted file by starship/allowed-paths.",
   limits:
@@ -625,13 +643,13 @@ const STATE_ALLOWED_OUTSIDE = "file-outside-allowed-paths";
 const allowedPathsOf = (history: AllowedHistory): ReadonlyArray<string> | undefined =>
   history.declared === null
     ? undefined
-    : history.declared.map((index) => ALLOWED_POOL[index] ?? "");
+    : Array.map(history.declared, (index) => ALLOWED_POOL[index] ?? "");
 
 const allowedFileOf = (query: AllowedQuery): string =>
   styled(ALLOWED_FILES[query.file] ?? [], query.style);
 
 const allowedHolder = (paths: ReadonlyArray<string>, file: string): string | undefined =>
-  paths.find((path) => referenceGlob(`${path}/**`, file));
+  Option.getOrUndefined(Array.findFirst(paths, (path) => referenceGlob(`${path}/**`, file)));
 
 const allowedVerdict = (history: AllowedHistory, query: AllowedQuery): string => {
   const paths = allowedPathsOf(history);
@@ -642,9 +660,9 @@ const allowedVerdict = (history: AllowedHistory, query: AllowedQuery): string =>
   if (holder === undefined) {
     return query.isTest ? STATE_ALLOWED_TEST : STATE_ALLOWED_OUTSIDE;
   }
-  return holder.includes("*")
+  return String.includes("*")(holder)
     ? STATE_ALLOWED_GLOB
-    : holder.endsWith(".ts")
+    : String.endsWith(".ts")(holder)
       ? STATE_ALLOWED_FILE
       : STATE_ALLOWED_DIRECTORY;
 };
@@ -714,12 +732,12 @@ oracleProperty({
     ],
   },
   model: (history: AllowedHistory): ReadonlyArray<ExpectedFinding | undefined> =>
-    history.queries.map((query) =>
+    Array.map(history.queries, (query) =>
       allowedVerdict(history, query) === STATE_ALLOWED_OUTSIDE
         ? coreFinding("starship/allowed-paths", [
             allowedFileOf(query),
             ALLOWED_WORKSPACE,
-            (allowedPathsOf(history) ?? []).join(", "),
+            Array.join(allowedPathsOf(history) ?? [], ", "),
           ])
         : undefined,
     ),
@@ -731,7 +749,7 @@ oracleProperty({
         : { name: ALLOWED_WORKSPACE, allowedPaths: paths };
     observe(
       "paths",
-      history.queries.map((query) =>
+      Array.map(history.queries, (query) =>
         attempt(() =>
           evaluateAllowedPath(workspace, {
             fileRelative: allowedFileOf(query),
@@ -746,16 +764,16 @@ oracleProperty({
       "paths",
       "allowed-path verdicts",
       judged(observed(observations, "paths")?.value, expected),
-      expected.map(owed),
+      Array.map(expected, owed),
     ) ?? pass,
-  reached: (history) => history.queries.map((query) => allowedVerdict(history, query)),
+  reached: (history) => Array.map(history.queries, (query) => allowedVerdict(history, query)),
   calibrations: [
     {
       name: "allowing a file outside the allowed paths fails",
       law: "allowed-path verdicts",
       history: { constructed: "every allowed-path verdict in one workspace" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "paths"
             ? { ...observation, value: [undefined, undefined, undefined, undefined, undefined] }
             : observation,
@@ -942,7 +960,7 @@ const denyOf = (plan: DenyPlan): CustomRule["deny"] => {
   if (!("list" in plan)) {
     return denyItemOf(plan);
   }
-  return [denyItemOf(plan.list.first), ...plan.list.rest.map(denyItemOf)];
+  return [denyItemOf(plan.list.first), ...Array.map(plan.list.rest, denyItemOf)];
 };
 
 const ruleOf = (plan: RulePlan, index: number): CustomRule => {
@@ -971,15 +989,18 @@ const wildcard = (pattern: string, name: string): boolean => {
   if (pattern === "") {
     return name === "";
   }
-  const [head, rest] = [pattern.charAt(0), pattern.slice(1)];
+  const [head, rest] = [Option.getOrUndefined(String.charAt(0)(pattern)), String.slice(1)(pattern)];
   return head === "*"
     ? wildcard(rest, name) ||
-        (name !== "" && name.charAt(0) !== "/" && wildcard(pattern, name.slice(1)))
-    : name.charAt(0) === head && wildcard(rest, name.slice(1));
+        (name !== "" &&
+          Option.getOrUndefined(String.charAt(0)(name)) !== "/" &&
+          wildcard(pattern, String.slice(1)(name)))
+    : Option.getOrUndefined(String.charAt(0)(name)) === head &&
+        wildcard(rest, String.slice(1)(name));
 };
 
 const modelDenies = (plan: DenyPlan, name: string, kind: Kind | undefined): boolean =>
-  ("list" in plan ? [plan.list.first, ...plan.list.rest] : [plan]).some((item) =>
+  Array.some("list" in plan ? [plan.list.first, ...plan.list.rest] : [plan], (item) =>
     "pattern" in item ? wildcard(item.pattern, name) : modelSelects(item, name, kind),
   );
 
@@ -996,7 +1017,7 @@ const modelWorkspaces = (
   members: ReadonlyArray<MemberPlan>,
   database: boolean,
 ): ReadonlyArray<ModelWorkspace> => [
-  ...members.map((member, index) => ({
+  ...Array.map(members, (member, index) => ({
     name: MEMBER_NAMES[index] ?? GHOST,
     kind: member.kind,
     db: member.db && database ? `slice${index}` : null,
@@ -1065,11 +1086,15 @@ const firstRule = (
   targetKind: Kind | undefined,
   dev: boolean,
 ): number =>
-  rules.findIndex(
-    (rule) =>
-      !(dev && rule.allowTests) &&
-      modelSelects(rule.from, from.name, from.kind) &&
-      modelDenies(rule.deny, target, targetKind),
+  Option.getOrElse(
+    Array.findFirstIndex(
+      rules,
+      (rule) =>
+        !(dev && rule.allowTests) &&
+        modelSelects(rule.from, from.name, from.kind) &&
+        modelDenies(rule.deny, target, targetKind),
+    ),
+    () => -1,
   );
 
 type DatabasePlan = {
@@ -1096,7 +1121,7 @@ const configOf = (
   hosts: ReadonlyArray<string>,
   rules: ReadonlyArray<RulePlan>,
 ): StarshipConfig => {
-  const entries: Array<[string, WorkspaceDecl]> = members.map((member, index) => {
+  const entries: Array<[string, WorkspaceDecl]> = Array.map(members, (member, index) => {
     const base: WorkspaceDecl =
       member.db && database !== null
         ? { kind: member.kind, db: `slice${index}` }
@@ -1113,9 +1138,9 @@ const configOf = (
     ];
   });
   const dbEntry: [string, WorkspaceDecl] = [DB_PACKAGE, { kind: "platform" }];
-  const packages = Object.fromEntries(database === null ? entries : [...entries, dbEntry]);
+  const packages = Record.fromEntries(database === null ? entries : [...entries, dbEntry]);
   const packs: Array<Pack> = [Starship.core(), Starship.effect({ hosts })];
-  const [first, ...rest] = rules.map(ruleOf);
+  const [first, ...rest] = Array.map(rules, ruleOf);
   return Starship.define({
     workspaces: { packages },
     packs: [
@@ -1130,7 +1155,7 @@ const discoveredOf = (
   members: ReadonlyArray<MemberPlan>,
   database: boolean,
 ): ReadonlyArray<DiscoveredWorkspaceSummary> => [
-  ...members.map((_member, index) => ({
+  ...Array.map(members, (_member, index) => ({
     name: MEMBER_NAMES[index] ?? GHOST,
     dir: `pkgs/p${index}`,
   })),
@@ -1141,7 +1166,7 @@ const waiverRecords = (
   waivers: ReadonlyArray<WaiverPlan>,
   edges: ReadonlyArray<{ readonly from: string; readonly target: string }>,
 ): ReadonlyArray<WaiverRecord> =>
-  waivers.flatMap((waiver) => {
+  Array.flatMap(waivers, (waiver) => {
     const edge = edges[waiver.query % Math.max(edges.length, 1)];
     if (edge === undefined) {
       return [];
@@ -1162,7 +1187,8 @@ const waivedBy = (
   from: string,
   target: string,
 ): boolean =>
-  records.some(
+  Array.some(
+    records,
     (record) =>
       record.status === "active" &&
       record.kind === kind &&
@@ -1171,20 +1197,23 @@ const waivedBy = (
   );
 
 const DEPENDENCY_LAW = {
-  statement: [
-    "A dependency gets the first that applies:",
-    "- tooling-no-prod-import: non-tooling needs tooling in production.",
-    "- domain-vendor-isolation: domain or vendor needs another.",
-    "- kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.",
-    "- kind-matrix: ui library needs a kind above shared.",
-    "- ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.",
-    "- db-owner-required: domain or vendor without a slice needs the database.",
-    "- wire-isolation: non-wire outside service, ui, and tooling needs a wire package.",
-    "- Custom rule denies it unless it allows dev edges.",
-    "Platform and shared allow their kind. Ui allows libraries.",
-    "Tooling and undeclared sources pass.",
-    "Only an exact active waiver hides a finding. JSON copies match.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A dependency gets the first that applies:",
+      "- tooling-no-prod-import: non-tooling needs tooling in production.",
+      "- domain-vendor-isolation: domain or vendor needs another.",
+      "- kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.",
+      "- kind-matrix: ui library needs a kind above shared.",
+      "- ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.",
+      "- db-owner-required: domain or vendor without a slice needs the database.",
+      "- wire-isolation: non-wire outside service, ui, and tooling needs a wire package.",
+      "- Custom rule denies it unless it allows dev edges.",
+      "Platform and shared allow their kind. Ui allows libraries.",
+      "Tooling and undeclared sources pass.",
+      "Only an exact active waiver hides a finding. JSON copies match.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, sections 1.1 (downward DAG, tooling dev-only) and 1.2 (core, database, effect, and rules packs; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds that only tooling depends on); starship#88 (wire isolation below service, ui, and tooling); starship#171 and GLOSSARY.md, UI library (ui packages that several apps share).",
   limits:
@@ -1213,7 +1242,7 @@ type DependencyOutcome = {
 const dependencyRecords = (history: DependencyHistory): ReadonlyArray<WaiverRecord> =>
   waiverRecords(
     history.waivers,
-    history.queries.map((query) => ({ from: query.from, target: query.to })),
+    Array.map(history.queries, (query) => ({ from: query.from, target: query.to })),
   );
 
 const expectedDependency = (
@@ -1221,8 +1250,12 @@ const expectedDependency = (
   query: DependencyQuery,
 ): DependencyOutcome => {
   const workspaces = modelWorkspaces(history.members, history.database);
-  const from = workspaces.find((workspace) => workspace.name === query.from);
-  const to = workspaces.find((workspace) => workspace.name === query.to);
+  const from = Option.getOrUndefined(
+    Array.findFirst(workspaces, (workspace) => workspace.name === query.from),
+  );
+  const to = Option.getOrUndefined(
+    Array.findFirst(workspaces, (workspace) => workspace.name === query.to),
+  );
   if (from === undefined) {
     return { base: undefined, waived: undefined };
   }
@@ -1277,10 +1310,14 @@ const STATE_DEP_GHOST = "undeclared-source-ignored";
 const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => {
   const workspaces = modelWorkspaces(history.members, history.database);
   const records = dependencyRecords(history);
-  return history.queries.flatMap((query) => {
+  return Array.flatMap(history.queries, (query) => {
     const hit: Array<string> = [];
-    const from = workspaces.find((workspace) => workspace.name === query.from);
-    const to = workspaces.find((workspace) => workspace.name === query.to);
+    const from = Option.getOrUndefined(
+      Array.findFirst(workspaces, (workspace) => workspace.name === query.from),
+    );
+    const to = Option.getOrUndefined(
+      Array.findFirst(workspaces, (workspace) => workspace.name === query.to),
+    );
     const outcome = expectedDependency(history, query);
     const rule = outcome.base?.finding.rule;
     if (from === undefined) {
@@ -1326,7 +1363,9 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
         from.allowServer?.includes(to.name) === true ? STATE_DEP_UI_ALLOWED : "",
       );
     }
-    const custom = history.rules.find((_rule, index) => ruleId(index) === rule);
+    const custom = Option.getOrUndefined(
+      Array.findFirst(history.rules, (_rule, index) => ruleId(index) === rule),
+    );
     if (custom !== undefined) {
       hit.push(
         "list" in custom.deny
@@ -1341,7 +1380,8 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
     if (
       dev &&
       rule === undefined &&
-      history.rules.some(
+      Array.some(
+        history.rules,
         (candidate) =>
           candidate.allowTests &&
           modelSelects(candidate.from, from.name, from.kind) &&
@@ -1351,13 +1391,15 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
       hit.push(STATE_DEP_ALLOW_TESTS);
     }
     if (outcome.base !== undefined) {
-      const matching = records.filter(
+      const matching = Array.filter(
+        records,
         (record) => record.from === query.from && record.target === query.to,
       );
       hit.push(
         outcome.waived === undefined ? STATE_DEP_WAIVED : "",
-        matching.some((record) => record.status === "inactive") ? STATE_DEP_INACTIVE : "",
-        records.some(
+        Array.some(matching, (record) => record.status === "inactive") ? STATE_DEP_INACTIVE : "",
+        Array.some(
+          records,
           (record) =>
             record.status === "active" &&
             record.kind === "dag-edge" &&
@@ -1367,7 +1409,7 @@ const dependencyStates = (history: DependencyHistory): ReadonlyArray<string> => 
           : "",
       );
     }
-    return hit.filter((state) => state !== "");
+    return Array.filter(hit, (state) => state !== "");
   });
 };
 
@@ -1377,31 +1419,32 @@ const toolingReachable = (
 ): ReadonlyArray<string> => {
   const workspaces = modelWorkspaces(history.members, history.database);
   const kindOf = (name: string): Kind | undefined =>
-    workspaces.find((workspace) => workspace.name === name)?.kind;
-  const edges = history.queries.filter(
+    Option.getOrUndefined(Array.findFirst(workspaces, (workspace) => workspace.name === name))
+      ?.kind;
+  const edges = Array.filter(
+    history.queries,
     (query, index) =>
       query.field !== "devDependencies" &&
       accepted[index] === true &&
       kindOf(query.from) !== undefined &&
       kindOf(query.to) !== undefined,
   );
-  return workspaces
-    .filter((workspace) => workspace.kind !== "tooling")
-    .flatMap((workspace) => {
-      const seen = new Set([workspace.name]);
-      const queue = [workspace.name];
-      for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
-        for (const edge of edges) {
-          if (edge.from === node && !seen.has(edge.to)) {
-            seen.add(edge.to);
-            queue.push(edge.to);
-          }
+  const nonTooling = Array.filter(workspaces, (workspace) => workspace.kind !== "tooling");
+  return Array.flatMap(nonTooling, (workspace) => {
+    const seen = new Set([workspace.name]);
+    const queue = [workspace.name];
+    for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
+      for (const edge of edges) {
+        if (edge.from === node && !seen.has(edge.to)) {
+          seen.add(edge.to);
+          queue.push(edge.to);
         }
       }
-      return [...seen].flatMap((name) =>
-        kindOf(name) === "tooling" ? [`${workspace.name} -> ${name}`] : [],
-      );
-    });
+    }
+    return Array.flatMap([...seen], (name) =>
+      kindOf(name) === "tooling" ? [`${workspace.name} -> ${name}`] : [],
+    );
+  });
 };
 
 const dependencyQueryArbitrary: fc.Arbitrary<DependencyQuery> = fc.record({
@@ -1675,10 +1718,10 @@ oracleProperty({
     ],
   },
   model: (history: DependencyHistory) => {
-    const outcomes = history.queries.map((query) => expectedDependency(history, query));
+    const outcomes = Array.map(history.queries, (query) => expectedDependency(history, query));
     return {
-      base: outcomes.map((outcome) => outcome.base),
-      waived: outcomes.map((outcome) => outcome.waived),
+      base: Array.map(outcomes, (outcome) => outcome.base),
+      waived: Array.map(outcomes, (outcome) => outcome.waived),
     };
   },
   driver: (history, observe) => {
@@ -1707,33 +1750,34 @@ oracleProperty({
           );
     observe(
       "base",
-      history.queries.map((query) => evaluate(compiled, query, null)),
+      Array.map(history.queries, (query) => evaluate(compiled, query, null)),
     );
     observe(
       "clone",
-      history.queries.map((query) => evaluate(clone, query, null)),
+      Array.map(history.queries, (query) => evaluate(clone, query, null)),
     );
     observe(
       "waived",
-      history.queries.map((query) => evaluate(compiled, query, records)),
+      Array.map(history.queries, (query) => evaluate(compiled, query, records)),
     );
   },
   check: (history, observations, expected) => {
     const base = judged(observed(observations, "base")?.value, expected.base);
-    const accepted = base === "malformed" ? [] : base.map((verdict) => verdict === undefined);
+    const accepted =
+      base === "malformed" ? [] : Array.map(base, (verdict) => verdict === undefined);
     return (
-      differs("base", "edge verdicts", base, expected.base.map(owed)) ??
+      differs("base", "edge verdicts", base, Array.map(expected.base, owed)) ??
       differs(
         "clone",
         "json round trip",
         judged(observed(observations, "clone")?.value, expected.base),
-        expected.base.map(owed),
+        Array.map(expected.base, owed),
       ) ??
       differs(
         "waived",
         "waiver strictness",
         judged(observed(observations, "waived")?.value, expected.waived),
-        expected.waived.map(owed),
+        Array.map(expected.waived, owed),
       ) ??
       differs(
         "base",
@@ -1751,7 +1795,7 @@ oracleProperty({
       law: "edge verdicts",
       history: { constructed: "every kind edge in one workspace" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "base" ? { ...observation, value: [undefined] } : observation,
         ),
     },
@@ -1760,7 +1804,7 @@ oracleProperty({
       law: "waiver strictness",
       history: { constructed: "waivers suppress only their exact active edge" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "waived"
             ? { ...observation, value: [undefined, undefined, undefined, undefined] }
             : observation,
@@ -1770,18 +1814,21 @@ oracleProperty({
 });
 
 const IMPORT_LAW = {
-  statement: [
-    "An import between two declared packages gets the first violation in this order:",
-    "- shared-browser-safe: shared production code imports a Node or Bun module.",
-    "- db-no-orm-in-shells: service or ui production code imports a banned ORM.",
-    "- A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.",
-    "- db-runtime-subpath: production code outside service, ui, hosts, and tooling imports the runtime subpath.",
-    "- db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.",
-    "- A custom rule denies it, unless the rule allows tests and a test imports it.",
-    "Same-package and undeclared imports pass.",
-    "Only an exact, active import waiver hides a finding.",
-    "JSON round trips change no answer.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "An import between two declared packages gets the first violation in this order:",
+      "- shared-browser-safe: shared production code imports a Node or Bun module.",
+      "- db-no-orm-in-shells: service or ui production code imports a banned ORM.",
+      "- A dependency rule. Tests count as dev dependencies, and the server allowlist needs a server path.",
+      "- db-runtime-subpath: production code outside service, ui, hosts, and tooling imports the runtime subpath.",
+      "- db-slice-isolation: a slice owner imports beyond the root, its slice, and the allowed subpaths.",
+      "- A custom rule denies it, unless the rule allows tests and a test imports it.",
+      "Same-package and undeclared imports pass.",
+      "Only an exact, active import waiver hides a finding.",
+      "JSON round trips change no answer.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, sections 1.1 (browser boundary, shared browser safety) and 1.2 (database pack subpath lock, runtimeSubpath, allowedSubpaths, banOrmInShells; effect hosts; rules; active sunset waivers only), approved for SV1; starship#48, item 3 (service and ui kinds).",
   limits:
@@ -1817,7 +1864,7 @@ const IMPORT_FILES = [
   "src/index.ts",
   "src/server/api.ts",
   "./src/server/",
-  String.raw`src\server\deep\x.ts`,
+  Array.join(["src", "server", "deep", "x.ts"], "\\"),
   "lib/server/x.ts",
 ];
 
@@ -1857,13 +1904,10 @@ const resolvedImport = (target: ImportTarget): ResolvedImport =>
       };
 
 const modelPackageName = (specifier: string): string =>
-  specifier
-    .split("/")
-    .slice(0, specifier.startsWith("@") ? 2 : 1)
-    .join("/");
+  Array.join(String.split(specifier, "/").slice(0, String.startsWith("@")(specifier) ? 2 : 1), "/");
 
 const within = (base: string, path: string): boolean =>
-  path === base || path.startsWith(`${base}/`);
+  path === base || String.startsWith(`${base}/`)(path);
 
 const modelDatabaseImport = (
   history: ImportHistory,
@@ -1877,8 +1921,8 @@ const modelDatabaseImport = (
   const sub =
     specifier === DB_PACKAGE
       ? ""
-      : specifier.startsWith(`${DB_PACKAGE}/`)
-        ? specifier.slice(DB_PACKAGE.length + 1)
+      : String.startsWith(`${DB_PACKAGE}/`)(specifier)
+        ? String.slice(DB_PACKAGE.length + 1)(specifier)
         : specifier;
   if (within(runtime, sub)) {
     return dev ||
@@ -1900,7 +1944,7 @@ const modelDatabaseImport = (
 const importRecords = (history: ImportHistory): ReadonlyArray<WaiverRecord> =>
   waiverRecords(
     history.waivers,
-    history.queries.map((query) => ({
+    Array.map(history.queries, (query) => ({
       from: query.from,
       target: resolvedImport(query.target).specifier,
     })),
@@ -1908,13 +1952,17 @@ const importRecords = (history: ImportHistory): ReadonlyArray<WaiverRecord> =>
 
 const expectedImport = (history: ImportHistory, query: ImportQuery): DependencyOutcome => {
   const workspaces = modelWorkspaces(history.members, history.database !== null);
-  const from = workspaces.find((workspace) => workspace.name === query.from);
+  const from = Option.getOrUndefined(
+    Array.findFirst(workspaces, (workspace) => workspace.name === query.from),
+  );
   const { specifier, targetPackage } = resolvedImport(query.target);
   if (from === undefined || targetPackage === query.from) {
     return { base: undefined, waived: undefined };
   }
   const dev = query.isTest;
-  const to = workspaces.find((workspace) => workspace.name === targetPackage);
+  const to = Option.getOrUndefined(
+    Array.findFirst(workspaces, (workspace) => workspace.name === targetPackage),
+  );
   const server = from.allowServer !== null && referenceGlob("src/server/**", query.file);
   const database = history.database;
   const runtimeRule: CoreRuleId | undefined =
@@ -1998,21 +2046,23 @@ const STATE_IMPORT_WAIVED = "active-import-waiver-suppresses-finding";
 
 const importStates = (history: ImportHistory): ReadonlyArray<string> => {
   const workspaces = modelWorkspaces(history.members, history.database !== null);
-  return history.queries.flatMap((query) => {
-    const from = workspaces.find((workspace) => workspace.name === query.from);
+  return Array.flatMap(history.queries, (query) => {
+    const from = Option.getOrUndefined(
+      Array.findFirst(workspaces, (workspace) => workspace.name === query.from),
+    );
     const { specifier, targetPackage } = resolvedImport(query.target);
     const outcome = expectedImport(history, query);
     const rule = outcome.base?.finding.rule;
     const runtimeModule = /^(?:node|bun):/.test(specifier);
     const database = history.database;
     const toDatabase = targetPackage === DB_PACKAGE && database !== null && from !== undefined;
-    const sub = toDatabase ? specifier.slice(DB_PACKAGE.length + 1) : "";
+    const sub = toDatabase ? String.slice(DB_PACKAGE.length + 1)(specifier) : "";
     const runtime = database?.runtime === true ? "connect" : "runtime";
     const library =
       from?.kind === "ui" &&
       rule === undefined &&
       targetPackage !== query.from &&
-      workspaces.some((workspace) => workspace.name === targetPackage && workspace.library);
+      Array.some(workspaces, (workspace) => workspace.name === targetPackage && workspace.library);
     const served =
       from?.allowServer !== null &&
       from?.allowServer !== undefined &&
@@ -2044,7 +2094,7 @@ const importStates = (history: ImportHistory): ReadonlyArray<string> => {
       referenceGlob("src/server/**", query.file)
         ? STATE_IMPORT_SERVER
         : "",
-      toDatabase && from?.db !== null && rule === undefined && sub.endsWith(from?.db ?? "-")
+      toDatabase && from?.db !== null && rule === undefined && String.endsWith(from?.db ?? "-")(sub)
         ? STATE_IMPORT_OWN_SLICE
         : "",
       rule === "starship/db-slice-isolation" ? STATE_IMPORT_OTHER_SLICE : "",
@@ -2064,11 +2114,15 @@ const importStates = (history: ImportHistory): ReadonlyArray<string> => {
         ? STATE_IMPORT_RUNTIME_TEST
         : "",
       from !== undefined && targetPackage === query.from ? STATE_IMPORT_SELF : "",
-      rule?.startsWith("acme/") === true && targetPackage === undefined ? STATE_IMPORT_CUSTOM : "",
-      rule?.startsWith("acme/") === true && runtimeModule ? STATE_IMPORT_CUSTOM_RUNTIME : "",
+      rule !== undefined && String.startsWith("acme/")(rule) && targetPackage === undefined
+        ? STATE_IMPORT_CUSTOM
+        : "",
+      rule !== undefined && String.startsWith("acme/")(rule) && runtimeModule
+        ? STATE_IMPORT_CUSTOM_RUNTIME
+        : "",
       outcome.base !== undefined && outcome.waived === undefined ? STATE_IMPORT_WAIVED : "",
     ];
-    return states.filter((state) => state !== "");
+    return Array.filter(states, (state) => state !== "");
   });
 };
 
@@ -2229,10 +2283,10 @@ oracleProperty({
     ],
   },
   model: (history: ImportHistory) => {
-    const outcomes = history.queries.map((query) => expectedImport(history, query));
+    const outcomes = Array.map(history.queries, (query) => expectedImport(history, query));
     return {
-      base: outcomes.map((outcome) => outcome.base),
-      waived: outcomes.map((outcome) => outcome.waived),
+      base: Array.map(outcomes, (outcome) => outcome.base),
+      waived: Array.map(outcomes, (outcome) => outcome.waived),
     };
   },
   driver: (history, observe) => {
@@ -2263,15 +2317,15 @@ oracleProperty({
     };
     observe(
       "base",
-      history.queries.map((query) => evaluate(compiled, query, null)),
+      Array.map(history.queries, (query) => evaluate(compiled, query, null)),
     );
     observe(
       "clone",
-      history.queries.map((query) => evaluate(clone, query, null)),
+      Array.map(history.queries, (query) => evaluate(clone, query, null)),
     );
     observe(
       "waived",
-      history.queries.map((query) => evaluate(compiled, query, records)),
+      Array.map(history.queries, (query) => evaluate(compiled, query, records)),
     );
   },
   check: (_history, observations, expected) =>
@@ -2279,19 +2333,19 @@ oracleProperty({
       "base",
       "import verdicts",
       judged(observed(observations, "base")?.value, expected.base),
-      expected.base.map(owed),
+      Array.map(expected.base, owed),
     ) ??
     differs(
       "clone",
       "json round trip",
       judged(observed(observations, "clone")?.value, expected.base),
-      expected.base.map(owed),
+      Array.map(expected.base, owed),
     ) ??
     differs(
       "waived",
       "waiver strictness",
       judged(observed(observations, "waived")?.value, expected.waived),
-      expected.waived.map(owed),
+      Array.map(expected.waived, owed),
     ) ??
     pass,
   reached: (history) => importStates(history),
@@ -2301,7 +2355,7 @@ oracleProperty({
       law: "import verdicts",
       history: { constructed: "every import boundary in one workspace" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "base" ? { ...observation, value: [] } : observation,
         ),
     },
@@ -2309,18 +2363,21 @@ oracleProperty({
 });
 
 const COVERAGE_LAW = {
-  statement: [
-    "Each workspace takes its exact package entry, else the single glob that matches it.",
-    "- A lookup returns that declaration, with its zones and allowed paths, or nothing.",
-    "The coverage check reports each problem with its rule metadata and subjects:",
-    "- undeclared-workspace: no entry or glob covers it.",
-    "- ambiguous-glob: several globs match it.",
-    "- stale-workspace: a package entry or the database package has no workspace.",
-    "- unused-glob: a glob covers no workspace.",
-    "- db-unique-owner: several workspaces own one database slice.",
-    "- db-missing-export: the database package does not export a slice.",
-    "A policy gives the same answers after a JSON round trip.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "Each workspace takes its exact package entry, else the single glob that matches it.",
+      "- A lookup returns that declaration, with its zones and allowed paths, or nothing.",
+      "The coverage check reports each problem with its rule metadata and subjects:",
+      "- undeclared-workspace: no entry or glob covers it.",
+      "- ambiguous-glob: several globs match it.",
+      "- stale-workspace: a package entry or the database package has no workspace.",
+      "- unused-glob: a glob covers no workspace.",
+      "- db-unique-owner: several workspaces own one database slice.",
+      "- db-missing-export: the database package does not export a slice.",
+      "A policy gives the same answers after a JSON round trip.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.1 (packages and globs, fail-closed coverage, unique db slices verified against exports), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry).",
   limits:
@@ -2408,7 +2465,7 @@ const coverageExports = (database: CoverageDatabase): ReadonlyArray<string> | un
   return database.exports === "absent"
     ? undefined
     : database.exports === "exact"
-      ? [".", "./runtime", ...SLICES.map((slice) => `./${prefix}${slice}`)]
+      ? [".", "./runtime", ...Array.map(SLICES, (slice) => `./${prefix}${slice}`)]
       : database.exports === "wildcard"
         ? [".", `./${prefix}*`]
         : [".", `./${prefix}orders`];
@@ -2417,7 +2474,7 @@ const coverageExports = (database: CoverageDatabase): ReadonlyArray<string> | un
 const coverageDiscovered = (
   history: CoverageHistory,
 ): ReadonlyArray<DiscoveredWorkspaceSummary> => {
-  const members = history.members.map((member, index) => ({
+  const members = Array.map(history.members, (member, index) => ({
     name: coverageName(index),
     dir: member.dir,
   }));
@@ -2434,7 +2491,7 @@ const coverageDiscovered = (
 };
 
 const coverageWorkspaces = (history: CoverageHistory): ReadonlyArray<CoverageWorkspace> =>
-  coverageDiscovered(history).map((workspace, index) => {
+  Array.map(coverageDiscovered(history), (workspace, index) => {
     const member = history.members[index];
     const explicit: WorkspaceDecl | null =
       member === undefined
@@ -2444,7 +2501,7 @@ const coverageWorkspaces = (history: CoverageHistory): ReadonlyArray<CoverageWor
         : member.explicit
           ? coverageDecl(history, member)
           : null;
-    const globs = history.globs.filter((glob) => referenceGlob(glob, workspace.dir));
+    const globs = Array.filter(history.globs, (glob) => referenceGlob(glob, workspace.dir));
     const [only] = globs;
     return {
       name: workspace.name,
@@ -2457,18 +2514,19 @@ const coverageWorkspaces = (history: CoverageHistory): ReadonlyArray<CoverageWor
   });
 
 const coverageConfig = (history: CoverageHistory): StarshipConfig => {
-  const explicit: Array<[string, WorkspaceDecl]> = history.members.flatMap(
+  const explicit: Array<[string, WorkspaceDecl]> = Array.flatMap(
+    history.members,
     (member, index): Array<[string, WorkspaceDecl]> =>
       member.explicit ? [[coverageName(index), coverageDecl(history, member)]] : [],
   );
-  const stale: Array<[string, WorkspaceDecl]> = Array.from(
+  const stale: Array<[string, WorkspaceDecl]> = globalThis.Array.from(
     { length: history.stale },
     (_unused, index): [string, WorkspaceDecl] => [`@acme/gone${index}`, { kind: "shared" }],
   );
   const dbEntry: Array<[string, WorkspaceDecl]> =
     history.database?.state === "workspace" ? [[DB_PACKAGE, { kind: "platform" }]] : [];
-  const globs = Object.fromEntries(
-    history.globs.map((glob): [string, WorkspaceDecl] => [
+  const globs = Record.fromEntries(
+    Array.map(history.globs, (glob): [string, WorkspaceDecl] => [
       glob,
       GLOB_DECLS.get(glob) ?? { kind: "shared" },
     ]),
@@ -2486,7 +2544,7 @@ const coverageConfig = (history: CoverageHistory): StarshipConfig => {
         ];
   return Starship.define({
     workspaces: {
-      packages: Object.fromEntries([...explicit, ...stale, ...dbEntry]),
+      packages: Record.fromEntries([...explicit, ...stale, ...dbEntry]),
       globs,
     },
     packs,
@@ -2495,8 +2553,8 @@ const coverageConfig = (history: CoverageHistory): StarshipConfig => {
 
 const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFinding> => {
   const workspaces = coverageWorkspaces(history);
-  const resolved = workspaces.filter((workspace) => workspace.decl !== null);
-  const discoveredDirs = workspaces.map((workspace) => workspace.dir);
+  const resolved = Array.filter(workspaces, (workspace) => workspace.decl !== null);
+  const discoveredDirs = Array.map(workspaces, (workspace) => workspace.dir);
   const owners = new Map<string, string>();
   const duplicates: Array<ExpectedFinding> = [];
   for (const workspace of resolved) {
@@ -2513,7 +2571,9 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
     }
   }
   const database = history.database;
-  const dbWorkspace = resolved.find((workspace) => workspace.name === DB_PACKAGE);
+  const dbWorkspace = Option.getOrUndefined(
+    Array.findFirst(resolved, (workspace) => workspace.name === DB_PACKAGE),
+  );
   const exports = database === null ? undefined : coverageExports(database);
   const prefix = database?.prefix === true ? "tables/" : "schema/";
   const databaseFindings: ReadonlyArray<ExpectedFinding> =
@@ -2523,10 +2583,10 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
         ? [coreFinding("starship/stale-workspace", [DB_PACKAGE])]
         : exports === undefined
           ? []
-          : resolved.flatMap((workspace) => {
+          : Array.flatMap(resolved, (workspace) => {
               const db = workspace.decl?.db;
               const subpath = `./${prefix}${db ?? ""}`;
-              return db === undefined || exports.some((key) => referenceGlob(key, subpath))
+              return db === undefined || Array.some(exports, (key) => referenceGlob(key, subpath))
                 ? []
                 : [
                     coreFinding("starship/db-missing-export", [workspace.name, subpath], {
@@ -2535,7 +2595,7 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
                   ];
             });
   return [
-    ...workspaces.flatMap((workspace) =>
+    ...Array.flatMap(workspaces, (workspace) =>
       workspace.decl !== null
         ? []
         : workspace.globs.length === 0
@@ -2550,11 +2610,11 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
               }),
             ],
     ),
-    ...Array.from({ length: history.stale }, (_unused, index) =>
+    ...globalThis.Array.from({ length: history.stale }, (_unused, index) =>
       coreFinding("starship/stale-workspace", [`@acme/gone${index}`]),
     ),
-    ...history.globs.flatMap((glob) =>
-      discoveredDirs.some((dir) => referenceGlob(glob, dir))
+    ...Array.flatMap(history.globs, (glob) =>
+      Array.some(discoveredDirs, (dir) => referenceGlob(glob, dir))
         ? []
         : [coreFinding("starship/unused-glob", [`"${glob}"`])],
     ),
@@ -2581,22 +2641,26 @@ const matchCoverage = (
   const remaining = [...decoded.success];
   const missing: Array<string> = [];
   for (const want of expected) {
-    const index = remaining.findIndex(
-      (seen) =>
-        seen.rule === want.finding.rule &&
-        seen.file === want.finding.file &&
-        seen.edge === undefined &&
-        differs("meta", "meta", seen.meta, want.finding.meta) === undefined &&
-        !seen.detail.includes("undefined") &&
-        want.mentions.every((mention) => seen.detail.includes(mention)),
+    const index = Option.getOrElse(
+      Array.findFirstIndex(
+        remaining,
+        (seen) =>
+          seen.rule === want.finding.rule &&
+          seen.file === want.finding.file &&
+          seen.edge === undefined &&
+          differs("meta", "meta", seen.meta, want.finding.meta) === undefined &&
+          !String.includes("undefined")(seen.detail) &&
+          Array.every(want.mentions, (mention) => String.includes(mention)(seen.detail)),
+      ),
+      () => -1,
     );
     if (index === -1) {
-      missing.push(`${want.finding.rule}: ${want.mentions.join(" ")}`);
+      missing.push(`${want.finding.rule}: ${Array.join(want.mentions, " ")}`);
     } else {
       remaining.splice(index, 1);
     }
   }
-  return { missing, unexpected: remaining.map((seen) => `${seen.rule}: ${seen.detail}`) };
+  return { missing, unexpected: Array.map(remaining, (seen) => `${seen.rule}: ${seen.detail}`) };
 };
 
 const STATE_COVER_EXPLICIT = "packages-entry-wins-over-glob";
@@ -2614,15 +2678,17 @@ const STATE_COVER_LAYOUT = "packages-entry-keeps-zones-and-allowed-paths";
 const coverageStates = (history: CoverageHistory): ReadonlyArray<string> => {
   const workspaces = coverageWorkspaces(history);
   const rules: ReadonlySet<string> = new Set(
-    expectedCoverage(history).map((finding) => finding.finding.rule),
+    Array.map(expectedCoverage(history), (finding) => finding.finding.rule),
   );
   const states = [
-    workspaces.some(
+    Array.some(
+      workspaces,
       (workspace, index) => history.members[index]?.explicit === true && workspace.globs.length > 0,
     )
       ? STATE_COVER_EXPLICIT
       : "",
-    workspaces.some(
+    Array.some(
+      workspaces,
       (workspace, index) =>
         history.members[index]?.explicit === false && workspace.globs.length === 1,
     )
@@ -2636,15 +2702,17 @@ const coverageStates = (history: CoverageHistory): ReadonlyArray<string> => {
     rules.has("starship/db-missing-export") ? STATE_COVER_MISSING_EXPORT : "",
     history.database?.exports === "wildcard" &&
     history.database.state === "workspace" &&
-    workspaces.some((workspace) => workspace.decl?.db !== undefined)
+    Array.some(workspaces, (workspace) => workspace.decl?.db !== undefined)
       ? STATE_COVER_WILDCARD
       : "",
     history.database !== null && history.database.state !== "workspace"
       ? STATE_COVER_DB_MISSING
       : "",
-    history.members.some((member) => member.explicit && member.layout) ? STATE_COVER_LAYOUT : "",
+    Array.some(history.members, (member) => member.explicit && member.layout)
+      ? STATE_COVER_LAYOUT
+      : "",
   ];
-  return states.filter((state) => state !== "");
+  return Array.filter(states, (state) => state !== "");
 };
 
 const coverageMember = (
@@ -2762,7 +2830,7 @@ oracleProperty({
   },
   model: (history: CoverageHistory) => ({
     findings: expectedCoverage(history),
-    resolved: coverageWorkspaces(history).map((workspace) =>
+    resolved: Array.map(coverageWorkspaces(history), (workspace) =>
       workspace.decl === null
         ? undefined
         : { ...workspace.decl, name: workspace.name, dir: workspace.dir },
@@ -2780,13 +2848,13 @@ oracleProperty({
     observe("clone", clone === "threw" ? "threw" : attempt(() => evaluateWorkspaces(clone)));
     observe(
       "resolved",
-      coverageDiscovered(history).map((workspace) =>
+      Array.map(coverageDiscovered(history), (workspace) =>
         compiled === "threw" ? "threw" : attempt(() => workspaceOf(compiled, workspace.name)),
       ),
     );
     observe(
       "clone-resolved",
-      coverageDiscovered(history).map((workspace) =>
+      Array.map(coverageDiscovered(history), (workspace) =>
         clone === "threw" ? "threw" : attempt(() => workspaceOf(clone, workspace.name)),
       ),
     );
@@ -2828,7 +2896,7 @@ oracleProperty({
       law: "coverage findings",
       history: { constructed: "every coverage finding in one workspace" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "findings" ? { ...observation, value: [] } : observation,
         ),
     },
@@ -2836,15 +2904,18 @@ oracleProperty({
 });
 
 const STRICT_LAW = {
-  statement: [
-    "Without the oracle pack, no workspace has strict ownership.",
-    "With the oracle pack:",
-    "- Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.",
-    "- Any other workspace is strict only when a strict rule selects it.",
-    "- A rule selects a workspace by its name or by its kind.",
-    "- A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.",
-    "- It excludes nothing when no selecting rule declares a glob.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "Without the oracle pack, no workspace has strict ownership.",
+      "With the oracle pack:",
+      "- Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.",
+      "- Any other workspace is strict only when a strict rule selects it.",
+      "- A rule selects a workspace by its name or by its kind.",
+      "- A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.",
+      "- It excludes nothing when no selecting rule declares a glob.",
+    ],
+    "\n",
+  ),
   authority:
     "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules).",
   limits:
@@ -2915,7 +2986,7 @@ const strictConfig = (history: StrictHistory): StarshipConfig => ({
       : [
           history.pack === "bare"
             ? Starship.oracle({ testHarnesses: ["@acme/testing"] })
-            : Starship.oracle({ strict: history.rules.map(strictRuleOf) }),
+            : Starship.oracle({ strict: Array.map(history.rules, strictRuleOf) }),
         ]),
   ],
 });
@@ -2928,8 +2999,8 @@ type SelectingRule = {
 };
 
 const selectionOf = (rule: StrictRulePlan, query: StrictQuery): Selection | undefined => {
-  const byPackage = listOf(rule.packages).some((name) => name === query.name);
-  const byKind = listOf(rule.kind).some((kind) => kind === query.kind);
+  const byPackage = Array.some(listOf(rule.packages), (name) => name === query.name);
+  const byKind = Array.some(listOf(rule.kind), (kind) => kind === query.kind);
   return byPackage && byKind ? "both" : byPackage ? "package" : byKind ? "kind" : undefined;
 };
 
@@ -2939,7 +3010,7 @@ const selectingRules = (
 ): ReadonlyArray<SelectingRule> =>
   history.pack !== "rules"
     ? []
-    : history.rules.flatMap((rule): ReadonlyArray<SelectingRule> => {
+    : Array.flatMap(history.rules, (rule): ReadonlyArray<SelectingRule> => {
         const by = selectionOf(rule, query);
         return by === undefined ? [] : [{ rule, by }];
       });
@@ -2979,14 +3050,14 @@ const STATE_STRICT_BY_KIND_ALWAYS = "shared-domain-or-vendor-always-strict";
 const STATE_STRICT_RULES_IGNORED = "rule-exclude-ignored-for-an-always-strict-kind";
 
 const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
-  history.queries.flatMap((query) => {
+  Array.flatMap(history.queries, (query) => {
     if (history.pack === "absent") {
       return [STATE_STRICT_NO_PACK];
     }
     if (ALWAYS_STRICT.has(query.kind)) {
       return [
         STATE_STRICT_BY_KIND_ALWAYS,
-        ...(selectingRules(history, query).some(({ rule }) => rule.exclude !== null)
+        ...(Array.some(selectingRules(history, query), ({ rule }) => rule.exclude !== null)
           ? [STATE_STRICT_RULES_IGNORED]
           : []),
       ];
@@ -2998,10 +3069,10 @@ const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
     if (selecting.length === 0) {
       return [STATE_STRICT_UNSELECTED];
     }
-    const globs = selecting.flatMap(({ rule }) => listOf(rule.exclude));
+    const globs = Array.flatMap(selecting, ({ rule }) => listOf(rule.exclude));
     return [
-      ...(selecting.every(({ by }) => by === "kind") ? [STATE_STRICT_BY_KIND] : []),
-      ...(selecting.every(({ by }) => by === "package") ? [STATE_STRICT_BY_PACKAGE] : []),
+      ...(Array.every(selecting, ({ by }) => by === "kind") ? [STATE_STRICT_BY_KIND] : []),
+      ...(Array.every(selecting, ({ by }) => by === "package") ? [STATE_STRICT_BY_PACKAGE] : []),
       ...(new Set(globs).size < globs.length ? [STATE_STRICT_MERGED] : []),
       ...(globs.length === 0 ? [STATE_STRICT_NO_EXCLUDE] : []),
     ];
@@ -3041,7 +3112,7 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
 
 oracleProperty({
   id: "strict-ownership",
-  owns: ["src/core/policy.ts#strictOwnershipOf"],
+  owns: ["src/core/strict-ownership.ts#strictOwnershipOf"],
   law: STRICT_LAW,
   histories: {
     arbitrary: fc.record({
@@ -3095,12 +3166,12 @@ oracleProperty({
     ],
   },
   model: (history: StrictHistory) =>
-    history.queries.map((query) => expectedStrictness(history, query)),
+    Array.map(history.queries, (query) => expectedStrictness(history, query)),
   driver: (history, observe) => {
     const config = strictConfig(history);
     observe(
       "strict",
-      history.queries.map((query) => attempt(() => strictOwnershipOf(config, query))),
+      Array.map(history.queries, (query) => attempt(() => strictOwnershipOf(config, query))),
     );
   },
   check: (_history, observations, expected) =>
@@ -3116,9 +3187,9 @@ oracleProperty({
           "an oracle pack without strict rules makes only shared, domain, and vendor strict",
       },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "strict" && Array.isArray(observation.value)
-            ? { ...observation, value: observation.value.map(() => undefined) }
+            ? { ...observation, value: Array.map(observation.value, () => undefined) }
             : observation,
         ),
     },
@@ -3127,11 +3198,11 @@ oracleProperty({
       law: "strict ownership",
       history: { constructed: "every strict selection in one config" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "strict" && Array.isArray(observation.value)
             ? {
                 ...observation,
-                value: observation.value.map((value: unknown) =>
+                value: Array.map(observation.value, (value: unknown) =>
                   value === undefined ? value : { exclude: [] },
                 ),
               }

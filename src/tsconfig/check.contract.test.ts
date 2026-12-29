@@ -1,9 +1,15 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Pack, StarshipConfig } from "../core/index.ts";
-import { CORE_RULE_META, Starship } from "../core/index.ts";
+import type { Pack, StarshipConfig, StarshipKind } from "../core/index.ts";
+import {
+  CORE_RULE_META,
+  EFFECT_HYBRID_RULES,
+  EFFECT_STRICT_RULES,
+  Starship,
+} from "../core/index.ts";
 import type { TsconfigFinding } from "./index.ts";
 import { checkTsconfigs, typecheckProjects } from "./index.ts";
 
@@ -18,7 +24,7 @@ afterEach(() => {
 function makeRepo(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-tsconfig-check-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -26,7 +32,8 @@ function makeRepo(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-const json = (value: unknown): string => JSON.stringify(value);
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 const FLOOR = json({
   compilerOptions: {
@@ -40,8 +47,35 @@ const FLOOR = json({
   },
 });
 
-const EFFECT_PLUGIN = {
-  plugins: [{ name: "@effect/language-service", ignoreEffectSuggestionsInTscExitCode: false }],
+const severities = (rules: ReadonlyArray<string>): Record<string, string> =>
+  Record.fromEntries(Array.map(rules, (rule) => [rule, "error"]));
+
+const EFFECT_HYBRID_PLUGIN = {
+  plugins: [
+    {
+      name: "@effect/language-service",
+      diagnostics: true,
+      includeSuggestionsInTsc: true,
+      ignoreEffectErrorsInTscExitCode: false,
+      ignoreEffectWarningsInTscExitCode: false,
+      ignoreEffectSuggestionsInTscExitCode: false,
+      diagnosticSeverity: severities(EFFECT_HYBRID_RULES),
+    },
+  ],
+};
+
+const EFFECT_STRICT_PLUGIN = {
+  plugins: [
+    {
+      name: "@effect/language-service",
+      diagnostics: true,
+      includeSuggestionsInTsc: true,
+      ignoreEffectErrorsInTscExitCode: false,
+      ignoreEffectWarningsInTscExitCode: false,
+      ignoreEffectSuggestionsInTscExitCode: false,
+      diagnosticSeverity: severities(EFFECT_STRICT_RULES),
+    },
+  ],
 };
 
 const ROOT = json({ name: "root", private: true, workspaces: ["packages/*"] });
@@ -49,10 +83,13 @@ const ROOT = json({ name: "root", private: true, workspaces: ["packages/*"] });
 const configOf = (
   names: ReadonlyArray<string>,
   packs: ReadonlyArray<Pack> = [Starship.core()],
+  kinds: Readonly<Record<string, StarshipKind>> = {},
 ): StarshipConfig =>
   Starship.define({
     workspaces: {
-      packages: Object.fromEntries(names.map((name) => [name, { kind: "tooling" }])),
+      packages: Record.fromEntries(
+        Array.map(names, (name) => [name, { kind: kinds[name] ?? "tooling" }]),
+      ),
     },
     packs: [...packs],
   });
@@ -60,7 +97,7 @@ const configOf = (
 const pkg = (name: string): string => json({ name });
 
 function rulesOf(findings: ReadonlyArray<TsconfigFinding>): ReadonlyArray<string> {
-  return findings.map((finding) => `${finding.rule} ${finding.file}`);
+  return Array.map(findings, (finding) => `${finding.rule} ${finding.file}`);
 }
 
 describe("checkTsconfigs", () => {
@@ -121,7 +158,7 @@ describe("checkTsconfigs", () => {
     });
 
     const strict = checkTsconfigs(repo, configOf(["@x/app"]));
-    expect(strict.findings.map((finding) => finding.detail)).toEqual([
+    expect(Array.map(strict.findings, (finding) => finding.detail)).toEqual([
       "packages/app/tsconfig.json: noUncheckedIndexedAccess resolves to false, set in packages/app/tsconfig.json; the floor requires true",
     ]);
     const relaxed = checkTsconfigs(
@@ -206,22 +243,111 @@ describe("checkTsconfigs", () => {
     expect(report.checked).toEqual(["packages/app/tsconfig.json"]);
   });
 
-  test("with Starship.effect(), requires the @effect/language-service plugin that fails tsc on suggestions", () => {
+  test("with Starship.effect(), enforces strict Effect plugin rules by workspace kind and blocks bypasses", () => {
     const repo = makeRepo({
       "package.json": ROOT,
       "floor.json": FLOOR,
-      "effect.json": json({ extends: "./floor.json", compilerOptions: EFFECT_PLUGIN }),
+      "effect-hybrid.json": json({
+        extends: "./floor.json",
+        compilerOptions: EFFECT_HYBRID_PLUGIN,
+      }),
+      "effect-strict.json": json({
+        extends: "./floor.json",
+        compilerOptions: EFFECT_STRICT_PLUGIN,
+      }),
       "packages/plain/package.json": pkg("@x/plain"),
       "packages/plain/tsconfig.json": json({ extends: "../../floor.json" }),
-      "packages/effect/package.json": pkg("@x/effect"),
-      "packages/effect/tsconfig.json": json({ extends: "../../effect.json" }),
+      "packages/tool/package.json": pkg("@x/tool"),
+      "packages/tool/tsconfig.json": json({ extends: "../../effect-hybrid.json" }),
+      "packages/ui/package.json": pkg("@x/ui"),
+      "packages/ui/tsconfig.json": json({ extends: "../../effect-hybrid.json" }),
+      "packages/api/package.json": pkg("@x/api"),
+      "packages/api/tsconfig.json": json({ extends: "../../effect-strict.json" }),
+      "packages/bad-api/package.json": pkg("@x/bad-api"),
+      "packages/bad-api/tsconfig.json": json({ extends: "../../effect-hybrid.json" }),
+      "packages/disabled/package.json": pkg("@x/disabled"),
+      "packages/disabled/tsconfig.json": json({
+        extends: "../../effect-strict.json",
+        compilerOptions: {
+          plugins: [{ name: "@effect/language-service", diagnostics: false }],
+        },
+      }),
+      "packages/weak-override/package.json": pkg("@x/weak-override"),
+      "packages/weak-override/tsconfig.json": json({
+        extends: "../../effect-strict.json",
+        compilerOptions: {
+          plugins: [
+            {
+              name: "@effect/language-service",
+              overrides: [
+                {
+                  include: ["src/**"],
+                  options: { diagnosticSeverity: { floatingEffect: "off" } },
+                },
+              ],
+            },
+          ],
+        },
+      }),
     });
-    const names = ["@x/plain", "@x/effect"];
+    const names = [
+      "@x/plain",
+      "@x/tool",
+      "@x/ui",
+      "@x/api",
+      "@x/bad-api",
+      "@x/disabled",
+      "@x/weak-override",
+    ];
+    const kinds: Readonly<Record<string, StarshipKind>> = {
+      "@x/plain": "tooling",
+      "@x/tool": "tooling",
+      "@x/ui": "ui",
+      "@x/api": "service",
+      "@x/bad-api": "service",
+      "@x/disabled": "service",
+      "@x/weak-override": "service",
+    };
 
-    expect(checkTsconfigs(repo, configOf(names)).findings).toEqual([]);
-    const report = checkTsconfigs(repo, configOf(names, [Starship.core(), Starship.effect()]));
+    expect(checkTsconfigs(repo, configOf(names, [Starship.core()], kinds)).findings).toEqual([]);
+    const report = checkTsconfigs(
+      repo,
+      configOf(names, [Starship.core(), Starship.effect()], kinds),
+    );
     expect(rulesOf(report.findings)).toEqual([
+      "starship/tsconfig-effect-plugin packages/bad-api/tsconfig.json",
+      "starship/tsconfig-effect-plugin packages/disabled/tsconfig.json",
       "starship/tsconfig-effect-plugin packages/plain/tsconfig.json",
+      "starship/tsconfig-effect-plugin packages/weak-override/tsconfig.json",
+    ]);
+  });
+
+  test("shipped effect.json and effect.hybrid.json presets satisfy their respective workspace kinds", () => {
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "packages/api/package.json": pkg("@x/api"),
+      "packages/api/tsconfig.json": json({
+        extends: join(process.cwd(), "tsconfig/effect.json"),
+      }),
+      "packages/ui/package.json": pkg("@x/ui"),
+      "packages/ui/tsconfig.json": json({
+        extends: join(process.cwd(), "tsconfig/effect.hybrid.json"),
+      }),
+      "packages/domain-hybrid/package.json": pkg("@x/domain-hybrid"),
+      "packages/domain-hybrid/tsconfig.json": json({
+        extends: join(process.cwd(), "tsconfig/effect.hybrid.json"),
+      }),
+    });
+    const report = checkTsconfigs(
+      repo,
+      configOf(["@x/api", "@x/ui", "@x/domain-hybrid"], [Starship.core(), Starship.effect()], {
+        "@x/api": "service",
+        "@x/ui": "ui",
+        "@x/domain-hybrid": "domain",
+      }),
+    );
+    expect(rulesOf(report.findings)).toEqual([
+      "starship/tsconfig-effect-plugin packages/domain-hybrid/tsconfig.json",
     ]);
   });
 

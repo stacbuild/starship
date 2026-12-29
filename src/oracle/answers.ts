@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { join } from "node:path";
 import type { PackageCheck } from "./engine/checks.ts";
 import type { EngineReply } from "./engine/run.ts";
@@ -65,7 +66,7 @@ const REUSED: Answer = {
 const UNANSWERED: EngineReply = { kind: "failed", problem: "the Bun engine did not start" };
 
 const decidingArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
-  args.filter((arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
+  Array.filter(args, (arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
 
 const lookUp = async (
   cache: OracleCache,
@@ -97,7 +98,7 @@ const lookUp = async (
 };
 
 const tellSource = (lookups: ReadonlyArray<Lookup>, tell: AnswerSettings["tell"]): void => {
-  const { length } = lookups.filter(({ source }) => source === "the remote cache");
+  const { length } = Array.filter(lookups, ({ source }) => source === "the remote cache");
   if (length > 0) {
     tell(`took the result of ${length} package(s) from the remote cache`);
   }
@@ -118,15 +119,20 @@ const answerAll = async (
   settings: AnswerSettings,
 ): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
   const { bun, env, signals, tell, isExhaustive } = settings;
-  const startedAt = startAfter(checks.map((check) => join(check.directory, SCHEMA_MISTAKES)));
+  const startedAt = startAfter(
+    Array.map(checks, (check) => join(check.directory, SCHEMA_MISTAKES)),
+  );
   const context = dependencyContext([root]);
-  const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings, context)));
+  const lookups = await Promise.all(
+    Array.map(checks, (check) => lookUp(cache, check, settings, context)),
+  );
   tellSource(lookups, tell);
   tellMisses(lookups, tell);
-  const asked = lookups.filter(({ source }) => source === undefined);
+  const asked = Array.filter(lookups, ({ source }) => source === undefined);
   const replies = runOnEngine({
     build: { root, bun, cache, signals, tell, context },
-    checks: asked.map(
+    checks: Array.map(
+      asked,
       ({ check: { directory, args, oracleFiles, allowsSqlite, isSubset } }): PackageCheck => ({
         root,
         directory,
@@ -139,7 +145,7 @@ const answerAll = async (
     ),
     env,
   });
-  const answers = new Map(checks.map((check) => [check, Promise.resolve(REUSED)]));
+  const answers = new Map(Array.map(checks, (check) => [check, Promise.resolve(REUSED)]));
   for (const [index, { check, inputs }] of asked.entries()) {
     const answered = replies[index] ?? Promise.resolve(UNANSWERED);
     answers.set(
@@ -163,10 +169,10 @@ const answerAll = async (
   return answers;
 };
 
-export const answerChecks = (
-  checks: ReadonlyArray<PreparedCheck>,
-  settings: AnswerSettings,
-): Answers => {
+export const answerChecks: {
+  (settings: AnswerSettings): (checks: ReadonlyArray<PreparedCheck>) => Answers;
+  (checks: ReadonlyArray<PreparedCheck>, settings: AnswerSettings): Answers;
+} = Function.dual(2, (checks: ReadonlyArray<PreparedCheck>, settings: AnswerSettings): Answers => {
   const groups = new Map<string, Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>>>();
   const caches: Array<OracleCache> = [];
   const answersIn = (root: string): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
@@ -175,7 +181,7 @@ export const answerChecks = (
     return answerAll(
       root,
       cache,
-      checks.filter((each) => each.root === root),
+      Array.filter(checks, (each) => each.root === root),
       settings,
     );
   };
@@ -193,7 +199,7 @@ export const answerChecks = (
       );
     },
     finish: async () => {
-      await Promise.all(caches.map((cache) => cache.finish()));
+      await Promise.all(Array.map(caches, (cache) => cache.finish()));
     },
   };
-};
+});

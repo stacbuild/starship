@@ -153,8 +153,9 @@ such as `allow: [{ kind: ["service", "ui", "tooling"] }]`.
 workspace. Each must resolve through its `extends` chain and keep `strict`,
 `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`,
 `isolatedModules`, `noImplicitOverride`, and `noFallthroughCasesInSwitch` on, and every workspace
-that holds a TypeScript file needs its own `tsconfig.json`. Extend
-`@stacbuild/starship/tsconfig.json`, or `@stacbuild/starship/effect/tsconfig.json` with Effect.
+that holds a TypeScript file needs its own `tsconfig.json`. Extend `@stacbuild/starship/tsconfig.json`, or with Effect extend
+`@stacbuild/starship/effect/tsconfig.json` (`@stacbuild/starship/effect/tsconfig.hybrid.json` for
+`ui` and `tooling` workspaces).
 
 While a workspace cannot meet a flag yet, list the flag in `Starship.tsconfig({ relax })` and
 record a sunset that removes it. `strict` and its sub-flags never relax. `exclude` skips a
@@ -216,7 +217,8 @@ Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
 the Effect plugin automatically, and `starship typecheck` moves from `bun check` to `effect-tsgo tsrs`,
 which also reports the Effect diagnostics. Install it with `bun add --dev --exact @effect/tsgo`. Name the packages that run Effects or own the runtime in `hosts`,
-and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
+and extend `@stacbuild/starship/effect/tsconfig.json` (or
+`@stacbuild/starship/effect/tsconfig.hybrid.json` in `ui` and `tooling` workspaces). A repository without Effect skips this step.
 
 Vendor clients depend on `HttpClient.HttpClient` instead of a transport package
 (`starship-effect/no-vendor-transport`). While existing clients move, set

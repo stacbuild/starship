@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { refuseCall } from "./refused-calls.ts";
 import type { Callable } from "./wrap.ts";
 import { checkMember, checked, checkedClass, wrapMember } from "./wrap.ts";
@@ -14,7 +15,10 @@ const SQLITE_CLASSES: ReadonlyArray<readonly [module: string, classes: ReadonlyA
   ["node:sqlite", ["Database", "DatabaseSync"]],
 ];
 
-export const SQLITE_MODULES: ReadonlyArray<string> = SQLITE_CLASSES.map(([module]) => module);
+export const SQLITE_MODULES: ReadonlyArray<string> = Array.map(
+  SQLITE_CLASSES,
+  ([module]) => module,
+);
 
 let allowsSqlite = false;
 

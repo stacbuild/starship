@@ -1,21 +1,25 @@
+import { Array, Option, Record, String } from "effect";
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
 import { exportTargets, matchModulePattern, matchPackagePattern } from "./patterns.ts";
 
 const LAW = {
-  statement: [
-    "A package pattern matches a specifier exactly when it matches the specifier's package name.",
-    "- A star matches any run of characters except a slash.",
-    "- Every other character matches itself.",
-    "A module pattern matches a specifier, or a prefix of it that ends before a slash.",
-    "- So @a/b/* matches @a/b/c/d but not @a/b.",
-    "Relative and absolute specifiers match no pattern.",
-    "An export lookup returns the targets of the exact key.",
-    "- Without that key, it returns the targets of every single-star key that brackets the subpath.",
-    "- The bracketed middle replaces the star in those targets.",
-    "- Without an exports map, the root returns the main file, else index.",
-    "- Any other subpath then returns itself.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A package pattern matches a specifier exactly when it matches the specifier's package name.",
+      "- A star matches any run of characters except a slash.",
+      "- Every other character matches itself.",
+      "A module pattern matches a specifier, or a prefix of it that ends before a slash.",
+      "- So @a/b/* matches @a/b/c/d but not @a/b.",
+      "Relative and absolute specifiers match no pattern.",
+      "An export lookup returns the targets of the exact key.",
+      "- Without that key, it returns the targets of every single-star key that brackets the subpath.",
+      "- The bracketed middle replaces the star in those targets.",
+      "- Without an exports map, the root returns the main file, else index.",
+      "- Any other subpath then returns itself.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M2 blueprint, section 1.3 (package patterns for custom rule deny lists and externalImports bans, and exportTargets shared by lint resolution and dead-code entries); Starship M3 blueprint, sections 4 and 6 (module patterns with subpaths, such as @umpulse/db/schema/* and @umpulse/testing/postgres, for Starship.e2e allowImports and Starship.oracle contractBoundaries).",
   limits:
@@ -115,7 +119,9 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const referenceName = (specifier: string): string =>
   /^(?:@[^/]*\/)?[^/]*/.exec(specifier)?.[0] ?? "";
@@ -124,11 +130,15 @@ const wildcard = (pattern: string, name: string): boolean => {
   if (pattern === "") {
     return name === "";
   }
-  const head = pattern.charAt(0);
+  const head = Option.getOrUndefined(String.charAt(0)(pattern));
   return head === "*"
-    ? wildcard(pattern.slice(1), name) ||
-        (name !== "" && name.charAt(0) !== "/" && wildcard(pattern, name.slice(1)))
-    : name !== "" && name.charAt(0) === head && wildcard(pattern.slice(1), name.slice(1));
+    ? wildcard(String.slice(1)(pattern), name) ||
+        (name !== "" &&
+          Option.getOrUndefined(String.charAt(0)(name)) !== "/" &&
+          wildcard(pattern, String.slice(1)(name)))
+    : name !== "" &&
+        Option.getOrUndefined(String.charAt(0)(name)) === head &&
+        wildcard(String.slice(1)(pattern), String.slice(1)(name));
 };
 
 const isPath = (specifier: string): boolean => /^[./]/.test(specifier);
@@ -137,40 +147,45 @@ const referenceMatch = (query: MatchQuery): boolean =>
   !isPath(query.specifier) && wildcard(query.pattern, referenceName(query.specifier));
 
 const slashPrefixes = (specifier: string): ReadonlyArray<string> => {
-  const parts = specifier.split("/");
-  return parts.slice(1).map((_part, index) => parts.slice(0, index + 1).join("/"));
+  const parts = String.split(specifier, "/");
+  return Array.map(parts.slice(1), (_part, index) => Array.join(parts.slice(0, index + 1), "/"));
 };
 
 const referenceModuleMatch = (query: MatchQuery): boolean =>
   !isPath(query.specifier) &&
-  [query.specifier, ...slashPrefixes(query.specifier)].some((prefix) =>
+  Array.some([query.specifier, ...slashPrefixes(query.specifier)], (prefix) =>
     wildcard(query.pattern, prefix),
   );
 
-const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+const escaped = (text: string): string =>
+  String.replaceAll(/[.*+?^${}()|[\]\\]/g, globalThis.String.raw`\$&`)(text);
 
 const referenceTargets = (query: ExportsQuery, subpath: string): ReadonlyArray<string> => {
   if (query.entries.length === 0) {
-    return [subpath === "" ? (query.main ?? "index") : subpath.slice(1)];
+    return [subpath === "" ? (query.main ?? "index") : String.slice(1)(subpath)];
   }
   const key = subpath === "" ? "." : `.${subpath}`;
-  const exact = query.entries.find(([candidate]) => candidate === key);
+  const exact = Option.getOrUndefined(
+    Array.findFirst(query.entries, ([candidate]) => candidate === key),
+  );
   if (exact !== undefined) {
     return exact[1];
   }
-  return query.entries.flatMap(([pattern, targets]) => {
-    const parts = pattern.split("*");
+  return Array.flatMap(query.entries, ([pattern, targets]) => {
+    const parts = String.split(pattern, "*");
     const [prefix, suffix] = parts;
     if (parts.length !== 2 || prefix === undefined || suffix === undefined) {
       return [];
     }
     const middle = new RegExp(`^${escaped(prefix)}(.*)${escaped(suffix)}$`).exec(key)?.[1];
-    return middle === undefined ? [] : targets.map((target) => target.split("*").join(middle));
+    return middle === undefined
+      ? []
+      : Array.map(targets, (target) => Array.join(String.split(target, "*"), middle));
   });
 };
 
 const exportsRecord = (query: ExportsQuery): Readonly<Record<string, ReadonlyArray<string>>> =>
-  Object.fromEntries(query.entries);
+  Record.fromEntries(query.entries);
 
 const STATE_SCOPE_GLOB = "scope-glob-matches-scoped-package";
 const STATE_STAR_STOPS = "star-stops-at-slash";
@@ -194,77 +209,103 @@ const STATE_SUBPATH = "no-exports-subpath";
 const matchStates = (query: MatchQuery): ReadonlyArray<string> => {
   const name = referenceName(query.specifier);
   const verdict = referenceMatch(query);
-  return [
-    verdict && query.pattern.endsWith("/*") && query.specifier.startsWith("@")
-      ? STATE_SCOPE_GLOB
-      : "",
-    !verdict && query.pattern.includes("*") && name.includes("/") && !query.pattern.includes("/")
-      ? STATE_STAR_STOPS
-      : "",
-    verdict && query.pattern.includes(":") && name !== query.specifier
-      ? STATE_SCHEME_SUBMODULE
-      : "",
-    !verdict && query.pattern.includes(":") && query.pattern.endsWith(`:${query.specifier}`)
-      ? STATE_SCHEME_BARE
-      : "",
-    isPath(query.specifier) && query.pattern === "*" ? STATE_PATH_REJECTED : "",
-    !verdict && /[.+?]/.test(query.pattern) && name.length === query.pattern.length
-      ? STATE_LITERAL
-      : "",
-  ].filter((state) => state !== "");
+  return Array.filter(
+    [
+      verdict && String.endsWith("/*")(query.pattern) && String.startsWith("@")(query.specifier)
+        ? STATE_SCOPE_GLOB
+        : "",
+      !verdict &&
+      String.includes("*")(query.pattern) &&
+      String.includes("/")(name) &&
+      !String.includes("/")(query.pattern)
+        ? STATE_STAR_STOPS
+        : "",
+      verdict && String.includes(":")(query.pattern) && name !== query.specifier
+        ? STATE_SCHEME_SUBMODULE
+        : "",
+      !verdict &&
+      String.includes(":")(query.pattern) &&
+      String.endsWith(`:${query.specifier}`)(query.pattern)
+        ? STATE_SCHEME_BARE
+        : "",
+      isPath(query.specifier) && query.pattern === "*" ? STATE_PATH_REJECTED : "",
+      !verdict && /[.+?]/.test(query.pattern) && name.length === query.pattern.length
+        ? STATE_LITERAL
+        : "",
+    ],
+    (state) => state !== "",
+  );
 };
 
 const moduleStates = (query: MatchQuery): ReadonlyArray<string> => {
   const verdict = referenceModuleMatch(query);
-  const subpathPattern = query.pattern.split("/").length > (query.pattern.startsWith("@") ? 2 : 1);
-  return [
-    verdict && subpathPattern && !wildcard(query.pattern, query.specifier)
-      ? STATE_MODULE_SUBPATH
-      : "",
-    !verdict &&
-    subpathPattern &&
-    !isPath(query.specifier) &&
-    query.pattern.startsWith(`${query.specifier}/`)
-      ? STATE_MODULE_SHORTER
-      : "",
-    !verdict &&
-    !isPath(query.specifier) &&
-    !query.pattern.includes("*") &&
-    query.specifier.startsWith(query.pattern)
-      ? STATE_MODULE_BOUNDARY
-      : "",
-    verdict && !referenceMatch(query) ? STATE_MODULE_WIDER : "",
-  ].filter((state) => state !== "");
+  const subpathPattern =
+    String.split(query.pattern, "/").length > (String.startsWith("@")(query.pattern) ? 2 : 1);
+  return Array.filter(
+    [
+      verdict && subpathPattern && !wildcard(query.pattern, query.specifier)
+        ? STATE_MODULE_SUBPATH
+        : "",
+      !verdict &&
+      subpathPattern &&
+      !isPath(query.specifier) &&
+      String.startsWith(`${query.specifier}/`)(query.pattern)
+        ? STATE_MODULE_SHORTER
+        : "",
+      !verdict &&
+      !isPath(query.specifier) &&
+      !String.includes("*")(query.pattern) &&
+      String.startsWith(query.pattern)(query.specifier)
+        ? STATE_MODULE_BOUNDARY
+        : "",
+      verdict && !referenceMatch(query) ? STATE_MODULE_WIDER : "",
+    ],
+    (state) => state !== "",
+  );
 };
 
 const exportsStates = (query: ExportsQuery): ReadonlyArray<string> =>
-  query.subpaths.flatMap((subpath) => {
+  Array.flatMap(query.subpaths, (subpath) => {
     if (query.entries.length === 0) {
       return [
         subpath !== "" ? STATE_SUBPATH : query.main === null ? STATE_ROOT_INDEX : STATE_ROOT_MAIN,
       ];
     }
     const key = subpath === "" ? "." : `.${subpath}`;
-    if (query.entries.some(([candidate]) => candidate === key)) {
+    if (Array.some(query.entries, ([candidate]) => candidate === key)) {
       return [STATE_EXACT];
     }
     const targets = referenceTargets(query, subpath);
-    const starred = query.entries.filter(([pattern]) => pattern.split("*").length === 2);
-    const twoStars = query.entries.some(
-      ([pattern]) =>
-        pattern.split("*").length > 2 &&
-        key.startsWith(pattern.slice(0, pattern.indexOf("*"))) &&
-        key.endsWith(pattern.slice(pattern.lastIndexOf("*"))),
+    const starred = Array.filter(
+      query.entries,
+      ([pattern]) => String.split(pattern, "*").length === 2,
     );
-    const empty = starred.some(([pattern]) => {
-      const [prefix = "", suffix = ""] = pattern.split("*");
+    const twoStars = Array.some(
+      query.entries,
+      ([pattern]) =>
+        String.split(pattern, "*").length > 2 &&
+        String.startsWith(
+          String.slice(
+            0,
+            Option.getOrElse(String.indexOf("*")(pattern), () => -1),
+          )(pattern),
+        )(key) &&
+        String.endsWith(
+          String.slice(Option.getOrElse(String.lastIndexOf("*")(pattern), () => -1))(pattern),
+        )(key),
+    );
+    const empty = Array.some(starred, ([pattern]) => {
+      const [prefix = "", suffix = ""] = String.split(pattern, "*");
       return key === `${prefix}${suffix}`;
     });
-    return [
-      targets.length > 0 ? STATE_STAR_KEY : STATE_NO_KEY,
-      empty ? STATE_EMPTY_MIDDLE : "",
-      twoStars ? STATE_TWO_STARS : "",
-    ].filter((state) => state !== "");
+    return Array.filter(
+      [
+        targets.length > 0 ? STATE_STAR_KEY : STATE_NO_KEY,
+        empty ? STATE_EMPTY_MIDDLE : "",
+        twoStars ? STATE_TWO_STARS : "",
+      ],
+      (state) => state !== "",
+    );
   });
 
 const matchArbitrary: fc.Arbitrary<MatchQuery> = fc.record({
@@ -390,20 +431,22 @@ oracleProperty({
     ],
   },
   model: (history): Expected => ({
-    matches: history.matches.map(referenceMatch),
-    modules: history.matches.map(referenceModuleMatch),
-    targets: history.exports.subpaths.map((subpath) => referenceTargets(history.exports, subpath)),
+    matches: Array.map(history.matches, referenceMatch),
+    modules: Array.map(history.matches, referenceModuleMatch),
+    targets: Array.map(history.exports.subpaths, (subpath) =>
+      referenceTargets(history.exports, subpath),
+    ),
   }),
   driver: (history, observe) => {
     observe(
       "matches",
-      history.matches.map((query) =>
+      Array.map(history.matches, (query) =>
         attempt(() => matchPackagePattern(query.pattern, query.specifier)),
       ),
     );
     observe(
       "modules",
-      history.matches.map((query) =>
+      Array.map(history.matches, (query) =>
         attempt(() => matchModulePattern(query.pattern, query.specifier)),
       ),
     );
@@ -411,7 +454,7 @@ oracleProperty({
     const main = history.exports.main ?? undefined;
     observe(
       "targets",
-      history.exports.subpaths.map((subpath) =>
+      Array.map(history.exports.subpaths, (subpath) =>
         attempt(() => exportTargets(exports, main, subpath)),
       ),
     );
@@ -437,8 +480,8 @@ oracleProperty({
     ) ??
     pass,
   reached: (history) => [
-    ...history.matches.flatMap(matchStates),
-    ...history.matches.flatMap(moduleStates),
+    ...Array.flatMap(history.matches, matchStates),
+    ...Array.flatMap(history.matches, moduleStates),
     ...exportsStates(history.exports),
   ],
   calibrations: [
@@ -447,9 +490,9 @@ oracleProperty({
       law: "pattern verdicts",
       history: { constructed: "every pattern verdict and every keyed export lookup" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "matches"
-            ? { ...observation, value: SHOWCASE_MATCHES.map(() => true) }
+            ? { ...observation, value: Array.map(SHOWCASE_MATCHES, () => true) }
             : observation,
         ),
     },
@@ -458,9 +501,9 @@ oracleProperty({
       law: "module pattern verdicts",
       history: { constructed: "every pattern verdict and every keyed export lookup" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "modules"
-            ? { ...observation, value: SHOWCASE_MATCHES.map(referenceMatch) }
+            ? { ...observation, value: Array.map(SHOWCASE_MATCHES, referenceMatch) }
             : observation,
         ),
     },
@@ -469,7 +512,7 @@ oracleProperty({
       law: "export targets",
       history: { constructed: "every pattern verdict and every keyed export lookup" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "targets"
             ? { ...observation, value: [["./src/index.ts"], ["./src/*.ts"]] }
             : observation,

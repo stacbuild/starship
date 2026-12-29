@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Option, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { LINT_RULE_META } from "../meta.ts";
 import {
@@ -31,10 +31,10 @@ import {
 const ContractOptions = Schema.Struct({
   ...ScopeFields,
   databasePackage: Schema.optionalKey(Schema.String),
-  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
-  httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
-  contractBoundaries: Schema.optionalKey(Schema.Array(Schema.String)),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  ormPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  httpPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  contractBoundaries: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type ContractOptions = typeof ContractOptions.Type;
@@ -43,7 +43,7 @@ const contractOptionsOf = cachedOptions(Schema.decodeUnknownOption(ContractOptio
 
 const TestImportOptions = Schema.Struct({
   ...ScopeFields,
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const testImportOptionsOf = cachedOptions(Schema.decodeUnknownOption(TestImportOptions));
@@ -81,18 +81,20 @@ function isBoundaryModule(options: ContractOptions & IoSets, use: ModuleUse): bo
     !use.typeOnly &&
     (isDatabaseModule(options, use.specifier) ||
       isHttpModule(options, use) ||
-      BOUNDARY_MODULES.some((pattern) => matchModulePattern(pattern, use.specifier)) ||
-      BOUNDARY_PACKAGES.some((pattern) => matchPackagePattern(pattern, use.specifier)) ||
-      (options.contractBoundaries ?? []).some((pattern) =>
+      Array.some(BOUNDARY_MODULES, (pattern) => matchModulePattern(pattern, use.specifier)) ||
+      Array.some(BOUNDARY_PACKAGES, (pattern) => matchPackagePattern(pattern, use.specifier)) ||
+      Array.some(options.contractBoundaries ?? [], (pattern) =>
         matchModulePattern(pattern, use.specifier),
       ) ||
       (use.specifier === "bun" &&
-        (use.names === undefined || use.names.some((name) => BUN_IO_MEMBERS.has(name)))))
+        (use.names === undefined || Array.some(use.names, (name) => BUN_IO_MEMBERS.has(name)))))
   );
 }
 
 function reachesBoundary(scan: IoScan, options: ContractOptions): boolean {
-  return scan.globals.length > 0 || scan.modules.some((use) => isBoundaryModule(options, use));
+  return (
+    scan.globals.length > 0 || Array.some(scan.modules, (use) => isBoundaryModule(options, use))
+  );
 }
 
 function scanFile(path: string): IoScan | undefined {
@@ -106,8 +108,10 @@ function scanFile(path: string): IoScan | undefined {
 }
 
 function testkitsOf(file: string, scan: IoScan, options: ContractOptions): ReadonlyArray<string> {
-  return scan.modules.flatMap((use) =>
-    use.typeOnly ? [] : repositoryTargets(options, file, use.specifier).filter(isTestkitFile),
+  return Array.flatMap(scan.modules, (use) =>
+    use.typeOnly
+      ? []
+      : Array.filter(repositoryTargets(options, file, use.specifier), isTestkitFile),
   );
 }
 
@@ -150,7 +154,7 @@ export const contractBoundary: RuleDefinition = {
         const scan = scanIo(node);
         if (
           reachesBoundary(scan, options) ||
-          testkitsOf(file, scan, options).some((testkit) => {
+          Array.some(testkitsOf(file, scan, options), (testkit) => {
             const hop = scanFile(testkit);
             return hop !== undefined && reachesBoundary(hop, options);
           })
@@ -207,7 +211,12 @@ export const noTestImports: RuleDefinition = {
     return moduleSourceListeners((node, specifier) => {
       const target = isTestSupportFile(specifier)
         ? undefined
-        : resolveModuleFiles(file, specifier, packages, options.root).find(isTestSupportFile);
+        : Option.getOrUndefined(
+            Array.findFirst(
+              resolveModuleFiles(file, specifier, packages, options.root),
+              isTestSupportFile,
+            ),
+          );
       const through =
         target === undefined || isRelativeSpecifier(specifier)
           ? ""

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { sha256 } from "./digests.ts";
 
 type ManifestRecord = typeof PackageRecord.Type;
@@ -67,7 +67,8 @@ const PackageRecord = Schema.Record(Schema.String, Schema.Json);
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(PackageRecord));
 
-const isRecord = Schema.is(PackageRecord);
+const isJsonObject = (value: unknown): value is Readonly<Record<string, Schema.Json>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const readText = (path: string): string | undefined => {
   try {
@@ -90,10 +91,10 @@ const nameOf = ({ fields }: Manifest): string | undefined => {
 };
 
 const aliasesIn = ({ fields }: Manifest): ReadonlyArray<string> =>
-  DEPENDENCY_FIELDS.flatMap((field) => {
+  Array.flatMap(DEPENDENCY_FIELDS, (field) => {
     const declared = fields?.[field];
-    return isRecord(declared)
-      ? Object.entries(declared).flatMap(([name, spec]) =>
+    return declared !== undefined && isJsonObject(declared)
+      ? Array.flatMap(Record.toEntries(declared), ([name, spec]) =>
           typeof spec === "string" && OWN_NAME_SPEC.test(spec) ? [] : [name],
         )
       : [];
@@ -103,8 +104,8 @@ const loadsUnnamedModule = (text: string): boolean => {
   if (PASSED_LOADER.test(text)) {
     return true;
   }
-  for (const call of text.matchAll(LOADING_CALL)) {
-    LITERAL_ARGUMENT.lastIndex = call.index + call[0].length;
+  for (const call of String.matchAll(LOADING_CALL)(text)) {
+    LITERAL_ARGUMENT.lastIndex = (call.index ?? 0) + call[0].length;
     if (!LITERAL_ARGUMENT.test(text)) {
       return true;
     }
@@ -113,11 +114,18 @@ const loadsUnnamedModule = (text: string): boolean => {
 };
 
 const specifierPattern = (names: ReadonlyArray<string>): RegExp => {
-  const alternatives = names
-    .toSorted((a, b) => b.length - a.length)
-    .map((name) => name.replaceAll(REGEX_SYNTAX, String.raw`\$&`));
+  const alternatives = Array.map(
+    Array.sort(
+      names,
+      Order.make<string>((a, b) => {
+        const diff = b.length - a.length;
+        return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+      }),
+    ),
+    (name) => String.replaceAll(REGEX_SYNTAX, globalThis.String.raw`\$&`)(name),
+  );
   return new RegExp(
-    `["'\`](?<name>${alternatives.join("|")})(?<rest>[$\\\\?#%/][^"'\`\\s]*)?(?<end>["'\`]?)`,
+    `["'\`](?<name>${Array.join(alternatives, "|")})(?<rest>[$\\\\?#%/][^"'\`\\s]*)?(?<end>["'\`]?)`,
     "g",
   );
 };
@@ -142,7 +150,7 @@ const importedSubpaths = (
   }
   const pattern = specifierPattern(names);
   for (const text of texts) {
-    for (const { groups } of text.matchAll(pattern)) {
+    for (const { groups } of String.matchAll(pattern)(text)) {
       const name = groups?.["name"] ?? "";
       const known = found.get(name) ?? new Set();
       const subpath = subpathOf(groups?.["rest"] ?? "", groups?.["end"] !== "");
@@ -157,26 +165,29 @@ const importedSubpaths = (
 };
 
 const matchesSubpath = (key: string, subpath: string): boolean => {
-  const star = key.indexOf("*");
+  const star = Option.getOrElse(String.indexOf("*")(key), () => -1);
   if (star >= 0) {
-    return subpath.startsWith(key.slice(0, star)) && subpath.endsWith(key.slice(star + 1));
+    return (
+      String.startsWith(String.slice(0, star)(key))(subpath) &&
+      String.endsWith(String.slice(star + 1)(key))(subpath)
+    );
   }
-  return key === subpath || (key.endsWith("/") && subpath.startsWith(key));
+  return key === subpath || (String.endsWith("/")(key) && String.startsWith(key)(subpath));
 };
 
 const reachableExports = (exports: Schema.Json, subpaths: Subpaths): Schema.Json => {
+  const raw: unknown = exports;
   if (
     subpaths === "any" ||
-    !isRecord(exports) ||
-    Array.isArray(exports) ||
-    !Object.keys(exports).every((key) => key.startsWith("."))
+    !isJsonObject(raw) ||
+    !Array.every(Record.keys(raw), (key) => String.startsWith(".")(key))
   ) {
     return exports;
   }
   const wanted = [...subpaths, ...JSX_SUBPATHS];
-  return Object.fromEntries(
-    Object.entries(exports).filter(([key]) =>
-      wanted.some((subpath) => matchesSubpath(key, subpath)),
+  return Record.fromEntries(
+    Array.filter(Record.toEntries(raw), ([key]) =>
+      Array.some(wanted, (subpath) => matchesSubpath(key, subpath)),
     ),
   );
 };
@@ -185,13 +196,16 @@ const digestOfManifest = ({ raw, fields }: Manifest, subpaths: Subpaths): string
   if (fields === undefined) {
     return sha256(raw);
   }
-  const entries = RESOLUTION_FIELDS.flatMap((field) => {
+  const entries = Array.flatMap(RESOLUTION_FIELDS, (field) => {
     const value = fields[field];
     return value === undefined
       ? []
       : [[field, field === "exports" ? reachableExports(value, subpaths) : value] as const];
   });
-  return sha256(JSON.stringify(entries));
+  return Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(entries).pipe(
+    Result.getOrThrow,
+    sha256,
+  );
 };
 
 const union = (all: ReadonlyArray<Subpaths>): Subpaths => {
@@ -214,28 +228,57 @@ export const manifestDigests = ({
   isRunKnown,
   installed,
 }: ImportingFiles): ReadonlyMap<string, string> => {
-  const manifests = paths.flatMap((path) => readManifest(path) ?? []);
-  const runTexts = run.flatMap((path) => readText(path) ?? []);
+  const manifests = Array.flatMap(paths, (path) => {
+    const manifest = readManifest(path);
+    return manifest === undefined ? [] : [manifest];
+  });
+  const runTexts = Array.flatMap(run, (path) => {
+    const text = readText(path);
+    return text === undefined ? [] : [text];
+  });
   const isUnnamed =
-    !isRunKnown || runTexts.length < run.length || runTexts.some(loadsUnnamedModule);
-  const aliases = [...new Set(manifests.flatMap(aliasesIn))];
-  const names = [...new Set([...manifests.flatMap((each) => nameOf(each) ?? []), ...aliases])];
+    !isRunKnown || runTexts.length < run.length || Array.some(runTexts, loadsUnnamedModule);
+  const aliases = [...new Set(Array.flatMap(manifests, aliasesIn))];
+  const names = [
+    ...new Set([
+      ...Array.flatMap(manifests, (each) => {
+        const name = nameOf(each);
+        return name === undefined ? [] : [name];
+      }),
+      ...aliases,
+    ]),
+  ];
   const texts = isUnnamed
     ? []
     : [
-        ...read.flatMap((path) => readText(path) ?? []),
+        ...Array.flatMap(read, (path) => {
+          const text = readText(path);
+          return text === undefined ? [] : [text];
+        }),
         ...runTexts,
-        ...manifests.map(({ fields }) =>
-          JSON.stringify([fields?.["imports"], fields?.["browser"]]),
+        ...Array.map(manifests, ({ fields }) =>
+          Result.getOrThrow(
+            Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([
+              fields?.["imports"],
+              fields?.["browser"],
+            ]),
+          ),
         ),
       ];
   const imported = importedSubpaths(names, texts);
-  const digests = new Map(paths.map((path) => [path, "missing"]));
+  const digests = new Map(Array.map(paths, (path) => [path, "missing"]));
   for (const manifest of manifests) {
     const name = nameOf(manifest);
     const isAny = isUnnamed || installed.has(dirname(manifest.path));
     const known = [...aliases, ...(name === undefined ? [] : [name])];
-    const subpaths = isAny ? "any" : union(known.flatMap((each) => imported.get(each) ?? []));
+    const subpaths = isAny
+      ? "any"
+      : union(
+          Array.flatMap(known, (each) => {
+            const found = imported.get(each);
+            return found === undefined ? [] : [found];
+          }),
+        );
     digests.set(manifest.path, digestOfManifest(manifest, subpaths));
   }
   return digests;

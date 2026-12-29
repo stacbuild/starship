@@ -1,16 +1,20 @@
+import { Array, Function, Option, String } from "effect";
 export function pathSegments(path: string): ReadonlyArray<string> {
-  return path
-    .replaceAll("\\", "/")
-    .split("/")
-    .filter((segment) => segment !== "" && segment !== ".");
+  return Array.filter(
+    String.split(String.replaceAll("\\", "/")(path), "/"),
+    (segment) => segment !== "" && segment !== ".",
+  );
 }
 
-const GLOB_SPECIAL = /[.+^${}()|[\]\\*?]/g;
+const GLOB_SPECIAL = /[.+^${}()|[\]\\*?]/;
 
 function segmentSource(pattern: string): string {
-  return pattern.replaceAll(GLOB_SPECIAL, (char) =>
-    char === "*" ? "[^/]*" : char === "?" ? "[^/]" : `\\${char}`,
-  );
+  let source = "";
+  for (const char of pattern) {
+    source +=
+      char === "*" ? "[^/]*" : char === "?" ? "[^/]" : GLOB_SPECIAL.test(char) ? `\\${char}` : char;
+  }
+  return source;
 }
 
 function matchSegment(pattern: string, segment: string): boolean {
@@ -29,27 +33,33 @@ function matchSegments(pattern: ReadonlyArray<string>, path: ReadonlyArray<strin
   return first !== undefined && matchSegment(head, first) && matchSegments(rest, tail);
 }
 
-export function matchGlob(pattern: string, path: string): boolean {
-  return matchSegments(pathSegments(pattern), pathSegments(path));
-}
+export const matchGlob: {
+  (path: string): (pattern: string) => boolean;
+  (pattern: string, path: string): boolean;
+} = Function.dual(2, (pattern: string, path: string): boolean =>
+  matchSegments(pathSegments(pattern), pathSegments(path)),
+);
 
-export function matchGlobWithin(pattern: string, path: string): boolean {
-  return matchSegments([...pathSegments(pattern), "**"], pathSegments(path));
-}
+export const matchGlobWithin: {
+  (path: string): (pattern: string) => boolean;
+  (pattern: string, path: string): boolean;
+} = Function.dual(2, (pattern: string, path: string): boolean =>
+  matchSegments([...pathSegments(pattern), "**"], pathSegments(path)),
+);
 
 function charsCover(q: string, p: string): boolean {
   if (q === "") {
     return p === "";
   }
-  const head = q.charAt(0);
+  const head = Option.getOrUndefined(String.charAt(0)(q));
   if (head === "*") {
-    return charsCover(q.slice(1), p) || (p !== "" && charsCover(q, p.slice(1)));
+    return charsCover(String.slice(1)(q), p) || (p !== "" && charsCover(q, String.slice(1)(p)));
   }
-  const first = p.charAt(0);
+  const first = Option.getOrUndefined(String.charAt(0)(p));
   return (
     p !== "" &&
     (head === "?" ? first !== "*" : head === first) &&
-    charsCover(q.slice(1), p.slice(1))
+    charsCover(String.slice(1)(q), String.slice(1)(p))
   );
 }
 
@@ -67,6 +77,9 @@ function segmentsCover(q: ReadonlyArray<string>, p: ReadonlyArray<string>): bool
   );
 }
 
-export function globCovers(q: string, p: string): boolean {
-  return segmentsCover(pathSegments(q), pathSegments(p));
-}
+export const globCovers: {
+  (p: string): (q: string) => boolean;
+  (q: string, p: string): boolean;
+} = Function.dual(2, (q: string, p: string): boolean =>
+  segmentsCover(pathSegments(q), pathSegments(p)),
+);

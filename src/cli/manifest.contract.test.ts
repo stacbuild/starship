@@ -1,3 +1,4 @@
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ afterEach(() => {
 function repo(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-parity-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     writeFileSync(join(dir, rel), content);
   }
@@ -62,13 +63,30 @@ const CONFIG = Starship.define({
 });
 
 const FILES = {
-  "package.json": JSON.stringify({ name: "root", workspaces: ["packages/*", "apps/*"] }),
-  "packages/orders/package.json": JSON.stringify({ name: "@x/orders" }),
-  "packages/ledger/package.json": JSON.stringify({ name: "@x/ledger" }),
-  "packages/stripe/package.json": JSON.stringify({ name: "@x/stripe" }),
-  "packages/db/package.json": JSON.stringify({ name: "@x/db" }),
-  "packages/http/package.json": JSON.stringify({ name: "@x/http" }),
-  "apps/api/package.json": JSON.stringify({ name: "@x/api" }),
+  "package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "root",
+      workspaces: ["packages/*", "apps/*"],
+    }),
+  ),
+  "packages/orders/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/orders" }),
+  ),
+  "packages/ledger/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/ledger" }),
+  ),
+  "packages/stripe/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/stripe" }),
+  ),
+  "packages/db/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/db" }),
+  ),
+  "packages/http/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/http" }),
+  ),
+  "apps/api/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/api" }),
+  ),
 };
 
 function optionsOf(entry: RuleEntry | undefined): ReadonlyArray<unknown> {
@@ -122,18 +140,21 @@ function oracleHits(entry: RuleEntry | undefined, filename: string): ReadonlyArr
 }
 
 const sorted = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
-  names.toSorted((a, b) => a.localeCompare(b));
+  Array.sort(
+    names,
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 
 describe("starship.config.ts to Oxlint option parity", () => {
   test("toOxlintConfig configures exactly the effect and oracle rules their plugins define, and only when the host loads the plugin", () => {
     const root = repo(FILES);
     const bare = toOxlintConfig(CONFIG, { root }).rules ?? {};
-    expect(Object.keys(bare).filter((name) => name.startsWith(`${EFFECT_PLUGIN_NAME}/`))).toEqual(
-      [],
-    );
-    expect(Object.keys(bare).filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))).toEqual(
-      [],
-    );
+    expect(
+      Array.filter(Record.keys(bare), (name) => String.startsWith(`${EFFECT_PLUGIN_NAME}/`)(name)),
+    ).toEqual([]);
+    expect(
+      Array.filter(Record.keys(bare), (name) => String.startsWith(`${ORACLE_PLUGIN_NAME}/`)(name)),
+    ).toEqual([]);
 
     const rules =
       toOxlintConfig(CONFIG, {
@@ -141,12 +162,24 @@ describe("starship.config.ts to Oxlint option parity", () => {
         jsPlugins: [createEffectJsPlugin(), createOracleJsPlugin()],
       }).rules ?? {};
     expect(
-      sorted(Object.keys(rules).filter((name) => name.startsWith(`${EFFECT_PLUGIN_NAME}/`))),
-    ).toEqual(sorted(Object.keys(EFFECT_RULES)));
+      sorted(
+        Array.filter(Record.keys(rules), (name) =>
+          String.startsWith(`${EFFECT_PLUGIN_NAME}/`)(name),
+        ),
+      ),
+    ).toEqual(sorted(Record.keys(EFFECT_RULES)));
     expect(
-      sorted(Object.keys(rules).filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))),
+      sorted(
+        Array.filter(Record.keys(rules), (name) =>
+          String.startsWith(`${ORACLE_PLUGIN_NAME}/`)(name),
+        ),
+      ),
     ).toEqual(
-      sorted(Object.keys(ORACLE_RULES).filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))),
+      sorted(
+        Array.filter(Record.keys(ORACLE_RULES), (name) =>
+          String.startsWith(`${ORACLE_PLUGIN_NAME}/`)(name),
+        ),
+      ),
     );
     expect(rules["oracle/no-unit-test"]).toEqual(["error", { harnesses: ["@x/testing"] }]);
     expect(rules["oracle/law-concise"]).toEqual(["error", { maxChars: 750 }]);
@@ -234,15 +267,15 @@ describe("starship.config.ts to Oxlint option parity", () => {
   });
 
   test("effect and oracle format messages like @stacbuild/starship/core, so every Oxlint message names its explain command", () => {
-    for (const meta of Object.values(EFFECT_RULE_META)) {
+    for (const meta of Record.values(EFFECT_RULE_META)) {
       const rule: RuleMeta = meta;
       expect(formatEffectMessage("Detail.", meta)).toBe(formatOxlintMessage("Detail.", rule));
     }
-    for (const meta of Object.values(ORACLE_RULE_META)) {
+    for (const meta of Record.values(ORACLE_RULE_META)) {
       const rule: RuleMeta = meta;
-      const suffix = formatOxlintMessage("Detail.", rule).slice(
-        formatOxlintMessage("Detail.", rule).indexOf(" (run `"),
-      );
+      const suffix = String.slice(
+        Option.getOrElse(String.indexOf(" (run `")(formatOxlintMessage("Detail.", rule)), () => -1),
+      )(formatOxlintMessage("Detail.", rule));
       expect(formatOracleMessage("Detail.", meta)).toBe(`Detail.${suffix}`);
     }
   });

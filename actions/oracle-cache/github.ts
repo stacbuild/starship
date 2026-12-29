@@ -15,12 +15,38 @@ const {
   RUNNER_OS,
 } = process.env;
 
+function joinLines(items: ReadonlyArray<string>): string {
+  let out = "";
+  for (let i = 0; i < items.length; i += 1) {
+    if (i > 0) {
+      out += NEW_LINE;
+    }
+    out += items[i] ?? "";
+  }
+  return out;
+}
+
+function splitLines(text: string): ReadonlyArray<string> {
+  const lines: Array<string> = [];
+  let current = "";
+  for (const ch of text) {
+    if (ch === NEW_LINE) {
+      lines.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
 async function restore(cache: OracleCache): Promise<void> {
   const { name, path, prefix, restorePrefixes } = cache;
   const key = `${prefix}${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}`;
   saveState(`${name}-${KEY_STATE}`, key);
   const restored = await restoreCache([path], key, [...restorePrefixes]);
-  saveState(`${name}-${ENTRIES_STATE}`, entriesOf(cache).join(NEW_LINE));
+  saveState(`${name}-${ENTRIES_STATE}`, joinLines(entriesOf(cache)));
   info(
     restored === undefined
       ? `No cache found for: ${prefix}`
@@ -31,7 +57,7 @@ async function restore(cache: OracleCache): Promise<void> {
 async function save(cache: OracleCache): Promise<void> {
   const { name, path } = cache;
   const key = getState(`${name}-${KEY_STATE}`);
-  if (!hasNews(cache, getState(`${name}-${ENTRIES_STATE}`).split(NEW_LINE))) {
+  if (!hasNews(cache, splitLines(getState(`${name}-${ENTRIES_STATE}`)))) {
     info(`Nothing new to save for: ${key}`);
     return;
   }
@@ -52,13 +78,23 @@ const caches = hasRemote(process.env)
 if (caches.length === 0) {
   info(HAS_REMOTE);
 }
-const isPostStep = caches.some(({ name }) => getState(`${name}-${KEY_STATE}`) !== "");
-await Promise.all(
-  caches.map(async (cache) => {
-    try {
-      await (isPostStep ? save(cache) : restore(cache));
-    } catch (error) {
-      warning(`Starship oracle cache (${cache.name}): ${String(error)}`);
-    }
-  }),
-);
+let isPostStep = false;
+for (const { name } of caches) {
+  if (getState(`${name}-${KEY_STATE}`) !== "") {
+    isPostStep = true;
+    break;
+  }
+}
+const tasks: Array<Promise<void>> = [];
+for (const cache of caches) {
+  tasks.push(
+    (async () => {
+      try {
+        await (isPostStep ? save(cache) : restore(cache));
+      } catch (error) {
+        warning(`Starship oracle cache (${cache.name}): ${String(error)}`);
+      }
+    })(),
+  );
+}
+await Promise.all(tasks);

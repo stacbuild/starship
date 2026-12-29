@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,10 +27,7 @@ type AdultInDatabase = {
 };
 
 const adultInDatabase = ({ head = "", call }: AdultInDatabase): string =>
-  `${head}\n${adultOracle().replace(
-    '    observe("adult", isAdult(age));',
-    `    ${call};\n    observe("adult", isAdult(age));`,
-  )}`;
+  `${head}\n${String.replace('    observe("adult", isAdult(age));', `    ${call};\n    observe("adult", isAdult(age));`)(adultOracle())}`;
 
 const adultPackage = (root: string, oracle: string): string =>
   fixturePackage(join(root, "adult"), "@fixture/adult", {
@@ -112,12 +110,14 @@ describe("runOracle keeps databases and DNS out of an oracle", () => {
         }),
       );
       writeFiles(join(pkg, "node_modules/@electric-sql/pglite"), {
-        "package.json": JSON.stringify({
-          name: "@electric-sql/pglite",
-          version: "0.4.0",
-          type: "module",
-          exports: "./dist/index.js",
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@electric-sql/pglite",
+            version: "0.4.0",
+            type: "module",
+            exports: "./dist/index.js",
+          }),
+        ),
         "dist/index.js": "export class PGlite {}\n",
       });
       const result = await run(root, { cwd: pkg, io: capture().io });
@@ -175,9 +175,9 @@ describe("runOracle refuses a package or fails its oracle before judging mutants
       const result = await run(root, { cwd: pkg, io: capture().io });
       expect(result.exitCode).toBe(1);
       expect(result.packages[0]?.provisional).toBe(true);
-      expect(result.packages[0]?.failures.map((failure) => [failure.kind, failure.test])).toEqual([
-        ["calibration", "adult-at-eighteen > calibration: flipped answer"],
-      ]);
+      expect(
+        Array.map(result.packages[0]?.failures ?? [], (failure) => [failure.kind, failure.test]),
+      ).toEqual([["calibration", "adult-at-eighteen > calibration: flipped answer"]]);
     },
     E2E_TIMEOUT_MS,
   );
@@ -208,12 +208,15 @@ describe("runOracle refuses a package or fails its oracle before judging mutants
   test.each([
     {
       does: "starts a request",
-      body: adultOracle()
-        .replace(
+      body: String.replace(
+        "driver: (age, observe)",
+        "driver: async (age, observe)",
+      )(
+        String.replace(
           '    observe("adult", isAdult(age));',
           '    await fetch("http://localhost:9/age");\n    observe("adult", isAdult(age));',
-        )
-        .replace("driver: (age, observe)", "driver: async (age, observe)"),
+        )(adultOracle()),
+      ),
       says: "fetch",
     },
     {
@@ -254,10 +257,10 @@ describe("runOracle refuses a package or fails its oracle before judging mutants
         "src/adult.ts": ADULT,
         "src/adult.oracle.test.ts": lines(
           'import { useOracleClock } from "@tanstack/oracles";',
-          adultOracle().replace(
+          String.replace(
             '    observe("adult", isAdult(age));',
             '    useOracleClock();\n    observe("adult", isAdult(age));',
-          ),
+          )(adultOracle()),
         ),
       });
       mkdirSync(join(pkg, "node_modules/@tanstack"));

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { RuleMeta, StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Function, Option, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META, MOVE_TO_UI } from "../meta.ts";
@@ -44,11 +44,11 @@ export type AdapterLocks = {
 const IoWallsOptions = Schema.Struct({
   ...ScopeFields,
   databasePackage: Schema.optionalKey(Schema.String),
-  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
-  httpPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  ormPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  httpPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   maxBranches: Schema.optionalKey(Schema.Int),
   maxFileBranches: Schema.optionalKey(Schema.Int),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
   ...GuardsField,
 });
 
@@ -110,11 +110,11 @@ function walledFile(
 
 function scanIoClasses(scan: IoScan, sets: IoSets): ReadonlySet<IoClass> {
   return new Set([
-    ...scan.modules.flatMap((use) => {
+    ...Array.flatMap(scan.modules, (use) => {
       const io = moduleIoOf(sets, use);
       return io === undefined ? [] : [io];
     }),
-    ...scan.globals.map(globalIoOf),
+    ...Array.map(scan.globals, globalIoOf),
   ]);
 }
 
@@ -127,28 +127,30 @@ function withinCaps(program: AstNode, options: AdapterLockOptions): boolean {
   const maxBranches = options.maxBranches ?? DEFAULT_ADAPTER_MAX_BRANCHES;
   return (
     counts.total <= (options.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES) &&
-    counts.functions.every((fn) => fn.count <= maxBranches)
+    Array.every(counts.functions, (fn) => fn.count <= maxBranches)
   );
 }
 
-export function evaluateAdapterLocks(
-  source: string,
-  filePath: string,
-  options: AdapterLockOptions,
-): AdapterLocks {
-  const adapter = isProductionFile(filePath) ? adapterOf(filePath) : undefined;
-  if (adapter === undefined) {
-    return { adapter, passesB1: false, passesB2: false, passes: false };
-  }
-  const parsed = parseSync(filePath, source, { preserveParens: false });
-  const program: unknown = parsed.program;
-  if (parsed.errors.length > 0 || !isAstNode(program)) {
-    return { adapter, passesB1: false, passesB2: false, passes: false };
-  }
-  const passesB1 = hasAdapterIo(scanIo(program), options, adapter);
-  const passesB2 = withinCaps(program, options);
-  return { adapter, passesB1, passesB2, passes: passesB1 && passesB2 };
-}
+export const evaluateAdapterLocks: {
+  (filePath: string, options: AdapterLockOptions): (source: string) => AdapterLocks;
+  (source: string, filePath: string, options: AdapterLockOptions): AdapterLocks;
+} = Function.dual(
+  3,
+  (source: string, filePath: string, options: AdapterLockOptions): AdapterLocks => {
+    const adapter = isProductionFile(filePath) ? adapterOf(filePath) : undefined;
+    if (adapter === undefined) {
+      return { adapter, passesB1: false, passesB2: false, passes: false };
+    }
+    const parsed = parseSync(filePath, source, { preserveParens: false });
+    const program: unknown = parsed.program;
+    if (parsed.errors.length > 0 || !isAstNode(program)) {
+      return { adapter, passesB1: false, passesB2: false, passes: false };
+    }
+    const passesB1 = hasAdapterIo(scanIo(program), options, adapter);
+    const passesB2 = withinCaps(program, options);
+    return { adapter, passesB1, passesB2, passes: passesB1 && passesB2 };
+  },
+);
 
 function ioImportProblem(
   walled: Walled,
@@ -229,19 +231,28 @@ function ownTargets(
   file: string,
   specifier: string,
 ): ReadonlyArray<string> {
-  return repositoryTargets(options, file, specifier)
-    .flatMap((target) => repoRelative(options.root, target) ?? [])
-    .filter((target) => owningWorkspace(options.workspaces, target) === workspace);
+  return Array.filter(
+    Array.flatMap(repositoryTargets(options, file, specifier), (target) => {
+      const rel = repoRelative(options.root, target);
+      return rel === undefined ? [] : [rel];
+    }),
+    (target) => owningWorkspace(options.workspaces, target) === workspace,
+  );
 }
 
 const adapterIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): string | undefined =>
-  targets.find((target) => adapterOf(packageRelative(workspace, target)) !== undefined);
+  Option.getOrUndefined(
+    Array.findFirst(
+      targets,
+      (target) => adapterOf(packageRelative(workspace, target)) !== undefined,
+    ),
+  );
 
 function adapterBehind(walled: Walled, barrel: string): string | undefined {
   const file = resolve(walled.options.root, barrel);
   return adapterIn(
     walled,
-    (scanOf(file)?.modules ?? []).flatMap(({ typeOnly, specifier }) =>
+    Array.flatMap(scanOf(file)?.modules ?? [], ({ typeOnly, specifier }) =>
       typeOnly ? [] : ownTargets(walled, file, specifier),
     ),
   );
@@ -257,7 +268,9 @@ function adapterReached(
   if (adapter !== undefined) {
     return { adapter };
   }
-  const barrel = targets.find((target) => isWiringFile(packageRelative(walled.workspace, target)));
+  const barrel = Option.getOrUndefined(
+    Array.findFirst(targets, (target) => isWiringFile(packageRelative(walled.workspace, target))),
+  );
   const behind = barrel === undefined ? undefined : adapterBehind(walled, barrel);
   return barrel === undefined || behind === undefined ? undefined : { adapter: behind, barrel };
 }
@@ -290,7 +303,7 @@ export const adapterImports: RuleDefinition = {
     const file = resolve(context.filename);
     return {
       Program(node) {
-        for (const use of scanIo(node).modules.filter(({ typeOnly }) => !typeOnly)) {
+        for (const use of Array.filter(scanIo(node).modules, ({ typeOnly }) => !typeOnly)) {
           const reached = adapterReached(walled, file, use.specifier);
           if (reached !== undefined) {
             context.report({

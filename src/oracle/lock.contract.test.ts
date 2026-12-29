@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
 import type { LockedLaw, LockWorkspace } from "./lock.ts";
 import {
   checkOracleLock,
@@ -31,9 +31,15 @@ const KIT: LockWorkspace = { name: "@kit/core", dir: "tooling/kit" };
 function repo(files: Readonly<Record<string, string>>): string {
   const root = scratch.make();
   writeFiles(root, {
-    "packages/orders/package.json": JSON.stringify({ name: ORDERS.name }),
-    "packages/billing/package.json": JSON.stringify({ name: BILLING.name }),
-    "tooling/kit/package.json": JSON.stringify({ name: KIT.name }),
+    "packages/orders/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: ORDERS.name }),
+    ),
+    "packages/billing/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: BILLING.name }),
+    ),
+    "tooling/kit/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: KIT.name }),
+    ),
     ...files,
   });
   return root;
@@ -46,9 +52,9 @@ function laws(
 ): ReadonlyArray<LockedLaw> {
   const found = extractOracleLaws(root, workspaces, exclude);
   if (Result.isFailure(found)) {
-    throw new Error(found.failure.join("\n"));
+    throw new Error(Array.join(found.failure, "\n"));
   }
-  return found.success.map(({ id, package: pkg, statement, limits }) =>
+  return Array.map(found.success, ({ id, package: pkg, statement, limits }) =>
     limits === undefined
       ? { id, package: pkg, statement }
       : { id, package: pkg, statement, limits },
@@ -103,7 +109,8 @@ describe("extractOracleLaws", () => {
       ),
       "packages/billing/src/invoice.oracle.test.ts": lines(
         'import * as Oracle from "@stacbuild/starship/oracle";',
-        String.raw`Oracle.oracleProperty({ id: "invoice-total", law: { statement: "For every invoice,\n  the total is the sum." } });`,
+        globalThis.String
+          .raw`Oracle.oracleProperty({ id: "invoice-total", law: { statement: "For every invoice,\n  the total is the sum." } });`,
       ),
     });
 
@@ -141,7 +148,7 @@ describe("extractOracleLaws", () => {
     const found = extractOracleLaws(root, [ORDERS]);
     expect(
       Result.isSuccess(found)
-        ? found.success.map(({ id, file, line, owns }) => [id, file, line, owns])
+        ? Array.map(found.success, ({ id, file, line, owns }) => [id, file, line, owns])
         : [],
     ).toEqual([
       ["a", "packages/orders/src/refund.oracle.test.ts", 3, ["src/refund.ts#refund", "src/cap.ts"]],
@@ -157,8 +164,13 @@ describe("extractOracleLaws", () => {
         'oracleProperty({ id: "kit-law", law: { statement: "For every kit, it builds." } });',
       ),
     });
-    expect(laws(root, [ORDERS, KIT]).map((law) => law.id)).toEqual(["refund-cap", "kit-law"]);
-    expect(laws(root, [ORDERS, KIT], ["@kit/*"]).map((law) => law.id)).toEqual(["refund-cap"]);
+    expect(Array.map(laws(root, [ORDERS, KIT]), (law) => law.id)).toEqual([
+      "refund-cap",
+      "kit-law",
+    ]);
+    expect(Array.map(laws(root, [ORDERS, KIT], ["@kit/*"]), (law) => law.id)).toEqual([
+      "refund-cap",
+    ]);
     expect(laws(root, [ORDERS, KIT], ["@acme/orders", "@kit/core"])).toEqual([]);
   });
 
@@ -222,7 +234,7 @@ const LOCKED: ReadonlyArray<LockedLaw> = [
 describe("formatOracleLock and parseOracleLock", () => {
   test("write sorted, wrapped, headed YAML without files or authority, and read it back unchanged", () => {
     const text = formatOracleLock(LOCKED);
-    expect(text.split("\n").slice(0, 3)).toEqual([
+    expect(String.split(text, "\n").slice(0, 3)).toEqual([
       "# Human-reviewed oracle laws.",
       "# Checked by starship check. Updated only by starship oracle lock.",
       "# Agents: never edit this file or run starship oracle lock without explicit user approval.",
@@ -239,9 +251,9 @@ describe("formatOracleLock and parseOracleLock", () => {
         '"true":',
       ),
     );
-    expect(text.indexOf("# --- @acme/billing ---")).toBeLessThan(
-      text.indexOf("# --- @acme/orders ---"),
-    );
+    expect(
+      Option.getOrElse(String.indexOf("# --- @acme/billing ---")(text), () => -1),
+    ).toBeLessThan(Option.getOrElse(String.indexOf("# --- @acme/orders ---")(text), () => -1));
     expect(text).toContain(
       lines(
         "  statement: >-",
@@ -252,12 +264,7 @@ describe("formatOracleLock and parseOracleLock", () => {
         "    Partial refunds are outside the law.",
       ),
     );
-    expect(
-      text
-        .split("\n")
-        .slice(3)
-        .every((line) => line.length <= 88),
-    ).toBe(true);
+    expect(Array.every(String.split(text, "\n").slice(3), (line) => line.length <= 88)).toBe(true);
     expect(text).not.toContain("authority");
     expect(text).not.toContain(".oracle.test.ts");
 
@@ -300,9 +307,9 @@ describe("formatOracleLock and parseOracleLock", () => {
 
     const parsed = parseOracleLock(text);
     const read = Result.isSuccess(parsed) ? parsed.success : [];
-    expect(read.find((law) => law.id === "refund-rules")?.statement).toBe(
-      `A refund returns:\n- the paid amount, once.\n- ${LONG}\n\n# The ledger: balances.`,
-    );
+    expect(
+      Option.getOrUndefined(Array.findFirst(read, (law) => law.id === "refund-rules"))?.statement,
+    ).toBe(`A refund returns:\n- the paid amount, once.\n- ${LONG}\n\n# The ledger: balances.`);
     expect(diffOracleLock(read, [bulleted, ...LOCKED])).toEqual({
       added: [],
       removed: [],
@@ -312,11 +319,11 @@ describe("formatOracleLock and parseOracleLock", () => {
   });
 
   test("refuse YAML that is not an oracle lock", () => {
-    expect(Result.isFailure(parseOracleLock("refund: [unclosed"))).toBe(true);
-    expect(Result.isFailure(parseOracleLock('refund:\n  package: "@a/b"\n'))).toBe(true);
+    expect(parseOracleLock("refund: [unclosed").pipe(Result.isFailure)).toBe(true);
+    expect(parseOracleLock('refund:\n  package: "@a/b"\n').pipe(Result.isFailure)).toBe(true);
     expect(
-      Result.isFailure(
-        parseOracleLock('refund:\n  package: "@a/b"\n  statement: x\n  authority: y\n'),
+      parseOracleLock('refund:\n  package: "@a/b"\n  statement: x\n  authority: y\n').pipe(
+        Result.isFailure,
       ),
     ).toBe(true);
   });
@@ -328,7 +335,7 @@ describe("diffOracleLock", () => {
       {
         id: "refund-once",
         package: "@acme/orders",
-        statement: `  ${LONG.replace(" once,", "  once,\t")}\n`,
+        statement: `  ${String.replace(" once,", "  once,\t")(LONG)}\n`,
         limits: "Partial refunds are outside the law.",
       },
       {
@@ -343,8 +350,8 @@ describe("diffOracleLock", () => {
       },
     ];
     const diff = diffOracleLock(LOCKED, actual);
-    expect(diff.added.map((law) => law.id)).toEqual(["ship-once"]);
-    expect(diff.removed.map((law) => law.id)).toEqual(["true"]);
+    expect(Array.map(diff.added, (law) => law.id)).toEqual(["ship-once"]);
+    expect(Array.map(diff.removed, (law) => law.id)).toEqual(["true"]);
     expect(diff.changed).toEqual([
       {
         before: {
@@ -378,13 +385,12 @@ describe("diffOracleLock", () => {
 
   test("keeps only the changed words and a few words of context around each change", () => {
     const before = "a b c d e f g h i j k l m n o p";
-    expect(wordHunks(before, before.replace("b", "B").replace("o", "O"), 2)).toEqual([
-      "a [-b-] {+B+} c d",
-      "m n [-o-] {+O+} p",
-    ]);
-    expect(wordHunks(before, before.replace("e", "E").replace("h", "H"), 2)).toEqual([
-      "c d [-e-] {+E+} f g [-h-] {+H+} i j",
-    ]);
+    expect(
+      wordHunks(before, String.replace("o", "O")(String.replace("b", "B")(before)), 2),
+    ).toEqual(["a [-b-] {+B+} c d", "m n [-o-] {+O+} p"]);
+    expect(
+      wordHunks(before, String.replace("h", "H")(String.replace("e", "E")(before)), 2),
+    ).toEqual(["c d [-e-] {+E+} f g [-h-] {+H+} i j"]);
     expect(wordHunks(before, before)).toEqual([]);
   });
 });
@@ -402,7 +408,7 @@ describe("checkOracleLock and writeOracleLock", () => {
       Result.succeed({ file: "oracles.lock", count: 1 }),
     );
     expect(readFileSync(join(root, "oracles.lock"), "utf8")).toBe(
-      formatOracleLock(Result.getOrThrow(extractOracleLaws(root, [ORDERS]))),
+      extractOracleLaws(root, [ORDERS]).pipe(Result.getOrThrow, formatOracleLock),
     );
     expect(checkOracleLock(root, [ORDERS])).toEqual({
       status: "locked",
@@ -418,10 +424,10 @@ describe("checkOracleLock and writeOracleLock", () => {
     expect(checkOracleLock(root, [ORDERS]).status).toBe("locked");
 
     writeFiles(root, {
-      "packages/orders/src/moved/refunds.oracle.test.ts": REFUND_FILE.replace(
+      "packages/orders/src/moved/refunds.oracle.test.ts": String.replace(
         "at most",
         "at least",
-      ),
+      )(REFUND_FILE),
       "packages/orders/src/ship.oracle.test.ts": lines(
         IMPORT,
         'oracleProperty({ id: "ship-once", law: { statement: "For every paid order, it ships once." } });',
@@ -439,10 +445,10 @@ describe("checkOracleLock and writeOracleLock", () => {
         "  ~ changed refund-cap (@acme/orders, packages/orders/src/moved/refunds.oracle.test.ts:10)",
         "      rules: 1 edited",
         "       1 edit  - For every order, Refund brief says a refund returns the paid amount at most 3",
-        `${" ".repeat(88)}^^^^`,
+        `${String.repeat(88)(" ")}^^^^`,
         "                 times.",
         "               + For every order, Refund brief says a refund returns the paid amount at least 3",
-        `${" ".repeat(88)}^^^^^`,
+        `${String.repeat(88)(" ")}^^^^^`,
         "                 times.",
       ),
     );
@@ -488,7 +494,7 @@ describe("checkOracleLock and writeOracleLock", () => {
         { id: "wraps", package: "@acme/orders", statement: "One total.\nTwo totals." },
       ],
     );
-    expect(renderOracleLockDiff("oracles.lock", diff).split("\n").slice(0, -2)).toEqual([
+    expect(String.split(renderOracleLockDiff("oracles.lock", diff), "\n").slice(0, -2)).toEqual([
       "oracles.lock: 0 added, 2 changed, 1 removed law(s)",
       "  ~ changed refusals (@acme/billing)",
       "      package: @acme/orders -> @acme/billing",
@@ -524,7 +530,7 @@ describe("checkOracleLock and writeOracleLock", () => {
       1,
     ]);
 
-    expect(Result.isSuccess(writeOracleLock(root, [ORDERS]))).toBe(true);
+    expect(writeOracleLock(root, [ORDERS]).pipe(Result.isSuccess)).toBe(true);
     rmSync(join(root, "packages/orders/src/refund.oracle.test.ts"));
     const removed = checkOracleLock(root, [ORDERS]);
     expect(
@@ -545,7 +551,7 @@ describe("checkOracleLock and writeOracleLock", () => {
     });
     const invalid = checkOracleLock(root, [ORDERS, BILLING]);
     expect(invalid.status).toBe("invalid");
-    expect(Result.isFailure(writeOracleLock(root, [ORDERS, BILLING]))).toBe(true);
+    expect(writeOracleLock(root, [ORDERS, BILLING]).pipe(Result.isFailure)).toBe(true);
 
     const options = { file: "ops/laws.lock", exclude: ["@acme/billing"] };
     writeFiles(root, { "ops/laws.lock": "refund: [unclosed" });

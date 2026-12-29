@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Result, Schema } from "effect";
+import { Array, Function, Result, Schema, String } from "effect";
 import type { Papercut, PapercutAreaValue } from "./schema.ts";
 import { PapercutsFile } from "./schema.ts";
 
@@ -35,7 +35,7 @@ const MS_PER_DAY = 86_400_000;
 const DEFAULT_STALE_DAYS = 30;
 
 function parseUtcDateMs(date: string): number | undefined {
-  const parts = date.split("-").map(Number);
+  const parts = Array.map(String.split(date, "-"), Number);
   const year = parts[0];
   const month = parts[1];
   const day = parts[2];
@@ -53,7 +53,10 @@ function parseUtcDateMs(date: string): number | undefined {
   return parsed.getTime();
 }
 
-export function checkPapercuts(root: string, options: CheckPapercutsOptions): PapercutsReport {
+export const checkPapercuts: {
+  (options: CheckPapercutsOptions): (root: string) => PapercutsReport;
+  (root: string, options: CheckPapercutsOptions): PapercutsReport;
+} = Function.dual(2, (root: string, options: CheckPapercutsOptions): PapercutsReport => {
   const file = options.file ?? DEFAULT_PAPERCUTS_FILE;
   const todayMs = parseUtcDateMs(options.today);
   if (todayMs === undefined) {
@@ -91,7 +94,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
   let parsed: unknown;
   try {
     const raw = readFileSync(filePath, "utf8");
-    if (raw.trim().length === 0) {
+    if (String.trim(raw).length === 0) {
       return {
         count: 0,
         entries: [],
@@ -115,7 +118,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
           level: "fail",
           kind: "schema",
           id: file,
-          detail: `invalid YAML: ${error instanceof Error ? error.message : String(error)}`,
+          detail: `invalid YAML: ${error instanceof Error ? error.message : globalThis.String(error)}`,
         },
       ],
     };
@@ -178,7 +181,7 @@ export function checkPapercuts(root: string, options: CheckPapercutsOptions): Pa
   }
 
   return { count: entries.length, entries, findings };
-}
+});
 
 export function triagePapercuts(entries: ReadonlyArray<Papercut>): ReadonlyArray<PapercutGroup> {
   const byArea = new Map<PapercutAreaValue, Array<Papercut>>();
@@ -191,10 +194,10 @@ export function triagePapercuts(entries: ReadonlyArray<Papercut>): ReadonlyArray
     }
   }
 
-  return [...byArea.entries()]
-    .map(([area, group]) => ({
-      area,
-      entries: [...group].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
-    }))
-    .sort((a, b) => b.entries.length - a.entries.length || a.area.localeCompare(b.area));
+  return Array.map([...byArea.entries()], ([area, group]) => ({
+    area,
+    entries: [...group].sort(
+      (a, b) => String.localeCompare(b.date)(a.date) || String.localeCompare(b.id)(a.id),
+    ),
+  })).sort((a, b) => b.entries.length - a.entries.length || String.localeCompare(b.area)(a.area));
 }

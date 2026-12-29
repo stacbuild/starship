@@ -1,3 +1,5 @@
+import { Array, Result, Schema, String } from "effect";
+import type { Order } from "effect";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,13 +28,15 @@ afterEach(() => {
   }
 });
 
-const sorted = (names: ReadonlyArray<string>) => names.toSorted((a, b) => a.localeCompare(b));
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
+const sorted = (names: ReadonlyArray<string>) => Array.sort(names, localeOrder);
 
 const writeTest = (dir: string, name: string, body = ""): void => {
   mkdirSync(join(dir, dirname(name)), { recursive: true });
   writeFileSync(
     join(dir, name),
-    `import { test } from "bun:test";\ntest(${JSON.stringify(name)}, async () => {${body}});\n`,
+    `import { test } from "bun:test";\ntest(${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(name))}, async () => {${body}});\n`,
   );
 };
 
@@ -59,7 +63,10 @@ test(
       stderr: "ignore",
     });
     expect(await untilWritten(pids)).toBe(0);
-    const [sleeper, bunTest] = readFileSync(pids, "utf8").trim().split(" ").map(Number);
+    const [sleeper, bunTest] = Array.map(
+      String.split(String.trim(readFileSync(pids, "utf8")), " "),
+      Number,
+    );
     cli.kill("SIGKILL");
     await cli.exited;
     expect(await haveEnded(sleeper ?? 0, bunTest ?? 0)).toBe(true);
@@ -72,8 +79,8 @@ test(
   async () => {
     const pids = join(folder(), "pids");
     const script = `
-    import { runWithin } from ${JSON.stringify(join(import.meta.dir, "run-within.ts"))};
-    await runWithin(["/bin/sh", "-c", 'trap "" TERM; sleep 300 & echo $! > "$1"; wait', "sh", ${JSON.stringify(pids)}], 600_000, process.env, 300);
+    import { runWithin } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(join(import.meta.dir, "run-within.ts")))};
+    await runWithin(["/bin/sh", "-c", 'trap "" TERM; sleep 300 & echo $! > "$1"; wait', "sh", ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(pids))}], 600_000, process.env, 300);
   `;
     const runner = Bun.spawn([process.execPath, "-e", script], {
       stdout: "ignore",

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Order, Schema, String } from "effect";
 import { SKIPPED_DIRS, isOracleFile } from "./files.ts";
 
 type PackageInfo = {
@@ -61,33 +61,38 @@ export function isDirectory(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
-export function walkPackage(
-  packageDir: string,
-  start: string,
-  keep: (name: string) => boolean,
-): ReadonlyArray<string> {
-  const found: Array<string> = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          !entry.name.startsWith(".") &&
-          !SKIPPED_DIRS.includes(entry.name) &&
-          !existsSync(join(full, "package.json"))
-        ) {
-          walk(full);
+export const walkPackage: {
+  (start: string, keep: (name: string) => boolean): (packageDir: string) => ReadonlyArray<string>;
+  (packageDir: string, start: string, keep: (name: string) => boolean): ReadonlyArray<string>;
+} = Function.dual(
+  3,
+  (packageDir: string, start: string, keep: (name: string) => boolean): ReadonlyArray<string> => {
+    const found: Array<string> = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (
+            !String.startsWith(".")(entry.name) &&
+            !SKIPPED_DIRS.includes(entry.name) &&
+            !existsSync(join(full, "package.json"))
+          ) {
+            walk(full);
+          }
+        } else if (entry.isFile() && keep(entry.name)) {
+          found.push(String.replaceAll("\\", "/")(relative(packageDir, full)));
         }
-      } else if (entry.isFile() && keep(entry.name)) {
-        found.push(relative(packageDir, full).replaceAll("\\", "/"));
       }
+    };
+    if (isDirectory(start)) {
+      walk(start);
     }
-  };
-  if (isDirectory(start)) {
-    walk(start);
-  }
-  return found.toSorted((a, b) => a.localeCompare(b));
-}
+    return Array.sort(
+      found,
+      Order.make<string>((a, b) => String.localeCompare(b)(a)),
+    );
+  },
+);
 
 export function discoverOracleFiles(packageDir: string): ReadonlyArray<string> {
   return walkPackage(packageDir, packageDir, isOracleFile);

@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -36,9 +37,10 @@ describe("starship oracle cuts a mutant whose promise never settles", () => {
       const root = scratch.make();
       const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
         "src/adult.ts": TWO_GATES,
-        "src/adult.oracle.test.ts": adultOracle()
-          .replace("driver: (age, observe)", "driver: async (age, observe)")
-          .replace("isAdult(age)", "await isAdult(age)"),
+        "src/adult.oracle.test.ts": String.replace(
+          "isAdult(age)",
+          "await isAdult(age)",
+        )(String.replace("driver: (age, observe)", "driver: async (age, observe)")(adultOracle())),
       });
       const { packages } = await run(root, {
         cwd: pkg,
@@ -46,7 +48,7 @@ describe("starship oracle cuts a mutant whose promise never settles", () => {
         contexts: 1,
         allowGaps: true,
       });
-      expect(packages[0]?.gaps.map(({ original }) => original)).toEqual([
+      expect(Array.map(packages[0]?.gaps ?? [], ({ original }) => original)).toEqual([
         "Promise.withResolvers<void>()",
         "Promise.withResolvers<void>()",
       ]);

@@ -88,15 +88,15 @@ what each file is:
 | :--- | :--- |
 | `@stacbuild/starship/effect` | `createEffectJsPlugin`, `EFFECT_RULES`, and `EFFECT_RULE_META`. `starship lint` loads the plugin automatically when `Starship.effect()` is in `packs`. |
 | `@stacbuild/starship/effect/plugin` | The Effect Oxlint JS plugin module that `createEffectJsPlugin` points at. |
-| `@stacbuild/starship/effect/tsconfig.json` | The tsconfig an Effect host extends. It extends `tsconfig.base.json` and adds nothing. |
-| `@stacbuild/starship/effect/tsconfig.base.json` | The strict options of `@stacbuild/starship/tsconfig.base.json` plus the `@effect/language-service` plugin that `effect-tsgo` reads, with `ignoreEffectSuggestionsInTscExitCode: false`. |
+| `@stacbuild/starship/effect/tsconfig.json` | The strict Effect-native tsconfig for `service`, `domain`, `vendor`, `platform`, and `shared` packages. It extends `tsconfig.base.json` and adds nothing. |
+| `@stacbuild/starship/effect/tsconfig.base.json` | Extends `tsconfig.hybrid.json` and adds the 10 plain-JS-outside-Effect rules (`asyncFunction`, `newPromise`, `nodeBuiltinImport`, `processEnv`, `cryptoRandomUUID`, `globalConsole`, `globalDate`, `globalFetch`, `globalRandom`, `globalTimers`) as errors (149 rules total). |
+| `@stacbuild/starship/effect/tsconfig.hybrid.json` | The Effect tsconfig for `ui` and `tooling` packages: the strict options of `@stacbuild/starship/tsconfig.base.json` plus the `@effect/language-service` plugin with exit-code flags locked to `false` and 139 rules at `error` severity (leaving the 10 outside-Effect rules off while keeping their `*InEffect` counterparts on). |
 
-Each preset has two exports so the public name stays stable. Hosts extend `tsconfig.json`, so
-Starship can change how it composes the options behind that name without a host editing its
-`extends`. `tsconfig.base.json` holds the options; Starship's own root `tsconfig.json` extends
-the Effect base directly, and a host may too. `starship typecheck` runs the diagnostics with
+Each preset has a stable public name. Core and backend packages extend
+`@stacbuild/starship/effect/tsconfig.json`; `ui` and `tooling` packages may extend
+`@stacbuild/starship/effect/tsconfig.hybrid.json`. `starship typecheck` runs the diagnostics with
 `effect-tsgo tsrs` from `@effect/tsgo`. The `tsconfig` check step requires the strict floor whichever preset a host
-extends, and with `Starship.effect()` it also requires the Effect plugin.
+extends, and with `Starship.effect()` it enforces all required Effect plugin rules for each workspace kind.
 
 ## oracle
 

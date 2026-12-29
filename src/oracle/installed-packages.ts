@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
 
 const INSTALLED = "/node_modules/";
 const SKIPPED_DEPENDENCIES: ReadonlySet<string> = new Set(["vitest"]);
@@ -106,17 +106,25 @@ const addToSetMap = (map: Map<string, Set<string>>, key: string, value: string):
 };
 
 const freezeSetMap = (map: Map<string, Set<string>>): ReadonlyMap<string, ReadonlyArray<string>> =>
-  new Map([...map.entries()].map(([key, values]) => [key, [...values].toSorted()]));
+  new Map(
+    Array.map([...map.entries()], ([key, values]) => [key, Array.sort([...values], Order.String)]),
+  );
 
 const splitResolution = (resolution: string): readonly [name: string, spec: string] | undefined => {
-  const at = resolution.startsWith("@") ? resolution.indexOf("@", 1) : resolution.indexOf("@");
+  const at = String.startsWith("@")(resolution)
+    ? String.indexOf("@")(String.slice(1)(resolution)).pipe(
+        Option.map((index) => index + 1),
+        Option.getOrElse(() => -1),
+      )
+    : Option.getOrElse(String.indexOf("@")(resolution), () => -1);
   if (at <= 0) {
     return undefined;
   }
-  return [resolution.slice(0, at), resolution.slice(at + 1)];
+  return [String.slice(0, at)(resolution), String.slice(at + 1)(resolution)];
 };
 
-const isNonVersionSpec = (spec: string): boolean => spec.includes(":") || spec.includes("/");
+const isNonVersionSpec = (spec: string): boolean =>
+  String.includes(":")(spec) || String.includes("/")(spec);
 
 const collectPatchesFrom = (
   root: string,
@@ -127,7 +135,7 @@ const collectPatchesFrom = (
   if (entries === undefined) {
     return;
   }
-  for (const [key, path] of Object.entries(entries)) {
+  for (const [key, path] of Record.toEntries(entries)) {
     const id = `${root}\0${key}\0${path}`;
     if (!seen.has(id)) {
       seen.add(id);
@@ -156,14 +164,14 @@ const collectLockPackages = (
   if (packages === undefined) {
     return;
   }
-  for (const tuple of Object.values(packages)) {
+  for (const tuple of Record.values(packages)) {
     const resolution = typeof tuple[0] === "string" ? tuple[0] : "";
     const parsed = splitResolution(resolution);
     if (parsed === undefined) {
       continue;
     }
     const [name, spec] = parsed;
-    if (spec.startsWith("workspace:")) {
+    if (String.startsWith("workspace:")(spec)) {
       continue;
     }
     const integrity = typeof tuple[3] === "string" ? tuple[3] : "";
@@ -175,8 +183,13 @@ const collectLockPackages = (
   }
 };
 
+const byPatchOrder: Order.Order<PatchRecord> = Order.make((a, b) => {
+  const byKey = String.localeCompare(b.key)(a.key);
+  return byKey !== 0 ? byKey : String.localeCompare(b.path)(a.path);
+});
+
 export const dependencyContext = (roots: ReadonlyArray<string>): DependencyContext => {
-  const canonicalRoots = [...new Set(roots.map(canonicalPath))];
+  const canonicalRoots = [...new Set(Array.map(roots, canonicalPath))];
   const patches: Array<PatchRecord> = [];
   const seenPatches = new Set<string>();
   const byExact = new Map<string, Set<string>>();
@@ -196,7 +209,7 @@ export const dependencyContext = (roots: ReadonlyArray<string>): DependencyConte
 
   return {
     roots: canonicalRoots,
-    patches: patches.toSorted((a, b) => a.key.localeCompare(b.key) || a.path.localeCompare(b.path)),
+    patches: Array.sort(patches, byPatchOrder),
     lockByExact: freezeSetMap(byExact),
     lockByNonVersion: freezeSetMap(byNonVersion),
   };
@@ -217,10 +230,10 @@ const mergeSetMaps = (
   return freezeSetMap(merged);
 };
 
-export const extendDependencyContext = (
-  base: DependencyContext,
-  extraRoot: string,
-): DependencyContext => {
+export const extendDependencyContext: {
+  (extraRoot: string): (base: DependencyContext) => DependencyContext;
+  (base: DependencyContext, extraRoot: string): DependencyContext;
+} = Function.dual(2, (base: DependencyContext, extraRoot: string): DependencyContext => {
   const canonical = canonicalPath(extraRoot);
   if (base.roots.includes(canonical)) {
     return base;
@@ -237,13 +250,16 @@ export const extendDependencyContext = (
   }
   return {
     roots: [...base.roots, canonical],
-    patches: patches.toSorted((a, b) => a.key.localeCompare(b.key) || a.path.localeCompare(b.path)),
+    patches: Array.sort(patches, byPatchOrder),
     lockByExact: mergeSetMaps(base.lockByExact, extra.lockByExact),
     lockByNonVersion: mergeSetMaps(base.lockByNonVersion, extra.lockByNonVersion),
   };
-};
+});
 
-export const resolvePackageDirectory = (depName: string, fromDir: string): string | undefined => {
+export const resolvePackageDirectory: {
+  (fromDir: string): (depName: string) => string | undefined;
+  (depName: string, fromDir: string): string | undefined;
+} = Function.dual(2, (depName: string, fromDir: string): string | undefined => {
   let current = fromDir;
   for (;;) {
     const candidate = join(current, "node_modules", depName);
@@ -256,29 +272,29 @@ export const resolvePackageDirectory = (depName: string, fromDir: string): strin
     }
     current = parent;
   }
-};
+});
 
 const packageSeedOf = (path: string): readonly [directory: string, fallbackName: string] => {
-  const index = path.lastIndexOf(INSTALLED);
+  const index = Option.getOrElse(String.lastIndexOf(INSTALLED)(path), () => -1);
   if (index < 0) {
     const canonical = canonicalPath(path);
     return [canonical, basename(canonical)];
   }
   const start = index + INSTALLED.length;
-  const [scope = "", unscoped = ""] = path.slice(start).split("/");
-  const name = scope.startsWith("@") ? `${scope}/${unscoped}` : scope;
-  return [canonicalPath(`${path.slice(0, start)}${name}`), name];
+  const [scope = "", unscoped = ""] = String.split(String.slice(start)(path), "/");
+  const name = String.startsWith("@")(scope) ? `${scope}/${unscoped}` : scope;
+  return [canonicalPath(`${String.slice(0, start)(path)}${name}`), name];
 };
 
 const ISOLATED_STORE = /\/(?:\.bun|\.pnpm)\//;
 
 const isolatedSiblingNodeModules = (pkgDir: string): string | undefined => {
-  const index = pkgDir.lastIndexOf(INSTALLED);
+  const index = Option.getOrElse(String.lastIndexOf(INSTALLED)(pkgDir), () => -1);
   if (index < 0) {
     return undefined;
   }
-  return ISOLATED_STORE.test(pkgDir.slice(0, index))
-    ? pkgDir.slice(0, index + INSTALLED.length)
+  return ISOLATED_STORE.test(String.slice(0, index)(pkgDir))
+    ? String.slice(0, index + INSTALLED.length)(pkgDir)
     : undefined;
 };
 
@@ -331,7 +347,7 @@ const matchesPatch = (patchKey: string, name: string, version: string): boolean 
     return false;
   }
   const exact = `${name}@${version}`;
-  return patchKey === exact || patchKey.startsWith(`${exact}(`);
+  return patchKey === exact || String.startsWith(`${exact}(`)(patchKey);
 };
 
 const lockEntriesFor = (
@@ -351,25 +367,36 @@ const patchEntriesFor = (
   name: string,
   version: string,
 ): ReadonlyArray<string> =>
-  context.patches
-    .filter(({ key }) => matchesPatch(key, name, version))
-    .map(({ key, path, digest }) => `${key}=${path}:${digest}`);
+  Array.map(
+    Array.filter(context.patches, ({ key }) => matchesPatch(key, name, version)),
+    ({ key, path, digest }) => `${key}=${path}:${digest}`,
+  );
 
-export const packageIdentity = (
-  directory: string,
-  context: DependencyContext,
-  fallbackName = basename(directory),
-): string => {
-  const manifest = Option.getOrUndefined(decodeManifest(readText(join(directory, "package.json"))));
-  const name = manifest?.name ?? fallbackName;
-  const version = manifest?.version ?? "";
-  return JSON.stringify([
-    name,
-    version,
-    lockEntriesFor(context, name, version),
-    patchEntriesFor(context, name, version),
-  ]);
-};
+export const packageIdentity: {
+  (context: DependencyContext, fallbackName?: string): (directory: string) => string;
+  (directory: string, context: DependencyContext, fallbackName?: string): string;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (
+    directory: string,
+    context: DependencyContext,
+    fallbackName: string = basename(directory),
+  ): string => {
+    const manifest = Option.getOrUndefined(
+      decodeManifest(readText(join(directory, "package.json"))),
+    );
+    const name = manifest?.name ?? fallbackName;
+    const version = manifest?.version ?? "";
+    return Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([
+        name,
+        version,
+        lockEntriesFor(context, name, version),
+        patchEntriesFor(context, name, version),
+      ]),
+    );
+  },
+);
 
 const readPackageManifest = (directory: string): PackageManifest | undefined =>
   Option.getOrUndefined(decodeManifest(readText(join(directory, "package.json"))));
@@ -386,7 +413,7 @@ const outgoingEdges = (
   options: ClosureOptions,
 ): ReadonlyArray<QueueItem> => {
   const items: Array<QueueItem> = [];
-  for (const depName of Object.keys(manifest.dependencies ?? {})) {
+  for (const depName of Record.keys(manifest.dependencies ?? {})) {
     if (SKIPPED_DEPENDENCIES.has(depName)) {
       continue;
     }
@@ -395,7 +422,7 @@ const outgoingEdges = (
       items.push({ directory: resolved, fallbackName: depName, viaOptional: false });
     }
   }
-  for (const depName of Object.keys(manifest.optionalDependencies ?? {})) {
+  for (const depName of Record.keys(manifest.optionalDependencies ?? {})) {
     if (SKIPPED_DEPENDENCIES.has(depName)) {
       continue;
     }
@@ -404,7 +431,7 @@ const outgoingEdges = (
       items.push({ directory: resolved, fallbackName: depName, viaOptional: true });
     }
   }
-  for (const depName of Object.keys(manifest.peerDependencies ?? {})) {
+  for (const depName of Record.keys(manifest.peerDependencies ?? {})) {
     if (SKIPPED_DEPENDENCIES.has(depName)) {
       continue;
     }
@@ -419,10 +446,10 @@ const outgoingEdges = (
   return items;
 };
 
-export const resolvedPackageClosure = (
-  seeds: Iterable<string>,
-  options: ClosureOptions,
-): ReadonlyArray<string> => {
+export const resolvedPackageClosure: {
+  (options: ClosureOptions): (seeds: Iterable<string>) => ReadonlyArray<string>;
+  (seeds: Iterable<string>, options: ClosureOptions): ReadonlyArray<string>;
+} = Function.dual(2, (seeds: Iterable<string>, options: ClosureOptions): ReadonlyArray<string> => {
   const { context, platformIndependent = false, skipDirectories } = options;
   const visited = new Set<string>();
   const fingerprints = new Set<string>();
@@ -455,17 +482,19 @@ export const resolvedPackageClosure = (
     const name = manifest?.name ?? item.fallbackName;
     const version = manifest?.version ?? "";
     fingerprints.add(
-      JSON.stringify([
-        name,
-        version,
-        lockEntriesFor(context, name, version),
-        patchEntriesFor(context, name, version),
-      ]),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([
+          name,
+          version,
+          lockEntriesFor(context, name, version),
+          patchEntriesFor(context, name, version),
+        ]),
+      ),
     );
     if (manifest !== undefined) {
       queue.push(...outgoingEdges(item.directory, manifest, options));
     }
   }
 
-  return [...fingerprints].toSorted();
-};
+  return Array.sort([...fingerprints], Order.String);
+});

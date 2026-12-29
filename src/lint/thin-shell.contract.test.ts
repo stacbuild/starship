@@ -1,3 +1,4 @@
+import { Array, Option, Record, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import { parseSync } from "oxc-parser";
 import type { StarshipConfigInput } from "../core/index.ts";
@@ -69,13 +70,16 @@ function scores(source: string): Readonly<Record<string, number>> {
       found.push([functionName(node, ancestors.at(-1)), complexityOf(complexitySites(node))]);
     }
   });
-  return Object.fromEntries(found);
+  return Record.fromEntries(found);
 }
 
 const ifs = (count: number, name = "pick"): string =>
   lines(
     `export function ${name}(x: number): number {`,
-    ...Array.from({ length: count }, (_, index) => `  if (x === ${index}) return ${index};`),
+    ...globalThis.Array.from(
+      { length: count },
+      (_, index) => `  if (x === ${index}) return ${index};`,
+    ),
     "  return -1;",
     "}",
   );
@@ -84,13 +88,19 @@ const longFunction = (count: number): string =>
   lines(
     "export function long(): number {",
     "  let total = 0;",
-    ...Array.from({ length: count }, (_, index) => `  total += ${index};\n\n  // note ${index}`),
+    ...globalThis.Array.from(
+      { length: count },
+      (_, index) => `  total += ${index};\n\n  // note ${index}`,
+    ),
     "  return total;",
     "}",
   );
 
 const rungs = (count: number): string =>
-  `${Array.from({ length: count }, (_, index) => `MODE === ${index} ? ${index} : `).join("")}-1`;
+  `${Array.join(
+    globalThis.Array.from({ length: count }, (_, index) => `MODE === ${index} ? ${index} : `),
+    "",
+  )}-1`;
 
 const both = (second: string): string =>
   lines(
@@ -216,7 +226,10 @@ describe("thin-shell", () => {
         "apps/api/src/field.ts": lines(mode, "export class Box {", `  level = ${rungs(4)};`, "}"),
         "apps/api/src/spread.ts": lines(
           mode,
-          ...Array.from({ length: 7 }, (_, index) => `export const L${index} = ${rungs(1)};`),
+          ...globalThis.Array.from(
+            { length: 7 },
+            (_, index) => `export const L${index} = ${rungs(1)};`,
+          ),
         ),
         "apps/api/src/three.ts": lines(mode, `export const LEVEL = ${rungs(3)};`),
         "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(3)};`, ifs(6)),
@@ -266,15 +279,22 @@ describe("thin-shell", () => {
           "apps/web/src/two.ts": 1,
           "packages/orders/src/shell/run.ts": 2,
         });
-        const messages = diags
-          .filter(({ filename }) => filename === "packages/orders/src/shell/run.ts")
-          .map(({ message }) => message);
-        expect(messages.find((message) => message.startsWith("`run`"))).toContain(
+        const messages = Array.map(
+          Array.filter(diags, ({ filename }) => filename === "packages/orders/src/shell/run.ts"),
+          ({ message }) => message,
+        );
+        expect(
+          Array.findFirst(messages, (message) => String.startsWith("`run`")(message)).pipe(
+            Option.getOrUndefined,
+          ),
+        ).toContain(
           "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Move the decisions into a pure `runDecision` in packages/orders/src/run-rules.ts.",
         );
-        expect(messages.find((message) => message.startsWith("`callback`"))).toContain(
-          "Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]",
-        );
+        expect(
+          Array.findFirst(messages, (message) => String.startsWith("`callback`")(message)).pipe(
+            Option.getOrUndefined,
+          ),
+        ).toContain("Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]");
       },
     ),
   );
@@ -317,7 +337,7 @@ describe("thin-shell", () => {
 const component = (name: string, ...body: ReadonlyArray<string>): string =>
   lines(
     `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
-    ...body.map((line) => `  ${line}`),
+    ...Array.map(body, (line) => `  ${line}`),
     "}",
   );
 
@@ -328,7 +348,8 @@ const sitesOf = (body: string) => {
     walkAst(program, (node: AstNode) => {
       if (FUNCTION_TYPES.has(node.type)) {
         found.push(
-          ...complexitySites(node).map(
+          ...Array.map(
+            complexitySites(node),
             ({ kind, points, jsx }) => [kind, points, jsx] satisfies (typeof found)[number],
           ),
         );
@@ -466,19 +487,22 @@ describe("file-size fixes by workspace kind", () => {
     files: {
       "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
       "tsconfig.json": TSCONFIG,
-      ...Object.fromEntries(
-        Object.entries({
-          "@acme/orders": PACKAGE_DIRS.domain,
-          "@acme/pay": PACKAGE_DIRS.vendor,
-          "@acme/api": PACKAGE_DIRS.service,
-          "@acme/web": PACKAGE_DIRS.ui,
-          "@acme/model": PACKAGE_DIRS.shared,
-          "@acme/edge": PACKAGE_DIRS.platform,
-          "@acme/ci": PACKAGE_DIRS.tooling,
-        }).flatMap(([name, dir]) => [
-          [`${dir}/package.json`, pkg(name)],
-          [`${dir}/src/big.ts`, mixedIo],
-        ]),
+      ...Record.fromEntries(
+        Array.flatMap(
+          Record.toEntries({
+            "@acme/orders": PACKAGE_DIRS.domain,
+            "@acme/pay": PACKAGE_DIRS.vendor,
+            "@acme/api": PACKAGE_DIRS.service,
+            "@acme/web": PACKAGE_DIRS.ui,
+            "@acme/model": PACKAGE_DIRS.shared,
+            "@acme/edge": PACKAGE_DIRS.platform,
+            "@acme/ci": PACKAGE_DIRS.tooling,
+          }),
+          ([name, dir]) => [
+            [`${dir}/package.json`, pkg(name)],
+            [`${dir}/src/big.ts`, mixedIo],
+          ],
+        ),
       ),
     },
   };
@@ -630,7 +654,9 @@ const wraps = (specifier: string): string =>
 const using = (expression: string): string => `export const run = () => ${expression};\n`;
 
 const inApi = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/api/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/api/src/${name}`, text]),
+  );
 
 const withPureModuleOptions = (
   project: LintProject,
@@ -644,8 +670,8 @@ const withPureModuleOptions = (
     if (typeof options !== "object" || options === null) {
       throw new Error("the thinShell pack set no no-pure-modules-in-shell options");
     }
-    const rest = Object.fromEntries(
-      Object.entries(options).filter(([key]) => key !== "checkUiBrowserPureModules"),
+    const rest = Record.fromEntries(
+      Array.filter(Record.toEntries(options), ([key]) => key !== "checkUiBrowserPureModules"),
     );
     return {
       ...config,
@@ -658,7 +684,9 @@ const withPureModuleOptions = (
 });
 
 const inSpa = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/spa/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/spa/src/${name}`, text]),
+  );
 
 const BROWSER_FILES = {
   "apps/web/src/server/total.ts": PURE,
@@ -1021,20 +1049,14 @@ describe("no-pure-modules-in-shell", () => {
           "bare-crypto.ts": importing("crypto", "createHash"),
           "bare-path.ts": importing("path", "join"),
           "bare-subpath.ts": importing("fs/promises", "readFile"),
-          ...Object.fromEntries(
-            [
-              "Stream",
-              "Queue",
-              "PubSub",
-              "Deferred",
-              "Fiber",
-              "Ref",
-              "Scope",
-              "SynchronizedRef",
-            ].flatMap((name) => [
-              [`effect-${name}.ts`, importing("effect", name)],
-              [`effect-module-${name}.ts`, importing(`effect/${name}`)],
-            ]),
+          ...Record.fromEntries(
+            Array.flatMap(
+              ["Stream", "Queue", "PubSub", "Deferred", "Fiber", "Ref", "Scope", "SynchronizedRef"],
+              (name) => [
+                [`effect-${name}.ts`, importing("effect", name)],
+                [`effect-module-${name}.ts`, importing(`effect/${name}`)],
+              ],
+            ),
           ),
           "typeof.ts": using('typeof window === "undefined"'),
           "generator.ts": "export function* run() {\n  yield* [1];\n}\n",
@@ -1075,10 +1097,12 @@ describe("no-pure-modules-in-shell", () => {
         }),
       ),
       (diags) => {
-        const names = (file: string): string | undefined =>
-          messageOf(diags, RULE, `apps/api/src/${file}`)?.match(
-            /it exports (.*?) and reaches/,
-          )?.[1];
+        const names = (file: string): string | undefined => {
+          const message = messageOf(diags, RULE, `apps/api/src/${file}`);
+          return message === undefined
+            ? undefined
+            : Option.getOrUndefined(String.match(/it exports (.*?) and reaches/)(message))?.[1];
+        };
         expect(names("object.ts")).toBe("`policy.cap`, `policy.deep.decide`, `frozen.decide`");
         expect(names("wrapped.ts")).toBe("`inline`, `named`, `member`");
         expect(names("default.ts")).toBe("`default.decide`");

@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import type { AstNode } from "../lint/rules/ast.ts";
 import {
   memberName,
@@ -47,15 +48,17 @@ const EFFECT_MODULE =
   /^(?:effect|effect\/http-api|effect\/unstable\/httpapi|@effect\/platform)(?:\/(HttpApiEndpoint|HttpApiGroup|Schema))?$/;
 
 function topLevelDeclarators(program: AstNode): ReadonlyArray<AstNode> {
-  return childNodes(program).flatMap((statement) => {
+  return Array.flatMap(childNodes(program), (statement) => {
     const declaration =
       statement.type === "ExportNamedDeclaration"
-        ? childNodes(statement).find((child) => child.type === "VariableDeclaration")
+        ? Option.getOrUndefined(
+            Array.findFirst(childNodes(statement), (child) => child.type === "VariableDeclaration"),
+          )
         : statement;
     return declaration?.type === "VariableDeclaration" &&
       "kind" in declaration &&
       declaration.kind === "const"
-      ? childNodes(declaration).filter((child) => child.type === "VariableDeclarator")
+      ? Array.filter(childNodes(declaration), (child) => child.type === "VariableDeclarator")
       : [];
   });
 }
@@ -183,7 +186,7 @@ function walkReferences(
 function isTopLevel(options: AstNode | null | undefined): boolean {
   return (
     options?.type === "ObjectExpression" &&
-    (options.properties ?? []).some((property) => {
+    Array.some(options.properties ?? [], (property) => {
       const value =
         property !== null && typeof property.value === "object" ? property.value : undefined;
       return (
@@ -208,12 +211,14 @@ function endpointCall(scope: ModuleScope, node: AstNode): EndpointCall | undefin
     return { method, args: callArguments(node) };
   }
   const inner = node.type === "CallExpression" ? unwrapTypeWrappers(node.callee) : undefined;
-  return inner !== undefined && calledMember(scope, inner, "HttpApiEndpoint") === "make"
-    ? {
-        method: stringOf(scope, unwrapTypeWrappers(callArguments(inner)[0]))?.toUpperCase(),
-        args: callArguments(node),
-      }
-    : undefined;
+  if (inner === undefined || calledMember(scope, inner, "HttpApiEndpoint") !== "make") {
+    return undefined;
+  }
+  const rawMethod = stringOf(scope, unwrapTypeWrappers(callArguments(inner)[0]));
+  return {
+    method: rawMethod === undefined ? undefined : String.toUpperCase(rawMethod),
+    args: callArguments(node),
+  };
 }
 
 function chainedGroup(scope: ModuleScope, call: AstNode): AstNode | undefined {
@@ -275,7 +280,7 @@ function apiGroups(scope: ModuleScope): ReadonlyArray<ApiGroup> {
 const NO_GROUP: ApiGroup = { name: undefined, topLevel: false, members: new Set() };
 
 export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiTarget> {
-  return files.flatMap((file) => {
+  return Array.flatMap(files, (file) => {
     const scope = scopeOf(file);
     if (scope === undefined) {
       return [];
@@ -291,7 +296,7 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
       if (endpoint === undefined || name === undefined || path === undefined) {
         return;
       }
-      const owners = groups.filter(({ members }) => members.has(node));
+      const owners = Array.filter(groups, ({ members }) => members.has(node));
       for (const { name: group, topLevel } of owners.length === 0 ? [fallback] : owners) {
         targets.push({
           id: group === undefined ? name : `${group}.${name}`,
@@ -308,7 +313,7 @@ export function apiTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<ApiT
 }
 
 export function routeTargets(files: ReadonlyArray<SourceFile>): ReadonlyArray<RouteTarget> {
-  return files.flatMap((file) => {
+  return Array.flatMap(files, (file) => {
     const scope = scopeOf(file);
     const found: Array<RouteTarget> = [];
     if (scope !== undefined) {
@@ -343,16 +348,29 @@ function unionTags(scope: ModuleScope, root: AstNode): ReadonlyArray<string> {
   return [...tags];
 }
 
-export function unionTargets(
-  files: ReadonlyArray<SourceFile>,
-  name: string,
-): { readonly tags: ReadonlyArray<string>; readonly file: string } | undefined {
-  for (const file of files) {
-    const scope = scopeOf(file);
-    const init = scope?.inits.get(name);
-    if (scope !== undefined && init !== undefined) {
-      return { tags: unionTags(scope, init), file: file.file };
+export const unionTargets: {
+  (
+    name: string,
+  ): (
+    files: ReadonlyArray<SourceFile>,
+  ) => { readonly tags: ReadonlyArray<string>; readonly file: string } | undefined;
+  (
+    files: ReadonlyArray<SourceFile>,
+    name: string,
+  ): { readonly tags: ReadonlyArray<string>; readonly file: string } | undefined;
+} = Function.dual(
+  2,
+  (
+    files: ReadonlyArray<SourceFile>,
+    name: string,
+  ): { readonly tags: ReadonlyArray<string>; readonly file: string } | undefined => {
+    for (const file of files) {
+      const scope = scopeOf(file);
+      const init = scope?.inits.get(name);
+      if (scope !== undefined && init !== undefined) {
+        return { tags: unionTags(scope, init), file: file.file };
+      }
     }
-  }
-  return undefined;
-}
+    return undefined;
+  },
+);

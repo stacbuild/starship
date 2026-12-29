@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import {
   closeSync,
   existsSync,
@@ -121,19 +122,20 @@ const MARKDOWN_RULES: ReadonlyArray<MarkdownProseRule> = [
 ];
 
 function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/");
+  return String.replaceAll("\\", "/")(path);
 }
 
 function excludedBy(patterns: ReadonlyArray<string>): Excluded {
   return (relPath) => {
-    const segments = relPath.split("/");
+    const segments = String.split(relPath, "/");
     return (
-      segments.some((segment) => DEFAULT_IGNORED_SEGMENTS.has(segment)) ||
-      DEFAULT_IGNORED_FILES.has(segments.at(-1) ?? "") ||
-      DEFAULT_IGNORED_PREFIXES.some(
-        (prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`),
+      Array.some(segments, (segment) => DEFAULT_IGNORED_SEGMENTS.has(segment)) ||
+      DEFAULT_IGNORED_FILES.has(Option.getOrUndefined(String.at(-1)(segments)) ?? "") ||
+      Array.some(
+        DEFAULT_IGNORED_PREFIXES,
+        (prefix) => relPath === prefix || String.startsWith(`${prefix}/`)(relPath),
       ) ||
-      patterns.some((pattern) => matchGlobWithin(pattern, relPath))
+      Array.some(patterns, (pattern) => matchGlobWithin(pattern, relPath))
     );
   };
 }
@@ -151,10 +153,7 @@ function gitFiles(root: string): ReadonlyArray<string> | undefined {
     },
   );
   return git.exitCode === 0
-    ? git.stdout
-        .toString("utf8")
-        .split("\0")
-        .filter((rel) => rel.length > 0)
+    ? Array.filter(String.split(git.stdout.toString("utf8"), "\0"), (rel) => rel.length > 0)
     : undefined;
 }
 
@@ -185,10 +184,13 @@ function listFiles(
   files: ReadonlyArray<string> | undefined,
   excluded: Excluded,
 ): ReadonlyArray<string> {
-  return (files ?? gitFiles(root) ?? walkFiles(root, excluded))
-    .map(normalizePath)
-    .filter((rel) => !excluded(rel))
-    .toSorted();
+  return Array.sort(
+    Array.filter(
+      Array.map(files ?? gitFiles(root) ?? walkFiles(root, excluded), normalizePath),
+      (rel) => !excluded(rel),
+    ),
+    Order.String,
+  );
 }
 
 function isBinaryFile(full: string): boolean {
@@ -213,6 +215,11 @@ function proseFinding(rule: ProseRuleId, file: string, line: number, detail: str
   return { level: "fail", rule, file, line, detail, fix: PROSE_RULE_META[rule].ways[0].text };
 }
 
+function indexOfFrom(text: string, search: string, start: number): number {
+  const found = String.indexOf(search)(String.slice(start)(text));
+  return Option.isSome(found) ? start + found.value : -1;
+}
+
 function stripInlineCodeSpans(text: string): string {
   let result = "";
   let i = 0;
@@ -222,7 +229,7 @@ function stripInlineCodeSpans(text: string): string {
       while (i + ticks < text.length && text[i + ticks] === "`") {
         ticks++;
       }
-      const closeIndex = text.indexOf("`".repeat(ticks), i + ticks);
+      const closeIndex = indexOfFrom(text, String.repeat(ticks)("`"), i + ticks);
       if (closeIndex !== -1) {
         result += " ";
         i = closeIndex + ticks;
@@ -236,22 +243,42 @@ function stripInlineCodeSpans(text: string): string {
 }
 
 function scrubInlineProse(text: string): string {
-  return stripInlineCodeSpans(text)
-    .replaceAll(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replaceAll(/https?:\/\/\S+/g, " ")
-    .replaceAll(/"[^"]*"/g, " ")
-    .replaceAll(/\u201c[^\u201d]*\u201d/g, " ")
-    .replaceAll(/(^|[\s(])'[^']+'(?=$|[\s).,;:!?])/g, "$1 ")
-    .replaceAll(/\s+/g, " ")
-    .trim();
+  return String.trim(
+    String.replaceAll(
+      /\s+/g,
+      " ",
+    )(
+      String.replaceAll(
+        /(^|[\s(])'[^']+'(?=$|[\s).,;:!?])/g,
+        "$1 ",
+      )(
+        String.replaceAll(
+          /\u201c[^\u201d]*\u201d/g,
+          " ",
+        )(
+          String.replaceAll(
+            /"[^"]*"/g,
+            " ",
+          )(
+            String.replaceAll(
+              /https?:\/\/\S+/g,
+              " ",
+            )(String.replaceAll(/\[([^\]]*)\]\([^)]*\)/g, "$1")(stripInlineCodeSpans(text))),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 function findFrontmatterEnd(lines: ReadonlyArray<string>): number {
-  if (lines[0]?.trim() !== "---") {
+  const first = lines[0];
+  if (first === undefined || String.trim(first) !== "---") {
     return -1;
   }
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i]?.trim() === "---") {
+    const line = lines[i];
+    if (line !== undefined && String.trim(line) === "---") {
       return i;
     }
   }
@@ -270,7 +297,7 @@ function extractProseBlocks(lines: ReadonlyArray<string>): ReadonlyArray<ProseBl
     if (currentLines.length === 0) {
       return;
     }
-    const prose = scrubInlineProse(currentLines.join(" "));
+    const prose = scrubInlineProse(Array.join(currentLines, " "));
     if (prose.length > 0) {
       blocks.push({ startLine: currentStart, text: prose });
     }
@@ -279,10 +306,10 @@ function extractProseBlocks(lines: ReadonlyArray<string>): ReadonlyArray<ProseBl
 
   for (let i = startIndex; i < lines.length; i++) {
     const rawLine = lines[i] ?? "";
-    const trimmed = rawLine.trim();
+    const trimmed = String.trim(rawLine);
 
     if (fenceChar === undefined) {
-      const open = trimmed.match(/^(`{3,}|~{3,})/);
+      const open = Option.getOrNull(String.match(/^(`{3,}|~{3,})/)(trimmed));
       if (open !== null && open[1] !== undefined) {
         flush();
         fenceChar = open[1][0];
@@ -303,16 +330,17 @@ function extractProseBlocks(lines: ReadonlyArray<string>): ReadonlyArray<ProseBl
       continue;
     }
 
-    if (trimmed.startsWith("|")) {
+    if (String.startsWith("|")(trimmed)) {
       flush();
       if (/^\|[\s:|-]+\|?$/.test(trimmed)) {
         continue;
       }
-      const cells = trimmed
-        .replaceAll(/^\||\|$/g, "")
-        .split("|")
-        .map((cell) => scrubInlineProse(cell))
-        .filter((cell) => cell.length > 0);
+      const cells = Array.filter(
+        Array.map(String.split(String.replaceAll(/^\||\|$/g, "")(trimmed), "|"), (cell) =>
+          scrubInlineProse(cell),
+        ),
+        (cell) => cell.length > 0,
+      );
       for (const cell of cells) {
         blocks.push({ startLine: i + 1, text: cell });
       }
@@ -320,10 +348,10 @@ function extractProseBlocks(lines: ReadonlyArray<string>): ReadonlyArray<ProseBl
     }
 
     const isBlockStart = /^(?:#{1,6}\s+|(?:[-*+]|\d+\.)\s+|>\s*)/.test(trimmed);
-    const cleaned = trimmed
-      .replace(/^#{1,6}\s+/, "")
-      .replace(/^(?:[-*+]|\d+\.)\s+/, "")
-      .replace(/^>\s*/, "");
+    const cleaned = String.replace(
+      /^>\s*/,
+      "",
+    )(String.replace(/^(?:[-*+]|\d+\.)\s+/, "")(String.replace(/^#{1,6}\s+/, "")(trimmed)));
 
     if (isBlockStart || currentLines.length === 0) {
       flush();
@@ -342,7 +370,7 @@ function checkEmDashLines(
   findings: Array<ProseFinding>,
 ): void {
   for (const [index, text] of lines.entries()) {
-    if (text.includes(EM_DASH)) {
+    if (String.includes(EM_DASH)(text)) {
       findings.push(
         proseFinding("starship/no-em-dash", relPath, index + 1, "em-dash character is banned"),
       );
@@ -357,37 +385,48 @@ function checkMarkdownLines(
 ): void {
   for (const block of extractProseBlocks(lines)) {
     for (const rule of MARKDOWN_RULES) {
-      const match = block.text.match(rule.pattern);
+      const match = Option.getOrNull(String.match(rule.pattern)(block.text));
       if (match !== null) {
         findings.push(
-          proseFinding(rule.id, relPath, block.startLine, `${rule.detail} ("${match[0].trim()}")`),
+          proseFinding(
+            rule.id,
+            relPath,
+            block.startLine,
+            `${rule.detail} ("${String.trim(match[0])}")`,
+          ),
         );
       }
     }
   }
 }
 
-export function checkProse(root: string, options: CheckProseOptions = {}): ProseReport {
-  const excluded = excludedBy(options.exclude ?? []);
-  const findings: Array<ProseFinding> = [];
-  let scannedFiles = 0;
-  let markdownFiles = 0;
+export const checkProse: {
+  (options?: CheckProseOptions): (root: string) => ProseReport;
+  (root: string, options?: CheckProseOptions): ProseReport;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (root: string, options: CheckProseOptions = {}): ProseReport => {
+    const excluded = excludedBy(options.exclude ?? []);
+    const findings: Array<ProseFinding> = [];
+    let scannedFiles = 0;
+    let markdownFiles = 0;
 
-  for (const rel of listFiles(root, options.files, excluded)) {
-    const content = readText(join(root, rel));
-    if (content === undefined) {
-      continue;
+    for (const rel of listFiles(root, options.files, excluded)) {
+      const content = readText(join(root, rel));
+      if (content === undefined) {
+        continue;
+      }
+      scannedFiles++;
+      const lines = String.split(content, "\n");
+      if (String.includes(EM_DASH)(content)) {
+        checkEmDashLines(rel, lines, findings);
+      }
+      if (MARKDOWN_EXTENSIONS.has(String.toLowerCase(extname(rel)))) {
+        markdownFiles++;
+        checkMarkdownLines(rel, lines, findings);
+      }
     }
-    scannedFiles++;
-    const lines = content.split("\n");
-    if (content.includes(EM_DASH)) {
-      checkEmDashLines(rel, lines, findings);
-    }
-    if (MARKDOWN_EXTENSIONS.has(extname(rel).toLowerCase())) {
-      markdownFiles++;
-      checkMarkdownLines(rel, lines, findings);
-    }
-  }
 
-  return { scannedFiles, markdownFiles, findings };
-}
+    return { scannedFiles, markdownFiles, findings };
+  },
+);

@@ -1,3 +1,4 @@
+import { Array, Function, Order, String } from "effect";
 import {
   existsSync,
   mkdirSync,
@@ -12,11 +13,12 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 const MAGIC = new TextEncoder().encode("STSE1\0");
 const HEADER_BYTES = 4;
 
-const isHidden = (name: string): boolean => name.startsWith(".") || name.endsWith(".lock");
+const isHidden = (name: string): boolean =>
+  String.startsWith(".")(name) || String.endsWith(".lock")(name);
 
 const collectFiles = (root: string, current: string = root): ReadonlyArray<string> =>
-  readdirSync(current, { withFileTypes: true })
-    .flatMap((entry): ReadonlyArray<string> => {
+  Array.sort(
+    Array.flatMap(readdirSync(current, { withFileTypes: true }), (entry): ReadonlyArray<string> => {
       if (isHidden(entry.name)) {
         return [];
       }
@@ -24,17 +26,24 @@ const collectFiles = (root: string, current: string = root): ReadonlyArray<strin
       if (entry.isDirectory()) {
         return collectFiles(root, path);
       }
-      return entry.isFile() ? [relative(root, path).replaceAll("\\", "/")] : [];
-    })
-    .toSorted();
+      return entry.isFile() ? [String.replaceAll("\\", "/")(relative(root, path))] : [];
+    }),
+    Order.String,
+  );
 
 const isSafePath = (path: string): boolean =>
   path.length > 0 &&
   !isAbsolute(path) &&
-  !path.includes("\0") &&
-  path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+  !String.includes("\0")(path) &&
+  Array.every(
+    String.split(path, "/"),
+    (segment) => segment !== "" && segment !== "." && segment !== "..",
+  );
 
-export const placeEngineFiles = (staging: string, targetDir: string, mainName: string): void => {
+export const placeEngineFiles: {
+  (targetDir: string, mainName: string): (staging: string) => void;
+  (staging: string, targetDir: string, mainName: string): void;
+} = Function.dual(3, (staging: string, targetDir: string, mainName: string): void => {
   const files = collectFiles(staging);
   if (!files.includes(mainName)) {
     throw new Error(`engine build produced no ${mainName}`);
@@ -53,17 +62,18 @@ export const placeEngineFiles = (staging: string, targetDir: string, mainName: s
     }
   }
   renameSync(join(staging, mainName), join(targetDir, mainName));
-};
+});
 
 export const packEngine = (directory: string): Uint8Array => {
   const encoder = new TextEncoder();
-  const entries = collectFiles(directory).map((name) => ({
+  const entries = Array.map(collectFiles(directory), (name) => ({
     name: encoder.encode(name),
     data: readFileSync(join(directory, name)),
   }));
-  const total = entries.reduce(
-    (sum, { name, data }) => sum + HEADER_BYTES + name.byteLength + HEADER_BYTES + data.byteLength,
+  const total = Array.reduce(
+    entries,
     MAGIC.byteLength,
+    (sum, { name, data }) => sum + HEADER_BYTES + name.byteLength + HEADER_BYTES + data.byteLength,
   );
   const packed = new Uint8Array(total);
   const view = new DataView(packed.buffer);
@@ -127,9 +137,12 @@ const parseArchive = (bytes: Uint8Array): ReadonlyArray<ParsedEntry> | undefined
   return entries;
 };
 
-export const unpackEngine = (bytes: Uint8Array, directory: string, mainName: string): boolean => {
+export const unpackEngine: {
+  (directory: string, mainName: string): (bytes: Uint8Array) => boolean;
+  (bytes: Uint8Array, directory: string, mainName: string): boolean;
+} = Function.dual(3, (bytes: Uint8Array, directory: string, mainName: string): boolean => {
   const entries = parseArchive(bytes);
-  if (entries === undefined || !entries.some(([name]) => name === mainName)) {
+  if (entries === undefined || !Array.some(entries, ([name]) => name === mainName)) {
     return false;
   }
   mkdirSync(directory, { recursive: true });
@@ -150,4 +163,4 @@ export const unpackEngine = (bytes: Uint8Array, directory: string, mainName: str
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-};
+});

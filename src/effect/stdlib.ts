@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { globalReads } from "./crypto.ts";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
@@ -53,16 +54,16 @@ const REPLACEMENTS: ReadonlyArray<Replacement> = [
 ];
 
 const REPLACEMENT_BY_PACKAGE: ReadonlyMap<string, string> = new Map(
-  REPLACEMENTS.flatMap(({ packages, use }) =>
-    packages.map((name): readonly [string, string] => [name, use]),
+  Array.flatMap(REPLACEMENTS, ({ packages, use }) =>
+    Array.map(packages, (name): readonly [string, string] => [name, use]),
   ),
 );
 
 function packageOf(source: string): string {
-  return source
-    .split("/")
-    .slice(0, source.startsWith("@") ? 2 : 1)
-    .join("/");
+  return Array.join(
+    String.split(source, "/").slice(0, String.startsWith("@")(source) ? 2 : 1),
+    "/",
+  );
 }
 
 export const preferEffectStdlib: RuleDefinition = {
@@ -98,16 +99,16 @@ function importsEffect(program: AstNode): boolean {
   const { body } = program;
   return (
     isAstNodeArray(body) &&
-    body.some((statement) => {
+    Array.some(body, (statement) => {
       const source =
         statement.type === "ImportDeclaration" && statement.importKind !== "type"
           ? propertyName(statement.source)
           : undefined;
       const specifiers = statement.specifiers ?? [];
       return (
-        (source === "effect" || source?.startsWith("effect/") === true) &&
+        (source === "effect" || (source !== undefined && String.startsWith("effect/")(source))) &&
         (specifiers.length === 0 ||
-          specifiers.some((specifier) => specifier?.importKind !== "type"))
+          Array.some(specifiers, (specifier) => specifier?.importKind !== "type"))
       );
     })
   );

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -42,29 +43,35 @@ const PURE_EXPRESSIONS: ReadonlySet<Expression["type"]> = new Set([
   "TemplateLiteral",
 ]);
 
-const HEADER = [
-  'import { createRequire } from "node:module";',
-  "const require = createRequire(import.meta.url);",
-  'const __filename = "/typescript.js";',
-  'const __dirname = "/";',
-].join("\n");
+const HEADER = Array.join(
+  [
+    'import { createRequire } from "node:module";',
+    "const require = createRequire(import.meta.url);",
+    'const __filename = "/typescript.js";',
+    'const __dirname = "/";',
+  ],
+  "\n",
+);
 
 const libraryBody = (oracles: string): string => {
   const text = readFileSync(join(oracles, LIBRARY), "utf8");
-  const start = text.indexOf(BODY_START);
-  const end = text.lastIndexOf(BODY_END);
+  const start = Option.getOrElse(String.indexOf(BODY_START)(text), () => -1);
+  const end = Option.getOrElse(String.lastIndexOf(BODY_END)(text), () => -1);
   if (start < 0 || end < 0) {
     throw new Error(`${LIBRARY} of @tanstack/oracles is not the bundle that this engine knows`);
   }
-  return text.slice(start + BODY_START.length, end);
+  return String.slice(start + BODY_START.length, end)(text);
 };
 
 const readNames = (oracles: string): ReadonlySet<string> => {
-  const read = FRAMEWORK_READERS.flatMap((reader) => {
+  const read = Array.flatMap(FRAMEWORK_READERS, (reader) => {
     const text = readFileSync(join(oracles, reader), "utf8");
-    return Array.from(text.matchAll(READ_NAME), ({ groups }) => groups?.["name"] ?? "");
+    return globalThis.Array.from(
+      String.matchAll(READ_NAME)(text),
+      ({ groups }) => groups?.["name"] ?? "",
+    );
   });
-  return new Set([...ENGINE_NAMES, ...read].filter((name) => !PROGRAM_NAMES.has(name)));
+  return new Set(Array.filter([...ENGINE_NAMES, ...read], (name) => !PROGRAM_NAMES.has(name)));
 };
 
 const filledName = (expression: Expression): string | undefined => {
@@ -83,10 +90,10 @@ const declarationText = (
   { id, init }: VariableDeclarator,
   fillers: ReadonlyArray<string>,
 ): string => {
-  const name = body.slice(id.start, id.end);
-  const value = init === null ? "undefined" : body.slice(init.start, init.end);
+  const name = String.slice(id.start, id.end)(body);
+  const value = init === null ? "undefined" : String.slice(init.start, init.end)(body);
   if (fillers.length > 0) {
-    return `var ${name} = /* @__PURE__ */ (() => { var ${name} = ${value};\n${fillers.join("\n")}\nreturn ${name}; })();`;
+    return `var ${name} = /* @__PURE__ */ (() => { var ${name} = ${value};\n${Array.join(fillers, "\n")}\nreturn ${name}; })();`;
   }
   return init === null || PURE_EXPRESSIONS.has(init.type)
     ? `var ${name} = ${value};`
@@ -103,7 +110,7 @@ export const typescriptSubset = (oracles: string): string => {
   const others: Array<string> = [];
   const fillers = new Map<string, Array<string>>();
   for (const statement of program.body) {
-    const text = body.slice(statement.start, statement.end);
+    const text = String.slice(statement.start, statement.end)(body);
     if (statement.type === "VariableDeclaration") {
       variables.push(...statement.declarations);
     } else if (statement.type !== "ExpressionStatement") {
@@ -113,13 +120,13 @@ export const typescriptSubset = (oracles: string): string => {
       fillers.set(name, [...(fillers.get(name) ?? []), text]);
     }
   }
-  const declared = variables.map((variable) =>
+  const declared = Array.map(variables, (variable) =>
     declarationText(
       body,
       variable,
-      fillers.get(body.slice(variable.id.start, variable.id.end)) ?? [],
+      fillers.get(String.slice(variable.id.start, variable.id.end)(body)) ?? [],
     ),
   );
-  const names = [...readNames(oracles)].join(", ");
-  return [HEADER, ...declared, ...others, `export default { ${names} };`].join("\n");
+  const names = Array.join([...readNames(oracles)], ", ");
+  return Array.join([HEADER, ...declared, ...others, `export default { ${names} };`], "\n");
 };

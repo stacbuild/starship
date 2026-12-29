@@ -1,3 +1,4 @@
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,10 +15,13 @@ afterEach(() => {
 type Mistakes = ReadonlyArray<readonly [operator: string, replacement: string]>;
 
 const mistakesIn = (code: string): Readonly<Record<string, Mistakes>> =>
-  Object.fromEntries(
-    schemaSites("schemas.ts", code).map(({ start, end, mistakes }) => [
-      code.slice(start, end),
-      mistakes.map(({ operator, replacement }) => [operator, replacement]),
+  Record.fromEntries(
+    Array.map(schemaSites("schemas.ts", code), ({ start, end, mistakes }) => [
+      String.slice(start, end)(code),
+      Array.map(mistakes, ({ operator, replacement }): readonly [string, string] => [
+        operator,
+        replacement,
+      ]),
     ]),
   );
 
@@ -82,7 +86,11 @@ describe("the mistakes of a check", () => {
     ["Schema.isUUID()", "schema-check-gone", "Schema.makeFilter(() => true)"],
     ["Schema.isPattern(/a|b/)", "schema-check-gone", "Schema.makeFilter(() => true)"],
     ["Schema.isPattern(/^a/)", "schema-pattern-start", "Schema.isPattern(/a/)"],
-    [String.raw`Schema.isPattern(/a\$/)`, "schema-check-gone", "Schema.makeFilter(() => true)"],
+    [
+      globalThis.String.raw`Schema.isPattern(/a\$/)`,
+      "schema-check-gone",
+      "Schema.makeFilter(() => true)",
+    ],
   ])("%s becomes a check that is slightly wrong", (check, operator, replacement) => {
     const found = mistakesIn(declaring(`Schema.String.check(${check})`));
     expect(found[check]).toEqual([[operator, replacement]]);
@@ -92,11 +100,11 @@ describe("the mistakes of a check", () => {
   test("a pattern loses its start, then its end, also when a constant holds it", () => {
     const code = declaring(
       "Schema.String.check(Schema.isPattern(LAST4))",
-      String.raw`const LAST4 = /^\d{4}$/u;`,
+      globalThis.String.raw`const LAST4 = /^\d{4}$/u;`,
     );
     expect(mistakesIn(code)["Schema.isPattern(LAST4)"]).toEqual([
-      ["schema-pattern-start", String.raw`Schema.isPattern(/\d{4}$/u)`],
-      ["schema-pattern-end", String.raw`Schema.isPattern(/^\d{4}/u)`],
+      ["schema-pattern-start", globalThis.String.raw`Schema.isPattern(/\d{4}$/u)`],
+      ["schema-pattern-end", globalThis.String.raw`Schema.isPattern(/^\d{4}/u)`],
     ]);
   });
 
@@ -137,8 +145,12 @@ describe("the list that the mutation step reads", () => {
 
     writeSchemaMistakes(pkg, ["src/told.ts", "src/plain.ts", "src/gone.ts"]);
 
-    const start = code.indexOf("Schema.NullOr");
-    expect(JSON.parse(readFileSync(join(pkg, SCHEMA_MISTAKES), "utf8"))).toEqual({
+    const start = Option.getOrElse(String.indexOf("Schema.NullOr")(code), () => -1);
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+        readFileSync(join(pkg, SCHEMA_MISTAKES), "utf8"),
+      ).pipe(Result.getOrThrow),
+    ).toEqual({
       "src/told.ts": {
         hash: createHash("sha1").update(code).digest("hex"),
         sites: [

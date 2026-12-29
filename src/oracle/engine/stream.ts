@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { join } from "node:path";
 import { escapeControls, streamLine } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 
@@ -15,6 +16,6 @@ export const createStream = (): Stream => {
     log: (line) => {
       lines.push(line);
     },
-    text: () => `${lines.join("\n")}\n`,
+    text: () => `${Array.join(lines, "\n")}\n`,
   };
 };

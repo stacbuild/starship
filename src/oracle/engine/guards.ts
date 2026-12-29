@@ -1,3 +1,4 @@
+import { Record, String } from "effect";
 import { SQLITE_MODULES, guardDatabases } from "./database-guards.ts";
 import { countUntilSettled, countWithCallback } from "./outside-work.ts";
 import { PATH_MODULES } from "./package-directory.ts";
@@ -112,7 +113,8 @@ const refuse =
       return refuseCall(`starts ${what} (${call})`, FIX);
     };
 
-export const builtinName = (name: string): string => (name.includes(":") ? name : `node:${name}`);
+export const builtinName = (name: string): string =>
+  String.includes(":")(name) ? name : `node:${name}`;
 
 const guardModule = (name: string): void => {
   const module = process.getBuiltinModule(builtinName(name));
@@ -128,7 +130,7 @@ const guardModule = (name: string): void => {
     return;
   }
   const count = name === "crypto" ? countWithCallback : countUntilSettled;
-  for (const call of Object.keys(module)) {
+  for (const call of Record.keys(module)) {
     if (asynchronous.test(call) && refused?.calls.includes(call) !== true) {
       wrapMember(module, call, count);
     }

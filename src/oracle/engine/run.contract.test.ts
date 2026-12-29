@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { scratchDirs, writeFiles } from "../runner.testkit.ts";
 import type { OracleSignal, SignalRelay } from "../signals.ts";
@@ -21,7 +22,7 @@ const OUT_OF_MEMORY = 137;
 const TERMINATED = 143;
 
 const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<PackageCheck> =>
-  names.map((name) => ({
+  Array.map(names, (name) => ({
     root,
     directory: root,
     args: ["--package", root, `--${name}`],
@@ -32,7 +33,14 @@ const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<Pac
   }));
 
 const replying = (check: number, code: number, text = ""): string =>
-  JSON.stringify({ check, code, stdout: text, stderr: text });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      check,
+      code,
+      stdout: text,
+      stderr: text,
+    }),
+  );
 
 const runIn = (
   build: EngineBuild,

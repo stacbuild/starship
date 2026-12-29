@@ -29,5 +29,5 @@ const OwnershipAnswer = Schema.Union([
 export type OwnershipQuestion = typeof OwnershipQuestion.Type;
 export type OwnershipAnswer = typeof OwnershipAnswer.Type;
 
-export const OwnershipQuestions = Schema.fromJsonString(Schema.Array(OwnershipQuestion));
-export const OwnershipAnswers = Schema.fromJsonString(Schema.Array(OwnershipAnswer));
+export const OwnershipQuestions = OwnershipQuestion.pipe(Schema.Array, Schema.fromJsonString);
+export const OwnershipAnswers = OwnershipAnswer.pipe(Schema.Array, Schema.fromJsonString);

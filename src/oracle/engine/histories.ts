@@ -1,3 +1,4 @@
+import { Function, Schema } from "effect";
 import { enterHistoryObservations } from "./observing.ts";
 import { enterHistoryRandomness } from "./randomness.ts";
 import { enterHistoryNames } from "./rendering.ts";
@@ -11,7 +12,10 @@ export type HistoryFollower = {
 
 type Following = { index: number; readonly follower: HistoryFollower | undefined };
 
-class EnoughHistories extends Error {}
+class EnoughHistories extends Schema.TaggedError<
+  EnoughHistories,
+  { readonly brand: unique symbol }
+>()("EnoughHistories", {}) {}
 
 type Hook = {
   run: number;
@@ -61,36 +65,55 @@ export const startRun = (): void => {
   hook.run += 1;
 };
 
-export const followHistories = (from = 0, follower?: HistoryFollower): void => {
-  leave = undefined;
-  following = { index: from, follower };
-};
+export const followHistories: {
+  (follower?: HistoryFollower): (from?: number) => void;
+  (from?: number, follower?: HistoryFollower): void;
+} = Function.dual(
+  (args) => typeof args[0] === "number",
+  (from: number = 0, follower?: HistoryFollower): void => {
+    leave = undefined;
+    following = { index: from, follower };
+  },
+);
 
 export const stopFollowing = (): void => {
   leave = undefined;
   following = undefined;
 };
 
-export const collectHistories = async (
-  atMost: number,
-  run: () => PromiseLike<void> | void,
-): Promise<{ readonly checks: ReadonlyArray<HistoryCheck>; readonly isAll: boolean }> => {
-  const checks: Array<HistoryCheck> = [];
-  hook.collect = (check) => {
-    checks.push(check);
-    if (checks.length > atMost) {
-      throw new EnoughHistories();
+export const collectHistories: {
+  (
+    run: () => PromiseLike<void> | void,
+  ): (
+    atMost: number,
+  ) => Promise<{ readonly checks: ReadonlyArray<HistoryCheck>; readonly isAll: boolean }>;
+  (
+    atMost: number,
+    run: () => PromiseLike<void> | void,
+  ): Promise<{ readonly checks: ReadonlyArray<HistoryCheck>; readonly isAll: boolean }>;
+} = Function.dual(
+  2,
+  async (
+    atMost: number,
+    run: () => PromiseLike<void> | void,
+  ): Promise<{ readonly checks: ReadonlyArray<HistoryCheck>; readonly isAll: boolean }> => {
+    const checks: Array<HistoryCheck> = [];
+    hook.collect = (check) => {
+      checks.push(check);
+      if (checks.length > atMost) {
+        throw EnoughHistories.make({});
+      }
+    };
+    try {
+      await run();
+      return { checks, isAll: true };
+    } catch (error) {
+      if (checks.length <= atMost) {
+        throw error;
+      }
+      return { checks, isAll: false };
+    } finally {
+      hook.collect = undefined;
     }
-  };
-  try {
-    await run();
-    return { checks, isAll: true };
-  } catch (error) {
-    if (checks.length <= atMost) {
-      throw error;
-    }
-    return { checks, isAll: false };
-  } finally {
-    hook.collect = undefined;
-  }
-};
+  },
+);

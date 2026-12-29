@@ -1,4 +1,4 @@
-import { Result, Schema } from "effect";
+import { Function, Result, Schema, String } from "effect";
 import { NEXT_RULES } from "../core/index.ts";
 
 export const LintDiagnostic = Schema.Struct({
@@ -34,8 +34,11 @@ const EXPLAIN_POINTER = /\(run `starship explain ([^`\s]+)`\)/g;
 
 const RULE_CODE = /^([^()]+)\(([^()]+)\)$/;
 
-export function ruleIdOf(code: string | undefined, message: string): string {
-  const pointer = [...message.matchAll(EXPLAIN_POINTER)].at(-1)?.[1];
+export const ruleIdOf: {
+  (message: string): (code: string | undefined) => string;
+  (code: string | undefined, message: string): string;
+} = Function.dual(2, (code: string | undefined, message: string): string => {
+  const pointer = [...String.matchAll(EXPLAIN_POINTER)(message)].at(-1)?.[1];
   const match = code === undefined ? null : RULE_CODE.exec(code);
   const plugin = match?.[1];
   const rule = match?.[2];
@@ -48,4 +51,4 @@ export function ruleIdOf(code: string | undefined, message: string): string {
         : plugin === "eslint"
           ? rule
           : `${plugin}/${rule}`;
-}
+});

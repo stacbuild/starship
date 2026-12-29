@@ -1,3 +1,4 @@
+import { Array, Function, Predicate } from "effect";
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
 import { compilePolicy, matchGlobWithin, packLayers } from "../core/index.ts";
 import { discoverWorkspaces, listRepoFiles, ownerDir } from "../dag/index.ts";
@@ -12,28 +13,37 @@ type DeclaredFiles = {
   readonly excluded: (file: string) => boolean;
 };
 
-export function declaredFiles(
-  root: string,
-  config: StarshipConfig,
-  files: ReadonlyArray<string> = listRepoFiles(root),
-): DeclaredFiles {
-  const exclude = packLayers(config).tsconfig?.exclude ?? [];
-  const discovered = discoverWorkspaces(root).workspaces;
-  const dirs = discovered.map((workspace) => workspace.dir);
-  const owned = new Map<string, Array<string>>();
-  for (const file of files) {
-    const owner = ownerDir(dirs, file);
-    if (owner !== undefined) {
-      const list = owned.get(owner) ?? [];
-      list.push(file);
-      owned.set(owner, list);
+export const declaredFiles: {
+  (config: StarshipConfig, files?: ReadonlyArray<string>): (root: string) => DeclaredFiles;
+  (root: string, config: StarshipConfig, files?: ReadonlyArray<string>): DeclaredFiles;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (
+    root: string,
+    config: StarshipConfig,
+    files: ReadonlyArray<string> = listRepoFiles(root),
+  ): DeclaredFiles => {
+    const exclude = packLayers(config).tsconfig?.exclude ?? [];
+    const discovered = discoverWorkspaces(root).workspaces;
+    const dirs = Array.map(discovered, (workspace) => workspace.dir);
+    const owned = new Map<string, Array<string>>();
+    for (const file of files) {
+      const owner = ownerDir(dirs, file);
+      if (owner !== undefined) {
+        const list = owned.get(owner) ?? [];
+        list.push(file);
+        owned.set(owner, list);
+      }
     }
-  }
-  return {
-    workspaces: compilePolicy(
-      config,
-      discovered.map(({ name, dir }) => ({ name, dir })),
-    ).workspaces.map((workspace) => ({ workspace, files: owned.get(workspace.dir) ?? [] })),
-    excluded: (file) => exclude.some((pattern) => matchGlobWithin(pattern, file)),
-  };
-}
+    return {
+      workspaces: Array.map(
+        compilePolicy(
+          config,
+          Array.map(discovered, ({ name, dir }) => ({ name, dir })),
+        ).workspaces,
+        (workspace) => ({ workspace, files: owned.get(workspace.dir) ?? [] }),
+      ),
+      excluded: (file) => Array.some(exclude, (pattern) => matchGlobWithin(pattern, file)),
+    };
+  },
+);

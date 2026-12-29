@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { buildCaseTable } from "./case-table.ts";
@@ -75,7 +76,7 @@ const searched = (mutants: ReadonlyArray<number>) => ({
   kind: "search" as const,
   file: FILE,
   bundle: FILE,
-  mutants: mutants.map((number) => ({ number, from: 0, hints: [] })),
+  mutants: Array.map(mutants, (number) => ({ number, from: 0, hints: [] })),
   tries: 10,
   until: Infinity,
   checksWork: false,

@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, unwrapTypeWrappers } from "./ast.ts";
 import { FUNCTION_TYPES, isAstNode } from "./branches.ts";
@@ -31,7 +32,7 @@ export function programBody(program: AstNode): ReadonlyArray<AstNode> {
     return [];
   }
   const nodes: ReadonlyArray<unknown> = items;
-  return nodes.filter(isAstNode);
+  return Array.filter(nodes, isAstNode);
 }
 
 function declaredValues(
@@ -41,7 +42,7 @@ function declaredValues(
     return declaration.id?.name === undefined ? [] : [[declaration.id.name, declaration]];
   }
   return declaration?.type === "VariableDeclaration"
-    ? (declaration.declarations ?? []).flatMap((item): ReadonlyArray<[string, AstNode]> => {
+    ? Array.flatMap(declaration.declarations ?? [], (item): ReadonlyArray<[string, AstNode]> => {
         const init = unwrapTypeWrappers(item?.init);
         return init === undefined || item?.id?.name === undefined ? [] : [[item.id.name, init]];
       })
@@ -50,7 +51,7 @@ function declaredValues(
 
 export function topLevelValues(body: ReadonlyArray<AstNode>): TopLevelValues {
   return new Map(
-    body.flatMap((statement) =>
+    Array.flatMap(body, (statement) =>
       declaredValues(
         statement.type === "ExportNamedDeclaration" ? statement.declaration : statement,
       ),
@@ -64,7 +65,7 @@ type Search = {
 };
 
 function objectFunctions(name: string, object: AstNode, search: Search): ReadonlyArray<string> {
-  return (object.properties ?? []).flatMap((property) => {
+  return Array.flatMap(object.properties ?? [], (property) => {
     const key = property?.computed === true ? undefined : propertyName(property?.key);
     return property?.type !== "Property" || property.kind !== "init" || key === undefined
       ? []
@@ -84,7 +85,7 @@ function calledFunctions(name: string, call: AstNode, search: Search): ReadonlyA
       ? FUNCTION_WRAPPERS.has(member)
       : callee?.type === "Identifier" && FUNCTION_WRAPPERS.has(callee.name ?? "");
   return wraps &&
-    (call.arguments ?? []).some((argument) => {
+    Array.some(call.arguments ?? [], (argument) => {
       const value = resolved(argument, search);
       return value !== undefined && FUNCTION_TYPES.has(value.type);
     })
@@ -143,10 +144,10 @@ function functionsExportedBy(statement: AstNode, top: TopLevelValues): ReadonlyA
   }
   const reExport = statement.source !== null && statement.source !== undefined;
   return [
-    ...declaredValues(statement.declaration).flatMap(([name, value]) =>
+    ...Array.flatMap(declaredValues(statement.declaration), ([name, value]) =>
       functionsIn(name, value, search),
     ),
-    ...(statement.specifiers ?? []).flatMap((specifier) => {
+    ...Array.flatMap(statement.specifiers ?? [], (specifier) => {
       const local = propertyName(specifier?.local);
       return reExport || specifier?.exportKind === "type" || local === undefined
         ? []
@@ -158,7 +159,7 @@ function functionsExportedBy(statement: AstNode, top: TopLevelValues): ReadonlyA
 export function exportedFunctions(program: AstNode): ReadonlyArray<ExportedFunction> {
   const body = programBody(program);
   const top = topLevelValues(body);
-  return body.flatMap((statement) =>
-    functionsExportedBy(statement, top).map((name) => ({ name, node: statement })),
+  return Array.flatMap(body, (statement) =>
+    Array.map(functionsExportedBy(statement, top), (name) => ({ name, node: statement })),
   );
 }

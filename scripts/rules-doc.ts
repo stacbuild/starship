@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { RuleMeta } from "@stacbuild/starship";
@@ -11,12 +12,14 @@ const EM_DASH = /\u2014/g;
 const MARKDOWN_PUNCTUATION = /[\\*<[\]]|(?<![\dA-Za-z])_|_(?![\dA-Za-z])/g;
 
 function prose(text: string): string {
-  return text
-    .split(CODE_SPAN)
-    .map((part, index) =>
-      index % 2 === 1 ? part : part.replaceAll(MARKDOWN_PUNCTUATION, String.raw`\$&`),
-    )
-    .join("");
+  return Array.join(
+    Array.map(String.split(text, CODE_SPAN), (part, index) =>
+      index % 2 === 1
+        ? part
+        : String.replaceAll(MARKDOWN_PUNCTUATION, globalThis.String.raw`\$&`)(part),
+    ),
+    "",
+  );
 }
 
 function ruleSection(meta: RuleMeta): ReadonlyArray<string> {
@@ -27,7 +30,7 @@ function ruleSection(meta: RuleMeta): ReadonlyArray<string> {
     "",
     "Fixes:",
     "",
-    ...meta.ways.map((way) => `- \`[${way.safety}]\` ${prose(way.text)}`),
+    ...Array.map(meta.ways, (way) => `- \`[${way.safety}]\` ${prose(way.text)}`),
     ...(meta.example === undefined
       ? []
       : [
@@ -44,12 +47,12 @@ function ruleSection(meta: RuleMeta): ReadonlyArray<string> {
 }
 
 function moduleSection(source: RuleSource): ReadonlyArray<string> {
-  return [`## \`${source.title}\``, "", ...source.rules.flatMap(ruleSection)];
+  return [`## \`${source.title}\``, "", ...Array.flatMap(source.rules, ruleSection)];
 }
 
 function renderRulesDoc(sources: ReadonlyArray<RuleSource>): string {
-  const modules = sources.filter((source) => source.rules.length > 0);
-  const total = modules.reduce((count, source) => count + source.rules.length, 0);
+  const modules = Array.filter(sources, (source) => source.rules.length > 0);
+  const total = Array.reduce(modules, 0, (count, source) => count + source.rules.length);
   const lines = [
     "# Rules reference",
     "",
@@ -61,14 +64,11 @@ function renderRulesDoc(sources: ReadonlyArray<RuleSource>): string {
     "",
     "| Module | Rules |",
     "| :--- | ---: |",
-    ...modules.map((source) => `| \`${source.title}\` | ${source.rules.length} |`),
+    ...Array.map(modules, (source) => `| \`${source.title}\` | ${source.rules.length} |`),
     "",
-    ...modules.flatMap(moduleSection),
+    ...Array.flatMap(modules, moduleSection),
   ];
-  return `${lines
-    .join("\n")
-    .trimEnd()
-    .replaceAll(EM_DASH, String.raw`\u2014`)}\n`;
+  return `${String.replaceAll(EM_DASH, globalThis.String.raw`\u2014`)(String.trimEnd(Array.join(lines, "\n")))}\n`;
 }
 
 const rendered = renderRulesDoc(ruleSources(undefined));

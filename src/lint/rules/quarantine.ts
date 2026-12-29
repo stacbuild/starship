@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Result, Schema, String } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
@@ -10,7 +10,7 @@ import { cachedOptions, isLintedFile, repoRelative } from "./scope.ts";
 const QuarantineOptions = Schema.Struct({
   root: Schema.String,
   paths: Schema.Array(Schema.String),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(QuarantineOptions));
@@ -18,13 +18,18 @@ const optionsOf = cachedOptions(Schema.decodeUnknownOption(QuarantineOptions));
 const globCache = new Map<string, ReadonlyArray<Bun.Glob>>();
 
 function pathGlobs(paths: ReadonlyArray<string>): ReadonlyArray<Bun.Glob> {
-  const key = JSON.stringify(paths);
+  const key = Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(paths),
+  );
   const cached = globCache.get(key);
   if (cached !== undefined) {
     return cached;
   }
-  const globs = paths.flatMap((pattern) => {
-    const normalized = pattern.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const globs = Array.flatMap(paths, (pattern) => {
+    const normalized = String.replace(
+      /\/+$/,
+      "",
+    )(String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(pattern)));
     return normalized.length === 0 || normalized === "."
       ? []
       : [new Bun.Glob(normalized), new Bun.Glob(`${normalized}/**`)];
@@ -63,7 +68,7 @@ export const noQuarantinedImports: RuleDefinition = {
       return {};
     }
     const quarantined = (rel: string | undefined): boolean =>
-      rel !== undefined && globs.some((glob) => glob.match(rel));
+      rel !== undefined && Array.some(globs, (glob) => glob.match(rel));
     const current = resolve(context.filename);
     if (quarantined(repoRelative(options.root, current))) {
       return {};

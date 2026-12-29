@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import type { RuntimeTarget } from "../../core/index.ts";
 import { formatOxlintMessage, matchGlobWithin } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
@@ -36,14 +36,16 @@ function targetedFile(filename: string, options: RuntimeTargetsOptions): Targete
   if (rel === undefined || workspace?.targets === undefined) {
     return undefined;
   }
-  const served = (workspace.uiServerPaths ?? []).some((path) =>
+  const served = Array.some(workspace.uiServerPaths ?? [], (path) =>
     matchGlobWithin(path, packageRelative(workspace, rel)),
   );
   return served ? undefined : { rel, workspace, targets: workspace.targets };
 }
 
 const listed = (names: ReadonlyArray<string>): string =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  names.length < 2
+    ? Array.join(names, "")
+    : `${Array.join(names.slice(0, -1), ", ")} and ${names.at(-1)}`;
 
 export const runtimeTargets: RuleDefinition = {
   meta: {
@@ -64,7 +66,7 @@ export const runtimeTargets: RuleDefinition = {
     const { rel, workspace, targets } = file;
     const gaps = runtimeGaps(targets);
     const watched = new Set(
-      [...gaps.keys()].filter((name) => workspace.kind === "ui" || !SHARED_IO.has(name)),
+      Array.filter([...gaps.keys()], (name) => workspace.kind === "ui" || !SHARED_IO.has(name)),
     );
     return {
       Program(program) {

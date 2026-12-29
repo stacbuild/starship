@@ -171,7 +171,11 @@ export type {
   TestPlacementReason,
 } from "./test-kinds.ts";
 export {
+  EFFECT_HYBRID_RULES,
+  EFFECT_STRICT_ONLY_RULES,
+  EFFECT_STRICT_RULES,
   evaluateTsconfigs,
+  HYBRID_EFFECT_KINDS,
   RELAXABLE_TSCONFIG_FLAGS,
   STRICT_SUB_FLAGS,
   TSCONFIG_FLOOR_FLAGS,

@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { OracleLaw } from "@stacbuild/starship/oracle";
-import { Schema } from "effect";
+import { Array, Option, Record, Schema, String } from "effect";
 import type {
   AmbientEnvPack,
   ContextPack,
@@ -37,22 +37,25 @@ import { Starship } from "./starship.ts";
 import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
-  statement: [
-    "A valid config becomes plain data with every option.",
-    "These throw a schema error:",
-    "- Neither core nor boundaries.",
-    "- A repeated pack, rule, or zone, or an unknown key.",
-    "- A slice outside domain and vendor, or lacking its pack.",
-    "- A ui config outside ui, wire outside shared, or targets outside both.",
-    "- A ui library with server paths or packages.",
-    "- A zone naming an undeclared zone.",
-    "- A malformed name, path, pattern, target, or allowed term, or an empty needed list.",
-    "- A strict rule selecting nothing or anything but platform and tooling.",
-    "- A limit, budget, or cap below 1.",
-    "- A custom rule taking a starship id or denying nothing.",
-    "- An external ban or exception with no package.",
-    "- An e2e pack disabled without a reason, or with bad workspaces or coverage.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A valid config becomes plain data with every option.",
+      "These throw a schema error:",
+      "- Neither core nor boundaries.",
+      "- A repeated pack, rule, or zone, or an unknown key.",
+      "- A slice outside domain and vendor, or lacking its pack.",
+      "- A ui config outside ui, wire outside shared, or targets outside both.",
+      "- A ui library with server paths or packages.",
+      "- A zone naming an undeclared zone.",
+      "- A malformed name, path, pattern, target, or allowed term, or an empty needed list.",
+      "- A strict rule selecting nothing or anything but platform and tooling.",
+      "- A limit, budget, or cap below 1.",
+      "- A custom rule taking a starship id or denying nothing.",
+      "- An external ban or exception with no package.",
+      "- An e2e pack disabled without a reason, or with bad workspaces or coverage.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both).",
   limits:
@@ -118,7 +121,10 @@ const MALFORMED = [
 ] as const;
 
 const CORRUPTIONS = [
-  ...MALFORMED.flatMap((part) => [`${part}-with-wrong-start`, `${part}-with-wrong-end`] as const),
+  ...Array.flatMap(
+    MALFORMED,
+    (part) => [`${part}-with-wrong-start`, `${part}-with-wrong-end`] as const,
+  ),
   "missing-foundation",
   "duplicate-pack",
   "db-on-shared",
@@ -298,7 +304,7 @@ const boundariesMode = (history: ConfigHistory): PackMode =>
   history.core ? history.packs.boundaries : "full";
 
 const databaseMode = (history: ConfigHistory): PackMode =>
-  history.packs.database === "absent" && history.members.some((member) => member.db)
+  history.packs.database === "absent" && Array.some(history.members, (member) => member.db)
     ? "bare"
     : history.packs.database;
 
@@ -539,7 +545,7 @@ const declarationOf = (member: MemberPlan, index: number): WorkspaceDecl => {
 };
 
 const present = (packs: ReadonlyArray<Pack | null>): ReadonlyArray<Pack> =>
-  packs.flatMap((pack) => (pack === null ? [] : [pack]));
+  Array.flatMap(packs, (pack) => (pack === null ? [] : [pack]));
 
 const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
   const { packs } = history;
@@ -736,8 +742,11 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
 
 const plainConfig = (history: ConfigHistory): StarshipConfig => {
   const packages = {
-    ...Object.fromEntries(
-      history.members.map((member, index) => [memberName(index), declarationOf(member, index)]),
+    ...Record.fromEntries(
+      Array.map(history.members, (member, index) => [
+        memberName(index),
+        declarationOf(member, index),
+      ]),
     ),
     [VAULT]: { kind: "platform" } satisfies WorkspaceDecl,
     [E2E_WORKSPACE]: { kind: "tooling" } satisfies WorkspaceDecl,
@@ -779,11 +788,11 @@ const corruptedInput = (
   });
   const withPack = (pack: Pack, base = input): StarshipConfigInput => ({
     ...base,
-    packs: [...packs.filter((each) => each.pack !== pack.pack), pack],
+    packs: [...Array.filter(packs, (each) => each.pack !== pack.pack), pack],
   });
   const spoil = (text: string): string =>
-    corruption?.endsWith("-start") === true ? `/${text}` : `${text}\0`;
-  const withoutRules = packs.filter((pack) => pack.pack !== "rules");
+    corruption !== null && String.endsWith("-start")(corruption) ? `/${text}` : `${text}\0`;
+  const withoutRules = Array.filter(packs, (pack) => pack.pack !== "rules");
   const withBudget = (budget: NonNullable<FileSizePack["budgets"]>[number]): StarshipConfigInput =>
     withPack(Starship.fileSize({ budgets: [budget] }));
   const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput =>
@@ -827,12 +836,12 @@ const corruptedInput = (
     case "rule-id-with-wrong-end":
       return withPack(Starship.rules([ruleWithId(spoil("acme/bad"))]));
     case "missing-foundation":
-      return { ...input, packs: packs.filter((pack) => !isFoundation(pack)) };
+      return { ...input, packs: Array.filter(packs, (pack) => !isFoundation(pack)) };
     case "duplicate-pack":
-      return { ...input, packs: [...packs, ...packs.filter(isFoundation).slice(0, 1)] };
+      return { ...input, packs: [...packs, ...Array.filter(packs, isFoundation).slice(0, 1)] };
     case "db-on-shared": {
       const shared = withPackage({ kind: "shared", db: "bad" });
-      return packs.some((pack) => pack.pack === "database")
+      return Array.some(packs, (pack) => pack.pack === "database")
         ? shared
         : { ...shared, packs: [...packs, Starship.database({ package: "@acme/db" })] };
     }
@@ -874,7 +883,7 @@ const corruptedInput = (
     case "db-without-database":
       return {
         ...withPackage({ kind: "vendor", db: "bad" }),
-        packs: packs.filter((pack) => pack.pack !== "database"),
+        packs: Array.filter(packs, (pack) => pack.pack !== "database"),
       };
     case "duplicate-zone":
       return withPackage(
@@ -983,7 +992,7 @@ const corruptedInput = (
       return {
         ...input,
         packs: [
-          ...packs.filter((pack) => pack.pack !== "ioWalls"),
+          ...Array.filter(packs, (pack) => pack.pack !== "ioWalls"),
           Starship.ioWalls({ adapters: { maxBranches: 6, maxFileBranches: 0 } }),
         ],
       };
@@ -1034,7 +1043,7 @@ const corruptedInput = (
       return {
         ...input,
         packs: [
-          ...packs.filter((pack) => pack.pack !== "externalImports"),
+          ...Array.filter(packs, (pack) => pack.pack !== "externalImports"),
           Starship.externalImports([
             withEmpty({ packages: ["react"], from: memberName(0), why: "Keep it." }, "packages"),
           ]),
@@ -1058,7 +1067,7 @@ const corruptedInput = (
     case "excess-key-in-pack":
       return {
         ...input,
-        packs: packs.map((pack) => (isFoundation(pack) ? withExtraKey(pack) : pack)),
+        packs: Array.map(packs, (pack) => (isFoundation(pack) ? withExtraKey(pack) : pack)),
       };
     case "excess-key-in-selector": {
       const selector: Exclude<RuleSelector, string> = withExtraKey({ kind: ["domain"] });
@@ -1273,7 +1282,7 @@ oracleProperty({
       STATE_E2E_BARE,
       STATE_E2E_UNCOVERED,
       STATE_E2E_DISABLED,
-      ...CORRUPTIONS.map(corruptionState),
+      ...Array.map(CORRUPTIONS, corruptionState),
     ],
     constructed: [
       {
@@ -1351,7 +1360,7 @@ oracleProperty({
           corruption: null,
         }),
       },
-      ...(["bare", "uncovered", "disabled"] as const).map((e2e) => ({
+      ...Array.map(["bare", "uncovered", "disabled"] as const, (e2e) => ({
         name: `an E2E pack ${e2e === "bare" ? "without coverage" : e2e === "uncovered" ? "with coverage off" : "disabled with a reason"} decodes unchanged`,
         enters: [
           e2e === "bare"
@@ -1368,7 +1377,7 @@ oracleProperty({
           corruption: null,
         }),
       })),
-      ...CORRUPTIONS.map((corruption) => ({
+      ...Array.map(CORRUPTIONS, (corruption) => ({
         name: `a config with ${corruption} is rejected`,
         enters: [corruptionState(corruption)],
         build: (generated: ConfigHistory): ConfigHistory => ({
@@ -1389,7 +1398,9 @@ oracleProperty({
     observe("define", decide(history));
   },
   check: (_history, observations, expected) => {
-    const seen = observations.find(({ checkpoint }) => checkpoint === "define")?.value;
+    const seen = Option.getOrUndefined(
+      Array.findFirst(observations, ({ checkpoint }) => checkpoint === "define"),
+    )?.value;
     return differs("define", "decode", seen, expected) ?? pass;
   },
   reached: (history) => {
@@ -1413,11 +1424,11 @@ oracleProperty({
     if (history.corruption !== null) {
       hit.push(corruptionState(history.corruption));
     } else if (
-      Object.values(history.packs).every((mode) => mode === "full") &&
+      Array.every(Record.values(history.packs), (mode) => mode === "full") &&
       history.core &&
       history.globs &&
-      history.members.some((member) => member.zones && member.kind !== "ui") &&
-      history.members.some((member) => member.allowedPaths)
+      Array.some(history.members, (member) => member.zones && member.kind !== "ui") &&
+      Array.some(history.members, (member) => member.allowedPaths)
     ) {
       hit.push(STATE_FULL);
     } else if (plainPacks(history).length === 1) {
@@ -1431,7 +1442,7 @@ oracleProperty({
       law: "decode",
       history: { constructed: "a config with db-on-shared is rejected" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "define"
             ? { ...observation, value: { accepted: true, config: {} } }
             : observation,
@@ -1442,7 +1453,7 @@ oracleProperty({
       law: "decode",
       history: { constructed: "every kind with every pack and option decodes unchanged" },
       corrupt: (observations, history) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "define"
             ? {
                 ...observation,

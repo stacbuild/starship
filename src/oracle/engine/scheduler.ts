@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { Task } from "./messages.ts";
 import { isWorthJoining, testsOfSharedRun } from "./shared-run.ts";
 
@@ -88,8 +89,8 @@ const nextExclusive = (
   queue: ReadonlyArray<QueuedTask>,
   runners: ReadonlyArray<RunnerState>,
 ): QueuedTask | undefined =>
-  runners.every(({ running }) => running === undefined) &&
-  queue.every(({ isExclusive }) => isExclusive === true)
+  Array.every(runners, ({ running }) => running === undefined) &&
+  Array.every(queue, ({ isExclusive }) => isExclusive === true)
     ? queue[0]
     : undefined;
 
@@ -127,9 +128,9 @@ export const createScheduler = (): Scheduler => {
   const sharedMs = new Map<string, number>();
 
   const remove: Scheduler["remove"] = (isRemoved) => {
-    const removed = queue.filter(isRemoved);
+    const removed = Array.filter(queue, isRemoved);
     if (removed.length > 0) {
-      queue = queue.filter((queued) => !isRemoved(queued));
+      queue = Array.filter(queue, (queued) => !isRemoved(queued));
     }
     return removed;
   };
@@ -167,7 +168,7 @@ export const createScheduler = (): Scheduler => {
         queue.splice(queue.indexOf(queued), 1);
         return { kind: "run", queued };
       };
-      if (runners.some(({ running }) => running?.queued.isExclusive === true)) {
+      if (Array.some(runners, ({ running }) => running?.queued.isExclusive === true)) {
         return { kind: "nothing" };
       }
       const first = nextExclusive(queue, runners) ?? costliestFirstShare(queue);

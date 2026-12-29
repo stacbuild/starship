@@ -1,3 +1,4 @@
+import { Array, Option, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { lines, scratchDirs, writeFiles } from "../runner.testkit.ts";
@@ -12,18 +13,20 @@ afterEach(() => {
 
 const MANY = 40;
 
-const TSCONFIG = JSON.stringify({
-  compilerOptions: {
-    strict: true,
-    noEmit: true,
-    noUnusedLocals: true,
-    module: "esnext",
-    moduleResolution: "bundler",
-    allowImportingTsExtensions: true,
-    types: [],
-  },
-  include: ["src"],
-});
+const TSCONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: {
+      strict: true,
+      noEmit: true,
+      noUnusedLocals: true,
+      module: "esnext",
+      moduleResolution: "bundler",
+      allowImportingTsExtensions: true,
+      types: [],
+    },
+    include: ["src"],
+  }),
+);
 
 const LIMITS = lines(
   'const last = "largo 🏛";',
@@ -43,7 +46,7 @@ const survivor = (original: string, replacement: string, code = LIMITS): JudgedM
   outcome: "survived",
   source: "src/limits.ts",
   schema: true,
-  position: code.indexOf(original),
+  position: Option.getOrElse(String.indexOf(original)(code), () => -1),
   original,
   replacement,
 });
@@ -59,7 +62,8 @@ const outcomesOf = async (
   directory: string,
   mistakes: ReadonlyArray<JudgedMistake>,
 ): Promise<ReadonlyArray<string>> =>
-  (await withTypeErrors({ root, directory, tsconfig: undefined }, mistakes)).map(
+  Array.map(
+    await withTypeErrors({ root, directory, tsconfig: undefined }, mistakes),
     ({ outcome }) => outcome,
   );
 
@@ -100,20 +104,24 @@ describe("an unnoticed schema mistake", () => {
 
   test("is judged alone, however many there are", async () => {
     const root = scratch.make();
-    const names = Array.from({ length: MANY }, (_, index) => `limit${index}`);
-    const code = lines(...names.map((name, index) => `export const ${name} = ${index + 1}000;`));
-    const uses = names.map((name, index) => (index % 2 === 0 ? `${name}.toFixed(0)` : name));
+    const names = globalThis.Array.from({ length: MANY }, (_, index) => `limit${index}`);
+    const code = lines(
+      ...Array.map(names, (name, index) => `export const ${name} = ${index + 1}000;`),
+    );
+    const uses = Array.map(names, (name, index) => (index % 2 === 0 ? `${name}.toFixed(0)` : name));
     const directory = packageIn(root, {
       "tsconfig.json": TSCONFIG,
       "src/limits.ts": code,
       "src/reader.ts": lines(
-        `import { ${names.join(", ")} } from "./limits.ts";`,
-        `export const shown = [${uses.join(", ")}];`,
+        `import { ${Array.join(names, ", ")} } from "./limits.ts";`,
+        `export const shown = [${Array.join(uses, ", ")}];`,
       ),
     });
-    const mistakes = names.map((_, index) => survivor(` ${index + 1}000`, ` "${index}"`, code));
+    const mistakes = Array.map(names, (_, index) =>
+      survivor(` ${index + 1}000`, ` "${index}"`, code),
+    );
     expect(await outcomesOf(root, directory, mistakes)).toEqual(
-      names.map((_, index) => (index % 2 === 0 ? "type-error" : "survived")),
+      Array.map(names, (_, index) => (index % 2 === 0 ? "type-error" : "survived")),
     );
   });
 });

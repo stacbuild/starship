@@ -1,3 +1,4 @@
+import { Function } from "effect";
 import type { AstNode } from "./ast.ts";
 import { isAstNode, keyName, memberName, programStatements, stringValue, unwrap } from "./ast.ts";
 
@@ -25,7 +26,10 @@ const HTTP_API_MODULES = new Set([
   "HttpApiSecurity",
 ]);
 
-export function importedEffectModule(program: AstNode, module: string): ReadonlySet<string> {
+export const importedEffectModule: {
+  (module: string): (program: AstNode) => ReadonlySet<string>;
+  (program: AstNode, module: string): ReadonlySet<string>;
+} = Function.dual(2, (program: AstNode, module: string): ReadonlySet<string> => {
   const names = new Set<string>();
   const subpath = `effect/${module}`;
   for (const statement of programStatements(program)) {
@@ -48,7 +52,7 @@ export function importedEffectModule(program: AstNode, module: string): Readonly
     }
   }
   return names;
-}
+});
 
 export function importedValueNames(program: AstNode): ReadonlySet<string> {
   const names = new Set<string>();
@@ -105,10 +109,10 @@ export function memberRoot(node: AstNode | null | undefined): AstNode | undefine
   return current;
 }
 
-export function isHttpApiNamespaceMember(
-  node: AstNode | null | undefined,
-  scope: DeclarativeScope,
-): boolean {
+export const isHttpApiNamespaceMember: {
+  (scope: DeclarativeScope): (node: AstNode | null | undefined) => boolean;
+  (node: AstNode | null | undefined, scope: DeclarativeScope): boolean;
+} = Function.dual(2, (node: AstNode | null | undefined, scope: DeclarativeScope): boolean => {
   let current = unwrap(node);
   while (current?.type === "MemberExpression") {
     const object = unwrap(current.object);
@@ -121,12 +125,12 @@ export function isHttpApiNamespaceMember(
     current = object;
   }
   return false;
-}
+});
 
-export function isHttpApiCallee(
-  node: AstNode | null | undefined,
-  scope: DeclarativeScope,
-): boolean {
+export const isHttpApiCallee: {
+  (scope: DeclarativeScope): (node: AstNode | null | undefined) => boolean;
+  (node: AstNode | null | undefined, scope: DeclarativeScope): boolean;
+} = Function.dual(2, (node: AstNode | null | undefined, scope: DeclarativeScope): boolean => {
   const inner = unwrap(node);
   if (inner?.type === "CallExpression") {
     return isHttpApiCallee(inner.callee, scope);
@@ -139,12 +143,12 @@ export function isHttpApiCallee(
     return true;
   }
   return inner?.type === "MemberExpression" && isHttpApiCallee(inner.object, scope);
-}
+});
 
-export function isAbstractPort(
-  superClass: AstNode | null | undefined,
-  scope: DeclarativeScope,
-): boolean {
+export const isAbstractPort: {
+  (scope: DeclarativeScope): (superClass: AstNode | null | undefined) => boolean;
+  (superClass: AstNode | null | undefined, scope: DeclarativeScope): boolean;
+} = Function.dual(2, (superClass: AstNode | null | undefined, scope: DeclarativeScope): boolean => {
   const named = unwrap(superClass);
   const factory = named?.type === "CallExpression" ? unwrap(named.callee) : undefined;
   const service = factory?.type === "CallExpression" ? unwrap(factory.callee) : undefined;
@@ -158,9 +162,12 @@ export function isAbstractPort(
     id.length === 1 &&
     stringValue(id[0]) !== undefined
   );
-}
+});
 
-export function isErrorReporterIgnoreMember(member: AstNode, scope: DeclarativeScope): boolean {
+export const isErrorReporterIgnoreMember: {
+  (scope: DeclarativeScope): (member: AstNode) => boolean;
+  (member: AstNode, scope: DeclarativeScope): boolean;
+} = Function.dual(2, (member: AstNode, scope: DeclarativeScope): boolean => {
   if (
     member.type !== "PropertyDefinition" ||
     member.static === true ||
@@ -179,4 +186,4 @@ export function isErrorReporterIgnoreMember(member: AstNode, scope: DeclarativeS
     value?.type === "Literal" &&
     typeof value.value === "boolean"
   );
-}
+});

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Array, Result, Schema } from "effect";
 import {
   E2E_TIMEOUT_MS,
   capture,
@@ -67,7 +67,7 @@ const property = (index: number): string =>
 const ADVANCE_ORACLE = lines(
   'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
   'import { advance } from "./advance.ts";',
-  ...Array.from({ length: PROPERTIES }, (_, index) => property(index)),
+  ...globalThis.Array.from({ length: PROPERTIES }, (_, index) => property(index)),
 );
 
 const Results = Schema.fromJsonString(
@@ -77,7 +77,7 @@ const Results = Schema.fromJsonString(
         original: Schema.optionalKey(Schema.String),
         replacement: Schema.optionalKey(Schema.String),
         outcome: Schema.String,
-        laws: Schema.optionalKey(Schema.Array(Schema.String)),
+        laws: Schema.String.pipe(Schema.Array, Schema.optionalKey),
       }),
     ),
     evidence: Schema.Struct({ budget: Schema.Finite }),
@@ -107,15 +107,23 @@ describe("the work budget of an oracle file with many tests", () => {
       });
       const [report] = packages;
       expect(
-        report?.gaps.map(({ outcome, original, replacement }) => [outcome, original, replacement]),
+        Array.map(report?.gaps ?? [], ({ outcome, original, replacement }) => [
+          outcome,
+          original,
+          replacement,
+        ]),
       ).toContainEqual(["survived", "<", "<="]);
-      const { results, evidence } = Schema.decodeSync(Results)(
-        readFileSync(join(report?.out ?? "", "results.json"), "utf8"),
+      const { results, evidence } = Result.getOrThrow(
+        Schema.decodeResult(Results)(readFileSync(join(report?.out ?? "", "results.json"), "utf8")),
       );
       expect(evidence.budget).toBe(0);
-      const endless = results.filter(({ laws }) => laws?.includes("bounded work") === true);
+      const endless = Array.filter(results, ({ laws }) => laws?.includes("bounded work") === true);
       expect(
-        endless.map(({ outcome, original, replacement }) => [outcome, original, replacement]),
+        Array.map(endless, ({ outcome, original, replacement }) => [
+          outcome,
+          original,
+          replacement,
+        ]),
       ).toEqual([["killed", "+", "-"]]);
     },
     E2E_TIMEOUT_MS,

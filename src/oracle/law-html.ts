@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { RuleRow, RuleSide, TextChange } from "./law-diff.ts";
 import { countRules, rowNote, UNCHANGED_TEXT, visibleText } from "./law-diff.ts";
 import { LAW_PAGE_STYLE } from "./law-page-style.ts";
@@ -23,11 +24,12 @@ function statusLabel(status: LawStatus): string {
 }
 
 function sideHtml({ spans }: RuleSide, tag: "ins" | "del"): string {
-  return spans
-    .map(({ text, mark }) =>
+  return Array.join(
+    Array.map(spans, ({ text, mark }) =>
       mark === "same" ? esc(text) : `<${tag} class="${mark}">${esc(text)}</${tag}>`,
-    )
-    .join("");
+    ),
+    "",
+  );
 }
 
 type Line = {
@@ -72,7 +74,7 @@ function rowHtml(row: RuleRow): string {
 }
 
 function rowsHtml(rows: ReadonlyArray<RuleRow>, whole = false): string {
-  return `<div class="rows${whole ? " whole" : ""}">${rows.map(rowHtml).join("\n")}</div>`;
+  return `<div class="rows${whole ? " whole" : ""}">${Array.join(Array.map(rows, rowHtml), "\n")}</div>`;
 }
 
 function statementHtml(view: LawView, { rows, state }: TextChange): string {
@@ -109,7 +111,10 @@ function sourceHtml(view: LawView): string {
   const owns =
     view.owns.length === 0
       ? `<span class="dim">no entries resolved statically</span>`
-      : view.owns.map((name) => `<div>${esc(name)}</div>`).join("");
+      : Array.join(
+          Array.map(view.owns, (name) => `<div>${esc(name)}</div>`),
+          "",
+        );
   return entry("Owns", owns, view.owns.length > 0) + entry("At", esc(placeOf(view)), true);
 }
 
@@ -117,17 +122,20 @@ function lawHtml(view: LawView, cap: number | undefined): string {
   const { statement, limits } = reviewLaw(view);
   const from = packageBefore(view);
   const limitsDiffer = view.status === "changed" && limits.state === "changed";
-  const meta = [
-    from === undefined
-      ? ""
-      : entry(
-          "Package",
-          `<div class="gone">- ${esc(from)}</div><div class="new">+ ${esc(view.package)}</div>`,
-          true,
-        ),
-    limitsDiffer ? "" : entry("Limits", limitsHtml(view, limits)),
-    sourceHtml(view),
-  ].join("");
+  const meta = Array.join(
+    [
+      from === undefined
+        ? ""
+        : entry(
+            "Package",
+            `<div class="gone">- ${esc(from)}</div><div class="new">+ ${esc(view.package)}</div>`,
+            true,
+          ),
+      limitsDiffer ? "" : entry("Limits", limitsHtml(view, limits)),
+      sourceHtml(view),
+    ],
+    "",
+  );
   return `<details class="law" open id="${esc(view.id)}">
 <summary><span class="law-title">${esc(view.id)} ${statusLabel(view.status)}</span><span class="budget">${statementSize(view, cap)}</span></summary>
 ${statementHtml(view, statement)}
@@ -147,19 +155,20 @@ function indexHtml(view: LawView): string {
           ...(packageBefore(view) === undefined ? [] : ["package changed"]),
         ]
       : [`${statement.rows.length} rule(s)`];
-  return `<li><a href="#${encodeURIComponent(view.id)}">${esc(view.id)}</a>${statusLabel(view.status)}<span class="dim">${facts.join("; ")}</span></li>`;
+  return `<li><a href="#${encodeURIComponent(view.id)}">${esc(view.id)}</a>${statusLabel(view.status)}<span class="dim">${Array.join(facts, "; ")}</span></li>`;
 }
 
 function sectionsHtml(views: ReadonlyArray<LawView>, cap: number | undefined): string {
   let place = "";
-  return views
-    .map((view) => {
+  return Array.join(
+    Array.map(views, (view) => {
       const here = `${layerName(view.kind)} · ${view.package}`;
       const heading = here === place ? "" : `<h2 class="group">${esc(here)}</h2>\n`;
       place = here;
       return `${heading}${lawHtml(view, cap)}`;
-    })
-    .join("\n");
+    }),
+    "\n",
+  );
 }
 
 function approvalHtml(
@@ -179,14 +188,15 @@ function approvalHtml(
 }
 
 function bodyDriftHtml(views: ReadonlyArray<LawView>): string {
-  const drifted = views.filter((view) => view.bodyChanged);
-  const items = drifted.map(
+  const drifted = Array.filter(views, (view) => view.bodyChanged);
+  const items = Array.map(
+    drifted,
     (view) =>
       `<li><b>${esc(view.id)}</b> <code>${esc(placeOf(view))}</code> <span class="dim">${esc(view.package)}</span></li>`,
   );
   return drifted.length === 0
     ? ""
-    : `<section class="approve" id="body-drift"><h2>${drifted.length} oracle body change(s) without a law-text diff</h2><p>For each law below, ${BODY_DRIFT_CHANGE}. Ask what the oracle now expects before you approve. This notice fails nothing, and <code>${ORACLE_LOCK_COMMAND}</code> clears it.</p><ul>${items.join("")}</ul></section>`;
+    : `<section class="approve" id="body-drift"><h2>${drifted.length} oracle body change(s) without a law-text diff</h2><p>For each law below, ${BODY_DRIFT_CHANGE}. Ask what the oracle now expects before you approve. This notice fails nothing, and <code>${ORACLE_LOCK_COMMAND}</code> clears it.</p><ul>${Array.join(items, "")}</ul></section>`;
 }
 
 const CONTROLS = `<div class="toolbar">
@@ -197,16 +207,19 @@ const CONTROLS = `<div class="toolbar">
 
 export function renderLawsHtml(report: LawsReport): string {
   const summary = summarizeLaws(report.views);
-  const pending = report.views.filter(isPending);
-  const drifted = report.views.filter((view) => view.bodyChanged).length;
+  const pending = Array.filter(report.views, isPending);
+  const drifted = Array.filter(report.views, (view) => view.bodyChanged).length;
   const repo = esc(report.repo);
-  const counts = [
-    ...(summary.added === 0 ? [] : [`<span class="c-add">${summary.added} new</span>`]),
-    ...(summary.changed === 0 ? [] : [`<span class="c-chg">${summary.changed} changed</span>`]),
-    ...(summary.removed === 0 ? [] : [`<span class="c-cut">${summary.removed} removed</span>`]),
-    `${summary.locked} locked`,
-    ...(drifted === 0 ? [] : [`<a href="#body-drift">${drifted} oracle body change(s)</a>`]),
-  ].join(" · ");
+  const counts = Array.join(
+    [
+      ...(summary.added === 0 ? [] : [`<span class="c-add">${summary.added} new</span>`]),
+      ...(summary.changed === 0 ? [] : [`<span class="c-chg">${summary.changed} changed</span>`]),
+      ...(summary.removed === 0 ? [] : [`<span class="c-cut">${summary.removed} removed</span>`]),
+      `${summary.locked} locked`,
+      ...(drifted === 0 ? [] : [`<a href="#body-drift">${drifted} oracle body change(s)</a>`]),
+    ],
+    " · ",
+  );
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -221,7 +234,7 @@ export function renderLawsHtml(report: LawsReport): string {
 <header>
 <div class="top"><h1>${pendingOf(summary)} law(s) to review in ${repo}</h1><span class="counts">${counts}</span></div>
 ${summary.changed === 0 ? "" : CONTROLS}
-<ul class="index">${pending.map(indexHtml).join("")}</ul>
+<ul class="index">${Array.join(Array.map(pending, indexHtml), "")}</ul>
 </header>
 <main>
 ${sectionsHtml(pending, report.maxStatementChars)}

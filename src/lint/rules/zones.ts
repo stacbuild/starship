@@ -20,13 +20,13 @@ import {
 const ZonedWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
-  zones: Schema.optionalKey(Schema.Array(ZoneRule)),
+  zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const ZoneOptions = Schema.Struct({
   root: Schema.String,
   workspaces: Schema.Array(ZonedWorkspace),
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(ZoneOptions));

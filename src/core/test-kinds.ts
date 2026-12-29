@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { matchGlobWithin } from "./glob.ts";
 import { SHELL_KINDS } from "./schema.ts";
 import type { StarshipKind } from "./schema.ts";
@@ -18,12 +19,15 @@ export const SOURCE_EXTENSIONS: ReadonlyArray<string> = [
 ];
 
 const anyCase = (word: string): string =>
-  word
-    .split("")
-    .map((char) => `[${char.toLowerCase()}${char.toUpperCase()}]`)
-    .join("");
+  Array.join(
+    Array.map(
+      String.split(word, ""),
+      (char) => `[${String.toLowerCase(char)}${String.toUpperCase(char)}]`,
+    ),
+    "",
+  );
 
-const EXTENSION_GLOB = `{${SOURCE_EXTENSIONS.map(anyCase).join(",")}}`;
+const EXTENSION_GLOB = `{${Array.join(Array.map(SOURCE_EXTENSIONS, anyCase), ",")}}`;
 
 const kindGlob = (kind: TestKind): string =>
   `**/*.${anyCase(kind)}.${anyCase("test")}.${EXTENSION_GLOB}`;
@@ -43,7 +47,7 @@ const EXTENSION = "(?:[cm]?[jt]s|[jt]sx)";
 const kindPattern = (kind: TestKind): RegExp =>
   new RegExp(`\\.${kind}\\.test\\.${EXTENSION}$`, "i");
 
-const KIND_PATTERNS: ReadonlyArray<readonly [TestKind, RegExp]> = TEST_KINDS.map((kind) => [
+const KIND_PATTERNS: ReadonlyArray<readonly [TestKind, RegExp]> = Array.map(TEST_KINDS, (kind) => [
   kind,
   kindPattern(kind),
 ]);
@@ -62,7 +66,9 @@ export function isTestFile(path: string): boolean {
 
 export function testKindOf(path: string): TestKind | "generic" | undefined {
   return isTestFile(path)
-    ? (KIND_PATTERNS.find(([, pattern]) => pattern.test(path))?.[0] ?? "generic")
+    ? (Option.getOrUndefined(
+        Array.findFirst(KIND_PATTERNS, ([, pattern]) => pattern.test(path)),
+      )?.[0] ?? "generic")
     : undefined;
 }
 
@@ -163,7 +169,7 @@ function renameAdvice(input: TestPlacementInput): string {
 function contractPlacement(input: TestPlacementInput): TestPlacement {
   const paths = contractPaths(input);
   const file = input.fileRelative;
-  if (paths === undefined || paths.some((path) => matchGlobWithin(path, file))) {
+  if (paths === undefined || Array.some(paths, (path) => matchGlobWithin(path, file))) {
     return ALLOWED;
   }
   return {
@@ -172,7 +178,7 @@ function contractPlacement(input: TestPlacementInput): TestPlacement {
     detail:
       paths.length === 0
         ? `${file} is a contract test, and this ${input.kind} workspace allows none`
-        : `${file} is a contract test outside ${paths.join(", ")}, where a ${input.kind} workspace keeps its contract tests`,
+        : `${file} is a contract test outside ${Array.join(paths, ", ")}, where a ${input.kind} workspace keeps its contract tests`,
   };
 }
 

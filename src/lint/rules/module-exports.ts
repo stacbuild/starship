@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
 import type { TopLevelValues } from "./exported-functions.ts";
@@ -27,7 +28,7 @@ function importsOf(statement: AstNode): ReadonlyArray<readonly [string, Imported
       : undefined;
   return specifier === undefined
     ? []
-    : (statement.specifiers ?? []).flatMap((item): ReadonlyArray<[string, ImportedValue]> => {
+    : Array.flatMap(statement.specifiers ?? [], (item): ReadonlyArray<[string, ImportedValue]> => {
         const local = item?.local?.name;
         if (item === null || local === undefined || item.importKind === "type") {
           return [];
@@ -63,8 +64,8 @@ function declaredExports(statement: AstNode, scope: Scope): ReadonlyArray<Export
     const exported = declaration?.id?.name;
     return exported === undefined ? [] : [{ node: statement, exported, from: undefined }];
   }
-  return (declaration.declarations ?? []).flatMap((item) =>
-    patternNames(item?.id ?? undefined).map((exported) => ({
+  return Array.flatMap(declaration.declarations ?? [], (item) =>
+    Array.map(patternNames(item?.id ?? undefined), (exported) => ({
       node: statement,
       exported,
       from: item?.id?.type === "Identifier" ? importedValue(item.init, scope) : undefined,
@@ -74,7 +75,7 @@ function declaredExports(statement: AstNode, scope: Scope): ReadonlyArray<Export
 
 function namedExports(statement: AstNode, scope: Scope): ReadonlyArray<ExportedValue> {
   const specifier = stringLiteralValue(statement.source);
-  return (statement.specifiers ?? []).flatMap((item) => {
+  return Array.flatMap(statement.specifiers ?? [], (item) => {
     const exported = propertyName(item?.exported);
     return item === null || item.exportKind === "type" || exported === undefined
       ? []
@@ -93,8 +94,11 @@ function namedExports(statement: AstNode, scope: Scope): ReadonlyArray<ExportedV
 
 export function exportedValues(program: AstNode): ReadonlyArray<ExportedValue> {
   const body = programBody(program);
-  const scope: Scope = { imports: new Map(body.flatMap(importsOf)), top: topLevelValues(body) };
-  return body.flatMap((node): ReadonlyArray<ExportedValue> => {
+  const scope: Scope = {
+    imports: new Map(Array.flatMap(body, importsOf)),
+    top: topLevelValues(body),
+  };
+  return Array.flatMap(body, (node): ReadonlyArray<ExportedValue> => {
     if (node.exportKind === "type") {
       return [];
     }

@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, Result, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { blockedOr, blockersOf, judgeAuthored } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
@@ -41,7 +42,11 @@ const COST = 100;
 const failingSource = (source: string, error: unknown, original: string): string => {
   const { message, position } = buildProblemOf(error);
   const at = position === undefined ? "" : ` (${source}:${position.line}:${position.column})`;
-  const text = JSON.stringify(`Transform failed with 1 error: ${message}${at}`);
+  const text = Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+      `Transform failed with 1 error: ${message}${at}`,
+    ),
+  );
   return `throw new Error(${text});\n${original}`;
 };
 
@@ -87,8 +92,14 @@ const resultOf = (
 };
 
 const judge = ({ result, unit, files, units }: Job, evidence: Evidence): void => {
-  const ordered = files.flatMap((file) => units.get(file) ?? []);
-  const cut = ordered.findIndex((each) => lawCut(each, evidence.failingLaws));
+  const ordered = Array.flatMap(files, (file) => {
+    const found = units.get(file);
+    return found === undefined ? [] : [found];
+  });
+  const cut = Option.getOrElse(
+    Array.findFirstIndex(ordered, (each) => lawCut(each, evidence.failingLaws)),
+    () => -1,
+  );
   const counted = cut < 0 ? ordered : ordered.slice(0, cut + 1);
   const { first, baseline } = evidence;
   Object.assign(
@@ -101,67 +112,83 @@ const judge = ({ result, unit, files, units }: Job, evidence: Evidence): void =>
   );
 };
 
-export const judgeAuthoredMutants = async (
-  patchedSources: ReadonlyArray<PatchedSource>,
-  { client, tally, owners, testFiles, code, evidence }: AuthoredInput,
-): Promise<ReadonlyArray<JudgedMutant>> => {
-  const jobs: Array<Job> = [];
+export const judgeAuthoredMutants: {
+  (
+    arg1: AuthoredInput,
+  ): (patchedSources: ReadonlyArray<PatchedSource>) => Promise<ReadonlyArray<JudgedMutant>>;
+  (
+    patchedSources: ReadonlyArray<PatchedSource>,
+    arg1: AuthoredInput,
+  ): Promise<ReadonlyArray<JudgedMutant>>;
+} = Function.dual(
+  2,
+  async (
+    patchedSources: ReadonlyArray<PatchedSource>,
+    { client, tally, owners, testFiles, code, evidence }: AuthoredInput,
+  ): Promise<ReadonlyArray<JudgedMutant>> => {
+    const jobs: Array<Job> = [];
 
-  const runFile = async (job: Job, file: string, isExclusive: boolean): Promise<void> => {
-    const id = `${file}\0${job.result.id}`;
-    client.provide(await bundlePatched(job, file, id, code));
-    const { callBudget, horizonMs, ignored } = evidence.ofFile(file);
-    const copy = await client.copy(
-      {
-        kind: "copy",
-        file,
-        bundle: id,
-        mutant: NO_MUTANT,
-        select: null,
-        ignore: ignored,
-        callBudget,
-        horizon: horizonMs,
-        stopsAtKill: true,
-      },
-      COST,
-      { limit: { ms: horizonMs, cause: "backstop" }, isExclusive },
-    ).done;
-    client.drop(id);
-    if (copy !== undefined) {
-      tally.count(copy);
-      job.units.set(file, countOnly(copy.unit, evidence.baseline.work));
-    }
-  };
+    const runFile = async (job: Job, file: string, isExclusive: boolean): Promise<void> => {
+      const id = `${file}\0${job.result.id}`;
+      client.provide(await bundlePatched(job, file, id, code));
+      const { callBudget, horizonMs, ignored } = evidence.ofFile(file);
+      const copy = await client.copy(
+        {
+          kind: "copy",
+          file,
+          bundle: id,
+          mutant: NO_MUTANT,
+          select: null,
+          ignore: ignored,
+          callBudget,
+          horizon: horizonMs,
+          stopsAtKill: true,
+        },
+        COST,
+        { limit: { ms: horizonMs, cause: "backstop" }, isExclusive },
+      ).done;
+      client.drop(id);
+      if (copy !== undefined) {
+        tally.count(copy);
+        job.units.set(file, countOnly(copy.unit, evidence.baseline.work));
+      }
+    };
 
-  const results = patchedSources.map((patched) => {
-    if (patched.applied === undefined) {
-      return resultOf(patched, "does-not-apply");
-    }
-    const unit = owners.at(patched.mutant.source, patched.applied.position);
-    if (unit.owners.size === 0) {
-      return resultOf(patched, "uncovered", unit.name);
-    }
-    const files = [...unit.owners].filter((file) => testFiles.has(file)).toSorted();
-    const result = resultOf(patched, "", unit.name);
-    jobs.push({ result, unit, patched, files, units: new Map() });
-    return result;
-  });
+    const results = Array.map(patchedSources, (patched) => {
+      if (patched.applied === undefined) {
+        return resultOf(patched, "does-not-apply");
+      }
+      const unit = owners.at(patched.mutant.source, patched.applied.position);
+      if (unit.owners.size === 0) {
+        return resultOf(patched, "uncovered", unit.name);
+      }
+      const files = Array.sort(
+        Array.filter([...unit.owners], (file) => testFiles.has(file)),
+        Order.String,
+      );
+      const result = resultOf(patched, "", unit.name);
+      jobs.push({ result, unit, patched, files, units: new Map() });
+      return result;
+    });
 
-  const steps = jobs.flatMap((job) => job.files.map((file) => ({ job, file }))).values();
-  const runNext = async (): Promise<void> => {
-    for (const { job, file } of steps) {
-      await runFile(job, file, false);
+    const steps = Array.flatMap(jobs, (job) =>
+      Array.map(job.files, (file) => ({ job, file })),
+    ).values();
+    const runNext = async (): Promise<void> => {
+      for (const { job, file } of steps) {
+        await runFile(job, file, false);
+      }
+    };
+    await Promise.all(globalThis.Array.from({ length: client.workers }, runNext));
+    for (const job of jobs) {
+      judge(job, evidence);
     }
-  };
-  await Promise.all(Array.from({ length: client.workers }, runNext));
-  for (const job of jobs) {
-    judge(job, evidence);
-  }
-  for (const job of jobs.filter(({ result }) => isUndecided(result))) {
-    for (const file of job.files) {
-      await runFile(job, file, true);
+    for (const job of Array.filter(jobs, ({ result }) => isUndecided(result))) {
+      for (const file of job.files) {
+        await runFile(job, file, true);
+      }
+      judge(job, evidence);
     }
-    judge(job, evidence);
-  }
-  return results;
-};
+    return results;
+  },
+);

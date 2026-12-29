@@ -1,3 +1,4 @@
+import { Array } from "effect";
 const STEPS: ReadonlyArray<string> = [
   "starship:check",
   "test",
@@ -23,6 +24,6 @@ for (const step of STEPS) {
 process.stdout.write(
   failed.length === 0
     ? `\n✓ check: ${STEPS.length} step(s) passed\n`
-    : `\n✗ check: ${failed.join(", ")} failed\n`,
+    : `\n✗ check: ${Array.join(failed, ", ")} failed\n`,
 );
 process.exitCode = failed.length === 0 ? 0 : 1;

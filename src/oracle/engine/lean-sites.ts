@@ -75,7 +75,7 @@ export function createLeanSites(): LeanSites {
     },
     not(id, value) {
       count(id);
-      return id === active ? value : !value;
+      return id === active ? value : Boolean(value) === false;
     },
     b(id, value) {
       count(id);

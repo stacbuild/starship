@@ -1,3 +1,4 @@
+import { Function } from "effect";
 export type Wrap = <This, Args extends Array<unknown>, Result>(
   run: (this: This, ...args: Args) => Result,
 ) => (this: This, ...args: Args) => Result;
@@ -24,12 +25,15 @@ const withPropertiesOf = (original: Callable, wrapped: Callable): Callable => {
   return wrapped;
 };
 
-export const wrapMember = <Owner extends object>(owner: Owner, name: string, wrap: Wrap): void => {
+export const wrapMember: {
+  (name: string, wrap: Wrap): <Owner extends object>(owner: Owner) => void;
+  <Owner extends object>(owner: Owner, name: string, wrap: Wrap): void;
+} = Function.dual(3, <Owner extends object>(owner: Owner, name: string, wrap: Wrap): void => {
   const member = memberOf(owner, name);
   if (member !== undefined) {
     Reflect.set(owner, name, withPropertiesOf(member, wrap(member)));
   }
-};
+});
 
 export const checked =
   (check: () => void): Wrap =>
@@ -39,7 +43,10 @@ export const checked =
       return run.apply(this, args);
     };
 
-export const checkedClass = (original: Callable, check: () => void): Callable => {
+export const checkedClass: {
+  (check: () => void): (original: Callable) => Callable;
+  (original: Callable, check: () => void): Callable;
+} = Function.dual(2, (original: Callable, check: () => void): Callable => {
   for (const name of Object.getOwnPropertyNames(original)) {
     wrapMember(original, name, checked(check));
   }
@@ -58,15 +65,17 @@ export const checkedClass = (original: Callable, check: () => void): Callable =>
       return instance;
     },
   });
-};
+});
 
-export const checkMember = <Owner extends object>(
-  owner: Owner,
-  name: string,
-  check: () => void,
-): void => {
-  const member = memberOf(owner, name);
-  if (member !== undefined) {
-    Reflect.set(owner, name, checkedClass(member, check));
-  }
-};
+export const checkMember: {
+  (name: string, check: () => void): <Owner extends object>(owner: Owner) => void;
+  <Owner extends object>(owner: Owner, name: string, check: () => void): void;
+} = Function.dual(
+  3,
+  <Owner extends object>(owner: Owner, name: string, check: () => void): void => {
+    const member = memberOf(owner, name);
+    if (member !== undefined) {
+      Reflect.set(owner, name, checkedClass(member, check));
+    }
+  },
+);

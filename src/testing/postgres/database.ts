@@ -2,7 +2,7 @@ import { beforeAll } from "bun:test";
 import { createHash } from "node:crypto";
 import type { SQL } from "bun";
 import type { Scope } from "effect";
-import { Effect, Schema } from "effect";
+import { Config, Effect, Function, Option, Result, Schema, String } from "effect";
 import { connectTo, urlOf } from "./connection.ts";
 import { RUN_ENV, runPrefix, SERVER_ENV } from "./run.ts";
 
@@ -28,62 +28,80 @@ export type Template<E = never> = {
   readonly key?: string | undefined;
 };
 
-export function template<E = never>(
-  name: string,
-  setup: Setup<E>,
-  options: { readonly key?: string } = {},
-): Template<E> {
-  if (!TEMPLATE_NAME.test(name)) {
-    throw new Error(`A template's name is [a-z0-9_]{1,20}, not "${name}"`);
-  }
-  if (options.key === "") {
-    throw new Error(`The key of template "${name}" is empty; pass a hash of what its setup runs`);
-  }
-  const made: Template<E> = { name, setup, key: options.key };
-  try {
-    beforeAll(() => Effect.runPromise(prepare(made)), TEMPLATE_BUDGET_MS);
-  } catch {
+export const template: {
+  <E = never>(setup: Setup<E>, options?: { readonly key?: string }): (name: string) => Template<E>;
+  <E = never>(name: string, setup: Setup<E>, options?: { readonly key?: string }): Template<E>;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  <E = never>(
+    name: string,
+    setup: Setup<E>,
+    options: { readonly key?: string } = {},
+  ): Template<E> => {
+    if (!TEMPLATE_NAME.test(name)) {
+      throw new Error(`A template's name is [a-z0-9_]{1,20}, not "${name}"`);
+    }
+    if (options.key === "") {
+      throw new Error(`The key of template "${name}" is empty; pass a hash of what its setup runs`);
+    }
+    const made: Template<E> = { name, setup, key: options.key };
+    try {
+      beforeAll(() => Effect.runPromise(prepare(made)), TEMPLATE_BUDGET_MS);
+    } catch {
+      return made;
+    }
     return made;
-  }
-  return made;
-}
+  },
+);
 
-export function templateName(from: Template<unknown>, run: string): string {
+export const templateName: {
+  (run: string): (from: Template<unknown>) => string;
+  (from: Template<unknown>, run: string): string;
+} = Function.dual(2, (from: Template<unknown>, run: string): string => {
   if (from.key === undefined) {
     return `${runPrefix(run)}t_${from.name}`;
   }
   const hash = createHash("sha256")
-    .update(JSON.stringify([from.name, from.key]))
+    .update(
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([from.name, from.key]),
+      ),
+    )
     .digest("hex");
-  return `starship_k_${from.name}_${hash.slice(0, 16)}`;
-}
+  return `starship_k_${from.name}_${String.slice(0, 16)(hash)}`;
+});
 
 type Admin = { readonly host: string; readonly run: string; readonly sql: SQL };
 
 let admin: Admin | undefined;
 
-const connect = Effect.suspend(() => {
+const connect: Effect.Effect<Admin, TestPostgresError> = Effect.gen(function* () {
   if (admin !== undefined) {
-    return Effect.succeed(admin);
+    return admin;
   }
-  const host = process.env[SERVER_ENV];
-  const run = process.env[RUN_ENV];
-  if (!host || !run) {
-    return Effect.fail(
-      new TestPostgresError({
-        message:
-          "No test PostgreSQL in this run: run the tests with `starship-test --postgres`, which provides one.",
-      }),
-    );
+  const host = yield* Config.String(SERVER_ENV).pipe(
+    Config.option,
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  const run = yield* Config.String(RUN_ENV).pipe(
+    Config.option,
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+  if (Option.isNone(host) || host.value === "" || Option.isNone(run) || run.value === "") {
+    return yield* TestPostgresError.make({
+      message:
+        "No test PostgreSQL in this run: run the tests with `starship-test --postgres`, which provides one.",
+    });
   }
-  admin = { host, run, sql: connectTo(host, "postgres") };
-  return Effect.succeed(admin);
+  admin = { host: host.value, run: run.value, sql: connectTo(host.value, "postgres") };
+  return admin;
 });
 
 const query = <A>(what: string, run: () => Promise<A>): Effect.Effect<A, TestPostgresError> =>
   Effect.tryPromise({
     try: run,
-    catch: (cause) => new TestPostgresError({ message: `${what} failed: ${String(cause)}`, cause }),
+    catch: (cause) =>
+      TestPostgresError.make({ message: `${what} failed: ${globalThis.String(cause)}`, cause }),
   });
 
 const ready = new Set<string>();
@@ -121,7 +139,10 @@ const prepare = Effect.fn("prepare")(function* <E>(from: Template<E>) {
       return locking;
     },
     catch: (cause) =>
-      new TestPostgresError({ message: `Locking the template failed: ${String(cause)}`, cause }),
+      TestPostgresError.make({
+        message: `Locking the template failed: ${globalThis.String(cause)}`,
+        cause,
+      }),
   });
   const [found] = yield* query(
     "Looking for the template",

@@ -1,3 +1,4 @@
+import { Array, Option } from "effect";
 import type { Pack } from "./packs.ts";
 import { Starship } from "./starship.ts";
 import type { StarshipConfig } from "./starship.ts";
@@ -19,13 +20,14 @@ export type PyramidPack<Tag extends PyramidTag> = Extract<Pack, { readonly pack:
 export type PackLayers = { readonly [Tag in PyramidTag]: PyramidPack<Tag> | undefined };
 
 export function packLayers(config: Pick<StarshipConfig, "packs">): PackLayers {
-  const full = config.packs.some((pack) => pack.pack === "core");
+  const full = Array.some(config.packs, (pack) => pack.pack === "core");
   const layer = <Tag extends PyramidTag>(
     tag: Tag,
     fallback: PyramidPack<Tag>,
   ): PyramidPack<Tag> | undefined =>
-    config.packs.find((pack): pack is PyramidPack<Tag> => pack.pack === tag) ??
-    (full ? fallback : undefined);
+    Option.getOrUndefined(
+      Array.findFirst(config.packs, (pack): pack is PyramidPack<Tag> => pack.pack === tag),
+    ) ?? (full ? fallback : undefined);
   return {
     boundaries: layer("boundaries", Starship.boundaries()),
     tsconfig: layer("tsconfig", Starship.tsconfig()),

@@ -6,24 +6,29 @@ import { runSample } from "./samples.testkit.ts";
 
 it.effect("starts the clock at 0 and moves it only on TestClock.adjust", () =>
   Effect.gen(function* () {
-    expect(yield* Clock.currentTimeMillis).toBe(0);
+    const start = yield* Clock.currentTimeMillis;
+    expect(start).toBe(0);
     const sleeper = yield* Effect.forkChild(Effect.sleep("1 day").pipe(Effect.as("woke")));
     yield* TestClock.adjust("1 day");
-    expect(yield* Fiber.join(sleeper)).toBe("woke");
-    expect(yield* Clock.currentTimeMillis).toBe(24 * 60 * 60 * 1000);
+    const woke = yield* Fiber.join(sleeper);
+    expect(woke).toBe("woke");
+    const now = yield* Clock.currentTimeMillis;
+    expect(now).toBe(24 * 60 * 60 * 1000);
   }),
 );
 
 it.effect("gives each test a clock of its own", () =>
   Effect.gen(function* () {
-    expect(yield* Clock.currentTimeMillis).toBe(0);
+    const now = yield* Clock.currentTimeMillis;
+    expect(now).toBe(0);
   }),
 );
 
 it.effect("captures the console", () =>
   Effect.gen(function* () {
     yield* Console.log("a line");
-    expect(yield* TestConsole.logLines).toEqual(["a line"]);
+    const lines = yield* TestConsole.logLines;
+    expect(lines).toEqual(["a line"]);
   }),
 );
 

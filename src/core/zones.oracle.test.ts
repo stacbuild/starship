@@ -1,21 +1,24 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
 import { CORE_RULE_META } from "./diagnostics.ts";
 import { globCovers } from "./glob.ts";
 import type { CompiledPolicy, CompiledWorkspace, RuleMeta, ZoneRule } from "./schema.ts";
 import { evaluateZones, shadowedZonePaths } from "./zones.ts";
 
 const LAW = {
-  statement: [
-    "The zone check reports each path that a path of an earlier zone covers.",
-    "- Reports follow declaration order and name both zones and both paths.",
-    "- When several earlier paths cover it, the report takes the first.",
-    "- One glob covers another only when it holds every file the other holds.",
-    "- A glob covers a path without wildcards exactly when it holds that path.",
-    "- Each report becomes a shadowed-zone finding on starship.config.ts, with the rule's metadata.",
-    "- Zones without overlap give no report.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The zone check reports each path that a path of an earlier zone covers.",
+      "- Reports follow declaration order and name both zones and both paths.",
+      "- When several earlier paths cover it, the report takes the first.",
+      "- One glob covers another only when it holds every file the other holds.",
+      "- A glob covers a path without wildcards exactly when it holds that path.",
+      "- Each report becomes a shadowed-zone finding on starship.config.ts, with the rule's metadata.",
+      "- Zones without overlap give no report.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M2 blueprint, sections 0 (D6: shadowed zones are a dag-step finding and first match still wins) and 1.4 (globCovers and shadowedZonePaths).",
   limits:
@@ -57,13 +60,16 @@ const LITERALS = [
 
 const ALPHABET = ["src", "a", "b", "ab", "ba"];
 
-const UNIVERSE: ReadonlyArray<string> = [0, 1, 2, 3].flatMap((depth) =>
-  Array.from({ length: ALPHABET.length ** depth }, (_unused, index) =>
-    Array.from(
-      { length: depth },
-      (_segment, position) =>
-        ALPHABET[Math.floor(index / ALPHABET.length ** position) % ALPHABET.length] ?? "",
-    ).join("/"),
+const UNIVERSE: ReadonlyArray<string> = Array.flatMap([0, 1, 2, 3], (depth) =>
+  globalThis.Array.from({ length: ALPHABET.length ** depth }, (_unused, index) =>
+    Array.join(
+      globalThis.Array.from(
+        { length: depth },
+        (_segment, position) =>
+          ALPHABET[Math.floor(index / ALPHABET.length ** position) % ALPHABET.length] ?? "",
+      ),
+      "/",
+    ),
   ),
 );
 
@@ -126,10 +132,12 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const segmentsOf = (path: string): ReadonlyArray<string> =>
-  path.split(/[\\/]/).filter((segment) => segment !== "" && segment !== ".");
+  Array.filter(String.split(path, /[\\/]/), (segment) => segment !== "" && segment !== ".");
 
 const compiled = new Map<string, RegExp>();
 
@@ -138,29 +146,28 @@ const referenceWithin = (pattern: string, path: string): boolean => {
   const regex =
     cached ??
     new RegExp(
-      `^${[...segmentsOf(pattern), "**"]
-        .map((segment) =>
+      `^${Array.join(
+        Array.map([...segmentsOf(pattern), "**"], (segment) =>
           segment === "**"
             ? "(?:/[^/]+)*"
-            : `/${segment
-                .replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`)
-                .replaceAll("*", "[^/]*")
-                .replaceAll("?", "[^/]")}`,
-        )
-        .join("")}$`,
+            : `/${String.replaceAll("?", "[^/]")(String.replaceAll("*", "[^/]*")(String.replaceAll(/[.+^${}()|[\]\\]/g, globalThis.String.raw`\$&`)(segment)))}`,
+        ),
+        "",
+      )}$`,
     );
   compiled.set(pattern, regex);
   return regex.test(
-    segmentsOf(path)
-      .map((segment) => `/${segment}`)
-      .join(""),
+    Array.join(
+      Array.map(segmentsOf(path), (segment) => `/${segment}`),
+      "",
+    ),
   );
 };
 
 const isLiteral = (path: string): boolean => !/[*?]/.test(path);
 
 const witnesses = (pair: Pair): ReadonlyArray<string> =>
-  UNIVERSE.filter((file) => referenceWithin(pair.p, file) && !referenceWithin(pair.q, file));
+  Array.filter(UNIVERSE, (file) => referenceWithin(pair.p, file) && !referenceWithin(pair.q, file));
 
 const coverVerdict = (pair: Pair): CoverVerdict =>
   isLiteral(pair.p)
@@ -177,20 +184,25 @@ const zonePlans = (table: ZoneTablePlan | null): ReadonlyArray<ZonePlan> =>
   table === null ? [] : [table.first, ...table.rest];
 
 const zonesOf = (plans: ReadonlyArray<ZonePlan>): ReadonlyArray<ZoneRule> =>
-  plans.flatMap((plan, index) => {
+  Array.flatMap(plans, (plan, index) => {
     const [first, ...rest] = plan.paths;
     return first === undefined ? [] : [{ name: zoneName(index), paths: [first, ...rest] }];
   });
 
 const modelReports = (plans: ReadonlyArray<ZonePlan>): ReadonlyArray<Report> =>
-  plans.flatMap((plan, index) =>
-    plan.paths.flatMap((path) => {
-      const covering = plans
-        .slice(0, index)
-        .flatMap((earlier, position) =>
-          earlier.paths.map((candidate) => ({ zone: zoneName(position), path: candidate })),
-        )
-        .find((candidate) => referenceWithin(candidate.path, path));
+  Array.flatMap(plans, (plan, index) =>
+    Array.flatMap(plan.paths, (path) => {
+      const covering = Option.getOrUndefined(
+        Array.findFirst(
+          Array.flatMap(plans.slice(0, index), (earlier, position) =>
+            Array.map(earlier.paths, (candidate) => ({
+              zone: zoneName(position),
+              path: candidate,
+            })),
+          ),
+          (candidate) => referenceWithin(candidate.path, path),
+        ),
+      );
       return covering === undefined
         ? []
         : [
@@ -214,7 +226,7 @@ const workspaceOf = (plan: WorkspacePlan, index: number): CompiledWorkspace => {
 };
 
 const policyOf = (history: ZonesHistory): CompiledPolicy => ({
-  workspaces: history.workspaces.map(workspaceOf),
+  workspaces: Array.map(history.workspaces, workspaceOf),
   unresolved: [],
   stalePackages: [],
   unusedGlobs: [],
@@ -247,16 +259,19 @@ const summarized = (
   const decoded = Schema.decodeUnknownResult(ObservedFindings)(value);
   return Result.isFailure(decoded)
     ? "malformed"
-    : decoded.success.map((found, index) => ({
+    : Array.map(decoded.success, (found, index) => ({
         rule: found.rule,
         file: found.file,
         meta: found.meta,
-        missing: (expected[index] ?? []).filter((mention) => !found.detail.includes(mention)),
+        missing: Array.filter(
+          expected[index] ?? [],
+          (mention) => !String.includes(mention)(found.detail),
+        ),
       }));
 };
 
 const owedFindings = (expected: ReadonlyArray<ReadonlyArray<string>>): ReadonlyArray<Summary> =>
-  expected.map(() => ({
+  Array.map(expected, () => ({
     rule: "starship/shadowed-zone",
     file: "starship.config.ts",
     meta: META,
@@ -272,7 +287,7 @@ const judgedCovers = (
   const decoded = Schema.decodeUnknownResult(ObservedCovers)(value);
   return Result.isFailure(decoded)
     ? "malformed"
-    : decoded.success.map((verdict, index) =>
+    : Array.map(decoded.success, (verdict, index) =>
         expected[index] === "either" && verdict !== "threw" ? "either" : verdict,
       );
 };
@@ -289,11 +304,14 @@ const STATE_NO_ZONES = "workspace-without-zones";
 
 const pairStates = (pair: Pair): ReadonlyArray<string> => {
   const verdict = coverVerdict(pair);
-  return [
-    verdict === true ? STATE_LITERAL_COVERED : "",
-    verdict === false && isLiteral(pair.p) ? STATE_LITERAL_OUTSIDE : "",
-    verdict === false && !isLiteral(pair.p) ? STATE_WILDCARD_WITNESS : "",
-  ].filter((state) => state !== "");
+  return Array.filter(
+    [
+      verdict === true ? STATE_LITERAL_COVERED : "",
+      verdict === false && isLiteral(pair.p) ? STATE_LITERAL_OUTSIDE : "",
+      verdict === false && !isLiteral(pair.p) ? STATE_WILDCARD_WITNESS : "",
+    ],
+    (state) => state !== "",
+  );
 };
 
 const workspaceStates = (plan: WorkspacePlan): ReadonlyArray<string> => {
@@ -302,37 +320,48 @@ const workspaceStates = (plan: WorkspacePlan): ReadonlyArray<string> => {
   }
   const zones = zonePlans(plan.zones);
   const reports = modelReports(zones);
-  return [
-    reports.length > 0 ? STATE_SHADOWED : zones.length > 1 ? STATE_DISJOINT : "",
-    zones.some(
-      (zone, index) =>
-        reports.some((report) => report.zone === zoneName(index)) &&
-        zone.paths.some(
-          (path) =>
-            !reports.some((report) => report.zone === zoneName(index) && report.path === path),
+  return Array.filter(
+    [
+      reports.length > 0 ? STATE_SHADOWED : zones.length > 1 ? STATE_DISJOINT : "",
+      Array.some(
+        zones,
+        (zone, index) =>
+          Array.some(reports, (report) => report.zone === zoneName(index)) &&
+          Array.some(
+            zone.paths,
+            (path) =>
+              !Array.some(
+                reports,
+                (report) => report.zone === zoneName(index) && report.path === path,
+              ),
+          ),
+      )
+        ? STATE_PARTLY
+        : "",
+      Array.some(reports, (report) => {
+        const index = Number(String.slice(1)(report.zone));
+        return (
+          Array.filter(
+            Array.flatMap(zones.slice(0, index), (zone) => zone.paths),
+            (candidate) => referenceWithin(candidate, report.path),
+          ).length > 1
+        );
+      })
+        ? STATE_FIRST_COVER
+        : "",
+      Array.some(zones, (zone) =>
+        Array.some(zone.paths, (path, index) =>
+          Array.some(
+            zone.paths,
+            (other, position) => position !== index && referenceWithin(other, path),
+          ),
         ),
-    )
-      ? STATE_PARTLY
-      : "",
-    reports.some((report) => {
-      const index = Number(report.zone.slice(1));
-      return (
-        zones
-          .slice(0, index)
-          .flatMap((zone) => zone.paths)
-          .filter((candidate) => referenceWithin(candidate, report.path)).length > 1
-      );
-    })
-      ? STATE_FIRST_COVER
-      : "",
-    zones.some((zone) =>
-      zone.paths.some((path, index) =>
-        zone.paths.some((other, position) => position !== index && referenceWithin(other, path)),
-      ),
-    )
-      ? STATE_SAME_ZONE
-      : "",
-  ].filter((state) => state !== "");
+      )
+        ? STATE_SAME_ZONE
+        : "",
+    ],
+    (state) => state !== "",
+  );
 };
 
 const zonePlanArbitrary = (pool: ReadonlyArray<string>): fc.Arbitrary<ZonePlan> =>
@@ -438,20 +467,22 @@ oracleProperty({
     ],
   },
   model: (history): Expected => ({
-    covers: history.pairs.map(coverVerdict),
-    reports: history.workspaces.map((plan) => modelReports(zonePlans(plan.zones))),
-    findings: history.workspaces.flatMap((plan, index) =>
-      modelReports(zonePlans(plan.zones)).map((report) => mentionsOf(workspaceName(index), report)),
+    covers: Array.map(history.pairs, coverVerdict),
+    reports: Array.map(history.workspaces, (plan) => modelReports(zonePlans(plan.zones))),
+    findings: Array.flatMap(history.workspaces, (plan, index) =>
+      Array.map(modelReports(zonePlans(plan.zones)), (report) =>
+        mentionsOf(workspaceName(index), report),
+      ),
     ),
   }),
   driver: (history, observe) => {
     observe(
       "covers",
-      history.pairs.map((pair) => attempt(() => globCovers(pair.q, pair.p))),
+      Array.map(history.pairs, (pair) => attempt(() => globCovers(pair.q, pair.p))),
     );
     observe(
       "reports",
-      history.workspaces.map((plan) =>
+      Array.map(history.workspaces, (plan) =>
         attempt(() => shadowedZonePaths(zonesOf(zonePlans(plan.zones)))),
       ),
     );
@@ -481,8 +512,8 @@ oracleProperty({
     ) ??
     pass,
   reached: (history) => [
-    ...history.pairs.flatMap(pairStates),
-    ...history.workspaces.flatMap(workspaceStates),
+    ...Array.flatMap(history.pairs, pairStates),
+    ...Array.flatMap(history.workspaces, workspaceStates),
   ],
   calibrations: [
     {
@@ -490,7 +521,7 @@ oracleProperty({
       law: "glob cover verdicts",
       history: { constructed: "every cover verdict and a partly shadowed zone" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "covers"
             ? { ...observation, value: [true, true, true, true, true, true, true, true, true] }
             : observation,
@@ -501,7 +532,7 @@ oracleProperty({
       law: "shadowed paths",
       history: { constructed: "every cover verdict and a partly shadowed zone" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "reports"
             ? {
                 ...observation,

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { DATABASE_LINT_RULE_META } from "../database-meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
@@ -18,7 +18,7 @@ import {
 
 const DbReexportOptions = Schema.Struct({
   ...ScopeFields,
-  ormPackages: Schema.optionalKey(Schema.Array(Schema.String)),
+  ormPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(DbReexportOptions));
@@ -33,18 +33,20 @@ function databaseExports(
   program: AstNode,
   ormPackages: ReadonlyArray<string>,
 ): ReadonlyArray<DatabaseExport> {
-  const found = exportedValues(program).flatMap(({ node, exported, from }) =>
+  const found = Array.flatMap(exportedValues(program), ({ node, exported, from }) =>
     from !== undefined && isDatabaseValue(ormPackages, from)
       ? [{ node, specifier: from.specifier, name: exported ?? "*" }]
       : [],
   );
-  return [...Map.groupBy(found, ({ node }) => node).values()].flatMap((statement) =>
-    [...Map.groupBy(statement, ({ specifier }) => specifier)].flatMap(([specifier, values]) =>
-      values.slice(0, 1).map(({ node }) => ({
-        node,
-        specifier,
-        names: values.map(({ name }) => name),
-      })),
+  return Array.flatMap([...Map.groupBy(found, ({ node }) => node).values()], (statement) =>
+    Array.flatMap(
+      [...Map.groupBy(statement, ({ specifier }) => specifier)],
+      ([specifier, values]) =>
+        Array.map(values.slice(0, 1), ({ node }) => ({
+          node,
+          specifier,
+          names: Array.map(values, ({ name }) => name),
+        })),
     ),
   );
 }
@@ -87,7 +89,10 @@ export const noDbReexport: RuleDefinition = {
           program,
           options?.ormPackages ?? [],
         )) {
-          const listed = names.map((name) => `\`${name}\``).join(", ");
+          const listed = Array.join(
+            Array.map(names, (name) => `\`${name}\``),
+            ", ",
+          );
           context.report({
             node,
             message: formatOxlintMessage(

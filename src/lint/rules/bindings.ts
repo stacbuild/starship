@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import type { AstNode } from "./ast.ts";
 import { FUNCTION_TYPES } from "./branches.ts";
 
@@ -157,7 +158,10 @@ function inPattern(node: AstNode, parent: AstNode, grandparent: AstNode | undefi
   }
 }
 
-export function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
+export const isBinding: {
+  (ancestors: ReadonlyArray<AstNode>): (node: AstNode) => boolean;
+  (node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean;
+} = Function.dual(2, (node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean => {
   const parent = ancestors.at(-1);
   if (parent === undefined) {
     return false;
@@ -184,9 +188,12 @@ export function isBinding(node: AstNode, ancestors: ReadonlyArray<AstNode>): boo
     default:
       return inPattern(node, parent, ancestors.at(-2));
   }
-}
+});
 
-export function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean {
+export const isReference: {
+  (ancestors: ReadonlyArray<AstNode>): (node: AstNode) => boolean;
+  (node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean;
+} = Function.dual(2, (node: AstNode, ancestors: ReadonlyArray<AstNode>): boolean => {
   const parent = ancestors.at(-1);
   if (parent === undefined) {
     return true;
@@ -207,10 +214,10 @@ export function isReference(node: AstNode, ancestors: ReadonlyArray<AstNode>): b
     default:
       return true;
   }
-}
+});
 
 export const inTypeContext = (ancestors: ReadonlyArray<AstNode>): boolean =>
-  ancestors.some((ancestor) => TYPE_CONTEXTS.has(ancestor.type));
+  Array.some(ancestors, (ancestor) => TYPE_CONTEXTS.has(ancestor.type));
 
 type ScopeNames = {
   readonly declare: (node: AstNode, ancestors: ReadonlyArray<AstNode>) => void;
@@ -229,6 +236,6 @@ export function scopeNames(): ScopeNames {
         declared.set(scope, (declared.get(scope) ?? new Set()).add(node.name));
       }
     },
-    shadows: (name, chain) => chain.some((scope) => declared.get(scope)?.has(name) === true),
+    shadows: (name, chain) => Array.some(chain, (scope) => declared.get(scope)?.has(name) === true),
   };
 }

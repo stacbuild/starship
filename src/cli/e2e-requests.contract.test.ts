@@ -1,3 +1,4 @@
+import { Array, Order, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ afterEach(() => {
   }
 });
 
-const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 const WORKSPACES: StarshipConfigInput["workspaces"] = {
   packages: {
@@ -48,35 +49,47 @@ function uncovered(
   const root = mkdtempSync(join(tmpdir(), "starship-cli-e2e-requests-"));
   dirs.push(root);
   const files = {
-    "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
-    "packages/wire/package.json": JSON.stringify({ name: "@x/wire" }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+    ),
+    "packages/wire/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/wire" }),
+    ),
     "packages/wire/src/items.ts": ITEMS,
-    "packages/web/package.json": JSON.stringify({ name: "@x/web" }),
+    "packages/web/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/web" }),
+    ),
     "packages/web/src/routes/posts.$postId.tsx": POSTS_ROUTE,
-    "packages/e2e/package.json": JSON.stringify({ name: "@x/e2e" }),
-    ...Object.fromEntries(
-      Object.entries(e2eFiles).map(([file, source]) => [`packages/e2e/${file}`, source]),
+    "packages/e2e/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/e2e" }),
+    ),
+    ...Record.fromEntries(
+      Array.map(Record.toEntries(e2eFiles), ([file, source]) => [`packages/e2e/${file}`, source]),
     ),
   };
-  for (const [name, content] of Object.entries(files)) {
+  for (const [name, content] of Record.toEntries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), content);
   }
   const policy = compilePolicy(
     Starship.define({ workspaces: WORKSPACES, packs: [Starship.core()] }),
-    discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir })),
+    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
   );
-  return checkE2e(
-    root,
-    { pack: "e2e", workspaces: ["@x/e2e"], coverage },
-    policy,
-    listRepoFiles(root),
-  ).findings.map(({ rule, detail }) => `${rule} ${detail.split(" has no ")[0] ?? ""}`);
+  return Array.map(
+    checkE2e(root, { pack: "e2e", workspaces: ["@x/e2e"], coverage }, policy, listRepoFiles(root))
+      .findings,
+    ({ rule, detail }) => `${rule} ${String.split(detail, " has no ")[0] ?? ""}`,
+  );
 }
 
 const requests = (...source: ReadonlyArray<string>): ReadonlyArray<string> =>
-  collectUsage([{ file: "a.e2e.test.ts", source: lines(...source) }]).requests.map(
-    ({ method, path }) => `${method ?? "?"} ${path.replaceAll("\u0000", "*")}`,
+  Array.map(
+    collectUsage([{ file: "a.e2e.test.ts", source: lines(...source) }]).requests,
+    ({ method, path }) => `${method ?? "?"} ${String.replaceAll("\u0000", "*")(path)}`,
   );
 
 const importing = (specifier: string): string =>
@@ -92,14 +105,17 @@ describe("E2E API coverage by HTTP method", () => {
     const source = lines(
       'import { HttpApiEndpoint as E } from "effect/http-api";',
       'const PUT = "PUT";',
-      ...["get", "query", "post", "put", "patch", "delete", "del", "head", "options"].map(
+      ...Array.map(
+        ["get", "query", "post", "put", "patch", "delete", "del", "head", "options"],
         (name) => `export const ${name}_ = E.${name}("${name}", "/x");`,
       ),
       'export const made = E.make("PATCH")("made", "/x");',
       'export const named = E.make(PUT)("named", "/x");',
       'export const computed = E.make(verb())("computed", "/x");',
     );
-    expect(apiTargets([{ file: "api.ts", source }]).map(({ id, method }) => [id, method])).toEqual([
+    expect(
+      Array.map(apiTargets([{ file: "api.ts", source }]), ({ id, method }) => [id, method]),
+    ).toEqual([
       ["get", "GET"],
       ["query", "QUERY"],
       ["post", "POST"],
@@ -188,7 +204,7 @@ describe("E2E API coverage by HTTP method", () => {
       'fetch("/a", { method: verb });': ["? /a"],
       'page.route("**/a", handler);': ["? **/a"],
     };
-    for (const [source, expected] of Object.entries(cases)) {
+    for (const [source, expected] of Record.toEntries(cases)) {
       expect({ source, found: requests(source) }).toEqual({ source, found: expected });
     }
   });
@@ -239,20 +255,23 @@ describe("E2E API coverage by HTTP method", () => {
 
   test("gives a call of a local helper the method the helper sends", () => {
     expect(
-      requests(
-        'const put = (path: string, body: Blob) => fetch(base + path, { method: "PUT", body });',
-        "const api = (path: string, init?: RequestInit) => fetch(`${base}${path}`, init);",
-        'const remove = (path: string) => api(path, { method: "DELETE" });',
-        "function send(path: string, method = 'POST') { return fetch(path, { method }); }",
-        "const traced = Effect.fn('traced')(function* (path: string) { yield* http.head(path); });",
-        'await put("/a", body);',
-        'await api("/b");',
-        'await api("/c", { method: "PATCH" });',
-        'await remove("/d");',
-        'await send("/e");',
-        'await send("/f", "PUT");',
-        'await traced("/g");',
-      ).toSorted(),
+      Array.sort(
+        requests(
+          'const put = (path: string, body: Blob) => fetch(base + path, { method: "PUT", body });',
+          "const api = (path: string, init?: RequestInit) => fetch(`${base}${path}`, init);",
+          'const remove = (path: string) => api(path, { method: "DELETE" });',
+          "function send(path: string, method = 'POST') { return fetch(path, { method }); }",
+          "const traced = Effect.fn('traced')(function* (path: string) { yield* http.head(path); });",
+          'await put("/a", body);',
+          'await api("/b");',
+          'await api("/c", { method: "PATCH" });',
+          'await remove("/d");',
+          'await send("/e");',
+          'await send("/f", "PUT");',
+          'await traced("/g");',
+        ),
+        Order.String,
+      ),
     ).toEqual(["DELETE /d", "GET /b", "HEAD /g", "PATCH /c", "POST /e", "PUT /a", "PUT /f"]);
   });
 });
@@ -293,7 +312,11 @@ describe("E2E paths and helper modules", () => {
     expect(
       uncovered({
         "tests/a.e2e.test.ts": importing("~/loft"),
-        "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "~/*": ["./src/*"] } } }),
+        "tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            compilerOptions: { paths: { "~/*": ["./src/*"] } },
+          }),
+        ),
         "src/loft.ts": helper,
       }),
     ).toEqual(covered);

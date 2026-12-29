@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Array, Result, Schema } from "effect";
 import {
   CLAMP,
   E2E_TIMEOUT_MS,
@@ -54,7 +54,7 @@ const Report = Schema.fromJsonString(
   }),
 );
 
-const readReport = Schema.decodeUnknownSync(Report);
+const readReport = (text: string) => Result.getOrThrow(Schema.decodeResult(Report)(text));
 
 function twoOracles(root: string, files: Readonly<Record<string, string>> = {}): string {
   return fixturePackage(join(root, "two"), "@fixture/two", {
@@ -81,7 +81,7 @@ async function check(root: string, pkg: string, selection: Selection = {}) {
     report?.report === null || report === undefined
       ? undefined
       : readReport(readFileSync(join(report.out ?? "", "results.json"), "utf8"));
-  return { exitCode, report, ran: judged?.baseline.map(({ file }) => file), judged };
+  return { exitCode, report, ran: Array.map(judged?.baseline ?? [], ({ file }) => file), judged };
 }
 
 describe("starship oracle on part of a package whose oracles own functions", () => {
@@ -128,7 +128,7 @@ describe("starship oracle on part of a package whose oracles own functions", () 
       expect(subset.report?.killed).toBeGreaterThan(0);
       expect(subset.judged?.results).toEqual(exhaustive.judged?.results ?? []);
       expect(subset.judged?.results).toEqual(
-        full.judged?.results.filter(({ source }) => source === "src/limit.ts") ?? [],
+        Array.filter(full.judged?.results ?? [], ({ source }) => source === "src/limit.ts"),
       );
       expect(full.ran).toEqual([ADULT_ORACLE, CLAMP_ORACLE]);
     },
@@ -149,7 +149,7 @@ describe("starship oracle on part of a package whose oracles own functions", () 
       const unknown = await check(root, pkg, { only: "limit.ts:M99" });
       expect(unknown.ran).toEqual([]);
       expect(unknown.exitCode).toBe(REFUSED);
-      expect(unknown.report?.problems.join("\n")).toContain("matched no mutant");
+      expect(Array.join(unknown.report?.problems ?? [], "\n")).toContain("matched no mutant");
     },
     E2E_TIMEOUT_MS,
   );
@@ -158,14 +158,19 @@ describe("starship oracle on part of a package whose oracles own functions", () 
     const root = scratch.make();
     const pkg = twoOracles(root);
     const failuresOf = async (entry: Partial<GapResults["baseline"][number]>) => {
-      const results = JSON.stringify({ baseline: [{ file: ADULT_ORACLE, ...entry }], results: [] });
+      const results = Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          baseline: [{ file: ADULT_ORACLE, ...entry }],
+          results: [],
+        }),
+      );
       const { packages } = await run(root, {
         cwd: pkg,
         io: capture().io,
         sources: ["src/limit.ts"],
         fake: { results },
       });
-      return packages[0]?.failures.map(({ file, kind }) => [file, kind]);
+      return Array.map(packages[0]?.failures ?? [], ({ file, kind }) => [file, kind]);
     };
 
     expect(await failuresOf({ passed: 3 })).toEqual([]);

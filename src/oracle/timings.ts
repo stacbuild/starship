@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Result, Schema, String } from "effect";
 
 const Seconds = Schema.Finite;
 
@@ -87,79 +87,85 @@ const decodeReport = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-export const timingsOf = (
-  { slowestMutants, ...timings }: EngineTimings,
-  results: ReadonlyArray<NamedMutant>,
-): OracleTimings => {
-  const byName = new Map(
-    results.map((result) => [
-      result.number === undefined ? result.id : String(result.number),
-      result,
-    ]),
-  );
-  return {
-    ...timings,
-    slowestMutants: slowestMutants.flatMap(({ name, ...spent }) => {
-      const found = byName.get(name);
-      return found === undefined
-        ? []
-        : [
-            {
-              id: found.id,
-              source: found.source ?? "",
-              line: found.line ?? null,
-              original: found.original ?? null,
-              replacement: found.replacement ?? null,
-              outcome: found.outcome,
-              ...spent,
-            },
-          ];
-    }),
-  };
-};
+export const timingsOf: {
+  (results: ReadonlyArray<NamedMutant>): (arg0: EngineTimings) => OracleTimings;
+  (arg0: EngineTimings, results: ReadonlyArray<NamedMutant>): OracleTimings;
+} = Function.dual(
+  2,
+  (
+    { slowestMutants, ...timings }: EngineTimings,
+    results: ReadonlyArray<NamedMutant>,
+  ): OracleTimings => {
+    const byName = new Map(
+      Array.map(results, (result) => [
+        result.number === undefined ? result.id : globalThis.String(result.number),
+        result,
+      ]),
+    );
+    return {
+      ...timings,
+      slowestMutants: Array.flatMap(slowestMutants, ({ name, ...spent }) => {
+        const found = byName.get(name);
+        return found === undefined
+          ? []
+          : [
+              {
+                id: found.id,
+                source: found.source ?? "",
+                line: found.line ?? null,
+                original: found.original ?? null,
+                replacement: found.replacement ?? null,
+                outcome: found.outcome,
+                ...spent,
+              },
+            ];
+      }),
+    };
+  },
+);
 
 const shown = (seconds: number): string => `${seconds.toFixed(2)}s`;
 
 const oneLine = (text: string): string => {
-  const line = text.replaceAll(SPACE, " ").trim();
-  return line.length > LONGEST_CELL ? `${line.slice(0, LONGEST_CELL - 3)}...` : line;
+  const line = String.trim(String.replaceAll(SPACE, " ")(text));
+  return line.length > LONGEST_CELL ? `${String.slice(0, LONGEST_CELL - 3)(line)}...` : line;
 };
 
 const alignedLines = ({ head, rows }: Table): ReadonlyArray<string> => {
   const lines = [head, ...rows];
-  const widths = head.map((_, column) =>
-    Math.max(...lines.map((line) => (line[column] ?? "").length)),
+  const widths = Array.map(head, (_, column) =>
+    Math.max(...Array.map(lines, (line) => (line[column] ?? "").length)),
   );
-  return lines.map((line) =>
-    line
-      .map((cell, column) =>
-        column === line.length - 1 ? cell : cell.padStart(widths[column] ?? 0),
-      )
-      .join("  "),
+  return Array.map(lines, (line) =>
+    Array.join(
+      Array.map(line, (cell, column) =>
+        column === line.length - 1 ? cell : String.padStart(widths[column] ?? 0)(cell),
+      ),
+      "  ",
+    ),
   );
 };
 
 const phasesTable = ({ phases }: OracleTimings): Table => ({
   head: ["wall", "phase"],
-  rows: PHASE_LABELS.map(([phase, label]) => [shown(phases[phase]), label]),
+  rows: Array.map(PHASE_LABELS, ([phase, label]) => [shown(phases[phase]), label]),
 });
 
 const filesTable = ({ files }: OracleTimings, most: number): Table => ({
   head: ["baseline cpu", "wall", "mutants cpu", "wall", "oracle file"],
-  rows: files
-    .slice(0, most)
-    .map(({ file, baseline, mutants }) => [
-      shown(baseline.cpuSeconds),
-      shown(baseline.wallSeconds),
-      shown(mutants.cpuSeconds),
-      shown(mutants.wallSeconds),
-      oneLine(file),
-    ]),
+  rows: Array.map(files.slice(0, most), ({ file, baseline, mutants }) => [
+    shown(baseline.cpuSeconds),
+    shown(baseline.wallSeconds),
+    shown(mutants.cpuSeconds),
+    shown(mutants.wallSeconds),
+    oneLine(file),
+  ]),
 });
 
 const mutantsTable = ({ slowestMutants }: OracleTimings): Table => ({
   head: ["cpu", "wall", "mutant"],
-  rows: slowestMutants.map(
+  rows: Array.map(
+    slowestMutants,
     ({ id, line, original, replacement, outcome, cpuSeconds, wallSeconds }) => {
       const at = line === null ? "" : ` L${line}`;
       const change =
@@ -173,7 +179,7 @@ const mutantsTable = ({ slowestMutants }: OracleTimings): Table => ({
 
 const testsTable = ({ slowestTests }: OracleTimings): Table => ({
   head: ["wall", "unmutated test"],
-  rows: slowestTests.map(({ file, test, seconds }) => [
+  rows: Array.map(slowestTests, ({ file, test, seconds }) => [
     shown(seconds),
     oneLine(`${file} > ${test}`),
   ]),
@@ -197,21 +203,26 @@ const linesOf = (timings: OracleTimings, mostFiles: number): ReadonlyArray<strin
 export const timingsText = (timings: OracleTimings): ReadonlyArray<string> =>
   linesOf(timings, FILES_SHOWN);
 
-export const withTimings = (results: string, timings: OracleTimings): string =>
+export const withTimings: {
+  (timings: OracleTimings): (results: string) => string;
+  (results: string, timings: OracleTimings): string;
+} = Function.dual(2, (results: string, timings: OracleTimings): string =>
   Option.match(decodeReport(results), {
     onNone: () => results,
-    onSome: (report) => JSON.stringify({ ...report, timings }, null, 1),
-  });
+    onSome: (report) =>
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 1 }))({
+          ...report,
+          timings,
+        }),
+      ),
+  }),
+);
 
 export const timingsSection = (timings: OracleTimings): string => {
   const lines = linesOf(timings, timings.files.length);
-  const longest = Math.max(
-    0,
-    ...(lines
-      .join("\n")
-      .match(/`+/g)
-      ?.map((run) => run.length) ?? []),
-  );
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return ["", "## Timings", "", `${fence}text`, ...lines, fence, ""].join("\n");
+  const matches = Option.getOrElse(String.match(/`+/g)(Array.join(lines, "\n")), () => []);
+  const longest = Math.max(0, ...Array.map(matches, (run) => run.length));
+  const fence = String.repeat(Math.max(3, longest + 1))("`");
+  return Array.join(["", "## Timings", "", `${fence}text`, ...lines, fence, ""], "\n");
 };

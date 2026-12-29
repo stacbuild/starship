@@ -1,3 +1,4 @@
+import { Function } from "effect";
 import { refuseCall } from "./refused-calls.ts";
 
 type SuiteFile = { readonly filepath: string };
@@ -41,7 +42,10 @@ export const startFile = (filepath: string): void => {
 
 export const registeredTests = (): ReadonlyArray<RegisteredTest> => registry.tests;
 
-export const contextOf = (test: RegisteredTest, signal: AbortSignal): TestContext => ({
+export const contextOf: {
+  (signal: AbortSignal): (test: RegisteredTest) => TestContext;
+  (test: RegisteredTest, signal: AbortSignal): TestContext;
+} = Function.dual(2, (test: RegisteredTest, signal: AbortSignal): TestContext => ({
   task: {
     name: test.name,
     type: "test",
@@ -49,20 +53,29 @@ export const contextOf = (test: RegisteredTest, signal: AbortSignal): TestContex
     file: registry.file,
   },
   signal,
-});
+}));
 
-export const describe = (name: string, body: () => void): void => {
+export const describe: {
+  (body: () => void): (name: string) => void;
+  (name: string, body: () => void): void;
+} = Function.dual(2, (name: string, body: () => void): void => {
   registry.suite = name;
   body();
+});
+
+type RegisterTest = {
+  (run: TestBody, timeout: number): (name: string) => void;
+  (name: string, run: TestBody, timeout: number): void;
 };
 
-const register =
-  (skipped: boolean) =>
-  (name: string, run: TestBody, timeout: number): void => {
+const register = (skipped: boolean): RegisterTest =>
+  Function.dual(3, (name: string, run: TestBody, timeout: number): void => {
     registry.tests.push({ suite: registry.suite, name, run, timeout, skipped });
-  };
+  });
 
-export const it = Object.assign(register(false), { skip: register(true) });
+export const it: RegisterTest & { readonly skip: RegisterTest } = Object.assign(register(false), {
+  skip: register(true),
+});
 
 export const expect = { getState: () => ({ testPath: registry.file.filepath }) };
 

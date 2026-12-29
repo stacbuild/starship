@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -15,7 +16,7 @@ export const toolEnv = () => ({
 });
 
 const isMajor = (version: string, major: number): boolean =>
-  version.includes(`(PostgreSQL) ${major}.`);
+  String.includes(`(PostgreSQL) ${major}.`)(version);
 
 export function findPostgres(major = DEFAULT_POSTGRES_MAJOR): string {
   const candidates = [
@@ -24,9 +25,9 @@ export function findPostgres(major = DEFAULT_POSTGRES_MAJOR): string {
     `/opt/homebrew/opt/postgresql@${major}/bin`,
     `/usr/local/opt/postgresql@${major}/bin`,
     `/Applications/Postgres.app/Contents/Versions/${major}/bin`,
-    ...(process.env.PATH ?? "").split(delimiter),
+    ...String.split(process.env.PATH ?? "", delimiter),
   ];
-  for (const dir of new Set(candidates.filter(Boolean))) {
+  for (const dir of new Set(Array.filter(candidates, Boolean))) {
     if (!existsSync(join(dir, "initdb")) || !existsSync(join(dir, "pg_ctl"))) {
       continue;
     }
@@ -41,30 +42,45 @@ export function findPostgres(major = DEFAULT_POSTGRES_MAJOR): string {
   );
 }
 
-export function serverVersion(bin: string, major = DEFAULT_POSTGRES_MAJOR): string {
-  const postgres = join(bin, "postgres");
-  const result = spawnSync(postgres, ["--version"], { encoding: "utf8" });
-  const version = (result.stdout ?? "").trim();
-  if (result.status !== 0) {
-    throw new Error(
-      `${postgres} --version failed: ${(result.stderr ?? "").trim() || result.error?.message}`,
-    );
-  }
-  if (!isMajor(version, major)) {
-    throw new Error(`${postgres} is "${version}", not PostgreSQL ${major}`);
-  }
-  return version;
-}
+export const serverVersion: {
+  (major?: number): (bin: string) => string;
+  (bin: string, major?: number): string;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (bin: string, major: number = DEFAULT_POSTGRES_MAJOR): string => {
+    const postgres = join(bin, "postgres");
+    const result = spawnSync(postgres, ["--version"], { encoding: "utf8" });
+    const version = String.trim(result.stdout ?? "");
+    if (result.status !== 0) {
+      throw new Error(
+        `${postgres} --version failed: ${String.trim(result.stderr ?? "") || result.error?.message}`,
+      );
+    }
+    if (!isMajor(version, major)) {
+      throw new Error(`${postgres} is "${version}", not PostgreSQL ${major}`);
+    }
+    return version;
+  },
+);
 
-export function runTool(bin: string, name: string, args: Array<string>): ToolOutput {
+export const runTool: {
+  (name: string, args: Array<string>): (bin: string) => ToolOutput;
+  (bin: string, name: string, args: Array<string>): ToolOutput;
+} = Function.dual(3, (bin: string, name: string, args: Array<string>): ToolOutput => {
   const result = spawnSync(join(bin, name), args, {
     env: toolEnv(),
     encoding: "utf8",
     timeout: 120_000,
   });
-  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
-  return { ok: result.status === 0, output: output.split("\n").slice(-3).join(" ") };
-}
+  const output = String.trim(`${result.stdout ?? ""}${result.stderr ?? ""}`);
+  return { ok: result.status === 0, output: Array.join(String.split(output, "\n").slice(-3), " ") };
+});
 
-export const isAccepting = (bin: string, folder: string): boolean =>
-  spawnSync(join(bin, "pg_isready"), ["-q", "-h", folder, "-p", "5432", "-t", "5"]).status === 0;
+export const isAccepting: {
+  (folder: string): (bin: string) => boolean;
+  (bin: string, folder: string): boolean;
+} = Function.dual(
+  2,
+  (bin: string, folder: string): boolean =>
+    spawnSync(join(bin, "pg_isready"), ["-q", "-h", folder, "-p", "5432", "-t", "5"]).status === 0,
+);

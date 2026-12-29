@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { WHOLE_TEST, buildCaseTable, casesReaching, reachesFile } from "./case-table.ts";
@@ -24,8 +25,10 @@ const recorded = (
     outside: Int32Array.from(outside),
     histories: {
       calls: Int32Array.from(histories, ({ calls }) => calls),
-      changed: Int32Array.from(histories.flatMap(({ changed }) => [changed.length, ...changed])),
-      observed: histories.map((_, index) => `${key} ${index}`),
+      changed: Int32Array.from(
+        Array.flatMap(histories, ({ changed }) => [changed.length, ...changed]),
+      ),
+      observed: Array.map(histories, (_, index) => `${key} ${index}`),
     },
   },
 ];
@@ -38,7 +41,7 @@ const casesOf = (
   return {
     table,
     reaching: (mutant: number) =>
-      Array.from(casesReaching(table, mutant), (place) => [
+      globalThis.Array.from(casesReaching(table, mutant), (place) => [
         table.tests[table.testOf[place] ?? -1],
         table.historyOf[place],
       ]),
@@ -69,7 +72,11 @@ describe("the table of the cases that reach each mutant", () => {
       ["a", 0],
       ["b", 1],
     ]);
-    expect([1, 2, 3].map((mutant) => reachesFile(table, mutant))).toEqual([true, true, false]);
+    expect(Array.map([1, 2, 3], (mutant) => reachesFile(table, mutant))).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   test("puts a history that costs far more than the others last", () => {
@@ -108,7 +115,7 @@ describe("the table of the cases that reach each mutant", () => {
   });
 
   test("keeps a test's work bound only when no clock can change its count", () => {
-    const tests = ["bounded", "clocked"].map((key) =>
+    const tests = Array.map(["bounded", "clocked"], (key) =>
       recorded(key, [{ calls: 7, changed: [1] }], [5]),
     );
     const { table } = casesOf(

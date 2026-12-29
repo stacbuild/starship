@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { Option, Predicate, Schema } from "effect";
+import { Array, Function, Option, Predicate, Schema, String } from "effect";
 import type { AstNode, RuleListener } from "./rule.ts";
 import { propertyName, TEST_FILE_PATTERN, unwrapTypes } from "./rule.ts";
 
@@ -10,7 +10,7 @@ const EffectWorkspace = Schema.Struct({
   kind: Schema.String,
   db: Schema.optionalKey(Schema.String),
   wire: Schema.optionalKey(Schema.Boolean),
-  uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type EffectWorkspace = typeof EffectWorkspace.Type;
@@ -18,8 +18,8 @@ export type EffectWorkspace = typeof EffectWorkspace.Type;
 const ScopeOptions = Schema.Struct({
   root: Schema.String,
   workspaces: Schema.Array(EffectWorkspace),
-  hosts: Schema.optionalKey(Schema.Array(Schema.String)),
-  deterministicKinds: Schema.optionalKey(Schema.Array(Schema.String)),
+  hosts: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  deterministicKinds: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type ScopeOptions = typeof ScopeOptions.Type;
@@ -83,14 +83,22 @@ function rootRelative(scope: ScopeOptions, filename: string): string | undefined
     return undefined;
   }
   const absolute = resolve(filename);
-  const rel = relative(
-    canonicalDir(resolve(scope.root)),
-    join(canonicalDir(dirname(absolute)), basename(absolute)),
-  ).replaceAll("\\", "/");
-  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
+  const rel = String.replaceAll(
+    "\\",
+    "/",
+  )(
+    relative(
+      canonicalDir(resolve(scope.root)),
+      join(canonicalDir(dirname(absolute)), basename(absolute)),
+    ),
+  );
+  return rel === ".." || String.startsWith("../")(rel) || isAbsolute(rel) ? undefined : rel;
 }
 
-export function workspaceOf(scope: ScopeOptions, filename: string): EffectWorkspace | undefined {
+export const workspaceOf: {
+  (filename: string): (scope: ScopeOptions) => EffectWorkspace | undefined;
+  (scope: ScopeOptions, filename: string): EffectWorkspace | undefined;
+} = Function.dual(2, (scope: ScopeOptions, filename: string): EffectWorkspace | undefined => {
   const rel = rootRelative(scope, filename);
   if (rel === undefined) {
     return undefined;
@@ -98,13 +106,13 @@ export function workspaceOf(scope: ScopeOptions, filename: string): EffectWorksp
   let best: EffectWorkspace | undefined;
   for (const workspace of scope.workspaces) {
     const inside =
-      workspace.dir === "." || rel === workspace.dir || rel.startsWith(`${workspace.dir}/`);
+      workspace.dir === "." || rel === workspace.dir || String.startsWith(`${workspace.dir}/`)(rel);
     if (inside && (best === undefined || depth(workspace.dir) > depth(best.dir))) {
       best = workspace;
     }
   }
   return best;
-}
+});
 
 function depth(dir: string): number {
   return dir === "." ? 0 : dir.length;
@@ -115,14 +123,17 @@ export type ScopedFile = {
   readonly workspace: EffectWorkspace;
 };
 
-export function scopedWorkspace(
-  options: ReadonlyArray<unknown> | undefined,
-  filename: string,
-): ScopedFile | undefined {
-  const scope = scopeOptions(options);
-  const workspace = scope === undefined ? undefined : workspaceOf(scope, filename);
-  return scope === undefined || workspace === undefined ? undefined : { scope, workspace };
-}
+export const scopedWorkspace: {
+  (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
+} = Function.dual(
+  2,
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
+    const scope = scopeOptions(options);
+    const workspace = scope === undefined ? undefined : workspaceOf(scope, filename);
+    return scope === undefined || workspace === undefined ? undefined : { scope, workspace };
+  },
+);
 
 function isHost({ scope, workspace }: ScopedFile): boolean {
   return (scope.hosts ?? []).includes(workspace.name);
@@ -132,25 +143,34 @@ export function describeWorkspace({ workspace }: ScopedFile): string {
   return `${workspace.name} (${workspace.kind})`;
 }
 
-export function scopedProductionFile(
-  options: ReadonlyArray<unknown> | undefined,
-  filename: string,
-): ScopedFile | undefined {
-  const file = isTestOrTestkit(filename) ? undefined : scopedWorkspace(options, filename);
-  return file === undefined || file.workspace.kind === "tooling" || isHost(file) ? undefined : file;
-}
+export const scopedProductionFile: {
+  (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
+} = Function.dual(
+  2,
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
+    const file = isTestOrTestkit(filename) ? undefined : scopedWorkspace(options, filename);
+    return file === undefined || file.workspace.kind === "tooling" || isHost(file)
+      ? undefined
+      : file;
+  },
+);
 
 function pathSegments(path: string): ReadonlyArray<string> {
-  return path
-    .replaceAll("\\", "/")
-    .split("/")
-    .filter((segment) => segment !== "" && segment !== ".");
+  return Array.filter(
+    String.split(String.replaceAll("\\", "/")(path), "/"),
+    (segment) => segment !== "" && segment !== ".",
+  );
 }
 
+const GLOB_SPECIAL = /[.+^${}()|[\]\\*?]/;
+
 function matchesSegment(pattern: string, segment: string): boolean {
-  const source = pattern.replaceAll(/[.+^${}()|[\]\\*?]/g, (char) =>
-    char === "*" ? "[^/]*" : char === "?" ? "[^/]" : `\\${char}`,
-  );
+  let source = "";
+  for (const char of pattern) {
+    source +=
+      char === "*" ? "[^/]*" : char === "?" ? "[^/]" : GLOB_SPECIAL.test(char) ? `\\${char}` : char;
+  }
   return new RegExp(`^${source}$`).test(segment);
 }
 
@@ -168,24 +188,30 @@ function startsWithSegments(pattern: ReadonlyArray<string>, path: ReadonlyArray<
   return first !== undefined && matchesSegment(head, first) && startsWithSegments(rest, tail);
 }
 
-export function isUiServerFile({ scope, workspace }: ScopedFile, filename: string): boolean {
+export const isUiServerFile: {
+  (filename: string): (arg0: ScopedFile) => boolean;
+  (arg0: ScopedFile, filename: string): boolean;
+} = Function.dual(2, ({ scope, workspace }: ScopedFile, filename: string): boolean => {
   const rel = rootRelative(scope, filename);
   if (rel === undefined || workspace.kind !== "ui") {
     return false;
   }
   const segments = pathSegments(rel).slice(pathSegments(workspace.dir).length);
-  return (workspace.uiServerPaths ?? []).some((path) =>
+  return Array.some(workspace.uiServerPaths ?? [], (path) =>
     startsWithSegments(pathSegments(path), segments),
   );
-}
+});
 
-export function forbidsAmbient(scope: ScopeOptions, workspace: EffectWorkspace): boolean {
-  return (
+export const forbidsAmbient: {
+  (workspace: EffectWorkspace): (scope: ScopeOptions) => boolean;
+  (scope: ScopeOptions, workspace: EffectWorkspace): boolean;
+} = Function.dual(
+  2,
+  (scope: ScopeOptions, workspace: EffectWorkspace): boolean =>
     (scope.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS).includes(workspace.kind) ||
     workspace.kind === "vendor" ||
-    (workspace.kind === "platform" && !(scope.hosts ?? []).includes(workspace.name))
-  );
-}
+    (workspace.kind === "platform" && !(scope.hosts ?? []).includes(workspace.name)),
+);
 
 export function clearScopeCache(): void {
   canonicalDirs.clear();
@@ -249,7 +275,7 @@ function awaited(node: AstNode | null | undefined): AstNode | undefined {
 }
 
 function loadedNames(node: AstNode, exported: boolean): ReadonlyArray<LoadedName> {
-  return (node.specifiers ?? []).flatMap((specifier) => {
+  return Array.flatMap(node.specifiers ?? [], (specifier) => {
     if (specifier === null || specifier.importKind === "type" || specifier.exportKind === "type") {
       return [];
     }
@@ -271,7 +297,7 @@ function loadedNames(node: AstNode, exported: boolean): ReadonlyArray<LoadedName
 }
 
 function destructuredNames(pattern: AstNode): ReadonlyArray<LoadedName> | undefined {
-  const properties = (pattern.properties ?? []).flatMap((property) =>
+  const properties = Array.flatMap(pattern.properties ?? [], (property) =>
     property === null
       ? []
       : [
@@ -285,7 +311,8 @@ function destructuredNames(pattern: AstNode): ReadonlyArray<LoadedName> | undefi
           },
         ],
   );
-  return pattern.type === "ObjectPattern" && properties.every(({ name }) => name !== undefined)
+  return pattern.type === "ObjectPattern" &&
+    Array.every(properties, ({ name }) => name !== undefined)
     ? properties
     : undefined;
 }

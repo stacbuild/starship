@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { realPathOf } from "@tanstack/oracles/oracle-gaps/paths.mjs";
 import { typecheckOracleFiles } from "@tanstack/oracles/oracle-gaps/typecheck.mjs";
 import type {
@@ -9,7 +10,7 @@ import { typescript } from "./syntax-nodes.ts";
 import type { TypeProblem, TypeProject } from "./type-errors.ts";
 
 const diagnosticsOf = (errors: ReadonlyArray<TypeProblem>): ReadonlyArray<Diagnostic> =>
-  errors.map(({ code, message }, start) => ({
+  Array.map(errors, ({ code, message }, start) => ({
     category: typescript.DiagnosticCategory.Error,
     code,
     start,
@@ -44,7 +45,7 @@ const reportOn = (
         return {
           getSourceFile: (name) => {
             const real = realPathOf(name);
-            const own = errors.filter((error) => realPathOf(error.file) === real);
+            const own = Array.filter(errors, (error) => realPathOf(error.file) === real);
             const file: CheckedFile = {
               getLineAndCharacterOfPosition: (index) => ({
                 line: (own[index]?.line ?? 1) - 1,
@@ -66,19 +67,24 @@ const reportOn = (
   );
   return {
     report,
-    projects: Array.from(projects, ([path, files]) => ({ config: realPathOf(path), files })),
+    projects: globalThis.Array.from(projects, ([path, files]) => ({
+      config: realPathOf(path),
+      files,
+    })),
   };
 };
 
-export const planTypecheck = (
-  pkg: string,
-  oracleFiles: ReadonlyArray<string>,
-  config: string | undefined,
-): Typecheck => {
-  const { projects, report } = reportOn(pkg, oracleFiles, config, []);
-  return {
-    projects,
-    reportWith: (errors) =>
-      errors.length === 0 ? report : reportOn(pkg, oracleFiles, config, errors).report,
-  };
-};
+export const planTypecheck: {
+  (oracleFiles: ReadonlyArray<string>, config: string | undefined): (pkg: string) => Typecheck;
+  (pkg: string, oracleFiles: ReadonlyArray<string>, config: string | undefined): Typecheck;
+} = Function.dual(
+  3,
+  (pkg: string, oracleFiles: ReadonlyArray<string>, config: string | undefined): Typecheck => {
+    const { projects, report } = reportOn(pkg, oracleFiles, config, []);
+    return {
+      projects,
+      reportWith: (errors) =>
+        errors.length === 0 ? report : reportOn(pkg, oracleFiles, config, errors).report,
+    };
+  },
+);

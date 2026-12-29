@@ -1,3 +1,4 @@
+import { Array, Record, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { SinceFinding } from "./since-findings.ts";
 import { labelFindings } from "./since-findings.ts";
@@ -20,12 +21,14 @@ const lintAt = (file: string, line: number, message = "Unexpected console"): Sin
 });
 
 const linesWith = (files: Files, needle: string): ReadonlyArray<SinceFinding> =>
-  Object.entries(files).flatMap(([file, text]) =>
-    text.split("\n").flatMap((line, at) => (line.includes(needle) ? [lintAt(file, at + 1)] : [])),
+  Array.flatMap(Record.toEntries(files), ([file, text]) =>
+    Array.flatMap(String.split(text, "\n"), (line, at) =>
+      String.includes(needle)(line) ? [lintAt(file, at + 1)] : [],
+    ),
   );
 
 const places = (found: ReadonlyArray<SinceFinding>): ReadonlyArray<string> =>
-  found.map(({ file, line }) => `${file}:${line}`);
+  Array.map(found, ({ file, line }) => `${file}:${line}`);
 
 const messageAt = (message: string): SinceFinding => lintAt("a.ts", 1, message);
 

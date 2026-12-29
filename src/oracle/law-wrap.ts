@@ -1,11 +1,15 @@
+import { Array, Function, String } from "effect";
 export const BULLET = "- ";
 
 const BULLET_CONTINUATION = "  ";
 
-export function wrapWords(text: string, width: number): ReadonlyArray<string> {
+export const wrapWords: {
+  (width: number): (text: string) => ReadonlyArray<string>;
+  (text: string, width: number): ReadonlyArray<string>;
+} = Function.dual(2, (text: string, width: number): ReadonlyArray<string> => {
   const lines: Array<string> = [];
   let current = "";
-  for (const word of text.split(" ")) {
+  for (const word of String.split(text, " ")) {
     if (current.length === 0) {
       current = word;
     } else if (current.length + 1 + word.length <= width) {
@@ -19,17 +23,21 @@ export function wrapWords(text: string, width: number): ReadonlyArray<string> {
     lines.push(current);
   }
   return lines;
-}
+});
 
-export function wrapLawText(text: string, width: number): ReadonlyArray<string> {
-  return text.split("\n").flatMap((line) => {
+export const wrapLawText: {
+  (width: number): (text: string) => ReadonlyArray<string>;
+  (text: string, width: number): ReadonlyArray<string>;
+} = Function.dual(2, (text: string, width: number): ReadonlyArray<string> =>
+  Array.flatMap(String.split(text, "\n"), (line) => {
     if (line.length === 0) {
       return [""];
     }
-    return line.startsWith(BULLET)
-      ? wrapWords(line.slice(BULLET.length), width - BULLET.length).map(
+    return String.startsWith(BULLET)(line)
+      ? Array.map(
+          wrapWords(String.slice(BULLET.length)(line), width - BULLET.length),
           (part, index) => `${index === 0 ? BULLET : BULLET_CONTINUATION}${part}`,
         )
       : wrapWords(line, width);
-  });
-}
+  }),
+);

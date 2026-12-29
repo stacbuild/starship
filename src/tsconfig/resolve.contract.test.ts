@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ afterEach(() => {
 function makeRepo(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-tsconfig-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -23,7 +24,8 @@ function makeRepo(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-const json = (value: unknown): string => JSON.stringify(value);
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 describe("resolveTsconfig", () => {
   test("merges an extends chain child over parent, replaces arrays, and names the file that set each key", () => {
@@ -105,15 +107,18 @@ describe("resolveTsconfig", () => {
 
   test("reads comments and trailing commas as JSONC", () => {
     const repo = makeRepo({
-      "tsconfig.json": [
-        "{",
-        "  // the floor",
-        '  "compilerOptions": {',
-        "    /* every flag */",
-        '    "strict": true,',
-        "  },",
-        "}",
-      ].join("\n"),
+      "tsconfig.json": Array.join(
+        [
+          "{",
+          "  // the floor",
+          '  "compilerOptions": {',
+          "    /* every flag */",
+          '    "strict": true,',
+          "  },",
+          "}",
+        ],
+        "\n",
+      ),
     });
 
     expect(resolveTsconfig(repo, "tsconfig.json")).toMatchObject({ options: { strict: true } });
@@ -167,6 +172,62 @@ describe("resolveTsconfig", () => {
     });
     expect(resolveTsconfig(repo, "apps/api/tsconfig.json")).toMatchObject({
       paths: { base: "apps/api/lib", mappings: { "~/*": ["./src/*"] } },
+    });
+  });
+
+  test("merges @effect/language-service plugin options, diagnosticSeverity, and overrides across extends", () => {
+    const repo = makeRepo({
+      "base.json": json({
+        compilerOptions: {
+          plugins: [
+            {
+              name: "@effect/language-service",
+              ignoreEffectSuggestionsInTscExitCode: false,
+              diagnosticSeverity: { floatingEffect: "error", asyncFunction: "error" },
+              overrides: [{ include: ["a.ts"], options: { effectFn: ["span"] } }],
+            },
+          ],
+        },
+      }),
+      "child/tsconfig.json": json({
+        extends: "../base.json",
+        compilerOptions: {
+          plugins: [
+            {
+              name: "@effect/language-service",
+              diagnosticSeverity: { globalDate: "error" },
+              overrides: [{ include: ["b.ts"], options: { pipeableMinArgCount: 3 } }],
+            },
+          ],
+        },
+      }),
+      "cleared/tsconfig.json": json({
+        extends: "../base.json",
+        compilerOptions: { plugins: [{ name: "other" }] },
+      }),
+    });
+
+    expect(resolveTsconfig(repo, "child/tsconfig.json")).toMatchObject({
+      options: {
+        plugins: [
+          {
+            name: "@effect/language-service",
+            ignoreEffectSuggestionsInTscExitCode: false,
+            diagnosticSeverity: {
+              floatingEffect: "error",
+              asyncFunction: "error",
+              globalDate: "error",
+            },
+            overrides: [
+              { include: ["a.ts"], options: { effectFn: ["span"] } },
+              { include: ["b.ts"], options: { pipeableMinArgCount: 3 } },
+            ],
+          },
+        ],
+      },
+    });
+    expect(resolveTsconfig(repo, "cleared/tsconfig.json")).toMatchObject({
+      options: { plugins: [{ name: "other" }] },
     });
   });
 });

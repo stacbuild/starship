@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { Option, Predicate, Result, Schema } from "effect";
+import { Array, Function, Option, Order, Predicate, Record, Result, Schema, String } from "effect";
 
 export const DependencyField = Schema.Literals([
   "dependencies",
@@ -80,16 +80,24 @@ export type Discovery = {
   readonly problems: ReadonlyArray<DiscoveryProblem>;
 };
 
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
 function readJson(path: string): Result.Result<unknown, string> {
   try {
-    return Result.succeed(JSON.parse(readFileSync(path, "utf8")));
+    return Result.succeed(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(readFileSync(path, "utf8")).pipe(
+        Result.getOrThrow,
+      ),
+    );
   } catch (error) {
-    return Result.fail(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+    return Result.fail(
+      `invalid JSON: ${error instanceof Error ? error.message : globalThis.String(error)}`,
+    );
   }
 }
 
 function normalizePattern(pattern: string): string {
-  return pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  return String.replace(/\/+$/, "")(String.replace(/^\.\//, "")(String.trim(pattern)));
 }
 
 function patternsOf(workspaces: typeof RootPackageJson.Type.workspaces): ReadonlyArray<string> {
@@ -103,8 +111,8 @@ function matchPackageJsons(root: string, pattern: string): ReadonlyArray<string>
   const glob = new Bun.Glob(`${pattern}/package.json`);
   const matches: Array<string> = [];
   for (const file of glob.scanSync({ cwd: root, onlyFiles: true, followSymlinks: true })) {
-    const rel = file.replaceAll("\\", "/");
-    if (!rel.split("/").includes("node_modules") && rel !== "package.json") {
+    const rel = String.replaceAll("\\", "/")(file);
+    if (!String.split(rel, "/").includes("node_modules") && rel !== "package.json") {
       matches.push(rel);
     }
   }
@@ -128,9 +136,9 @@ function targetFiles(value: unknown): ReadonlyArray<string> {
   }
   if (Array.isArray(value)) {
     const items: ReadonlyArray<unknown> = value;
-    return items.flatMap(targetFiles);
+    return Array.flatMap(items, targetFiles);
   }
-  return Predicate.isObject(value) ? Object.values(value).flatMap(targetFiles) : [];
+  return Predicate.isObject(value) ? Array.flatMap(Record.values(value), targetFiles) : [];
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -138,20 +146,20 @@ function stringOf(value: unknown): string | undefined {
 }
 
 function stringEntries(value: unknown): ReadonlyArray<readonly [string, unknown]> {
-  return Predicate.isObject(value) && !Array.isArray(value) ? Object.entries(value) : [];
+  return Predicate.isObject(value) && !Array.isArray(value) ? Record.toEntries(value) : [];
 }
 
 function importsOf(imports: unknown): ReadonlyMap<string, ReadonlyArray<string>> {
   return new Map(
-    stringEntries(imports).flatMap(([key, value]) =>
-      key.startsWith("#") ? [[key, targetFiles(value)] as const] : [],
+    Array.flatMap(stringEntries(imports), ([key, value]) =>
+      String.startsWith("#")(key) ? [[key, targetFiles(value)] as const] : [],
     ),
   );
 }
 
 function scriptsOf(scripts: unknown): ReadonlyMap<string, string> {
   return new Map(
-    stringEntries(scripts).flatMap(([key, value]) =>
+    Array.flatMap(stringEntries(scripts), ([key, value]) =>
       Predicate.isString(value) ? [[key, value] as const] : [],
     ),
   );
@@ -168,66 +176,71 @@ function exportsOf(exports: unknown): ReadonlyMap<string, ExportTarget> {
   return Option.match(Schema.decodeUnknownOption(SubpathExports)(exports), {
     onNone: () => new Map([[".", exportTargetOf(exports)]]),
     onSome: (map) => {
-      const entries = Object.entries(map);
+      const entries = Record.toEntries(map);
       if (entries.length === 0) {
         return new Map();
       }
-      const subpaths = entries.filter(([key]) => key.startsWith("."));
+      const subpaths = Array.filter(entries, ([key]) => String.startsWith(".")(key));
       return subpaths.length > 0
-        ? new Map(subpaths.map(([key, value]) => [key, exportTargetOf(value)]))
+        ? new Map(Array.map(subpaths, ([key, value]) => [key, exportTargetOf(value)]))
         : new Map([[".", exportTargetOf(exports)]]);
     },
   });
 }
 
 function patternKeyCompare(a: string, b: string): number {
-  const baseA = a.indexOf("*") + 1;
-  const baseB = b.indexOf("*") + 1;
+  const baseA = Option.getOrElse(String.indexOf("*")(a), () => -1) + 1;
+  const baseB = Option.getOrElse(String.indexOf("*")(b), () => -1) + 1;
   if (baseA !== baseB) {
     return baseB - baseA;
   }
   return b.length - a.length;
 }
 
-export function exportTarget(
-  exports: ReadonlyMap<string, ExportTarget>,
-  subpath: string,
-): ExportTarget | undefined {
-  if (exports.has(subpath)) {
-    return exports.get(subpath);
-  }
-  let best: string | undefined;
-  for (const key of exports.keys()) {
-    const star = key.indexOf("*");
-    if (star === -1 || key.indexOf("*", star + 1) !== -1) {
-      continue;
+export const exportTarget: {
+  (subpath: string): (exports: ReadonlyMap<string, ExportTarget>) => ExportTarget | undefined;
+  (exports: ReadonlyMap<string, ExportTarget>, subpath: string): ExportTarget | undefined;
+} = Function.dual(
+  2,
+  (exports: ReadonlyMap<string, ExportTarget>, subpath: string): ExportTarget | undefined => {
+    if (exports.has(subpath)) {
+      return exports.get(subpath);
     }
-    const prefix = key.slice(0, star);
-    const suffix = key.slice(star + 1);
-    if (
-      subpath.length >= key.length &&
-      subpath.startsWith(prefix) &&
-      subpath.endsWith(suffix) &&
-      (best === undefined || patternKeyCompare(key, best) < 0)
-    ) {
-      best = key;
+    let best: string | undefined;
+    for (const key of exports.keys()) {
+      const star = Option.getOrElse(String.indexOf("*")(key), () => -1);
+      if (star === -1 || String.includes("*")(String.slice(star + 1)(key))) {
+        continue;
+      }
+      const prefix = String.slice(0, star)(key);
+      const suffix = String.slice(star + 1)(key);
+      if (
+        subpath.length >= key.length &&
+        String.startsWith(prefix)(subpath) &&
+        String.endsWith(suffix)(subpath) &&
+        (best === undefined || patternKeyCompare(key, best) < 0)
+      ) {
+        best = key;
+      }
     }
-  }
-  return best === undefined ? undefined : exports.get(best);
-}
+    return best === undefined ? undefined : exports.get(best);
+  },
+);
 
-export function exportsSubpath(
-  exports: ReadonlyMap<string, ExportTarget>,
-  subpath: string,
-): boolean {
-  return exportTarget(exports, subpath)?.kind === "files";
-}
+export const exportsSubpath: {
+  (subpath: string): (exports: ReadonlyMap<string, ExportTarget>) => boolean;
+  (exports: ReadonlyMap<string, ExportTarget>, subpath: string): boolean;
+} = Function.dual(
+  2,
+  (exports: ReadonlyMap<string, ExportTarget>, subpath: string): boolean =>
+    exportTarget(exports, subpath)?.kind === "files",
+);
 
 function declaredDependencies(
   manifest: typeof WorkspacePackageJson.Type,
 ): ReadonlyArray<DeclaredDependency> {
-  return DEPENDENCY_FIELDS.flatMap((field) =>
-    Object.entries(manifest[field] ?? {}).map(([name, spec]) => ({ name, spec, field })),
+  return Array.flatMap(DEPENDENCY_FIELDS, (field) =>
+    Array.map(Record.toEntries(manifest[field] ?? {}), ([name, spec]) => ({ name, spec, field })),
   );
 }
 
@@ -337,8 +350,8 @@ export function discoverWorkspaces(root: string): Discovery {
   const excludes: Array<Bun.Glob> = [];
   for (const raw of patternsOf(rootDecoded.success.workspaces)) {
     const pattern = normalizePattern(raw);
-    if (pattern.startsWith("!")) {
-      const negated = normalizePattern(pattern.slice(1));
+    if (String.startsWith("!")(pattern)) {
+      const negated = normalizePattern(String.slice(1)(pattern));
       if (negated.length > 0) {
         excludes.push(new Bun.Glob(negated), new Bun.Glob(`${negated}/**`));
       }
@@ -351,39 +364,48 @@ export function discoverWorkspaces(root: string): Discovery {
   const candidates = new Set<string>();
   for (const pattern of includes) {
     for (const file of matchPackageJsons(root, pattern)) {
-      if (!excludes.some((glob) => glob.match(dirname(file)))) {
+      if (!Array.some(excludes, (glob) => glob.match(dirname(file)))) {
         candidates.add(file);
       }
     }
   }
 
-  const located = [...candidates].flatMap((packageJson) => {
+  const located = Array.flatMap([...candidates], (packageJson) => {
     const canonicalDir = canonicalPath(join(root, dirname(packageJson)));
     if (canonicalDir === undefined || canonicalDir === rootCanonical) {
       return [];
     }
     const direct =
-      relative(rootCanonical, canonicalDir).replaceAll("\\", "/") === dirname(packageJson);
+      String.replaceAll("\\", "/")(relative(rootCanonical, canonicalDir)) === dirname(packageJson);
     return [{ packageJson, canonicalDir, direct }];
   });
+  type LocatedCandidate = {
+    readonly packageJson: string;
+    readonly canonicalDir: string;
+    readonly direct: boolean;
+  };
   const byCanonical = new Map<string, { readonly packageJson: string; readonly direct: boolean }>();
-  for (const candidate of located.toSorted(
-    (a, b) => Number(b.direct) - Number(a.direct) || a.packageJson.localeCompare(b.packageJson),
-  )) {
+  const locatedOrder = Order.combine(
+    Order.mapInput(Order.Boolean, (candidate: LocatedCandidate) => !candidate.direct),
+    Order.mapInput(localeOrder, (candidate: LocatedCandidate) => candidate.packageJson),
+  );
+  for (const candidate of Array.sort(located, locatedOrder)) {
     if (!byCanonical.has(candidate.canonicalDir)) {
       byCanonical.set(candidate.canonicalDir, candidate);
     }
   }
-  const packageJsons = [...byCanonical].map(([canonicalDir, { packageJson }]) => ({
+  const packageJsons = Array.map([...byCanonical], ([canonicalDir, { packageJson }]) => ({
     packageJson,
     canonicalDir,
   }));
 
   const workspaces: Array<DiscoveredWorkspace> = [];
   const problems: Array<DiscoveryProblem> = [];
-  for (const { packageJson, canonicalDir } of packageJsons.toSorted((a, b) =>
-    a.packageJson.localeCompare(b.packageJson),
-  )) {
+  const packageJsonOrder = Order.mapInput(
+    localeOrder,
+    (entry: { readonly packageJson: string }) => entry.packageJson,
+  );
+  for (const { packageJson, canonicalDir } of Array.sort(packageJsons, packageJsonOrder)) {
     const read = readWorkspace(root, packageJson, canonicalDir);
     problems.push(...read.problems);
     if (read.workspace !== undefined) {

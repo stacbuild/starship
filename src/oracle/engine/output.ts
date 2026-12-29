@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 type Finished = () => void;
 
 let written: Array<string> = [];
@@ -18,8 +19,11 @@ const ignore = (): void => undefined;
 const originalConsole = globalThis.console;
 
 const quietConsole = (): Console => {
-  const methods = Object.keys(originalConsole).filter((name) => /^[a-z]/.test(name));
-  return { ...originalConsole, ...Object.fromEntries(methods.map((name) => [name, ignore])) };
+  const methods = Array.filter(Record.keys(originalConsole), (name) => /^[a-z]/.test(name));
+  return {
+    ...originalConsole,
+    ...Record.fromEntries(Array.map(methods, (name) => [name, ignore])),
+  };
 };
 
 export const captureOutput = (): void => {
@@ -29,4 +33,4 @@ export const captureOutput = (): void => {
   globalThis.console = quietConsole();
 };
 
-export const capturedOutput = (): string => written.join("");
+export const capturedOutput = (): string => Array.join(written, "");

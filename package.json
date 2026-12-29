@@ -51,6 +51,7 @@
     "./effect/plugin": "./src/effect/plugin.ts",
     "./effect/tsconfig.json": "./tsconfig/effect.json",
     "./effect/tsconfig.base.json": "./tsconfig/effect.base.json",
+    "./effect/tsconfig.hybrid.json": "./tsconfig/effect.hybrid.json",
     "./tsconfig.json": "./tsconfig/strict.json",
     "./tsconfig.base.json": "./tsconfig/strict.base.json",
     "./oracle": "./src/oracle/index.ts",

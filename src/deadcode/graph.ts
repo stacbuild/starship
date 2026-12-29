@@ -1,3 +1,4 @@
+import { Array, Function, Option } from "effect";
 export const ALL_NAMES = "*";
 
 export type GraphReexport = {
@@ -48,8 +49,8 @@ function targetsOf(module: GraphModule | undefined): ReadonlyArray<string> {
   return module === undefined
     ? []
     : [
-        ...module.edges.flatMap((edge) => edge.files),
-        ...module.exports.flatMap((entry) => entry.from?.files ?? []),
+        ...Array.flatMap(module.edges, (edge) => edge.files),
+        ...Array.flatMap(module.exports, (entry) => entry.from?.files ?? []),
         ...module.stars.flat(),
       ];
 }
@@ -58,7 +59,7 @@ function reach(
   modules: ReadonlyMap<string, GraphModule>,
   entries: ReadonlyArray<GraphEntry>,
 ): ReadonlySet<string> {
-  const reached = new Set(entries.map((entry) => entry.file));
+  const reached = new Set(Array.map(entries, (entry) => entry.file));
   for (const file of reached) {
     for (const target of targetsOf(modules.get(file))) {
       reached.add(target);
@@ -109,7 +110,9 @@ function usage(
       }
       return;
     }
-    const declared = module.exports.find((entry) => entry.name === name);
+    const declared = Option.getOrUndefined(
+      Array.findFirst(module.exports, (entry) => entry.name === name),
+    );
     if (declared?.from !== undefined) {
       for (const target of declared.from.files) {
         use(target, declared.from.name);
@@ -139,25 +142,38 @@ function usage(
   return used;
 }
 
-export function findDeadCode(
-  modules: ReadonlyArray<GraphModule>,
-  entries: ReadonlyArray<GraphEntry>,
-  options: DeadCodeGraphOptions,
-): DeadCodeGraph {
-  const byFile = new Map(modules.map((module) => [module.file, module]));
-  const reached = reach(byFile, entries);
-  const used = usage(byFile, entries, reached);
-  const reportable = modules.filter((module) => module.reportable);
-  return {
-    dead: reportable.flatMap((module) => (reached.has(module.file) ? [] : [module.file])),
-    unused: reportable.flatMap((module) =>
-      !reached.has(module.file)
-        ? []
-        : module.exports.flatMap((entry) =>
-            (options.types || !entry.type) && used.get(module.file)?.has(entry.name) !== true
-              ? [{ file: module.file, name: entry.name, type: entry.type }]
-              : [],
-          ),
-    ),
-  };
-}
+export const findDeadCode: {
+  (
+    entries: ReadonlyArray<GraphEntry>,
+    options: DeadCodeGraphOptions,
+  ): (modules: ReadonlyArray<GraphModule>) => DeadCodeGraph;
+  (
+    modules: ReadonlyArray<GraphModule>,
+    entries: ReadonlyArray<GraphEntry>,
+    options: DeadCodeGraphOptions,
+  ): DeadCodeGraph;
+} = Function.dual(
+  3,
+  (
+    modules: ReadonlyArray<GraphModule>,
+    entries: ReadonlyArray<GraphEntry>,
+    options: DeadCodeGraphOptions,
+  ): DeadCodeGraph => {
+    const byFile = new Map(Array.map(modules, (module) => [module.file, module]));
+    const reached = reach(byFile, entries);
+    const used = usage(byFile, entries, reached);
+    const reportable = Array.filter(modules, (module) => module.reportable);
+    return {
+      dead: Array.flatMap(reportable, (module) => (reached.has(module.file) ? [] : [module.file])),
+      unused: Array.flatMap(reportable, (module) =>
+        !reached.has(module.file)
+          ? []
+          : Array.flatMap(module.exports, (entry) =>
+              (options.types || !entry.type) && used.get(module.file)?.has(entry.name) !== true
+                ? [{ file: module.file, name: entry.name, type: entry.type }]
+                : [],
+            ),
+      ),
+    };
+  },
+);

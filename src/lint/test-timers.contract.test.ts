@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 import { describe, expect, test } from "bun:test";
 import {
   baseConfig,
@@ -26,7 +27,7 @@ const files = (sources: Readonly<Record<string, string>>) => ({
 });
 
 const once = (sources: Readonly<Record<string, string>>): Readonly<Record<string, number>> =>
-  Object.fromEntries(Object.keys(sources).map((name) => [name, 1]));
+  Record.fromEntries(Array.map(Record.keys(sources), (name) => [name, 1]));
 
 describe("no-real-timers-in-tests on the live clock", () => {
   const live = {

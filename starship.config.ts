@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { Starship } from "@stacbuild/starship";
 
 const CORE = "core";
@@ -66,7 +67,7 @@ export default Starship.define({
       strict: [
         {
           packages: ["@stacbuild/starship"],
-          exclude: ["src/cli", ...LIBRARIES.map((name) => `src/${name}`)],
+          exclude: ["src/cli", ...Array.map(LIBRARIES, (name) => `src/${name}`)],
         },
       ],
     }),

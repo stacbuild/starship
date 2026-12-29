@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Result, Schema, String } from "effect";
 
 type Entry = {
   readonly key: string;
@@ -16,15 +16,20 @@ const API = "/_apis/artifactcache";
 
 const Reservation = Schema.Struct({ key: Schema.String, version: Schema.String });
 
-const reservationIn = Schema.decodeUnknownSync(Reservation);
+const decodeReservation = Schema.decodeUnknownResult(Reservation);
+
+const reservationIn = (input: unknown) => Result.getOrThrow(decodeReservation(input));
 
 export const startCacheService = (): CacheService => {
   const entries = new Map<number, Entry>();
 
   const find = (keys: ReadonlyArray<string>, version: string): number | undefined => {
-    const newestFirst = [...entries.entries()].toReversed();
-    const matches = keys.flatMap((key) =>
-      newestFirst.filter(([, entry]) => entry.version === version && entry.key.startsWith(key)),
+    const newestFirst = Array.reverse([...entries.entries()]);
+    const matches = Array.flatMap(keys, (key) =>
+      Array.filter(
+        newestFirst,
+        ([, entry]) => entry.version === version && String.startsWith(key)(entry.key),
+      ),
     );
     return matches[0]?.[0];
   };
@@ -35,7 +40,7 @@ export const startCacheService = (): CacheService => {
       [`${API}/cache`]: (request) => {
         const { origin, searchParams } = new URL(request.url);
         const id = find(
-          (searchParams.get("keys") ?? "").split(","),
+          String.split(searchParams.get("keys") ?? "", ","),
           searchParams.get("version") ?? "",
         );
         return id === undefined
@@ -63,7 +68,7 @@ export const startCacheService = (): CacheService => {
   });
   return {
     url: server.url.href,
-    keys: () => [...entries.values()].map(({ key }) => key),
+    keys: () => Array.map([...entries.values()], ({ key }) => key),
     stop: () => server.stop(true),
   };
 };

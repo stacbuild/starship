@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { Option, Predicate, Result, Schema } from "effect";
+import { Array, Function, Option, Predicate, Record, Result, Schema, String } from "effect";
 
 export type TsconfigValue = Schema.Json;
 
@@ -24,12 +24,14 @@ export type TsconfigResolution = ResolvedChain | UnresolvedChain;
 
 export type TsconfigResolver = (file: string) => TsconfigResolution;
 
+type JsonObject = Readonly<Record<string, Schema.Json>>;
+
 const TsconfigFile = Schema.Struct({
   extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   compilerOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-  files: Schema.optionalKey(Schema.Array(Schema.String)),
-  include: Schema.optionalKey(Schema.Array(Schema.String)),
-  references: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String }))),
+  files: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  references: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
 });
 
 type TsconfigFile = typeof TsconfigFile.Type;
@@ -45,8 +47,79 @@ const decodeFile = Schema.decodeUnknownResult(TsconfigFile);
 
 const decodeMappings = Schema.decodeUnknownOption(PathMappings);
 
+const isJsonObject = (value: Schema.Json | undefined): value is JsonObject =>
+  Predicate.isObject(value);
+
+const isJsonArray = (value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> =>
+  Array.isArray(value);
+
+const isEffectPlugin = (value: Schema.Json): value is JsonObject =>
+  isJsonObject(value) && value.name === "@effect/language-service";
+
+function mergeJsonObjects(parent: JsonObject, child: JsonObject): Record<string, Schema.Json> {
+  return Record.fromEntries([...Record.toEntries(parent), ...Record.toEntries(child)]);
+}
+
+function mergeEffectPlugin(parent: JsonObject, child: JsonObject): JsonObject {
+  const parentSev = parent.diagnosticSeverity;
+  const childSev = child.diagnosticSeverity;
+  const diagnosticSeverity =
+    childSev === undefined
+      ? parentSev
+      : isJsonObject(parentSev) && isJsonObject(childSev)
+        ? mergeJsonObjects(parentSev, childSev)
+        : childSev;
+  const parentOverrides = parent.overrides;
+  const childOverrides = child.overrides;
+  const overrides =
+    childOverrides === undefined
+      ? parentOverrides
+      : isJsonArray(parentOverrides) && isJsonArray(childOverrides)
+        ? [...parentOverrides, ...childOverrides]
+        : childOverrides;
+  const merged = mergeJsonObjects(parent, child);
+  if (diagnosticSeverity !== undefined) {
+    merged.diagnosticSeverity = diagnosticSeverity;
+  }
+  if (overrides !== undefined) {
+    merged.overrides = overrides;
+  }
+  return merged;
+}
+
+function mergePlugins(parent: TsconfigValue | undefined, child: TsconfigValue): TsconfigValue {
+  if (!isJsonArray(parent) || !isJsonArray(child)) {
+    return child;
+  }
+  const parentEffect = Array.findFirst(parent, isEffectPlugin);
+  if (Option.isNone(parentEffect)) {
+    return child;
+  }
+  return Array.map(child, (entry) =>
+    isEffectPlugin(entry) ? mergeEffectPlugin(parentEffect.value, entry) : entry,
+  );
+}
+
+function mergeCompilerOptions(
+  records: ReadonlyArray<Readonly<Record<string, TsconfigValue>>>,
+): Record<string, TsconfigValue> {
+  const out: Record<string, TsconfigValue> = {};
+  for (const record of records) {
+    for (const [key, value] of Record.toEntries(record)) {
+      out[key] = key === "plugins" ? mergePlugins(out.plugins, value) : value;
+    }
+  }
+  return out;
+}
+
+function mergedOrigins(
+  records: ReadonlyArray<Readonly<Record<string, string>>>,
+): Record<string, string> {
+  return Record.fromEntries(Array.flatMap(records, (record) => Record.toEntries(record)));
+}
+
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof Error ? error.message : `${error}`;
 }
 
 function isFile(path: string): boolean {
@@ -69,9 +142,9 @@ function resolvePackage(spec: string, dir: string): string | undefined {
 }
 
 function locate(spec: string, dir: string): string | undefined {
-  if (spec.startsWith(".") || isAbsolute(spec)) {
+  if (String.startsWith(".")(spec) || isAbsolute(spec)) {
     const path = resolve(dir, spec);
-    return [path, `${path}.json`].find(isFile);
+    return Option.getOrUndefined(Array.findFirst([path, `${path}.json`], isFile));
   }
   return resolvePackage(spec, dir);
 }
@@ -90,15 +163,11 @@ function parseFile(path: string, shown: string): Result.Result<TsconfigFile, str
   }
 }
 
-function merged<V>(records: ReadonlyArray<Readonly<Record<string, V>>>): Record<string, V> {
-  return Object.fromEntries(records.flatMap((record) => Object.entries(record)));
-}
-
 export function tsconfigResolver(root: string): TsconfigResolver {
   const parsed = new Map<string, Result.Result<TsconfigFile, string>>();
   const display = (path: string): string => {
-    const rel = relative(root, path).replaceAll("\\", "/");
-    return rel === "" ? "." : rel.startsWith("..") || isAbsolute(rel) ? path : rel;
+    const rel = String.replaceAll("\\", "/")(relative(root, path));
+    return rel === "" ? "." : String.startsWith("..")(rel) || isAbsolute(rel) ? path : rel;
   };
 
   const read = (path: string): Result.Result<TsconfigFile, string> => {
@@ -108,9 +177,13 @@ export function tsconfigResolver(root: string): TsconfigResolver {
   };
 
   const chainOf = (path: string, stack: ReadonlyArray<string>): Result.Result<Chain, string> => {
-    if (stack.includes(path)) {
+    if (Array.contains(stack, path)) {
+      const start = Option.getOrElse(
+        Array.findFirstIndex(stack, (item) => item === path),
+        () => 0,
+      );
       return Result.fail(
-        `extends cycle: ${[...stack.slice(stack.indexOf(path)), path].map(display).join(" -> ")}`,
+        `extends cycle: ${Array.join(Array.map([...Array.drop(stack, start), path], display), " -> ")}`,
       );
     }
     const file = read(path);
@@ -133,10 +206,10 @@ export function tsconfigResolver(root: string): TsconfigResolver {
     }
     const own = file.success.compilerOptions ?? {};
     return Result.succeed({
-      options: merged([...parents.map((parent) => parent.options), own]),
-      origins: merged([
-        ...parents.map((parent) => parent.origins),
-        Object.fromEntries(Object.keys(own).map((key) => [key, path])),
+      options: mergeCompilerOptions([...Array.map(parents, (parent) => parent.options), own]),
+      origins: mergedOrigins([
+        ...Array.map(parents, (parent) => parent.origins),
+        Record.fromEntries(Array.map(Record.keys(own), (key): [string, string] => [key, path])),
       ]),
     });
   };
@@ -172,19 +245,25 @@ export function tsconfigResolver(root: string): TsconfigResolver {
     return {
       file,
       options: chain.success.options,
-      origins: Object.fromEntries(
-        Object.entries(chain.success.origins).map(([key, origin]) => [key, display(origin)]),
+      origins: Record.fromEntries(
+        Array.map(Record.toEntries(chain.success.origins), ([key, origin]): [string, string] => [
+          key,
+          display(origin),
+        ]),
       ),
       paths: pathsOf(chain.success),
       isSolution,
       references:
         own !== undefined && Result.isSuccess(own)
-          ? (own.success.references ?? []).map(({ path }) => path)
+          ? Array.map(own.success.references ?? [], ({ path }) => path)
           : [],
     };
   };
 }
 
-export function resolveTsconfig(root: string, file: string): TsconfigResolution {
-  return tsconfigResolver(root)(file);
-}
+export const resolveTsconfig: {
+  (file: string): (root: string) => TsconfigResolution;
+  (root: string, file: string): TsconfigResolution;
+} = Function.dual(2, (root: string, file: string): TsconfigResolution =>
+  tsconfigResolver(root)(file),
+);

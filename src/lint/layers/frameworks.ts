@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import type { FrameworkException, StarshipKind } from "../../core/index.ts";
 import type { RuleEntry, RuleOptionValue } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
@@ -42,23 +43,34 @@ const frameworkBan = (exceptions: ReadonlyArray<FrameworkException>): RuleOption
   packages: [...UI_FRAMEWORK_PACKAGES, ...HTTP_FRAMEWORK_PACKAGES],
   from: [{ kind: [...FRAMEWORK_FREE_KINDS] }],
   why: FRAMEWORK_WHY,
-  except: exceptions.map(({ packages, from }) => ({
+  except: Array.map(exceptions, ({ packages, from }) => ({
     packages: [...packages],
     from: [selectorOption(from)],
   })),
 });
 
-export function externalImportsRule(
-  bans: ReadonlyArray<ExternalImportBan>,
-  exceptions: ReadonlyArray<FrameworkException>,
-  scope: RuleScope,
-): RuleEntry {
-  return [
+export const externalImportsRule: {
+  (
+    exceptions: ReadonlyArray<FrameworkException>,
+    scope: RuleScope,
+  ): (bans: ReadonlyArray<ExternalImportBan>) => RuleEntry;
+  (
+    bans: ReadonlyArray<ExternalImportBan>,
+    exceptions: ReadonlyArray<FrameworkException>,
+    scope: RuleScope,
+  ): RuleEntry;
+} = Function.dual(
+  3,
+  (
+    bans: ReadonlyArray<ExternalImportBan>,
+    exceptions: ReadonlyArray<FrameworkException>,
+    scope: RuleScope,
+  ): RuleEntry => [
     "error",
     {
       ...scope,
       bans: [
-        ...bans.map((ban) =>
+        ...Array.map(bans, (ban) =>
           definedFields({
             packages: [...ban.packages],
             from: [selectorOption(ban.from)],
@@ -69,5 +81,5 @@ export function externalImportsRule(
         frameworkBan(exceptions),
       ],
     },
-  ];
-}
+  ],
+);

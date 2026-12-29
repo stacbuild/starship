@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Array, Result, Schema, String } from "effect";
 import { checkoutBaseline, resolveCommit } from "./baseline.ts";
 import { parseCheckArgs } from "./check-args.ts";
 import {
@@ -21,7 +21,7 @@ import { PACKAGE_ROOT } from "./package-root.ts";
 afterEach(removeRepos);
 
 const labeled = (stdout: string, label: "new" | "inherited"): ReadonlyArray<string> =>
-  stdout.split("\n").filter((line) => line.startsWith(`  [${label}]`));
+  Array.filter(String.split(stdout, "\n"), (line) => String.startsWith(`  [${label}]`)(line));
 
 const lockfile = (dependencies: string): string =>
   `{\n  "lockfileVersion": 1,\n  "configVersion": 1,\n  "workspaces": { "": { "name": "acme"${dependencies} } },\n  "packages": {}\n}\n`;
@@ -42,14 +42,19 @@ describe("starship check --since", () => {
         'import { size } from "@acme/kit";\n\nexport const wide: string = size;\nexport const loose = (value: any): number => value;\n',
     });
     write(root, {
-      "node_modules/shipped/package.json": JSON.stringify({ name: "shipped", main: "./index.ts" }),
+      "node_modules/shipped/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "shipped",
+          main: "./index.ts",
+        }),
+      ),
       "node_modules/shipped/index.ts": 'export const shipped: number = "1";\n',
     });
     const before = git(root, "status", "--porcelain");
 
     const { exitCode, stdout } = await check(root, "--fast", "--since", "HEAD");
-    const fresh = labeled(stdout, "new").join("\n");
-    const inherited = labeled(stdout, "inherited").join("\n");
+    const fresh = Array.join(labeled(stdout, "new"), "\n");
+    const inherited = Array.join(labeled(stdout, "inherited"), "\n");
 
     expect(exitCode).toBe(1);
     expect(stdout).toContain("foundation\n✓ setup: valid\n");
@@ -66,7 +71,7 @@ describe("starship check --since", () => {
     expect(stdout).toMatch(/\n✗ check: \d+ new, \d+ inherited since [0-9a-f]+ \(exit 1\)\n$/);
 
     expect(git(root, "status", "--porcelain")).toBe(before);
-    expect(git(root, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(String.split(git(root, "worktree", "list"), "\n")).toHaveLength(1);
   }, 60_000);
 
   test("exits 0 when every finding is inherited, though a plain check fails", async () => {
@@ -145,7 +150,7 @@ describe("the baseline checkout", () => {
     const hook = join(root, ".git/hooks/post-checkout");
     writeFileSync(hook, `#!/bin/sh\ntouch ${join(root, "hook-ran")}\n`, { mode: 0o755 });
     const base = Result.getOrThrow(
-      await checkoutBaseline(Result.getOrThrow(resolveCommit(root, "HEAD"))),
+      await checkoutBaseline(resolveCommit(root, "HEAD").pipe(Result.getOrThrow)),
     );
     try {
       expect(realpathSync(join(base.root, "node_modules/@acme/kit"))).toBe(
@@ -169,7 +174,7 @@ describe("the baseline checkout", () => {
     const root = repo({ "bun.lock": lockfile(', "dependencies": { "gone": "1.0.0" }') });
     write(root, { "bun.lock": lockfile("") });
     const base = Result.getOrThrow(
-      await checkoutBaseline(Result.getOrThrow(resolveCommit(root, "HEAD"))),
+      await checkoutBaseline(resolveCommit(root, "HEAD").pipe(Result.getOrThrow)),
     );
     try {
       expect(base.notice).toMatch(/the packages of [0-9a-f]+ do not install \(/);
@@ -183,14 +188,18 @@ describe("the baseline checkout", () => {
 
   test("goes away when a signal stops the run", async () => {
     const root = repo();
-    const module = JSON.stringify(join(import.meta.dir, "baseline.ts"));
+    const module = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+        join(import.meta.dir, "baseline.ts"),
+      ),
+    );
     const child = Bun.spawn(
       [
         process.execPath,
         "-e",
         `import { Result } from "effect";
 import { checkoutBaseline, resolveCommit } from ${module};
-const commit = Result.getOrThrow(resolveCommit(${JSON.stringify(root)}, "HEAD"));
+const commit = Result.getOrThrow(resolveCommit(${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(root))}, "HEAD"));
 const base = Result.getOrThrow(await checkoutBaseline(commit));
 process.stdout.write(base.root);
 await new Promise(() => { setInterval(() => {}, 1000); });`,

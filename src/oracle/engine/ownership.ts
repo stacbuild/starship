@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { existsSync, readFileSync } from "node:fs";
 import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
 import { ownership, ownershipView } from "@tanstack/oracles/oracle-gaps/owners.mjs";
@@ -46,8 +47,9 @@ export const ownersIn = (reply: OwnersReply): Owners => {
 };
 
 export const wholeFileOwners = (request: OwnersRequest): Owners => {
-  const entries = [...request.declarations].map(
-    ([file, owned]) => [file, owned.filter((entry) => !namesFunction(entry))] as const,
+  const entries = Array.map(
+    [...request.declarations],
+    ([file, owned]) => [file, Array.filter(owned, (entry) => !namesFunction(entry))] as const,
   );
   return ownersOfFiles({ ...request, declarations: new Map(entries) });
 };

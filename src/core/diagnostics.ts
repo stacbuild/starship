@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Function, Option, Predicate, Schema } from "effect";
 import type { CustomRule, RuleMeta } from "./schema.ts";
 
 export const CoreRuleId = Schema.Literals([
@@ -409,20 +409,20 @@ export const CORE_RULE_META = {
   },
   "starship/tsconfig-effect-plugin": {
     id: "starship/tsconfig-effect-plugin",
-    why: "With Starship.effect(), the Effect language service fails tsc on its suggestions in every tsconfig, so Effect diagnostics gate the build.",
+    why: "With Starship.effect(), every tsconfig runs @effect/language-service with all required rules at error severity and exit-code flags enabled, so Effect diagnostics gate the build.",
     ways: [
       {
         safety: "safe",
-        text: "Extend @stacbuild/starship/effect/tsconfig.json, which sets the plugin.",
+        text: "Extend @stacbuild/starship/effect/tsconfig.json (or @stacbuild/starship/effect/tsconfig.hybrid.json for ui and tooling packages).",
       },
       {
         safety: "care",
-        text: "Add the @effect/language-service plugin with ignoreEffectSuggestionsInTscExitCode false.",
+        text: "Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error.",
       },
     ],
     example: {
       finding:
-        "apps/api/tsconfig.json: no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false",
+        "apps/api/tsconfig.json: plugins is unset: @effect/language-service no @effect/language-service plugin is configured",
       fixed: 'apps/api/tsconfig.json extends "@stacbuild/starship/effect/tsconfig.json"',
     },
   },
@@ -436,27 +436,35 @@ export function customRuleMeta(rule: CustomRule): RuleMeta {
     : { id: rule.id, why: rule.why, ways: rule.ways, example: rule.example };
 }
 
-export function lookupRuleMeta(
-  ruleId: string,
-  customRules: ReadonlyArray<CustomRule> = [],
-): RuleMeta | undefined {
-  if (isCoreRuleId(ruleId)) {
-    return CORE_RULE_META[ruleId];
-  }
-  const custom = customRules.find((rule) => rule.id === ruleId);
-  return custom === undefined ? undefined : customRuleMeta(custom);
-}
+export const lookupRuleMeta: {
+  (customRules?: ReadonlyArray<CustomRule>): (ruleId: string) => RuleMeta | undefined;
+  (ruleId: string, customRules?: ReadonlyArray<CustomRule>): RuleMeta | undefined;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (ruleId: string, customRules: ReadonlyArray<CustomRule> = []): RuleMeta | undefined => {
+    if (isCoreRuleId(ruleId)) {
+      return CORE_RULE_META[ruleId];
+    }
+    const custom = Option.getOrUndefined(
+      Array.findFirst(customRules, (rule) => rule.id === ruleId),
+    );
+    return custom === undefined ? undefined : customRuleMeta(custom);
+  },
+);
 
-export function formatOxlintMessage(detail: string, meta: RuleMeta): string {
+export const formatOxlintMessage: {
+  (meta: RuleMeta): (detail: string) => string;
+  (detail: string, meta: RuleMeta): string;
+} = Function.dual(2, (detail: string, meta: RuleMeta): string => {
   const [way] = meta.ways;
   return `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`;
-}
+});
 
 function explanationLines(meta: RuleMeta): ReadonlyArray<string> {
   return [
     `  why: ${meta.why}`,
     "  fix:",
-    ...meta.ways.map((way) => `    [${way.safety}] ${way.text}`),
+    ...Array.map(meta.ways, (way) => `    [${way.safety}] ${way.text}`),
     ...(meta.example === undefined
       ? []
       : ["  example:", `    finding: ${meta.example.finding}`, `    fixed: ${meta.example.fixed}`]),
@@ -464,14 +472,17 @@ function explanationLines(meta: RuleMeta): ReadonlyArray<string> {
 }
 
 export function formatRuleExplanation(meta: RuleMeta): string {
-  return [meta.id, ...explanationLines(meta)].join("\n");
+  return Array.join([meta.id, ...explanationLines(meta)], "\n");
 }
 
 export function formatCliFinding(finding: PolicyFinding): string {
-  return [
-    `${finding.rule}: ${finding.detail}`,
-    ...(finding.file === undefined ? [] : [`  file: ${finding.file}`]),
-    ...explanationLines(finding.meta),
-    `  explain: starship explain ${finding.meta.id}`,
-  ].join("\n");
+  return Array.join(
+    [
+      `${finding.rule}: ${finding.detail}`,
+      ...(finding.file === undefined ? [] : [`  file: ${finding.file}`]),
+      ...explanationLines(finding.meta),
+      `  explain: starship explain ${finding.meta.id}`,
+    ],
+    "\n",
+  );
 }

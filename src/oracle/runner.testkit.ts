@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Result } from "effect";
+import { Array, Function, Order, Record, Result, Schema, String } from "effect";
 import { enginePath, oracleEngine } from "./engine/build.ts";
 import type { FakeStart } from "./engine/engine.testkit.ts";
 import { cacheIn, fakeBun } from "./engine/engine.testkit.ts";
@@ -43,32 +43,39 @@ export function scratchDirs(): Scratch {
   };
 }
 
-export function writeFiles(dir: string, files: Readonly<Record<string, string>>): void {
-  for (const [file, content] of Object.entries(files)) {
+export const writeFiles: {
+  (files: Readonly<Record<string, string>>): (dir: string) => void;
+  (dir: string, files: Readonly<Record<string, string>>): void;
+} = Function.dual(2, (dir: string, files: Readonly<Record<string, string>>): void => {
+  for (const [file, content] of Record.toEntries(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), content);
   }
-}
+});
 
-export function fixturePackage(
-  dir: string,
-  name: string,
-  files: Readonly<Record<string, string>>,
-): string {
-  mkdirSync(join(dir, "node_modules", "@stacbuild"), { recursive: true });
-  symlinkSync(STARSHIP_PACKAGE, join(dir, "node_modules", "@stacbuild", "starship"), "dir");
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({
-      name,
-      private: true,
-      type: "module",
-      devDependencies: { "@stacbuild/starship": "workspace:*" },
-    }),
-  );
-  writeFiles(dir, files);
-  return dir;
-}
+export const fixturePackage: {
+  (name: string, files: Readonly<Record<string, string>>): (dir: string) => string;
+  (dir: string, name: string, files: Readonly<Record<string, string>>): string;
+} = Function.dual(
+  3,
+  (dir: string, name: string, files: Readonly<Record<string, string>>): string => {
+    mkdirSync(join(dir, "node_modules", "@stacbuild"), { recursive: true });
+    symlinkSync(STARSHIP_PACKAGE, join(dir, "node_modules", "@stacbuild", "starship"), "dir");
+    writeFileSync(
+      join(dir, "package.json"),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name,
+          private: true,
+          type: "module",
+          devDependencies: { "@stacbuild/starship": "workspace:*" },
+        }),
+      ),
+    );
+    writeFiles(dir, files);
+    return dir;
+  },
+);
 
 type Captured = {
   readonly io: OracleIo;
@@ -90,8 +97,8 @@ export function capture(onLine: (text: string) => void = () => undefined): Captu
         onLine(text);
       },
     },
-    stdout: () => out.join(""),
-    stderr: () => err.join(""),
+    stdout: () => Array.join(out, ""),
+    stderr: () => Array.join(err, ""),
   };
 }
 
@@ -106,8 +113,8 @@ let sharedEngine: Promise<Result.Result<string, string>> | undefined;
 
 const engineSourcesHash = (): string => {
   const hash = new Bun.CryptoHasher("sha256");
-  for (const file of [...ENGINE_SOURCES.scanSync(STARSHIP_PACKAGE)].toSorted()) {
-    if (!file.includes(".test")) {
+  for (const file of Array.sort([...ENGINE_SOURCES.scanSync(STARSHIP_PACKAGE)], Order.String)) {
+    if (!String.includes(".test")(file)) {
       hash.update(readFileSync(join(STARSHIP_PACKAGE, file)));
     }
   }
@@ -121,7 +128,12 @@ const buildSharedEngine = (): Promise<Result.Result<string, string>> => {
     symlinkSync(STARSHIP_PACKAGE, starship, "dir");
   }
   writeFiles(SHARED_ENGINE, {
-    "package.json": JSON.stringify({ name: "@fixture/engine", private: true }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/engine",
+        private: true,
+      }),
+    ),
     "bun.lock": engineSourcesHash(),
     "src/adult.ts": ADULT,
     "src/adult.oracle.test.ts": `import { Schema } from "effect";\nvoid Schema;\n${adultOracle()}`,
@@ -138,7 +150,10 @@ const buildSharedEngine = (): Promise<Result.Result<string, string>> => {
 const directoriesBetween = (root: string, dir: string): ReadonlyArray<string> =>
   dir === root || dir === dirname(dir) ? [dir] : [dir, ...directoriesBetween(root, dirname(dir))];
 
-export const shareEngine = async (root: string, cwd: string): Promise<void> => {
+export const shareEngine: {
+  (cwd: string): (root: string) => Promise<void>;
+  (root: string, cwd: string): Promise<void>;
+} = Function.dual(2, async (root: string, cwd: string): Promise<void> => {
   sharedEngine ??= buildSharedEngine();
   const built = Result.getOrThrow(await sharedEngine);
   const cache = cacheIn(root);
@@ -153,7 +168,7 @@ export const shareEngine = async (root: string, cwd: string): Promise<void> => {
       symlinkSync(dirname(built), engineDir, "dir");
     }
   }
-};
+});
 
 export const testEnv = (root: string) => ({
   ...NO_REMOTE_ENV,
@@ -161,23 +176,29 @@ export const testEnv = (root: string) => ({
   STARSHIP_CACHE_DIR: join(root, "cache"),
 });
 
-export async function run(
-  root: string,
-  { fake, ...options }: RunOptions & { readonly fake?: FakeStart },
-): Promise<OracleRunResult> {
-  if (fake === undefined) {
-    await shareEngine(root, options.cwd);
-  }
-  return runOracle({
-    contexts: 2,
-    ...options,
-    bun: fake === undefined ? process.execPath : fakeBun(root, fake),
-    out: join(root, "out"),
-    env: { ...testEnv(root), TMPDIR: join(root, "tmp"), ...options.env },
-  });
-}
+export const run: {
+  (arg1: RunOptions & { readonly fake?: FakeStart }): (root: string) => Promise<OracleRunResult>;
+  (root: string, arg1: RunOptions & { readonly fake?: FakeStart }): Promise<OracleRunResult>;
+} = Function.dual(
+  2,
+  async (
+    root: string,
+    { fake, ...options }: RunOptions & { readonly fake?: FakeStart },
+  ): Promise<OracleRunResult> => {
+    if (fake === undefined) {
+      await shareEngine(root, options.cwd);
+    }
+    return runOracle({
+      contexts: 2,
+      ...options,
+      bun: fake === undefined ? process.execPath : fakeBun(root, fake),
+      out: join(root, "out"),
+      env: { ...testEnv(root), TMPDIR: join(root, "tmp"), ...options.env },
+    });
+  },
+);
 
-export const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+export const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 export const ADULT = lines(
   "export function isAdult(age: number): boolean {",
@@ -241,11 +262,11 @@ export function adultOracle(options: AdultOracleOptions = {}): string {
 }
 
 export function neverCalledOracle(): string {
-  const body = adultOracle({ id: "never-called" }).split("\n");
+  const body = String.split(adultOracle({ id: "never-called" }), "\n");
   return lines(
-    ...body.filter((line) => line.startsWith("import")),
+    ...Array.filter(body, (line) => String.startsWith("import")(line)),
     "const declare = () => {",
-    ...body.filter((line) => !line.startsWith("import")),
+    ...Array.filter(body, (line) => !String.startsWith("import")(line)),
     "};",
     "if (Date.now() < 0) {",
     "  declare();",

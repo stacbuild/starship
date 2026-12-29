@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,8 +36,16 @@ describe("runOracle end to end", () => {
         "src/adult.oracle.test.ts": adultOracle(),
         "src/adult.test.ts": BUN_STYLE_TEST,
       });
-      const manifest: unknown = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
-      expect(JSON.stringify(manifest)).not.toContain("vitest");
+      const manifest: unknown = Result.getOrThrow(
+        Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+          readFileSync(join(pkg, "package.json"), "utf8"),
+        ),
+      );
+      expect(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(manifest).pipe(
+          Result.getOrThrow,
+        ),
+      ).not.toContain("vitest");
       expect(existsSync(join(pkg, "node_modules", "vitest"))).toBe(false);
 
       const output = capture();
@@ -72,7 +81,9 @@ describe("runOracle end to end", () => {
       const report = strict.packages[0];
       expect(report?.status).toBe("failed");
       expect(report?.failures).toEqual([]);
-      expect(report?.gaps.map((gap) => [gap.outcome, gap.original, gap.replacement])).toEqual([
+      expect(
+        Array.map(report?.gaps ?? [], (gap) => [gap.outcome, gap.original, gap.replacement]),
+      ).toEqual([
         ["survived", "<", "<="],
         ["survived", ">", ">="],
       ]);
@@ -111,7 +122,11 @@ describe("runOracle end to end", () => {
     expect(result.exitCode).toBe(3);
     expect(result.packages[0]?.status).toBe("error");
     expect(result.packages[0]?.problems[0]).toContain("cannot prepare the report directory");
-    expect(JSON.parse(output.stdout())).toMatchObject({ exitCode: 3 });
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(output.stdout()).pipe(
+        Result.getOrThrow,
+      ),
+    ).toMatchObject({ exitCode: 3 });
   });
 
   test(
@@ -289,7 +304,7 @@ describe("runOracle end to end", () => {
       const summaryOf = (res: typeof normal) => ({
         exitCode: res.exitCode,
         killed: res.packages[0]?.killed,
-        gaps: res.packages[0]?.gaps.map(({ id, outcome }) => [id, outcome]),
+        gaps: Array.map(res.packages[0]?.gaps ?? [], ({ id, outcome }) => [id, outcome]),
       });
       expect(summaryOf(normal)).toEqual(summaryOf(exhaustive));
     },
