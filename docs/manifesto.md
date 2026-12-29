@@ -113,7 +113,8 @@ kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer 
                   ui: { library: true } marks components that several apps share)
 kind: "domain"    Transport-neutral server domains (Effect services + oracle files + GLOSSARY.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
-kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)
+kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability;
+                  platform: { serviceOnly: true } keeps error reporters and worker runtimes out of domains)
 kind: "shared"    Strictly browser-safe pure values, schemas, and wire contracts
 kind: "tooling"   Dev, test, lint, CI, infrastructure, and release tooling ONLY
 ```
@@ -493,7 +494,10 @@ that cannot rename every file in one PR stages the rest with a sunset
      review at a glance (750 characters, or `maxStatementChars`), and
      `oracle/no-fake-attribution` rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
-     cannot prove who approved a law. `oracle/law-readability`
+     cannot prove who approved a law. `oracle/no-readme-authority` rejects a
+     `README.md` of the repository there, and
+     `oracle/no-declaration-only-law` rejects a law over code that decides
+     nothing, such as an event constant. `oracle/law-readability`
      holds statements to short active sentences and bullets.
      `oracle/no-redundant-callee-law` rejects a law that owns only helpers
      another law's code already calls anywhere in the package, and

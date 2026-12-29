@@ -158,6 +158,32 @@ function readmeWaiver(rule: string): string {
   );
 }
 
+function checkOrdersRepo(context: Readonly<Record<string, unknown>>) {
+  const dir = makeInstalledRepo();
+  fillStarterDocs(dir);
+  syncStarshipSkills(dir, true);
+  writeConfig(dir, {
+    workspaces: { packages: { "@acme/orders": { kind: "domain" } } },
+    packs: [{ pack: "boundaries" }, { pack: "context", ...context }, { pack: "sunsets" }],
+  });
+  writeWorkspace(dir, "package.json", { name: "acme", workspaces: ["packages/*"] });
+  mkdirSync(join(dir, "packages/orders"), { recursive: true });
+  writeWorkspace(dir, "packages/orders/package.json", { name: "@acme/orders" });
+  mkdirSync(join(dir, "fixtures/one"), { recursive: true });
+  writeFileSync(join(dir, "fixtures/one/README.md"), "# One\n");
+  writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+  writeFileSync(join(dir, "CONTEXT-MAP.md"), "# Acme\n\n- `packages/orders`: orders.\n");
+  writeFileSync(
+    join(dir, "packages/orders/GLOSSARY.md"),
+    "# Orders glossary\n\n- **Refund:** Money sent back.\n",
+  );
+  return runCheck(dir, {
+    today: "2026-06-01",
+    steps: ["context"],
+    explicitOnly: ["context"],
+  });
+}
+
 describe("@stacbuild/starship/cli", () => {
   test("init scaffolds starter templates without oxlint.config.ts, flags unfilled placeholders, and passes once filled", () => {
     const dir = makeInstalledRepo();
@@ -763,6 +789,18 @@ describe("@stacbuild/starship/cli", () => {
 
     writeFileSync(join(dir, "sunsets.yaml"), readmeWaiver("starship/dead-file"));
     expect(runCheck(dir, only).stdout).toContain(failure);
+  });
+
+  test("allowMarkdown and domainGlossaryMaxLines of Starship.context reach starship check", () => {
+    const stray = checkOrdersRepo({});
+    expect(stray.exitCode).toBe(1);
+    expect(stray.stdout).toContain(
+      "✗ context [fixtures/one/README.md] (starship/allowed-markdown)",
+    );
+    expect(checkOrdersRepo({ allowMarkdown: ["fixtures/**"] })).toMatchObject({ exitCode: 0 });
+    const capped = checkOrdersRepo({ allowMarkdown: ["fixtures/**"], domainGlossaryMaxLines: 2 });
+    expect(capped.exitCode).toBe(1);
+    expect(capped.stdout).toContain("3 lines exceeds the 2-line cap");
   });
 
   test("check verifies the oracle lock when Starship.oracle sets one, and oracle lock writes it only from such a config", () => {

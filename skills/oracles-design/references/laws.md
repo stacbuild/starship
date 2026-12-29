@@ -15,11 +15,11 @@ the prose lives in the oracle's own strings and names, never in a comment:
     easy to get wrong, and what a caller sees when it breaks. Histories,
     mechanics, and edge lists belong in the model, the constructed histories,
     or `limits`. Follow [Write plain rules](#write-plain-rules).
-  - `authority` points to where the rule is written: `GLOSSARY.md`, a
-    `CONTEXT.md`, an ADR, or an external spec, in its own words where you
+  - `authority` points to where the rule is written: the root or
+    package `GLOSSARY.md`, an ADR, or an external spec, in its own words where you
     can. It never names a person, a date, or a GitHub login. When no
-    document answers a question, write the answer into `GLOSSARY.md`, the
-    package's `CONTEXT.md`, or an ADR in the same change, and cite that.
+    document answers a question, define the term in `GLOSSARY.md` or record
+    the decision in an ADR in the same change, and cite that.
     Never cite a `README.md` of the repository: a README that a package writes
     about itself repeats the law. An upstream README passes when you cite its
     URL.
@@ -47,9 +47,8 @@ the prose lives in the oracle's own strings and names, never in a comment:
   case, or the plausible implementation and the one input where it fails)
   becomes the first constructed history, named for that case.
 - **The contract at a glance** (a few public calls and their results, written
-  `call // → result`) belongs with the package's own docs, such as its
-  `CONTEXT.md`, when the team wants one outside the code. It never shows how
-  production computes the answer.
+  `call // → result`) belongs in `docs/` when the team wants one outside the
+  code. It never shows how production computes the answer.
 
 ## Write no law for a declaration
 

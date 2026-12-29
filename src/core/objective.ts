@@ -258,6 +258,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/unused-export",
       "starship-effect/one-http-api-group",
       "starship-effect/prefer-inferred-service",
+      "starship-effect/no-error-in-success-channel",
     ],
   },
   {
@@ -275,12 +276,19 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/e2e-stale-exempt",
     ],
   },
+  {
+    layer: "specs",
+    fixClass: "local",
+    rules: ["oracle/no-declaration-only-law", "oracle/no-readme-authority"],
+  },
   { layer: "context", fixClass: "structural", rules: [NEXT_RULES.sunset] },
   {
     layer: "context",
     fixClass: "cosmetic",
     rules: [
       NEXT_RULES.context,
+      "starship/allowed-markdown",
+      "starship/glossary-redefinition",
       "starship/no-em-dash",
       "starship/ai-hype-vocab",
       "starship/chat-residue",

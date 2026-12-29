@@ -5,8 +5,8 @@ export default Starship.define({
     packages: {
       "@acme/worker": { kind: "service" },
       "@acme/membership": { kind: "domain" },
-      "@acme/observability": { kind: "platform" },
-      "@acme/worker-runtime": { kind: "platform" },
+      "@acme/observability": { kind: "platform", platform: { serviceOnly: true } },
+      "@acme/worker-runtime": { kind: "platform", platform: { serviceOnly: true } },
     },
   },
   packs: [

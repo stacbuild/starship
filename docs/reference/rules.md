@@ -807,7 +807,7 @@ Every fact has one home that a check keeps true; prose comments drift from the c
 
 Fixes:
 
-- `[care]` Route the fact to its home: domain rules to oracle files, architecture to CONTEXT.md, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.
+- `[care]` Route the fact to its home: domain rules to oracle files, architecture to CONTEXT-MAP.md or docs/, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.
 - `[safe]` Delete the comment when the code already says it.
 
 Example:
@@ -1686,14 +1686,14 @@ An agent cannot prove who approved a law, so a person's name or GitHub login in 
 
 Fixes:
 
-- `[safe]` Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.
-- `[person]` Ask the developer to write an undocumented decision into GLOSSARY.md, a CONTEXT.md, or an ADR first.
+- `[safe]` Point authority at where the rule is written: GLOSSARY.md, an ADR, or an external spec.
+- `[person]` Ask the developer to write an undocumented decision into GLOSSARY.md or an ADR first.
 
 Example:
 
 ```text
 finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"
-fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
+fixed:   authority: "packages/orders/GLOSSARY.md, Refund"
 ```
 
 ### `oracle/no-readme-authority`

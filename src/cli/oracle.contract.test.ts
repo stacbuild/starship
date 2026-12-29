@@ -456,7 +456,7 @@ describe("starship lint with the oracle law rules", () => {
       "src/refund.testkit.ts": lines(
         "export const REFUND_LAW = {",
         '  statement: "A refund pays once.",',
-        '  authority: "CONTEXT.md",',
+        '  authority: "GLOSSARY.md",',
         "};",
       ),
       "src/refund.oracle.test.ts": lines(

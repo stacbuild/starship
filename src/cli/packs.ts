@@ -66,6 +66,7 @@ export function checkPlan(config: StarshipConfig | undefined): CheckPlan {
             agentsMaxLines: context.agentsMaxLines,
             contextMapMaxLines: context.contextMapMaxLines,
             domainGlossaryMaxLines: context.domainGlossaryMaxLines,
+            allowMarkdown: context.allowMarkdown,
           },
     boundaries: layers.boundaries !== undefined,
     tsconfig: layers.tsconfig,

@@ -88,7 +88,7 @@ export const LINT_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Route the fact to its home: domain rules to oracle files, architecture to CONTEXT.md, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.",
+        text: "Route the fact to its home: domain rules to oracle files, architecture to CONTEXT-MAP.md or docs/, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.",
       },
       { safety: "safe", text: "Delete the comment when the code already says it." },
     ],

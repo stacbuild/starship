@@ -27,7 +27,6 @@ export type CheckContextOptions = {
   readonly agentsMaxLines?: number | undefined;
   readonly contextMapMaxLines?: number | undefined;
   readonly domainGlossaryMaxLines?: number | undefined;
-  readonly domainContextMaxLines?: number | undefined;
   readonly allowMarkdown?: ReadonlyArray<string> | undefined;
   readonly markdownWaivers?: ReadonlyArray<MarkdownWaiver> | undefined;
   readonly files?: ReadonlyArray<string> | undefined;
@@ -415,10 +414,7 @@ export const checkContext: {
   ): ContextReport => {
     const agentsMax = options.agentsMaxLines ?? DEFAULT_AGENTS_MAX_LINES;
     const contextMapMax = options.contextMapMaxLines ?? DEFAULT_CONTEXT_MAP_MAX_LINES;
-    const domainMax =
-      options.domainGlossaryMaxLines ??
-      options.domainContextMaxLines ??
-      DEFAULT_DOMAIN_GLOSSARY_MAX_LINES;
+    const domainMax = options.domainGlossaryMaxLines ?? DEFAULT_DOMAIN_GLOSSARY_MAX_LINES;
 
     const domainCap = { max: domainMax, warnFrom: Math.floor(domainMax * CAP_WARNING_SHARE) };
 

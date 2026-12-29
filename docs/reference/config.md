@@ -446,7 +446,7 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch`, and `no-http-api-below-shell`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
+Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch`, `no-http-api-below-shell`, and `no-error-in-success-channel`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
 [`starship typecheck`](cli.md#typecheck) run `effect-tsgo tsrs` instead of `bun check`, so Effect
 diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 
@@ -481,11 +481,15 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `maxWords` | `20` | Words per sentence or bullet that `oracle/law-readability` allows. |
 | `allowTerms` | `[]` | Public protocol or product names, such as `rUSD`, that `oracle/law-readability` accepts besides its built-in list. |
 
-Three more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
+Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 
 - `oracle/law-readability`: each sentence or bullet of a `law.statement` has at most 20 words,
   uses the active voice, and holds no semicolon, "For every" preamble, code formula, or internal
   camelCase name. The pack options `maxWords` and `allowTerms` tune the limits.
+- `oracle/no-declaration-only-law`: a law fails when the code it owns holds no function, no regular
+  expression, no schema check or filter, and no `HttpApiSchema` annotation.
+- `oracle/no-readme-authority`: `law.authority` never cites a `README.md` of the repository. A URL
+  and a file under `node_modules` pass.
 - `oracle/no-redundant-callee-law`: a law fails when the code another law of the package owns
   already reaches every function its `owns` names, across relative imports. A law that owns a
   whole file is exempt, so a module several workflows share can keep one law.
@@ -1008,6 +1012,8 @@ Starship.oxlint({
   (Wrangler).
 
 List every other generated file yourself. Starship lints a file named `generated.ts`.
+`starship lint` also leaves the test files that `ignorePatterns` match out of its
+[unlinted test file check](cli.md#lint), so list only fixtures and generated tests there.
 
 `starship/consistent-type-definitions` replaces `typescript/consistent-type-definitions`, and
 exempts an `interface` inside `declare global` or `declare module`. An entry for the old name still

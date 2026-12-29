@@ -14,7 +14,7 @@ by directory glob. No `package.json` carries it.
 | :--- | :--- |
 | `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
 | `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. `ui: { library: true }` marks components and hooks that several apps share. |
-| `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
+| `domain` | Transport-neutral services, oracle files, a `GLOSSARY.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. `platform: { serviceOnly: true }` marks an error reporter or a worker runtime that only services use. |
 | `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). |

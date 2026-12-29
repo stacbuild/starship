@@ -187,6 +187,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/unused-export",
       "starship-effect/one-http-api-group",
       "starship-effect/prefer-inferred-service",
+      "starship-effect/no-error-in-success-channel",
     ],
   ],
   ["specs", "blocking", ["oracle/failure", "oracle/problem"]],
@@ -195,12 +196,15 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
     "structural",
     ["oracle/gap", "oracle/unowned", "starship/e2e-uncovered", "starship/e2e-stale-exempt"],
   ],
+  ["specs", "local", ["oracle/no-declaration-only-law", "oracle/no-readme-authority"]],
   ["context", "structural", ["starship/sunset"]],
   [
     "context",
     "cosmetic",
     [
       "starship/context",
+      "starship/allowed-markdown",
+      "starship/glossary-redefinition",
       "starship/no-em-dash",
       "starship/ai-hype-vocab",
       "starship/chat-residue",

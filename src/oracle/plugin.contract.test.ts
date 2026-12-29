@@ -1363,7 +1363,7 @@ describe("oracle Oxlint plugin", () => {
           "const STAMPED = { statement: 'For every a, a.', authority: `Decision by ${WHO}, 2026-01-02: refunds cap.` };",
           "oracleProperty({ id: 'stamped', law: STAMPED });",
           "oracleProperty({ id: 'login', law: { statement: 's', authority: 'Approved (github ada) on review' } });",
-          "oracleProperty({ id: 'documented', law: { statement: 's', authority: 'packages/orders/CONTEXT.md, Refunds' } });",
+          "oracleProperty({ id: 'documented', law: { statement: 's', authority: 'packages/orders/GLOSSARY.md, Refund' } });",
           "oracleProperty({ id: 'github-word', law: { statement: 's', authority: 'GitHub webhooks spec, section 2' } });",
           "oracleProperty({ id: 'none', law: { statement: 's' } });",
         ),

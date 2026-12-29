@@ -1,9 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Array, Option, Record, Result, Schema, String } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
+import { writeLintConfigCache } from "./cache.ts";
+import { createStarshipOxlintConfig } from "./config.ts";
+import { ignorePatternsOf } from "./ignored-files.ts";
+import { relocateOxlintConfig } from "./relocate.ts";
 import {
   bunVersionProblem,
   doctorArgsOf,
@@ -260,6 +272,28 @@ describe("starship-lint runner", () => {
     expect(await runStarshipLint(["."], linted)).toBe(0);
   });
 
+  test("skips the test files that the generated config ignores, and only those", async () => {
+    const dir = project({
+      "tsconfig.json": '{ "compilerOptions": { "strict": true } }\n',
+      "src/a.ts": "export const a = 1;\n",
+      "fixtures/one/b.test.ts": "debugger;\n",
+    });
+    const lintWith = async (ignorePatterns: ReadonlyArray<string>): Promise<number> => {
+      const generated = writeLintConfigCache(dir, createStarshipOxlintConfig({ ignorePatterns }), {
+        allowTempFallback: true,
+      });
+      try {
+        return await runStarshipLint(["."], dir, process.execPath, generated);
+      } finally {
+        generated.cleanup?.();
+      }
+    };
+    expect(await lintWith([])).toBe(1);
+    expect(await lintWith(["fixtures/**"])).toBe(0);
+    writeFileSync(join(dir, "src/c.test.TS"), "export const c = 1;\n");
+    expect(await lintWith(["fixtures/**"])).toBe(2);
+  });
+
   test("fails when the doctor fails, however much it prints", async () => {
     const dir = project({});
     const bun = join(dir, "bun");
@@ -449,6 +483,59 @@ describe("unlintedTestProblems", () => {
       "1 test file(s) that bun test runs are not linted (rename to a lowercase extension or stop ignoring them): b.TEST.TS",
     ]);
     expect(unlintedTestProblems(tests, Array.join(tests, "\n"), dir)).toEqual([]);
+  });
+});
+
+describe("runnableTestFiles", () => {
+  test("leaves out the same files as bun lint for each kind of ignore pattern", async () => {
+    const dir = realpathSync(
+      project({
+        "a.test.ts": "",
+        "gen/b.test.ts": "",
+        "gen/deep/c.test.ts": "",
+        "src/gen/d.test.ts": "",
+        "src/e.gen.test.ts": "",
+        "src/keep.test.ts": "",
+        "src/other.test.ts": "",
+        "apps/web/gen/f.test.ts": "",
+        "apps/web/[id]/g.test.ts": "",
+        "oxlint.json": "{}",
+      }),
+    );
+    for (const patterns of [
+      [],
+      ["gen/**"],
+      ["gen"],
+      ["/gen"],
+      ["gen/"],
+      ["./gen"],
+      ["**/gen/**"],
+      ["*.gen.test.ts"],
+      ["apps/*/gen/**"],
+      [globalThis.String.raw`apps/web/\[id\]/**`],
+      ["src/*.ts", "!src/keep.test.ts"],
+      ["src/**", "!src/keep.test.ts"],
+      ["src/gen/**", "!src/gen/d.test.ts"],
+      ["src", "!src/keep.test.ts"],
+      ["!src/keep.test.ts", "src/*.ts"],
+    ]) {
+      const { ignoreFlags } = relocateOxlintConfig({ ignorePatterns: patterns }, dir);
+      const listing = Bun.spawn(
+        [process.execPath, ...listFilesArgsOf(["-c", "oxlint.json", ...ignoreFlags, "."], false)],
+        { cwd: dir, stdout: "pipe", stderr: "ignore" },
+      );
+      const listed = Array.filter(
+        String.split(await new Response(listing.stdout).text(), "\n"),
+        (line) => String.endsWith(".test.ts")(line),
+      );
+      expect({
+        patterns,
+        files: runnableTestFiles(["."], dir, ignorePatternsOf(ignoreFlags)),
+      }).toEqual({
+        patterns,
+        files: Array.sort(listed, Order.String),
+      });
+    }
   });
 });
 

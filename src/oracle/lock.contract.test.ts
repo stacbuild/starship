@@ -73,7 +73,7 @@ const REFUND_FILE = lines(
   "const LAW = {",
   "  statement: `For every order, ${BRIEF} says a refund",
   "    returns the paid amount at most ${CAP} times.`,",
-  '  authority: "packages/orders/CONTEXT.md, Refunds",',
+  '  authority: "packages/orders/GLOSSARY.md, Refund",',
   '  limits: ["Partial refunds", "are outside the law."].join(" "),',
   "};",
   'oracleProperty({ id: "refund-" + "cap", law: LAW });',

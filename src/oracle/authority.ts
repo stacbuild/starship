@@ -38,7 +38,7 @@ export const noFakeAttribution: RuleDefinition = {
         context.report({
           node: authority.node,
           message: oracleMessage(
-            "This law.authority carries a person's approval stamp, such as `Decision by <name> (GitHub <login>)`. An agent cannot prove who approved a law, and oracles.lock records human review. Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.",
+            "This law.authority carries a person's approval stamp, such as `Decision by <name> (GitHub <login>)`. An agent cannot prove who approved a law, and oracles.lock records human review. Point authority at where the rule is written: GLOSSARY.md, an ADR, or an external spec.",
             "oracle/no-fake-attribution",
           ),
         });

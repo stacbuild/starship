@@ -373,7 +373,8 @@ other, so at most two `bun lint` processes hold it at once:
 
 - `bun lint --doctor` must report an Oxlint config that is not ignored, no `bunfig.toml` `[lint]`
   override, no file it cannot lint, and no configured rule that does not run.
-- Every test file `bun test` would run under the targets must appear in `bun lint --list-files`.
+- Every test file `bun test` would run under the targets must appear in `bun lint --list-files`,
+  except the files that the `ignorePatterns` of `starship.config.ts` match.
 
 When either check finds a problem, `starship lint` prints it and exits 2 even if the lint passed.
 A passing run ends with `✓ starship lint: 345 file(s) linted, no errors`. A run with a machine format,

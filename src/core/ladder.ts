@@ -362,7 +362,7 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "context",
     layer: "context",
-    why: "Agents need AGENTS.md, CONTEXT-MAP.md, GLOSSARY.md, and a CONTEXT.md per domain, all within their line caps.",
+    why: "Agents need AGENTS.md, CONTEXT-MAP.md, a root GLOSSARY.md, and a GLOSSARY.md per domain, all within their line caps.",
     skill: "writing",
     verify: "starship check --only context",
     on: tagged("context"),

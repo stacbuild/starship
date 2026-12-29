@@ -134,17 +134,17 @@ export const ORACLE_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.",
+        text: "Point authority at where the rule is written: GLOSSARY.md, an ADR, or an external spec.",
       },
       {
         safety: "person",
-        text: "Ask the developer to write an undocumented decision into GLOSSARY.md, a CONTEXT.md, or an ADR first.",
+        text: "Ask the developer to write an undocumented decision into GLOSSARY.md or an ADR first.",
       },
     ],
     example: {
       finding:
         'authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"',
-      fixed: 'authority: "packages/orders/CONTEXT.md, Refunds"',
+      fixed: 'authority: "packages/orders/GLOSSARY.md, Refund"',
     },
   },
   "oracle/no-readme-authority": {
