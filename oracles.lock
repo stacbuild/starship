@@ -43,23 +43,24 @@ dead-code-graph:
 dependency-edges:
   package: "@stacbuild/starship"
   statement: |-
-    A dependency gets the first that applies:
-    - tooling-no-prod-import: non-tooling needs tooling in production.
+    A dependency gets the first match:
+    - tooling-no-prod-import: production needs tooling.
     - domain-vendor-isolation: domain or vendor needs another.
-    - kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.
-    - kind-matrix: ui library needs a kind above shared.
-    - ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.
-    - db-owner-required: domain or vendor without a slice needs the database.
-    - wire-isolation: non-wire outside service, ui, and tooling needs a wire package.
-    - Custom rule denies it unless it allows dev edges.
+    - kind-matrix: target not lower in service/ui, domain/vendor, platform, shared.
+    - kind-matrix: ui library needs more than shared.
+    - kind-matrix: domain, vendor, or plain platform needs service-only platform.
+    - ui-browser-boundary: ui needs an unlisted package above shared.
+    - db-owner-required: sliceless domain or vendor needs the database.
+    - wire-isolation: non-wire below service and ui needs wire.
+    - Custom rule denies it, unless it allows dev.
     Platform and shared allow their kind. Ui allows libraries.
     Tooling and undeclared sources pass.
-    Only an exact active waiver hides a finding. JSON copies match.
+    Only exact active waivers hide findings. JSON copies match.
   limits: >-
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
     and four waivers; dependency specs are names, not resolved paths.
-  bodyHash: "v1-e510557c22d6ba0d"
+  bodyHash: "v1-dd274ed0d7508af2"
 
 dependency-resolution:
   package: "@stacbuild/starship"
@@ -134,7 +135,7 @@ import-boundaries:
     names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files,
     subpaths, and external specifiers; relative specifiers stand for cross-package
     paths.
-  bodyHash: "v1-10424ab15cbb2cc7"
+  bodyHash: "v1-db5b9da1aca766b1"
 
 module-specifiers:
   package: "@stacbuild/starship"
@@ -237,24 +238,24 @@ starship-config-decode:
   package: "@stacbuild/starship"
   statement: |-
     A valid config becomes plain data with every option.
-    These throw a schema error:
+    Schema errors:
     - Neither core nor boundaries.
-    - A repeated pack, rule, or zone, or an unknown key.
+    - A repeated pack, rule, or zone, or unknown key.
     - A slice outside domain and vendor, or lacking its pack.
-    - A ui config outside ui, wire outside shared, or targets outside both.
+    - A ui or platform config on another kind, wire outside shared, or targets outside ui and shared.
     - A ui library with server paths or packages.
     - A zone naming an undeclared zone.
-    - A malformed name, path, pattern, target, or allowed term, or an empty needed list.
+    - A malformed name, path, pattern, target, or term, or an empty needed list.
     - A strict rule selecting nothing or anything but platform and tooling.
     - A limit, budget, or cap below 1.
     - A custom rule taking a starship id or denying nothing.
     - An external ban or exception with no package.
-    - An e2e pack disabled without a reason, or with bad workspaces or coverage.
+    - An e2e pack disabled without reason, or with bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-9401087b8fee19c1"
+  bodyHash: "v1-428bab29a67c36c7"
 
 strict-ownership:
   package: "@stacbuild/starship"
