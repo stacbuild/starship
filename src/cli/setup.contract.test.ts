@@ -39,7 +39,7 @@ function makeRepo(): string {
   runInit(dir);
   writeFileSync(
     join(dir, "AGENTS.md"),
-    "# Acme\n\nMinimal app. See `packages/<domain-name>/CONTEXT.md` and `Map<Term>`.\n",
+    "# Acme\n\nMinimal app. See `packages/<domain-name>/GLOSSARY.md` and `Map<Term>`.\n",
   );
   writeFileSync(
     join(dir, "CONTEXT-MAP.md"),

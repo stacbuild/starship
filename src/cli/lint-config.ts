@@ -13,6 +13,7 @@ import { STALE_OXLINT_RULE } from "./setup.ts";
 const CHECK_STEP_WAIVE_RULES: ReadonlySet<string> = new Set([
   ...Record.keys(DEADCODE_RULE_META),
   STALE_OXLINT_RULE,
+  "starship/allowed-markdown",
 ]);
 
 function lintOnlyOverrides(

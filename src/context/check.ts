@@ -3,12 +3,19 @@ import type { Dirent } from "node:fs";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { CompiledPolicy, CompiledWorkspace } from "../core/index.ts";
+import type { MarkdownWaiver } from "./allowed-markdown.ts";
+import { strayMarkdown } from "./allowed-markdown.ts";
+import { stripFencedCodeBlocks } from "./fences.ts";
+import { redefinedTerms } from "./glossary.ts";
+import type { ContextRuleId } from "./meta.ts";
 
 export type ContextFinding = {
   readonly level: "fail" | "warn";
   readonly file: string;
   readonly detail: string;
   readonly fix?: string;
+  readonly rule?: ContextRuleId;
+  readonly sunset?: string;
 };
 
 export type ContextReport = {
@@ -19,14 +26,19 @@ export type ContextReport = {
 export type CheckContextOptions = {
   readonly agentsMaxLines?: number | undefined;
   readonly contextMapMaxLines?: number | undefined;
+  readonly domainGlossaryMaxLines?: number | undefined;
   readonly domainContextMaxLines?: number | undefined;
+  readonly allowMarkdown?: ReadonlyArray<string> | undefined;
+  readonly markdownWaivers?: ReadonlyArray<MarkdownWaiver> | undefined;
+  readonly files?: ReadonlyArray<string> | undefined;
 };
 
 const DEFAULT_AGENTS_MAX_LINES = 150;
 const DEFAULT_CONTEXT_MAP_MAX_LINES = 100;
-const DEFAULT_DOMAIN_CONTEXT_MAX_LINES = 300;
+const DEFAULT_DOMAIN_GLOSSARY_MAX_LINES = 300;
 const CAP_WARNING_SHARE = 0.9;
 const EXTERNAL_LINK_PREFIX = /^(?:https?:|mailto:|file:|tel:|#)/i;
+const GLOSSARY_FILE = "GLOSSARY.md";
 const README_FILE = "README.md";
 const DOCS_DIR = "docs";
 const SKIPPED_DOC_DIRS = new Set(["node_modules"]);
@@ -38,11 +50,20 @@ export const INIT_TEMPLATE_PLACEHOLDERS: ReadonlyArray<string> = [
   "<Term>",
   "<One-to-two sentence exact definition matching schema and API types.>",
   "<domain-name>",
+  "<Domain Term>",
   "<What business capability this domain owns, and what it explicitly does NOT own.>",
 ];
 
-export function needsContextDoc(workspace: CompiledWorkspace): boolean {
+const STRAY_MARKDOWN_FIX =
+  "Delete this file. Define its domain nouns in the root GLOSSARY.md or in the GLOSSARY.md of the domain or stateful vendor package that owns them, state its behavioral rules as laws in *.oracle.test.ts files (recorded in oracles.lock), and move its architecture to CONTEXT-MAP.md or docs/.";
+
+export function needsGlossaryDoc(workspace: CompiledWorkspace): boolean {
   return workspace.kind === "domain" || (workspace.kind === "vendor" && workspace.db !== undefined);
+}
+
+export function glossaryPath(workspace: Pick<CompiledWorkspace, "dir">): string {
+  const dir = String.replaceAll("\\", "/")(workspace.dir);
+  return dir === "." ? GLOSSARY_FILE : `${dir}/${GLOSSARY_FILE}`;
 }
 
 function countLines(content: string): number {
@@ -51,33 +72,6 @@ function countLines(content: string): number {
     return 0;
   }
   return String.split(trimmed, "\n").length;
-}
-
-function stripFencedCodeBlocks(markdown: string): string {
-  const lines = String.split(markdown, "\n");
-  const out: Array<string> = [];
-  let fenceChar: string | undefined;
-  let fenceLen = 0;
-
-  for (const line of lines) {
-    const trimmed = String.trimStart(line);
-    if (fenceChar === undefined) {
-      const open = Option.getOrNull(String.match(/^(`{3,}|~{3,})/)(trimmed));
-      if (open !== null && open[1] !== undefined) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        continue;
-      }
-      out.push(line);
-    } else {
-      const closePattern = fenceChar === "`" ? /^`+\s*$/ : /^~+\s*$/;
-      if (closePattern.test(trimmed) && String.trim(trimmed).length >= fenceLen) {
-        fenceChar = undefined;
-        fenceLen = 0;
-      }
-    }
-  }
-  return Array.join(out, "\n");
 }
 
 const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
@@ -304,7 +298,7 @@ function checkMarkdownFile(
       level: "fail",
       file: relPath,
       detail: "missing required context-plane file",
-      fix: "Run `starship init` or add the missing CONTEXT.md document (every domain and every vendor that owns a db slice has one).",
+      fix: `Run \`starship init\` to write a starter ${relPath}, then fill it in. Every domain and every vendor that owns a db slice keeps a GLOSSARY.md of its nouns and scope.`,
     });
     return undefined;
   }
@@ -355,6 +349,53 @@ function linkedDocs(root: string): ReadonlyArray<string> {
   ];
 }
 
+function strayMarkdownFindings(
+  root: string,
+  workspaces: ReadonlyArray<CompiledWorkspace>,
+  options: CheckContextOptions,
+): ReadonlyArray<ContextFinding> {
+  const stray = strayMarkdown(root, {
+    glossaries: Array.map(Array.filter(workspaces, needsGlossaryDoc), glossaryPath),
+    allow: options.allowMarkdown ?? [],
+    waivers: options.markdownWaivers ?? [],
+    files: options.files,
+  });
+  return Array.map(stray, ({ file, sunset }): ContextFinding => {
+    const finding = {
+      rule: "starship/allowed-markdown",
+      file,
+      detail: `${file} is not one of the Markdown files Starship allows`,
+      fix: STRAY_MARKDOWN_FIX,
+    } as const;
+    return sunset === undefined
+      ? { level: "fail", ...finding }
+      : { level: "warn", ...finding, sunset };
+  });
+}
+
+function redefinitionFindings(
+  root: string,
+  workspaces: ReadonlyArray<CompiledWorkspace>,
+  rootGlossary: string,
+): ReadonlyArray<ContextFinding> {
+  const glossaries = Array.filter(
+    Array.map(workspaces, glossaryPath),
+    (file) => file !== GLOSSARY_FILE && existsSync(join(root, file)),
+  );
+  return Array.flatMap(glossaries, (file) =>
+    Array.map(
+      redefinedTerms(readFileSync(join(root, file), "utf8"), rootGlossary),
+      (term): ContextFinding => ({
+        level: "fail",
+        rule: "starship/glossary-redefinition",
+        file,
+        detail: `redefines "${term}", which the root GLOSSARY.md already defines`,
+        fix: `Delete the "${term}" entry from ${file} and use the term as the root GLOSSARY.md defines it, or rename the entry when this package means a different concept.`,
+      }),
+    ),
+  );
+}
+
 export const checkContext: {
   (
     policy: Pick<CompiledPolicy, "workspaces">,
@@ -374,22 +415,27 @@ export const checkContext: {
   ): ContextReport => {
     const agentsMax = options.agentsMaxLines ?? DEFAULT_AGENTS_MAX_LINES;
     const contextMapMax = options.contextMapMaxLines ?? DEFAULT_CONTEXT_MAP_MAX_LINES;
-    const domainMax = options.domainContextMaxLines ?? DEFAULT_DOMAIN_CONTEXT_MAX_LINES;
+    const domainMax =
+      options.domainGlossaryMaxLines ??
+      options.domainContextMaxLines ??
+      DEFAULT_DOMAIN_GLOSSARY_MAX_LINES;
 
     const domainCap = { max: domainMax, warnFrom: Math.floor(domainMax * CAP_WARNING_SHARE) };
 
-    const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", "GLOSSARY.md"];
+    const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", GLOSSARY_FILE];
     const findings: Array<ContextFinding> = [];
 
     checkMarkdownFile(root, "AGENTS.md", { max: agentsMax }, findings);
     const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", { max: contextMapMax }, findings);
-    checkMarkdownFile(root, "GLOSSARY.md", undefined, findings);
+    const rootGlossary = checkMarkdownFile(root, GLOSSARY_FILE, undefined, findings);
 
-    for (const workspace of Array.filter(policy.workspaces, needsContextDoc)) {
+    for (const workspace of Array.filter(policy.workspaces, needsGlossaryDoc)) {
       const dir = String.replaceAll("\\", "/")(workspace.dir);
-      const contextRel = dir === "." ? "CONTEXT.md" : `${dir}/CONTEXT.md`;
-      checkedFiles.push(contextRel);
-      checkMarkdownFile(root, contextRel, domainCap, findings);
+      const glossary = glossaryPath(workspace);
+      if (glossary !== GLOSSARY_FILE) {
+        checkedFiles.push(glossary);
+        checkMarkdownFile(root, glossary, domainCap, findings);
+      }
 
       if (
         contextMap !== undefined &&
@@ -404,6 +450,11 @@ export const checkContext: {
         });
       }
     }
+
+    findings.push(
+      ...redefinitionFindings(root, policy.workspaces, rootGlossary ?? ""),
+      ...strayMarkdownFindings(root, policy.workspaces, options),
+    );
 
     for (const doc of linkedDocs(root)) {
       checkedFiles.push(doc);

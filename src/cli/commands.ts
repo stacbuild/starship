@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { PROSE_RULE_META } from "../context/index.ts";
+import { CONTEXT_RULE_META, PROSE_RULE_META } from "../context/index.ts";
 import type { CustomRule, RuleMeta, StarshipConfig } from "../core/index.ts";
 import {
   compilePolicy,
@@ -143,7 +143,10 @@ export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<R
   return [
     { title: "@stacbuild/starship/core", rules: Record.values(CORE_RULE_META) },
     { title: "@stacbuild/starship/dag", rules: Record.values(DAG_RULE_META) },
-    { title: "@stacbuild/starship/context", rules: Record.values(PROSE_RULE_META) },
+    {
+      title: "@stacbuild/starship/context",
+      rules: [...Record.values(CONTEXT_RULE_META), ...Record.values(PROSE_RULE_META)],
+    },
     { title: "@stacbuild/starship/deadcode", rules: Record.values(DEADCODE_RULE_META) },
     { title: "@stacbuild/starship/lint", rules: Record.values(LINT_RULE_META) },
     { title: "@stacbuild/starship/effect", rules: Record.values(EFFECT_RULE_META) },

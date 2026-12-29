@@ -27,7 +27,7 @@ finding:
 | `tooling` | Anything needed for build, test, and ops | Never imported by production packages outside `devDependencies` and tests |
 
 A stateful `vendor` (one with `db`) owns its slice like a domain: it has a
-`CONTEXT.md` and passes the Deletion Test (deleting it removes its tables and
+`GLOSSARY.md` and passes the Deletion Test (deleting it removes its tables and
 nothing else).
 
 ## Workspace index

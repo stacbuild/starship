@@ -220,7 +220,7 @@ is ready for.
 | `Starship.fileSize(options?)` | `{ budgets?: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
 | `Starship.sunsets(options?)` | `{ file?: RelativePath }` |
 | `Starship.papercuts(options?)` | `{ file?: RelativePath }` |
-| `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainContextMaxLines?: number }` |
+| `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainGlossaryMaxLines?: number; allowMarkdown?: ReadonlyArray<string> }` |
 | `Starship.rules(rules)` | `[CustomRule, ...CustomRule[]]` |
 | `Starship.oxlint(options?)` | `{ ignorePatterns?: ReadonlyArray<RelativePath>; rules?: Record<string, RuleEntry>; overrides?: ReadonlyArray<OxlintOverride> }` |
 | `Starship.externalImports(bans, options?)` | `ReadonlyArray<{ packages: [PackagePattern, ...PackagePattern[]]; from: RuleSelector; why: string; allowTests?: boolean }>` and `{ allowFrameworks?: [FrameworkException, ...FrameworkException[]] }` |
@@ -843,7 +843,7 @@ groups of top-level declarations that never reference each other.
 | :--- | :--- | :--- |
 | `sunsets` | Schema, orphaned paths, satisfied triggers, passed `expires` dates, and waiver paths in the ledger | `file`, default `sunsets.yaml` |
 | `papercuts` | Schema and unique ids in the ledger; entries older than 30 days warn | `file`, default `papercuts.yaml` |
-| `context` | Required context files, line caps, live links, template placeholders, and a `CONTEXT.md` and map row per `domain` and stateful `vendor`. The prose rules belong to the `prose` step. | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainContextMaxLines` (300) |
+| `context` | Required context files, line caps, live links, template placeholders, a `GLOSSARY.md` and map row per `domain` and stateful `vendor`, [allowed Markdown files](#allowed-markdown-files), and redefined root terms. The prose rules belong to the `prose` step. | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainGlossaryMaxLines` (300), `allowMarkdown` (none) |
 
 A sunset entry stages a temporary exception with a retirement trigger instead of a config change.
 Beside `waiveDagEdges`, `waiveImports`, `waiveLint`, and `quarantine`, an entry may carry
@@ -874,6 +874,27 @@ entry's `paths`. Deleting the entry makes the code strict-owned again.
 
 When `starship.config.ts` is missing or invalid, `starship check` fails immediately during setup
 with exit code 2 and skips the remaining steps.
+
+### Allowed Markdown files
+
+`starship/allowed-markdown` rejects each `.md` file that is not one of these:
+
+- `AGENTS.md`, `CLAUDE.md`, `CONTEXT-MAP.md`, `GLOSSARY.md`, `README.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, and `CHANGELOG.md` at the repository root
+- files under `docs/`, `.github/`, `skills/`, `templates/`, `.agents/skills/`, and `.claude/skills/`,
+  and under the directory of the repository that either skill directory links to
+- `GLOSSARY.md` in the directory of a `domain`, or of a `vendor` with a `db`
+- paths that `allowMarkdown` lists: a file, a directory, or a glob, such as `.changeset/**` or
+  `packages/*/CHANGELOG.md`
+
+It skips files git ignores, `node_modules`, and build output such as `dist` and `.next`. An active
+sunset whose `waiveLint` names `starship/allowed-markdown` for a path downgrades the finding to a
+warning.
+
+`starship/glossary-redefinition` reads a term from a `##` or deeper heading with its definition below it, a
+bold entry (`- **Term:** ...` or `**Term**: ...`), or a row of a table whose columns are named `Term` or
+`Definition`. A term used inside another definition is not a definition, and an entry that only
+points to the root `GLOSSARY.md` passes.
 
 ### rules
 

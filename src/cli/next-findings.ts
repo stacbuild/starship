@@ -186,7 +186,7 @@ function fileFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray
         : [
             byFile(
               "context",
-              NEXT_RULES.context,
+              item.rule ?? NEXT_RULES.context,
               item.file,
               item.fix === undefined ? item.detail : `${item.detail} Fix: ${item.fix}`,
             ),

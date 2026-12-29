@@ -247,8 +247,8 @@ API docs, the types and schemas, the glossary, the tests' names and bodies,
 the changelog, and commit messages that state an intent. Quote it, with the
 file and line. When nothing decides a behavior, it is a design question, not a
 bug. The developer's answer to a design question becomes an authority once
-it is written down: record it in `GLOSSARY.md`, the package's `CONTEXT.md`,
-or an ADR, and cite that place. An authority never names a person, a date,
+it is written down: record a term in `GLOSSARY.md` (the root file or the
+package's own) and a behavior in an ADR under `docs/`, and cite that place. An authority never names a person, a date,
 or a GitHub login.
 
 **Present each finding as a class of bugs**, not as one bad input: the rule the

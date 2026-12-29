@@ -1,15 +1,9 @@
-import { Array, Function, Option, Order, String } from "effect";
-import {
-  closeSync,
-  existsSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-} from "node:fs";
-import { extname, join, relative } from "node:path";
+import { Array, Function, Option, String } from "effect";
+import { closeSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { extname, join } from "node:path";
 import { matchGlobWithin } from "../core/index.ts";
+import type { Excluded } from "./files.ts";
+import { GENERATED_SEGMENTS, listFiles } from "./files.ts";
 import type { ProseRuleId } from "./meta.ts";
 import { PROSE_RULE_META } from "./meta.ts";
 
@@ -44,25 +38,13 @@ type ProseBlock = {
   readonly text: string;
 };
 
-type Excluded = (relPath: string) => boolean;
-
 const EM_DASH = "\u2014";
 
 const BINARY_SNIFF_BYTES = 8000;
 
 const MARKDOWN_EXTENSIONS = new Set([".md", ".mdx"]);
 
-const DEFAULT_IGNORED_SEGMENTS = new Set([
-  ".git",
-  ".entire",
-  "node_modules",
-  ".turbo",
-  ".output",
-  ".wrangler",
-  ".next",
-  "dist",
-  "coverage",
-]);
+const DEFAULT_IGNORED_SEGMENTS: ReadonlySet<string> = new Set(GENERATED_SEGMENTS);
 
 const DEFAULT_IGNORED_PREFIXES: ReadonlyArray<string> = [
   "build",
@@ -121,10 +103,6 @@ const MARKDOWN_RULES: ReadonlyArray<MarkdownProseRule> = [
   },
 ];
 
-function normalizePath(path: string): string {
-  return String.replaceAll("\\", "/")(path);
-}
-
 function excludedBy(patterns: ReadonlyArray<string>): Excluded {
   return (relPath) => {
     const segments = String.split(relPath, "/");
@@ -138,59 +116,6 @@ function excludedBy(patterns: ReadonlyArray<string>): Excluded {
       Array.some(patterns, (pattern) => matchGlobWithin(pattern, relPath))
     );
   };
-}
-
-function gitFiles(root: string): ReadonlyArray<string> | undefined {
-  if (!existsSync(join(root, ".git"))) {
-    return undefined;
-  }
-  const git = Bun.spawnSync(
-    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    {
-      cwd: root,
-      stdout: "pipe",
-      stderr: "ignore",
-    },
-  );
-  return git.exitCode === 0
-    ? Array.filter(String.split(git.stdout.toString("utf8"), "\0"), (rel) => rel.length > 0)
-    : undefined;
-}
-
-function walkFiles(root: string, excluded: Excluded): ReadonlyArray<string> {
-  const out: Array<string> = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      const rel = normalizePath(relative(root, full));
-      if (entry.isSymbolicLink() || excluded(rel)) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        walk(full);
-      } else if (entry.isFile()) {
-        out.push(rel);
-      }
-    }
-  };
-  if (existsSync(root)) {
-    walk(root);
-  }
-  return out;
-}
-
-function listFiles(
-  root: string,
-  files: ReadonlyArray<string> | undefined,
-  excluded: Excluded,
-): ReadonlyArray<string> {
-  return Array.sort(
-    Array.filter(
-      Array.map(files ?? gitFiles(root) ?? walkFiles(root, excluded), normalizePath),
-      (rel) => !excluded(rel),
-    ),
-    Order.String,
-  );
 }
 
 function isBinaryFile(full: string): boolean {
@@ -411,7 +336,7 @@ export const checkProse: {
     let scannedFiles = 0;
     let markdownFiles = 0;
 
-    for (const rel of listFiles(root, options.files, excluded)) {
+    for (const rel of listFiles(root, { files: options.files, excluded })) {
       const content = readText(join(root, rel));
       if (content === undefined) {
         continue;

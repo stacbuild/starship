@@ -1,8 +1,10 @@
 import { Array, Function, Predicate, Result, Schema, String } from "effect";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { glossaryPath, needsGlossaryDoc } from "../context/index.ts";
+import { compilePolicy } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
-import { discoverWorkspaces, STARSHIP_CONFIG_FILE } from "../dag/index.ts";
+import { discoverWorkspaces, loadStarshipConfig, STARSHIP_CONFIG_FILE } from "../dag/index.ts";
 import { CLAUDE_FILE, claudeLoadsAgents } from "./agents-import.ts";
 import { ignoreSkillDirectories } from "./formatter-ignore.ts";
 import { PACKAGE_ROOT, SCHEMAS_DIR } from "./package-root.ts";
@@ -26,12 +28,15 @@ type RenderInput = {
 
 type TemplateTarget = {
   readonly dest: string;
+  readonly template?: string;
   readonly render: (input: RenderInput) => Rendered;
 };
 
 const TEMPLATES_DIR = join(PACKAGE_ROOT, "templates");
 
 const INSTALLED_SCHEMAS_DIR = "node_modules/@stacbuild/starship/schemas";
+
+const PACKAGE_GLOSSARY_TEMPLATE = "DOMAIN-GLOSSARY.md";
 
 const INIT_KIND = "tooling";
 
@@ -109,6 +114,26 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
   { dest: "GLOSSARY.md", render: verbatim },
 ];
 
+function packageGlossaryTargets(root: string): ReadonlyArray<TemplateTarget> {
+  const config = loadStarshipConfig(root);
+  if (Result.isFailure(config)) {
+    return [];
+  }
+  const { workspaces } = compilePolicy(
+    config.success,
+    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
+  );
+  const missing = Array.filter(
+    Array.map(Array.filter(workspaces, needsGlossaryDoc), (workspace) => glossaryPath(workspace)),
+    (dest) => !existsSync(join(root, dest)),
+  );
+  return Array.map(missing, (dest) => ({
+    dest,
+    template: PACKAGE_GLOSSARY_TEMPLATE,
+    render: verbatim,
+  }));
+}
+
 export const runInit: {
   (options?: RunInitOptions): (root: string) => CliResult;
   (root: string, options?: RunInitOptions): CliResult;
@@ -116,20 +141,21 @@ export const runInit: {
   (args) => Predicate.isString(args[0]),
   (root: string, options: RunInitOptions = {}): CliResult => {
     const lines: Array<string> = [];
+    const keepsConfig = options.force !== true && existsSync(join(root, STARSHIP_CONFIG_FILE));
     let created = 0;
-    for (const target of TEMPLATE_TARGETS) {
+    const write = (target: TemplateTarget): void => {
       const destPath = join(root, target.dest);
       if (target.dest === CLAUDE_FILE && claudeLoadsAgents(root)) {
         lines.push(`- skipped ${target.dest} (AGENTS.md is already loaded)`);
-        continue;
+        return;
       }
       if (existsSync(destPath) && options.force !== true) {
         lines.push(`- skipped ${target.dest} (already exists; pass --force to overwrite)`);
-        continue;
+        return;
       }
       mkdirSync(dirname(destPath), { recursive: true });
       const rendered = target.render({
-        template: readFileSync(join(TEMPLATES_DIR, target.dest), "utf8"),
+        template: readFileSync(join(TEMPLATES_DIR, target.template ?? target.dest), "utf8"),
         root,
         destPath,
       });
@@ -138,7 +164,9 @@ export const runInit: {
       lines.push(
         `✓ created ${target.dest}${rendered.note === undefined ? "" : ` (${rendered.note})`}`,
       );
-    }
+    };
+    Array.forEach(TEMPLATE_TARGETS, write);
+    Array.forEach(keepsConfig ? packageGlossaryTargets(root) : [], write);
     lines.push(
       ...syncStarshipSkills(root, options.force === true),
       ...ignoreSkillDirectories(root),

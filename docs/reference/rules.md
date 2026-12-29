@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 116 rules, grouped below by the export that reports them.
+Starship ships 118 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -10,7 +10,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | :--- | ---: |
 | `@stacbuild/starship/core` | 25 |
 | `@stacbuild/starship/dag` | 5 |
-| `@stacbuild/starship/context` | 8 |
+| `@stacbuild/starship/context` | 10 |
 | `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 16 |
@@ -505,6 +505,40 @@ fixed:   serverPaths: ["src/server.ts"]
 ```
 
 ## `@stacbuild/starship/context`
+
+### `starship/allowed-markdown`
+
+Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and one GLOSSARY.md per domain and stateful vendor package. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.
+
+Fixes:
+
+- `[safe]` Delete the file when the code, its oracle laws, and the glossaries already say what it says.
+- `[care]` Route each fact to its home, then delete the file: domain nouns to GLOSSARY.md, behavioral rules to \*.oracle.test.ts files (recorded in oracles.lock), and architecture to CONTEXT-MAP.md or docs/.
+- `[person]` Ask the owner to list the path in Starship.context({ allowMarkdown }) when a tool needs the file there, or for a sunset waiveLint entry while its content moves.
+
+Example:
+
+```text
+finding: packages/orders/README.md is not one of the Markdown files Starship allows
+fixed:   packages/orders/README.md is deleted; packages/orders/GLOSSARY.md defines Refund, and refund.oracle.test.ts states when one is allowed
+```
+
+### `starship/glossary-redefinition`
+
+The root GLOSSARY.md defines each shared term once. A package GLOSSARY.md that defines the same term again gives one word two meanings, and a reader of either file never learns about the other.
+
+Fixes:
+
+- `[safe]` Delete the package entry and use the term as the root GLOSSARY.md defines it. An entry that only points there, such as `See the root GLOSSARY.md`, passes.
+- `[care]` Rename the package entry, and its uses in the code, when the package means a different concept.
+- `[person]` Ask the owner to change the root definition when the package entry is the right one.
+
+Example:
+
+```text
+finding: packages/orders/GLOSSARY.md redefines "Account", which the root GLOSSARY.md already defines
+fixed:   packages/orders/GLOSSARY.md defines Billing Account, and Account keeps its root meaning
+```
 
 ### `starship/no-em-dash`
 

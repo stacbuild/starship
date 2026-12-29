@@ -67,7 +67,9 @@ type CheckReports = {
 
 export const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] };
 
-const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "prose", "deadcode", "e2e"];
+const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "context", "prose", "deadcode", "e2e"];
+
+const SUNSET_STEPS: ReadonlyArray<CheckStep> = ["ledgers", "dag", "context", "deadcode"];
 
 function normalizeRepoPath(path: string): string {
   return String.replace(
@@ -124,7 +126,7 @@ export const judgeDagFindings: {
   },
 );
 
-function deadCodeWaivers(sunsets: SunsetEvaluation | undefined): ReadonlyArray<DeadCodeWaiver> {
+function lintWaivers(sunsets: SunsetEvaluation | undefined): ReadonlyArray<DeadCodeWaiver> {
   return Array.flatMap(sunsets?.active ?? [], (entry) =>
     Array.map(entry.waiveLint ?? [], (waiver) => ({
       path: normalizeRepoPath(waiver.path),
@@ -209,10 +211,11 @@ export const collectStepReports: {
     const enabled = enabledCheckSteps(config);
     const runs = (step: CheckStep): boolean => steps.has(step) && enabled.has(step);
     const sunsets =
-      (runs("ledgers") || runs("dag") || runs("deadcode")) && plan.sunsets !== undefined
+      Array.some(SUNSET_STEPS, runs) && plan.sunsets !== undefined
         ? { file: plan.sunsets, report: checkSunsets(root, sunsetOptions(plan.sunsets, options)) }
         : undefined;
     const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
+    const waivers = lintWaivers(sunsets?.report);
     const files = Array.some(FILE_STEPS, runs) ? listRepoFiles(root) : [];
     return {
       sunsetsFile: sunsets?.file ?? DEFAULT_SUNSETS_FILE,
@@ -235,12 +238,17 @@ export const collectStepReports: {
       tsconfig: runs("tsconfig") ? checkTsconfigs(root, config, { files }) : undefined,
       context:
         runs("context") && plan.context !== undefined && dag !== undefined
-          ? checkContext(root, dag.policy ?? { workspaces: [] }, plan.context)
+          ? checkContext(root, dag.policy ?? { workspaces: [] }, {
+              ...plan.context,
+              files,
+              markdownWaivers: Array.filter(
+                waivers,
+                ({ rule }) => rule === "starship/allowed-markdown",
+              ),
+            })
           : undefined,
       prose: runs("prose") ? checkProse(root, { exclude: plan.prose?.exclude, files }) : undefined,
-      deadcode: runs("deadcode")
-        ? checkDeadCode(root, config, { files, waivers: deadCodeWaivers(sunsets?.report) })
-        : undefined,
+      deadcode: runs("deadcode") ? checkDeadCode(root, config, { files, waivers }) : undefined,
       e2e:
         runs("e2e") && plan.e2e !== undefined
           ? checkE2e(root, plan.e2e, compilePolicy(config, lockWorkspaces(root)), files)

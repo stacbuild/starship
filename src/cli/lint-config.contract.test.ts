@@ -507,7 +507,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
     expect(await runLint(["."], dir)).toBe(0);
   });
 
-  test("sunset waiveLint for dead-code rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {
+  test("sunset waiveLint for dead-code and Markdown rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {
     const tsconfig = Result.getOrThrow(
       Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
         compilerOptions: { strict: true, target: "es2024", module: "preserve" },
@@ -553,11 +553,21 @@ describe("generated Oxlint config from starship.config.ts", () => {
           "  owner: alice",
           "  waiveLint:",
           "    - { path: .oxlintrc.json, rule: starship/stale-oxlint-config }",
+          "- id: legacy-readme",
+          "  paths: [src/README.md]",
+          "  reason: Kept during migration.",
+          "  trigger: { kind: state, check: Readme moved }",
+          '  expires: "2099-01-01"',
+          "  remove: Delete src/README.md.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: src/README.md, rule: starship/allowed-markdown }",
           "",
         ],
         "\n",
       ),
       ".oxlintrc.json": "{}\n",
+      "src/README.md": "# Source\n",
       "src/legacy.ts": "export const legacy = 1;\n",
     });
 
