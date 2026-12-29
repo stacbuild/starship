@@ -18,6 +18,10 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   server boundary and no page of its own for an E2E test to drive.
 - **App ui:** a `ui` workspace that is not a ui library, such as a web or a mobile app.
   Only `tooling` depends on it.
+- **Service-only platform:** a `platform` workspace that declares
+  `platform: { serviceOnly: true }`, such as an error reporter or a worker
+  runtime. Only `service`, `tooling`, other service-only platforms, and the
+  server paths of a `ui` that lists it in `ui.allowServer` depend on it.
 - **Cognitive complexity:** the SonarSource score of a function, where control
   flow costs more the deeper it nests. `thinShell` caps it.
 - **Pack:** a plain-data block in `starship.config.ts` that switches on a

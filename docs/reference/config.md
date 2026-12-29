@@ -66,6 +66,7 @@ type WorkspaceDecl = {
   readonly ui?:
     | { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> }
     | { readonly library: true };
+  readonly platform?: { readonly serviceOnly?: boolean };
   readonly wire?: boolean;
   readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
@@ -88,6 +89,7 @@ type ZoneRule = {
 | `kind` | The workspace's layer. Dependencies point down: `service` -> `domain` or `vendor` -> `platform` -> `shared`, and `ui` -> ui library -> `shared`. Only `tooling` depends on a `service` or an app `ui`. `tooling` serves every kind from `devDependencies` and tests. |
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
+| `platform` | On kind `platform`, `{ serviceOnly: true }` keeps the package out of `domain`, `vendor`, `shared`, and other `platform` packages (see [Service-only platform packages](#service-only-platform-packages)). Without it, or with `serviceOnly: false`, every kind above `platform` may depend on the package. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports, `tsconfig.json` `paths` aliases, and `#` subpath imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
@@ -146,6 +148,40 @@ package that declares `ui: { library: true }`:
   `shared`, it holds no tests, and `targets` limits the runtime APIs it calls.
 - `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
   an E2E workspace. A library has no page of its own to drive.
+
+## Service-only platform packages
+
+A `domain` may use any `platform` package, so an error reporter or a worker runtime there pulls
+retries, polling, and reporting into domain code and into its oracle laws. Declare
+`platform: { serviceOnly: true }` on such a package:
+
+```ts
+"@acme/observability": { kind: "platform", platform: { serviceOnly: true } },
+"@acme/worker-runtime": { kind: "platform", platform: { serviceOnly: true } },
+"@acme/db": { kind: "platform" },
+"@acme/membership": { kind: "domain", db: "membership" },
+"@acme/worker": { kind: "service" },
+"@acme/web": {
+  kind: "ui",
+  ui: { serverPaths: ["src/server"], allowServer: ["@acme/membership", "@acme/observability"] },
+},
+```
+
+| Who depends on it | Allowed |
+| :--- | :--- |
+| `service`, `tooling` | Yes |
+| Another `serviceOnly` platform package | Yes |
+| App `ui` | Only files under `ui.serverPaths`, and only when `ui.allowServer` lists it |
+| `domain`, `vendor`, `shared`, a `platform` package without `serviceOnly`, a ui library | No |
+
+- A blocked edge fails `starship/kind-matrix`. A browser file, or a `ui` that does not list the
+  package, fails `starship/ui-browser-boundary`.
+- `devDependencies` and test files follow the same edges: a `domain` test cannot import the package.
+- The package itself depends on what any `platform` may use: `shared` and `platform` packages.
+- `platform` on any other kind fails to load.
+
+When a `domain` needs one of these packages, return a typed failure or a value from the `domain`, and
+let the `service` that calls it retry or report.
 
 ## Runtime targets
 
@@ -220,7 +256,7 @@ is ready for.
 | `Starship.fileSize(options?)` | `{ budgets?: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
 | `Starship.sunsets(options?)` | `{ file?: RelativePath }` |
 | `Starship.papercuts(options?)` | `{ file?: RelativePath }` |
-| `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainContextMaxLines?: number }` |
+| `Starship.context(options?)` | `{ agentsMaxLines?: number; contextMapMaxLines?: number; domainGlossaryMaxLines?: number }` |
 | `Starship.rules(rules)` | `[CustomRule, ...CustomRule[]]` |
 | `Starship.oxlint(options?)` | `{ ignorePatterns?: ReadonlyArray<RelativePath>; rules?: Record<string, RuleEntry>; overrides?: ReadonlyArray<OxlintOverride> }` |
 | `Starship.externalImports(bans, options?)` | `ReadonlyArray<{ packages: [PackagePattern, ...PackagePattern[]]; from: RuleSelector; why: string; allowTests?: boolean }>` and `{ allowFrameworks?: [FrameworkException, ...FrameworkException[]] }` |
@@ -843,7 +879,7 @@ groups of top-level declarations that never reference each other.
 | :--- | :--- | :--- |
 | `sunsets` | Schema, orphaned paths, satisfied triggers, passed `expires` dates, and waiver paths in the ledger | `file`, default `sunsets.yaml` |
 | `papercuts` | Schema and unique ids in the ledger; entries older than 30 days warn | `file`, default `papercuts.yaml` |
-| `context` | Required context files, line caps, live links, template placeholders, and a `CONTEXT.md` and map row per `domain` and stateful `vendor`. The prose rules belong to the `prose` step. | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainContextMaxLines` (300) |
+| `context` | Required context files, line caps, live links, template placeholders, and a `CONTEXT.md` and map row per `domain` and stateful `vendor`. The prose rules belong to the `prose` step. | `agentsMaxLines` (150), `contextMapMaxLines` (100), `domainGlossaryMaxLines` (300) |
 
 A sunset entry stages a temporary exception with a retirement trigger instead of a config change.
 Beside `waiveDagEdges`, `waiveImports`, `waiveLint`, and `quarantine`, an entry may carry

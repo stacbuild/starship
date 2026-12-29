@@ -53,7 +53,7 @@ export type PolicyFinding = {
 export const CORE_RULE_META = {
   "starship/kind-matrix": {
     id: "starship/kind-matrix",
-    why: "Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.",
+    why: "Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it. A platform package that declares platform: { serviceOnly: true } serves only service packages, ui server paths, tooling, and other serviceOnly platform packages, so retries and error reporting stay out of domain code.",
     ways: [
       { safety: "care", text: "Move the code both packages need into a package of a lower kind." },
       {

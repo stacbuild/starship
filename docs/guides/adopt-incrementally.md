@@ -286,7 +286,7 @@ and `comments: false` leaves `no-prose-comments` off.
 `Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
 `GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines,
 with a warning from 270) and a map row, and that relative links in those files, `README.md`, and
-`docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainContextMaxLines` while you trim, then
+`docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainGlossaryMaxLines` while you trim, then
 lower it again.
 
 ## 13. Custom rules and core

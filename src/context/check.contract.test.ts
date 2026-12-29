@@ -111,9 +111,9 @@ describe("@stacbuild/starship/context", () => {
       "packages/library/CONTEXT.md": "# Library\n",
     });
     const library = policy({ name: "@acme/library", dir: "packages/library", kind: "domain" });
-    const at = (lines: number, domainContextMaxLines?: number) => {
+    const at = (lines: number, domainGlossaryMaxLines?: number) => {
       writeFileSync(join(repo, "packages/library/CONTEXT.md"), String.repeat(lines)("- A rule.\n"));
-      return checkContext(repo, library, { domainContextMaxLines }).findings;
+      return checkContext(repo, library, { domainGlossaryMaxLines }).findings;
     };
 
     expect(at(269)).toEqual([]);

@@ -14,7 +14,7 @@ starship <command> [options]
 | [`check`](#check) | Run every check: types, format, lint, oracles, and what the packs declare |
 | [`next`](#next) | Print the one next objective toward Full Starship |
 | [`dag`](#dag) | Print the workspace dependency graph |
-| [`explain`](#explain) | Explain a rule, or list every rule |
+| [`explain`](#explain) | Explain a rule, list every rule, or print the kind matrix |
 | [`typecheck`](#typecheck) | Check the types, and the Effect diagnostics, of every workspace |
 | [`lint`](#lint) | Run Oxlint with the Starship policy |
 | [`oracle`](#oracle) | Run oracle files through the gap check |
@@ -264,17 +264,18 @@ resumes the loop.
 ## dag
 
 ```text
-starship dag [--json | --mermaid]
+starship dag [--json | --mermaid | --rules]
 ```
 
 Prints the workspace graph grouped by kind, with every production edge. `--json` prints the report
-as JSON and `--mermaid` prints a Mermaid `graph TD`; pass at most one. Findings go to stderr, and
-the command exits 1 when one fails.
+as JSON and `--mermaid` prints a Mermaid `graph TD`; pass at most one flag. Findings go to
+stderr, and the command exits 1 when one fails. `--rules` prints what
+[`starship explain kinds`](#explain-kinds) prints instead of the graph, judges no edge, and exits 0.
 
 ## explain
 
 ```text
-starship explain [rule-id]
+starship explain [rule-id | kinds]
 ```
 
 With a rule id, prints the rule's reason, its fixes ranked `[safe]`, `[care]`, and `[person]`, and
@@ -285,7 +286,7 @@ rules `Starship.rules([...])` declares. The [rules reference](rules.md) holds th
 ```text
 $ starship explain starship/kind-matrix
 starship/kind-matrix
-  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
+  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it. A platform package that declares platform: { serviceOnly: true } serves only service packages, ui server paths, tooling, and other serviceOnly platform packages, so retries and error reporting stay out of domain code.
   fix:
     [care] Move the code both packages need into a package of a lower kind.
     [care] Invert the dependency: the lower package declares a port and the service wires it.
@@ -294,6 +295,29 @@ starship/kind-matrix
     finding: @acme/model (shared) depends on @acme/db (platform)
     fixed: @acme/db depends on @acme/model, and @acme/model keeps only pure values.
 ```
+
+### explain kinds
+
+`starship explain kinds` prints, for each kind and modifier, which kinds it may use and which use it.
+Starship judges each pair with the evaluator that `starship lint` runs on imports. The rows are
+`shared`, `wire`, `platform`, `platform (serviceOnly)`, `vendor`, `domain`, `service`, `ui (app)`,
+`ui (library)`, `e2e`, and `tooling`:
+
+```text
+$ starship explain kinds
+Kind dependency matrix
+  [server]  only from files under ui.serverPaths, and only a package that ui.allowServer lists
+  [dev]     only from devDependencies and test files
+...
+platform (serviceOnly): { kind: "platform", platform: { serviceOnly: true } }
+  may use:  shared, platform, platform (serviceOnly), e2e [dev], tooling [dev]
+  used by:  platform (serviceOnly), service, ui (app) [server], e2e, tooling
+```
+
+After the matrix it lists the packs, the packages with their modifiers, and the rules that
+`starship.config.ts` adds: custom rules, the database package, `externalImports`, and the
+`allowImports` of `Starship.e2e`. When the config is missing or invalid, it prints the matrix, names
+the problem on stderr, and exits 0.
 
 ## typecheck
 
