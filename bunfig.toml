@@ -7,12 +7,18 @@ minimumReleaseAgeExcludes = ["@tanstack/oracles"]
 # nothing here needs it.
 peer = false
 
+# The eval fixtures under evals/m3 are workspaces of their own. `bun evals/run.ts`
+# runs their tests in a temporary copy.
+[test]
+pathIgnorePatterns = ["evals/**"]
+
 # `bun fmt` formats JavaScript and TypeScript in Prettier's style at 100
 # columns. Documentation, data and configuration stay as written.
 [fmt]
 printWidth = 100
 ignorePatterns = [
   "actions/oracle-cache/bundle/**",
+  "evals/m3/**",
   "**/*.md",
   "**/*.mdx",
   "**/*.markdown",

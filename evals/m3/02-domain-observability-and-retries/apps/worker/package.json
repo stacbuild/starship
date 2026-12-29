@@ -1,0 +1,12 @@
+{
+  "name": "@acme/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@acme/membership": "workspace:*",
+    "@acme/observability": "workspace:*",
+    "@acme/worker-runtime": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

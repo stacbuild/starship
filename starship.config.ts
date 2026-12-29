@@ -1,4 +1,4 @@
-import { Array } from "effect";
+import { Array, Record } from "effect";
 import { Starship } from "@stacbuild/starship";
 
 const CORE = "core";
@@ -16,12 +16,27 @@ const LIBRARIES = [
   "testing",
 ];
 
+const FIXTURE_TEST_RULES = [
+  "eslint/curly",
+  "import/consistent-type-specifier-style",
+  "quality/no-conditional-empty-object-spread",
+  "typescript/array-type",
+  "typescript/no-unsafe-argument",
+  "typescript/no-unsafe-assignment",
+  "typescript/no-unsafe-call",
+  "typescript/no-unsafe-member-access",
+  "typescript/no-unsafe-return",
+  "typescript/no-unsafe-type-assertion",
+  "unicorn/catch-error-name",
+  "unicorn/numeric-separators-style",
+];
+
 export default Starship.define({
   workspaces: {
     packages: {
       "@stacbuild/starship": {
         kind: "tooling",
-        allowedPaths: ["src", "actions", "templates", "scripts", "*.config.ts"],
+        allowedPaths: ["src", "actions", "templates", "scripts", "evals", "*.config.ts"],
         zones: [
           { name: "core", paths: ["src/core"], allowZones: [], allowExternal: false },
           { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
@@ -56,12 +71,25 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
+    Starship.tsconfig({ exclude: ["evals/m3/**"] }),
     Starship.deadCode({
-      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts"],
-      ignore: ["actions/oracle-cache/bundle/**", "templates/**"],
+      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts", "evals/run.ts"],
+      ignore: ["actions/oracle-cache/bundle/**", "templates/**", "evals/m3/**"],
     }),
-    Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**"] }),
-    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**"] }),
+    Starship.oxlint({
+      ignorePatterns: [
+        "actions/oracle-cache/bundle/**",
+        "evals/m3/**/*.*",
+        "!evals/m3/**/*.test.ts",
+      ],
+      overrides: [
+        {
+          files: ["evals/m3/**/*.test.ts"],
+          rules: Record.fromEntries(Array.map(FIXTURE_TEST_RULES, (rule) => [rule, "off"])),
+        },
+      ],
+    }),
+    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**", "evals/m3/**"] }),
     Starship.effect(),
     Starship.oracle({
       strict: [
