@@ -5,9 +5,9 @@ import type { GeneratedLintConfig } from "./cache.ts";
 import { writeLintConfigCache } from "./cache.ts";
 import { createStarshipOxlintConfig } from "./config.ts";
 import { doctorProblems } from "./doctor.ts";
-import { ignoredPathMatcher, ignorePatternsOf } from "./ignored-files.ts";
 import { LINT_VALUE_FLAGS, rewriteArgsForRoot } from "./relocate.ts";
 import { isTestFile } from "./test-files.ts";
+import { bunTestIgnores } from "./test-ignores.ts";
 
 export type { GeneratedLintConfig } from "./cache.ts";
 export { doctorProblems } from "./doctor.ts";
@@ -246,60 +246,45 @@ function canonical(path: string): string {
 }
 
 export const runnableTestFiles: {
-  (
-    cwd: string,
-    ignorePatterns?: ReadonlyArray<string>,
-  ): (targets: ReadonlyArray<string>) => Array<string>;
-  (
-    targets: ReadonlyArray<string>,
-    cwd: string,
-    ignorePatterns?: ReadonlyArray<string>,
-  ): Array<string>;
-} = Function.dual(
-  (args) => Array.isArray(args[0]),
-  (
-    targets: ReadonlyArray<string>,
-    cwd: string,
-    ignorePatterns: ReadonlyArray<string> = [],
-  ): Array<string> => {
-    const found = new Set<string>();
-    const base = canonical(cwd);
-    const isIgnored = ignoredPathMatcher(ignorePatterns);
-    const addTestFile = (file: string): void => {
-      const path = canonical(file);
-      const fromBase = String.replaceAll("\\", "/")(relative(base, path));
-      if (!isIgnored(fromBase)) {
-        found.add(path);
+  (cwd: string): (targets: ReadonlyArray<string>) => Array<string>;
+  (targets: ReadonlyArray<string>, cwd: string): Array<string>;
+} = Function.dual(2, (targets: ReadonlyArray<string>, cwd: string): Array<string> => {
+  const found = new Set<string>();
+  const base = canonical(cwd);
+  const isIgnored = bunTestIgnores(cwd);
+  const addTestFile = (file: string): void => {
+    const path = canonical(file);
+    if (!isIgnored(String.replaceAll("\\", "/")(relative(base, path)))) {
+      found.add(path);
+    }
+  };
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (String.startsWith(".")(entry.name) || entry.name === "node_modules") {
+        continue;
       }
-    };
-    const walk = (dir: string): void => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (String.startsWith(".")(entry.name) || entry.name === "node_modules") {
-          continue;
-        }
-        const full = join(dir, entry.name);
-        if (entry.isDirectory()) {
-          walk(full);
-        } else if (entry.isFile() && isTestFile(entry.name)) {
-          addTestFile(full);
-        }
-      }
-    };
-    for (const target of targets) {
-      const path = resolve(cwd, target);
-      const kind = pathKind(path);
-      if (kind === "directory") {
-        walk(path);
-      } else if (kind === "file" && isTestFile(path)) {
-        addTestFile(path);
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && isTestFile(entry.name)) {
+        addTestFile(full);
       }
     }
-    return Array.sort(
-      [...found],
-      Order.make<string>((a, b) => String.localeCompare(b)(a)),
-    );
-  },
-);
+  };
+  for (const target of targets) {
+    const path = resolve(cwd, target);
+    const kind = pathKind(path);
+    if (kind === "directory") {
+      walk(path);
+    } else if (kind === "file" && isTestFile(path)) {
+      addTestFile(path);
+    }
+  }
+  return Array.sort(
+    [...found],
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
+});
 
 export const unlintedTestProblems: {
   (listedFiles: string, cwd: string): (testFiles: ReadonlyArray<string>) => Array<string>;
@@ -436,7 +421,6 @@ export const runStarshipLint: {
     const runCwd = !explicit && activeGenerated !== undefined ? activeGenerated.root : cwd;
     const typeAware = explicit || activeGenerated?.typeAware !== false;
     const flags = lintFlagsOf(typeAware);
-    const configIgnores = explicit ? [] : ignorePatternsOf(activeGenerated?.ignoreFlags ?? []);
     const effectiveArgs = withResolvedConfig(args, cwd, activeGenerated);
     try {
       if (
@@ -478,11 +462,7 @@ export const runStarshipLint: {
         ...(targets === undefined
           ? []
           : listed.status === 0
-            ? unlintedTestProblems(
-                runnableTestFiles(targets, runCwd, configIgnores),
-                listed.output,
-                runCwd,
-              )
+            ? unlintedTestProblems(runnableTestFiles(targets, runCwd), listed.output, runCwd)
             : [`bun lint --list-files exited ${listed.status}: ${tail(listed.errors)}`]),
       ];
       if (problems.length === 0) {

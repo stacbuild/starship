@@ -20,7 +20,7 @@ Four minimal, self-contained fixtures extracted from real brownfield migration f
 
 ## Run
 
-Run these from the repository root after `bun run build`. Each run works in its own `/tmp/starship-eval-*` copy and deletes it.
+Run these from the repository root after `bun run build`. Each run works in its own `/tmp/starship-eval-*` copy and deletes it. The copy gets the Starship skills but never runs `starship init`, so a missing file stays missing.
 
 ```sh
 bun evals/run.ts baseline

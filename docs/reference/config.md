@@ -1012,8 +1012,8 @@ Starship.oxlint({
   (Wrangler).
 
 List every other generated file yourself. Starship lints a file named `generated.ts`.
-`starship lint` also leaves the test files that `ignorePatterns` match out of its
-[unlinted test file check](cli.md#lint), so list only fixtures and generated tests there.
+A test file that `ignorePatterns` hides still fails `starship lint` while `bun test` runs it (see
+[the unlinted test file check](cli.md#lint)).
 
 `starship/consistent-type-definitions` replaces `typescript/consistent-type-definitions`, and
 exempts an `interface` inside `declare global` or `declare module`. An entry for the old name still

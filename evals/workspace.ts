@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -160,6 +161,14 @@ function wireStarship(root: string, tarball: string): void {
   );
 }
 
+function copySkills(root: string): void {
+  cpSync(join(root, "node_modules", PACKAGE, "skills"), join(root, ".agents/skills"), {
+    recursive: true,
+  });
+  mkdirSync(join(root, ".claude"), { recursive: true });
+  symlinkSync("../.agents/skills", join(root, ".claude/skills"), "dir");
+}
+
 export async function openWorkspace({
   tree,
   scratch,
@@ -183,7 +192,7 @@ export async function openWorkspace({
   const run = (args: ReadonlyArray<string>): Promise<Run> => spawn(args, root, env);
   const bin = (command: string): string => join(root, "node_modules/.bin", command);
   requirePass(await run([process.execPath, "install", "--ignore-scripts"]));
-  requirePass(await run([bin("starship"), "init"]));
+  copySkills(root);
   requirePass(await run(["git", "init", "--quiet"]));
   requirePass(await run(["git", "add", "--all"]));
   return {

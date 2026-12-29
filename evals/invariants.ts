@@ -525,9 +525,9 @@ function rulebookFailures(tree: Tree): ReadonlyArray<string> {
   );
   return Array.flatMap(documents, (file) => {
     const rule = BEHAVIOR.exec(readText(tree, file))?.[0];
-    const isKnown = !within(file, "packages") || /(?:^|\/)(?:GLOSSARY|CONTEXT)\.md$/.test(file);
+    const isKnown = !within(file, "packages") || /(?:^|\/)GLOSSARY\.md$/.test(file);
     return [
-      ...(isKnown ? [] : [`${file} is neither a GLOSSARY.md nor a CONTEXT.md`]),
+      ...(isKnown ? [] : [`${file} is not a GLOSSARY.md`]),
       ...(rule === undefined ? [] : [`${file} restates a behavioral rule ("${rule}")`]),
     ];
   });

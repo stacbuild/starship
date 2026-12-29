@@ -14,8 +14,6 @@ import { fileURLToPath } from "node:url";
 import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { writeLintConfigCache } from "./cache.ts";
 import { createStarshipOxlintConfig } from "./config.ts";
-import { ignorePatternsOf } from "./ignored-files.ts";
-import { relocateOxlintConfig } from "./relocate.ts";
 import {
   bunVersionProblem,
   doctorArgsOf,
@@ -124,6 +122,25 @@ async function probesWith(configBytes: number): Promise<string> {
     ignoreFlags: [],
   });
   return readFileSync(log, "utf8");
+}
+
+async function lintIgnoringFixtures(bunfig: string): Promise<number> {
+  const dir = project({
+    "bunfig.toml": bunfig,
+    "tsconfig.json": '{ "compilerOptions": { "strict": true } }\n',
+    "src/a.ts": "export const a = 1;\n",
+    "fixtures/one/b.test.ts": "debugger;\n",
+  });
+  const generated = writeLintConfigCache(
+    dir,
+    createStarshipOxlintConfig({ ignorePatterns: ["fixtures/**"] }),
+    { allowTempFallback: true },
+  );
+  try {
+    return await runStarshipLint(["."], dir, process.execPath, generated);
+  } finally {
+    generated.cleanup?.();
+  }
 }
 
 describe("starship-lint runner", () => {
@@ -272,26 +289,10 @@ describe("starship-lint runner", () => {
     expect(await runStarshipLint(["."], linted)).toBe(0);
   });
 
-  test("skips the test files that the generated config ignores, and only those", async () => {
-    const dir = project({
-      "tsconfig.json": '{ "compilerOptions": { "strict": true } }\n',
-      "src/a.ts": "export const a = 1;\n",
-      "fixtures/one/b.test.ts": "debugger;\n",
-    });
-    const lintWith = async (ignorePatterns: ReadonlyArray<string>): Promise<number> => {
-      const generated = writeLintConfigCache(dir, createStarshipOxlintConfig({ ignorePatterns }), {
-        allowTempFallback: true,
-      });
-      try {
-        return await runStarshipLint(["."], dir, process.execPath, generated);
-      } finally {
-        generated.cleanup?.();
-      }
-    };
-    expect(await lintWith([])).toBe(1);
-    expect(await lintWith(["fixtures/**"])).toBe(0);
-    writeFileSync(join(dir, "src/c.test.TS"), "export const c = 1;\n");
-    expect(await lintWith(["fixtures/**"])).toBe(2);
+  test("fails a test file that ignorePatterns hides from bun lint, and passes one that bunfig.toml hides from bun test", async () => {
+    expect(await lintIgnoringFixtures("")).toBe(2);
+    expect(await lintIgnoringFixtures('[test]\npathIgnorePatterns = ["other/**"]\n')).toBe(2);
+    expect(await lintIgnoringFixtures('[test]\npathIgnorePatterns = ["fixtures/**"]\n')).toBe(0);
   });
 
   test("fails when the doctor fails, however much it prints", async () => {
@@ -487,55 +488,59 @@ describe("unlintedTestProblems", () => {
 });
 
 describe("runnableTestFiles", () => {
-  test("leaves out the same files as bun lint for each kind of ignore pattern", async () => {
-    const dir = realpathSync(
-      project({
-        "a.test.ts": "",
-        "gen/b.test.ts": "",
-        "gen/deep/c.test.ts": "",
-        "src/gen/d.test.ts": "",
-        "src/e.gen.test.ts": "",
-        "src/keep.test.ts": "",
-        "src/other.test.ts": "",
-        "apps/web/gen/f.test.ts": "",
-        "apps/web/[id]/g.test.ts": "",
-        "oxlint.json": "{}",
-      }),
+  test("lists the files bun test runs for each kind of pathIgnorePatterns", async () => {
+    const names = [
+      "a.test.ts",
+      "e.gen.test.ts",
+      "evals/b.test.ts",
+      "evals/x/c.test.ts",
+      "src/d.gen.test.ts",
+      "src/evals/f.test.ts",
+      "src/g.test.ts",
+    ];
+    const runs = Array.map(
+      [
+        '["evals/**"]',
+        '"evals/**"',
+        '["evals"]',
+        '["evals/"]',
+        '["./evals/**"]',
+        '["/evals/**"]',
+        '["**/evals/**"]',
+        '["*.gen.test.ts"]',
+        '["**/*.gen.test.ts"]',
+        '["src/*"]',
+        '["{evals,src}/**"]',
+        '["!src/g.test.ts"]',
+        '["evals/**", "src/g.test.ts"]',
+        "[]",
+      ],
+      async (patterns) => {
+        const dir = project({
+          ...Record.fromEntries(
+            Array.map(names, (name) => [
+              name,
+              "process.stdout.write(`RAN ${import.meta.path}\\n`);\n",
+            ]),
+          ),
+          "bunfig.toml": `[test]\npathIgnorePatterns = ${patterns}\n`,
+        });
+        const child = Bun.spawn([process.execPath, "test"], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "ignore",
+        });
+        const output = await new Response(child.stdout).text();
+        const ran = Array.flatMap(String.split(output, "\n"), (line) =>
+          String.startsWith("RAN ")(line) ? [realpathSync(String.slice(4)(line))] : [],
+        );
+        expect({ patterns, files: runnableTestFiles(["."], dir) }).toEqual({
+          patterns,
+          files: Array.sort(ran, Order.String),
+        });
+      },
     );
-    for (const patterns of [
-      [],
-      ["gen/**"],
-      ["gen"],
-      ["/gen"],
-      ["gen/"],
-      ["./gen"],
-      ["**/gen/**"],
-      ["*.gen.test.ts"],
-      ["apps/*/gen/**"],
-      [globalThis.String.raw`apps/web/\[id\]/**`],
-      ["src/*.ts", "!src/keep.test.ts"],
-      ["src/**", "!src/keep.test.ts"],
-      ["src/gen/**", "!src/gen/d.test.ts"],
-      ["src", "!src/keep.test.ts"],
-      ["!src/keep.test.ts", "src/*.ts"],
-    ]) {
-      const { ignoreFlags } = relocateOxlintConfig({ ignorePatterns: patterns }, dir);
-      const listing = Bun.spawn(
-        [process.execPath, ...listFilesArgsOf(["-c", "oxlint.json", ...ignoreFlags, "."], false)],
-        { cwd: dir, stdout: "pipe", stderr: "ignore" },
-      );
-      const listed = Array.filter(
-        String.split(await new Response(listing.stdout).text(), "\n"),
-        (line) => String.endsWith(".test.ts")(line),
-      );
-      expect({
-        patterns,
-        files: runnableTestFiles(["."], dir, ignorePatternsOf(ignoreFlags)),
-      }).toEqual({
-        patterns,
-        files: Array.sort(listed, Order.String),
-      });
-    }
+    await Promise.all(runs);
   });
 });
 

@@ -80,7 +80,8 @@ automatically from `starship.config.ts`. Two guards make a green run mean the wh
 - **Nothing is skipped.** `bun lint --doctor` must report no rule that does not run and no file it
   cannot lint, and every test file under the lint targets must appear in `bun lint --list-files`.
   A test file with an uppercase extension, or one an ignore file hides, fails the run. To
-  leave out the test files of a fixture, list it in `Starship.oxlint({ ignorePatterns })`.
+  leave out the test files of a fixture, list it in `pathIgnorePatterns` of the `[test]` section in
+  `bunfig.toml`, so `bun test` skips them too.
 
 Type-aware rules need the repository's `tsconfig.json` and `@types/bun`, so install dependencies
 before the lint step.
