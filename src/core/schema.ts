@@ -74,10 +74,17 @@ export const UiWorkspaceConfig = Schema.Union([UiServerConfig, UiLibraryConfig])
 
 export type UiWorkspaceConfig = typeof UiWorkspaceConfig.Type;
 
+export const PlatformWorkspaceConfig = Schema.Struct({
+  serviceOnly: Schema.optionalKey(Schema.Boolean),
+});
+
+export type PlatformWorkspaceConfig = typeof PlatformWorkspaceConfig.Type;
+
 export const WorkspaceDecl = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
+  platform: Schema.optionalKey(PlatformWorkspaceConfig),
   wire: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
   zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),

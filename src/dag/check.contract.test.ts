@@ -119,6 +119,57 @@ const sharedComponents = (edges: Readonly<Record<string, ReadonlyArray<string>>>
     ),
   });
 
+const REPORTING: StarshipConfig = Starship.define({
+  workspaces: {
+    packages: {
+      "@x/web": {
+        kind: "ui",
+        ui: { serverPaths: ["src/server.ts"], allowServer: ["@x/reporter"] },
+      },
+      "@x/admin": { kind: "ui", ui: { serverPaths: ["src/server.ts"], allowServer: [] } },
+      "@x/worker": { kind: "service" },
+      "@x/orders": { kind: "domain" },
+      "@x/stripe": { kind: "vendor" },
+      "@x/reporter": { kind: "platform", platform: { serviceOnly: true } },
+      "@x/runtime": { kind: "platform", platform: { serviceOnly: true } },
+      "@x/clock": { kind: "platform", platform: { serviceOnly: false } },
+      "@x/model": { kind: "shared" },
+      "@x/kit": { kind: "tooling" },
+    },
+  },
+  packs: [Starship.core()],
+});
+
+const reporting = (
+  field: "dependencies" | "devDependencies",
+  edges: Readonly<Record<string, ReadonlyArray<string>>>,
+): string =>
+  makeRepo({
+    "package.json": ROOT,
+    "apps/web/src/server.ts": "export {};\n",
+    "apps/admin/src/server.ts": "export {};\n",
+    ...Record.fromEntries(
+      Array.map(
+        [
+          ["@x/web", "apps/web"],
+          ["@x/admin", "apps/admin"],
+          ["@x/worker", "apps/worker"],
+          ["@x/orders", "packages/orders"],
+          ["@x/stripe", "packages/stripe"],
+          ["@x/reporter", "packages/reporter"],
+          ["@x/runtime", "packages/runtime"],
+          ["@x/clock", "packages/clock"],
+          ["@x/model", "packages/model"],
+          ["@x/kit", "packages/kit"],
+        ],
+        ([name = "", dir = ""]) => [
+          `${dir}/package.json`,
+          pkg(name, { [field]: ws(...(edges[name] ?? [])) }),
+        ],
+      ),
+    ),
+  });
+
 const zoned = (
   zones: ReadonlyArray<{ readonly name: string; readonly paths: readonly [string] }>,
 ): StarshipConfig =>
@@ -581,6 +632,63 @@ describe("checkDag with ui libraries", () => {
     expect(report.findings.at(-1)?.detail).toBe(
       "production dependency cycle: @x/buttons -> @x/forms -> @x/buttons",
     );
+  });
+});
+
+describe("checkDag with serviceOnly platform packages", () => {
+  test("passes a service, a ui that lists it, another serviceOnly platform, and tooling, and lets it use plain platform packages", () => {
+    const report = checkDag(
+      reporting("dependencies", {
+        "@x/worker": ["@x/reporter", "@x/runtime", "@x/orders"],
+        "@x/web": ["@x/reporter"],
+        "@x/runtime": ["@x/reporter", "@x/clock", "@x/model"],
+        "@x/kit": ["@x/reporter"],
+        "@x/orders": ["@x/clock"],
+      }),
+      REPORTING,
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.edges).toHaveLength(9);
+  });
+
+  test.each(["dependencies", "devDependencies"] as const)(
+    "rejects a domain, a vendor, a shared, and a plain platform package, and a ui that does not list it, in %s",
+    (field) => {
+      const caller = ["@x/reporter"];
+      const { findings } = checkDag(
+        reporting(field, {
+          "@x/orders": caller,
+          "@x/stripe": caller,
+          "@x/model": caller,
+          "@x/clock": caller,
+          "@x/admin": caller,
+        }),
+        REPORTING,
+      );
+      expect(
+        Record.fromEntries(Array.map(findings, ({ edge, rule }) => [edge?.from ?? "", rule])),
+      ).toEqual({
+        "@x/admin": "starship/ui-browser-boundary",
+        "@x/orders": "starship/kind-matrix",
+        "@x/stripe": "starship/kind-matrix",
+        "@x/model": "starship/kind-matrix",
+        "@x/clock": "starship/kind-matrix",
+      });
+      expect(Array.filter(findings, ({ edge }) => edge?.from === "@x/orders")[0]?.detail).toBe(
+        "@x/orders (domain) must not use @x/reporter (platform); it declares platform: { serviceOnly: true }, so only service packages, the ui.serverPaths of a ui package whose ui.allowServer lists it, other serviceOnly platform packages, and tooling use it",
+      );
+    },
+  );
+
+  test("rejects a platform config on every other kind", () => {
+    for (const kind of ["service", "ui", "domain", "vendor", "shared", "tooling"] as const) {
+      expect(() =>
+        Starship.define({
+          workspaces: { packages: { "@x/a": { kind, platform: { serviceOnly: true } } } },
+          packs: [Starship.core()],
+        }),
+      ).toThrow(`"@x/a": "platform" is allowed only on kind "platform", not "${kind}"`);
+    }
   });
 });
 

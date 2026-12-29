@@ -1,7 +1,7 @@
 import { Array, Function, Option, Result, Schema, String } from "effect";
 import type { Order } from "effect";
 import type { StarshipKind } from "../core/index.ts";
-import { isUiLibrary, StarshipKind as Kinds, uiServerOf } from "../core/index.ts";
+import { isServiceOnly, isUiLibrary, StarshipKind as Kinds, uiServerOf } from "../core/index.ts";
 import type { DagReport, DagWorkspace } from "./check.ts";
 import { isProductionField } from "./workspaces.ts";
 
@@ -27,6 +27,9 @@ function traits(workspace: DagWorkspace): string {
   }
   if (isUiLibrary(workspace)) {
     parts.push("ui.library");
+  }
+  if (isServiceOnly(workspace)) {
+    parts.push("platform.serviceOnly");
   }
   return Array.join(parts, ", ");
 }

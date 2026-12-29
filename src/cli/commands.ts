@@ -46,6 +46,7 @@ import {
 import { runCheckSince } from "./check-since.ts";
 import { runCheckSummary } from "./check-summary.ts";
 import { E2E_RULE_META } from "./e2e.ts";
+import { runExplainKinds } from "./explain-kinds.ts";
 import { checkFormat, FORMAT_RULE_META, runFormatCheck } from "./format.ts";
 import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
@@ -180,7 +181,7 @@ export const runExplain: {
       );
       return {
         exitCode: 0,
-        stdout: `${Array.join(lines, "\n")}\n\nRun \`starship explain <rule-id>\` for why a rule exists and how to fix a finding.\n`,
+        stdout: `${Array.join(lines, "\n")}\n\nRun \`starship explain <rule-id>\` for why a rule exists and how to fix a finding, and \`starship explain kinds\` for which kind may depend on which.\n`,
         stderr: warning,
       };
     }
@@ -606,9 +607,15 @@ export const runCli: {
     }
     if (command === "dag") {
       const rest = args.slice(1);
-      const bad = validateFlags(rest, new Set(["--json", "--mermaid"]));
+      const bad = validateFlags(rest, new Set(["--json", "--mermaid", "--rules"]));
       if (bad !== undefined || rest.length > 1) {
-        return usageError(bad ?? "Pass at most one of --json or --mermaid", COMMAND_USAGE.dag);
+        return usageError(
+          bad ?? "Pass at most one of --json, --mermaid, or --rules",
+          COMMAND_USAGE.dag,
+        );
+      }
+      if (rest[0] === "--rules") {
+        return runExplainKinds(findRepoRoot(cwd));
       }
       const format: DagFormat =
         rest[0] === "--json" ? "json" : rest[0] === "--mermaid" ? "mermaid" : "text";
@@ -617,9 +624,10 @@ export const runCli: {
     if (command === "explain") {
       const rest = args.slice(1);
       if (rest.length > 1 || Array.some(rest, (arg) => String.startsWith("-")(arg))) {
-        return usageError("Pass at most one rule id", COMMAND_USAGE.explain);
+        return usageError("Pass at most one rule id, or kinds", COMMAND_USAGE.explain);
       }
-      return runExplain(findRepoRoot(cwd), rest[0]);
+      const root = findRepoRoot(cwd);
+      return rest[0] === "kinds" ? runExplainKinds(root) : runExplain(root, rest[0]);
     }
     if (command === "laws") {
       return runLaws(args.slice(1), findRepoRoot(cwd), { cwd, color: terminal.color });

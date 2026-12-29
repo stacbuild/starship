@@ -35,6 +35,18 @@ const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
   {
     rule: "starship/kind-matrix",
     from: ["domain", "vendor"],
+    to: ["platform"],
+    text: "Return a typed failure or a value from {from}, and let the service that calls it retry, poll, or report with {to}. Do not declare a port in {from} that copies {to}.",
+  },
+  {
+    rule: "starship/kind-matrix",
+    from: ["platform"],
+    to: ["platform"],
+    text: "Take what {from} needs from {to} as a parameter or a Layer that the service provides, or declare platform: { serviceOnly: true } on {from} too when only services use it.",
+  },
+  {
+    rule: "starship/kind-matrix",
+    from: ["domain", "vendor"],
     to: ["service", "ui"],
     text: "Move what {from} needs from {to} down into {from} or a shared package; {to} keeps only wiring.",
   },

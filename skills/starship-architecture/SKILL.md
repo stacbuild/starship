@@ -16,7 +16,7 @@ by directory glob. No `package.json` carries it.
 | `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. `ui: { library: true }` marks components and hooks that several apps share. |
 | `domain` | Transport-neutral services, oracle files, a `CONTEXT.md`, and an optional `db` slice. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. |
-| `platform` | Runtime server foundations: database, HTTP, mail, observability. |
+| `platform` | Runtime server foundations: database, HTTP, mail, observability. `platform: { serviceOnly: true }` marks an error reporter or a worker runtime that only services use. |
 | `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
@@ -25,11 +25,35 @@ Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
 also import the packages `ui.allowServer` lists. Only `tooling` depends on a
 `service` or an app `ui`. A `domain` and a `vendor` never import each other: the calling
 package declares a port, and the service wires the other package into it. Run
+`starship explain kinds` before you add a dependency: it prints which kinds each
+kind may use, and the packages and custom rules of `starship.config.ts`. Run
 `starship dag` to print the graph and `starship check` to verify it.
 `starship check` judges `package.json` edges; `starship lint` judges imports
 with `starship/boundary-imports`, which also requires every cross-workspace
 import to use the package name, never a relative path or a `tsconfig.json`
 `paths` alias into another workspace.
+
+### Keep reporting and retries in services: serviceOnly platforms
+
+Declare `platform: { serviceOnly: true }` on a `platform` package that reports
+errors, polls, or retries:
+
+```ts
+"@acme/observability": { kind: "platform", platform: { serviceOnly: true } },
+"@acme/worker-runtime": { kind: "platform", platform: { serviceOnly: true } },
+```
+
+- A `service`, `tooling`, another `serviceOnly` platform package, and the
+  `ui.serverPaths` of a `ui` that lists it in `ui.allowServer` may use it. A
+  `domain`, a `vendor`, a `shared` package, and a plain `platform` package may
+  not, in tests and `devDependencies` too (`starship/kind-matrix`).
+- When a `domain` needs it, return a typed failure or a value, and let the
+  service retry, poll, or report. Never pass attempt counts into the `domain`,
+  and never declare a reporting port there that copies the platform package.
+- Put a loop that several jobs share, such as a recovery sweep, in the
+  `serviceOnly` worker runtime. The service passes it the `domain` call.
+
+### Zones and allowed paths
 
 Inside one workspace:
 
@@ -373,7 +397,7 @@ exempt from `fileSize` budgets, `allowedPaths`, and
 
 Run `starship explain <rule-id>` for a rule's reason, its fixes ranked
 `[safe]`, `[care]`, and `[person]`, and an example. `starship explain` with no
-id lists every rule.
+id lists every rule, and `starship explain kinds` prints the kind matrix.
 
 - `starship/kind-matrix`, `starship/domain-vendor-isolation`, `starship/wire-isolation`
 - `starship/boundary-imports` (lint: imports across workspaces)

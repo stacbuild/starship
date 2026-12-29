@@ -157,7 +157,8 @@ export const ContextPack = Schema.Struct({
   pack: Schema.Literal("context"),
   agentsMaxLines: Schema.optionalKey(LineLimit),
   contextMapMaxLines: Schema.optionalKey(LineLimit),
-  domainContextMaxLines: Schema.optionalKey(LineLimit),
+  domainGlossaryMaxLines: Schema.optionalKey(LineLimit),
+  allowMarkdown: RelativePath.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type ContextPack = typeof ContextPack.Type;

@@ -10,6 +10,7 @@ import type {
   CompiledPolicy,
   CompiledWorkspace,
   CustomRule,
+  PlatformWorkspaceConfig,
   RuleSelector,
   StarshipKind,
   UiServerConfig,
@@ -70,6 +71,8 @@ const DOWNWARD = {
 } satisfies { readonly [Kind in StarshipKind]: ReadonlyArray<StarshipKind> };
 
 const LIBRARY_DOWNWARD: ReadonlyArray<StarshipKind> = ["shared"];
+
+const SERVICE_ONLY_CALLERS: ReadonlySet<StarshipKind> = new Set(["service", "ui", "tooling"]);
 
 const RUNTIME_MODULE = /^(?:node|bun):/;
 
@@ -172,6 +175,12 @@ export function isUiLibrary({ ui }: UiConfigured): boolean {
 
 export function uiServerOf({ ui }: UiConfigured): UiServerConfig | undefined {
   return ui === undefined || "library" in ui ? undefined : ui;
+}
+
+type PlatformConfigured = { readonly platform?: PlatformWorkspaceConfig };
+
+export function isServiceOnly({ platform }: PlatformConfigured): boolean {
+  return platform?.serviceOnly === true;
 }
 
 function duplicateOwners(
@@ -301,8 +310,17 @@ function pointsDown(from: CompiledWorkspace, to: CompiledWorkspace): boolean {
   const allowed: ReadonlyArray<StarshipKind> = isUiLibrary(from)
     ? LIBRARY_DOWNWARD
     : DOWNWARD[from.kind];
-  return allowed.includes(to.kind);
+  return (
+    allowed.includes(to.kind) &&
+    (!isServiceOnly(to) || SERVICE_ONLY_CALLERS.has(from.kind) || isServiceOnly(from))
+  );
 }
+
+const KIND_MATRIX_REASON =
+  "dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package";
+
+const SERVICE_ONLY_REASON =
+  "it declares platform: { serviceOnly: true }, so only service packages, the ui.serverPaths of a ui package whose ui.allowServer lists it, other serviceOnly platform packages, and tooling use it";
 
 function edgeFinding(
   policy: CompiledPolicy,
@@ -327,7 +345,7 @@ function edgeFinding(
         )
       : finding(
           "starship/kind-matrix",
-          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package`,
+          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); ${isServiceOnly(to) ? SERVICE_ONLY_REASON : KIND_MATRIX_REASON}`,
         );
   }
   if (

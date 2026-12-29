@@ -48,7 +48,12 @@ const SLEEP_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 
 const TIMER_HOLDERS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
-const INTERNAL_KINDS: ReadonlySet<string> = new Set(["domain", "vendor", "service", "ui"]);
+export const E2E_INTERNAL_KINDS: ReadonlySet<string> = new Set([
+  "domain",
+  "vendor",
+  "service",
+  "ui",
+]);
 
 const PLAYWRIGHT_PACKAGES: ReadonlyArray<string> = ["playwright", "@playwright/*"];
 
@@ -269,7 +274,7 @@ export const e2eNoInternalImports: RuleDefinition = {
       const target = Option.getOrUndefined(
         Array.findFirst(options.workspaces, (workspace) => workspace.name === name),
       );
-      if (target !== undefined && INTERNAL_KINDS.has(target.kind)) {
+      if (target !== undefined && E2E_INTERNAL_KINDS.has(target.kind)) {
         return `"${specifier}" reaches into ${describeWorkspace(target)}`;
       }
       return options.databasePackage !== undefined &&
