@@ -16,7 +16,7 @@ allowed-paths:
   limits: >-
     One workspace with up to three allowed paths from a fixed pool of a file, a
     directory, and globs; files come from a fixed pool of package-relative paths.
-  bodyHash: "v1-d4bec7bcf9da4ada"
+  bodyHash: "v1-4a3d32cd666ad48a"
 
 dead-code-graph:
   package: "@stacbuild/starship"
@@ -38,7 +38,7 @@ dead-code-graph:
     and, within a module, export order, the order checkDeadCode passes them in. The law
     does not establish how checkDeadCode scans source text, resolves specifiers, or
     chooses entries.
-  bodyHash: "v1-c7903fba098f8064"
+  bodyHash: "v1-e6e4fabb7b9c06fc"
 
 dependency-edges:
   package: "@stacbuild/starship"
@@ -59,7 +59,7 @@ dependency-edges:
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
     and four waivers; dependency specs are names, not resolved paths.
-  bodyHash: "v1-917ee3889c86ce8d"
+  bodyHash: "v1-e510557c22d6ba0d"
 
 dependency-resolution:
   package: "@stacbuild/starship"
@@ -78,7 +78,7 @@ dependency-resolution:
     Malformed aliases are a slash inside an unscoped name, a third path part, or a bare
     scope; whitespace inside an alias is not generated. The law does not establish how
     the shell canonicalizes a path on disk.
-  bodyHash: "v1-b29e6e92a48dd33a"
+  bodyHash: "v1-c6d5bf3a50c84d1d"
 
 elementary-cycles:
   package: "@stacbuild/starship"
@@ -97,7 +97,7 @@ elementary-cycles:
     enumerates cycles by naive backtracking, which is exact only on graphs this small.
     The work bound compares site evaluations against the unmodified search on these
     small graphs only, so it does not establish an asymptotic bound.
-  bodyHash: "v1-e6940fa2802b2cc5"
+  bodyHash: "v1-9cf9fee2004b0442"
 
 glob-matching:
   package: "@stacbuild/starship"
@@ -113,7 +113,7 @@ glob-matching:
   limits: >-
     Patterns and paths are built from a small vocabulary of segments with ., +, *, and ?
     characters; no brace or class syntax.
-  bodyHash: "v1-b6032ae81d685660"
+  bodyHash: "v1-c6cd3acfe328b505"
 
 import-boundaries:
   package: "@stacbuild/starship"
@@ -134,7 +134,7 @@ import-boundaries:
     names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files,
     subpaths, and external specifiers; relative specifiers stand for cross-package
     paths.
-  bodyHash: "v1-84e40630c4f0480c"
+  bodyHash: "v1-10424ab15cbb2cc7"
 
 module-specifiers:
   package: "@stacbuild/starship"
@@ -155,7 +155,7 @@ module-specifiers:
     node: and bun: modules, relative and absolute paths, and names with . + ?
     characters; exports maps hold up to five keys from a fixed pool with exact,
     single-*, and two-* keys.
-  bodyHash: "v1-6048516d12cefa50"
+  bodyHash: "v1-6c00ac57c3216336"
 
 next-objective-order:
   package: "@stacbuild/starship"
@@ -179,7 +179,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-50d69839fe2397c4"
+  bodyHash: "v1-be13faa130c59373"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -200,7 +200,7 @@ next-rung-ladder:
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
     by wording; every config declares one fixed tooling workspace that the e2e pack and
     strict rules name.
-  bodyHash: "v1-94a56af966b308da"
+  bodyHash: "v1-53f87e3bb7790946"
 
 pack-layers:
   package: "@stacbuild/starship"
@@ -215,7 +215,7 @@ pack-layers:
   limits: >-
     One shared workspace; each pyramid pack is absent, built bare, or built with a fixed
     set of options; up to five packs outside the pyramid; pack order varies by rotation.
-  bodyHash: "v1-0c1607016f01eb4f"
+  bodyHash: "v1-d08f3ee838158b84"
 
 rule-diagnostics:
   package: "@stacbuild/starship"
@@ -231,7 +231,7 @@ rule-diagnostics:
   limits: >-
     Texts come from a small pool of single-line phrases; the built-in registry is judged
     by shape and order, not by its wording.
-  bodyHash: "v1-56df60beea57cd33"
+  bodyHash: "v1-96f4256994b85353"
 
 starship-config-decode:
   package: "@stacbuild/starship"
@@ -254,7 +254,7 @@ starship-config-decode:
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-169c74e2705ebed6"
+  bodyHash: "v1-9401087b8fee19c1"
 
 strict-ownership:
   package: "@stacbuild/starship"
@@ -269,7 +269,7 @@ strict-ownership:
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
     of four, and queries whose name comes from those three or one no rule names.
-  bodyHash: "v1-c1fc5ca323618e45"
+  bodyHash: "v1-4bc1d4b075a84940"
 
 sunset-revocation:
   package: "@stacbuild/starship"
@@ -287,7 +287,7 @@ sunset-revocation:
     Same pools and injected facts as the verdicts law. The law covers what
     evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
     Oxlint config apply the waivers.
-  bodyHash: "v1-a0464967916f2e30"
+  bodyHash: "v1-5c009f18d0aa3392"
 
 sunset-verdicts:
   package: "@stacbuild/starship"
@@ -310,7 +310,7 @@ sunset-verdicts:
     oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
     trailing `**`, satisfaction ignores the range, and the law does not establish how
     the Bun shell lists files, reads versions, or spawns commands.
-  bodyHash: "v1-094c291495fb04ec"
+  bodyHash: "v1-1839f837c699b0fc"
 
 test-kind-placement:
   package: "@stacbuild/starship"
@@ -334,26 +334,24 @@ test-kind-placement:
     case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
     are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
     or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-87013beb8eff4977"
+  bodyHash: "v1-980041747cd3e950"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
   statement: |-
     A workspace with a TypeScript file and no tsconfig gets a missing finding.
-    A tsconfig with an unreadable extends chain gets an unresolved finding.
-    Every other tsconfig gets one floor finding for each of these:
-    - A floor flag that does not resolve to true, unless the config relaxes it.
-    - A strict sub-flag that resolves to false.
-    The floor covers strict mode, unchecked indexed access, exact optional properties, and verbatim module syntax.
-    It also covers isolated modules, implicit overrides, and switch fallthrough.
-    With the Effect pack, a tsconfig needs the Effect plugin with suggestions that fail the build.
-    Each finding names the file and the chain file that set the value.
+    An unreadable extends chain gets an unresolved finding.
+    Each floor flag must resolve to true unless relaxed, and no strict sub-flag may resolve to false.
+    With the Effect pack, every tsconfig needs the Effect plugin with diagnostics active and suggestions failing tsc.
+    Every required rule for the workspace kind must be error, with no override disabling flags or weakening rules.
+    Each finding names the file and origin.
   limits: >-
     Up to three workspaces with up to two resolved tsconfigs each; option values are
-    true, false, the string true, or unset; plugins come from a fixed pool of lists and
-    non-lists; origins are known for every set option or for none. The law judges
-    resolved options as given, not how the resolver merges an extends chain.
-  bodyHash: "v1-fac044fa6e1bb3b9"
+    true, false, the string true, or unset; plugins come from a fixed pool of valid
+    strict/hybrid configs, bypass flags, weakened severities, malformed/weakening
+    overrides, and non-lists; origins are known for every set option or for none. The
+    law judges resolved options as given, not how the resolver merges an extends chain.
+  bodyHash: "v1-14d44b6640785c5c"
 
 workspace-coverage:
   package: "@stacbuild/starship"
@@ -371,7 +369,7 @@ workspace-coverage:
   limits: >-
     Up to six workspaces in a fixed set of directories, two stale entries, globs from a
     fixed pool, and one database package.
-  bodyHash: "v1-e8da8ad42bfe54d1"
+  bodyHash: "v1-247915807dfcd077"
 
 zone-imports:
   package: "@stacbuild/starship"
@@ -386,7 +384,7 @@ zone-imports:
   limits: >-
     Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone
     paths are literal directories.
-  bodyHash: "v1-32ad9fa541867d9c"
+  bodyHash: "v1-0838cc6add310c24"
 
 zone-shadowing:
   package: "@stacbuild/starship"
@@ -403,4 +401,4 @@ zone-shadowing:
     soundness is judged on every file of up to three segments over a five-segment
     alphabet. Zone tables hold up to four zones of up to two paths; only the first
     zone's paths use wildcards, so every later path is literal.
-  bodyHash: "v1-33815d42013f1360"
+  bodyHash: "v1-4b432f5f65e6c48b"
