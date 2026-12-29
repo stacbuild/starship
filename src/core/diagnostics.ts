@@ -417,7 +417,7 @@ export const CORE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error.",
+        text: "Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error. An override whose include globs all end in a test or testkit suffix, such as **/*.test.ts, may still turn off strictEffectProvide and asyncFunction.",
       },
     ],
     example: {

@@ -414,7 +414,7 @@ With Starship.effect(), every tsconfig runs @effect/language-service with all re
 Fixes:
 
 - `[safe]` Extend @stacbuild/starship/effect/tsconfig.json (or @stacbuild/starship/effect/tsconfig.hybrid.json for ui and tooling packages).
-- `[care]` Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error.
+- `[care]` Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error. An override whose include globs all end in a test or testkit suffix, such as \*\*/\*.test.ts, may still turn off strictEffectProvide and asyncFunction.
 
 Example:
 

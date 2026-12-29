@@ -343,12 +343,13 @@ declared workspace, nested ones included, minus `exclude` and `node_modules/`:
 | `starship/tsconfig-missing` | A declared workspace holds a `.ts`, `.tsx`, `.mts`, or `.cts` file and no `tsconfig.json`. |
 | `starship/tsconfig-unresolved` | A tsconfig or a file its `extends` chain names cannot be read, parsed, or resolved, or the chain cycles. |
 | `starship/tsconfig-floor` | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `noImplicitOverride`, or `noFallthroughCasesInSwitch` does not resolve to `true` and `relax` does not list it, or a strict sub-flag such as `strictNullChecks` resolves to `false`. |
-| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: the resolved `@effect/language-service` plugin is missing, disables diagnostics or suggestions, ignores exit codes, omits or weakens any required rule below `error` (139 rules for `ui` and `tooling`; 149 rules for all other kinds), or weakens them in `overrides`. |
+| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: the resolved `@effect/language-service` plugin is missing, disables diagnostics or suggestions, ignores exit codes, omits or weakens any required rule below `error` (139 rules for `ui` and `tooling`; 149 rules for all other kinds), or weakens them in `overrides`. See [Effect overrides in tests](#effect-overrides-in-tests). |
 
 `extends` may be a string or an array; package specifiers resolve through `exports`.
 `compilerOptions` merge child over parent, and each finding names the file in the chain that set
-the value. `strict` and its sub-flags never relax; record each relaxed flag in `sunsets.yaml`
-with the trigger that removes it. Target, lib, module, paths, and emit settings stay the host's.
+the value. The `@effect/language-service` plugin merges as `effect-tsgo` merges it; see
+[How the Effect plugin merges](#how-the-effect-plugin-merges). `strict` and its sub-flags never
+relax; record each relaxed flag in `sunsets.yaml` with the trigger that removes it. Target, lib, module, paths, and emit settings stay the host's.
 
 To enable `Starship.effect()` before every tsconfig has the plugin, record a sunset whose `waiveLint`
 names `starship/tsconfig-effect-plugin` for a tsconfig, a directory, or a glob:
@@ -371,6 +372,33 @@ names `starship/tsconfig-effect-plugin` for a tsconfig, a directory, or a glob:
 While the entry is active, the finding is a `!` warning that names it. The other three rules and
 `starship typecheck` still fail on those tsconfigs. `exclude` is broader: it takes a tsconfig out of
 all four rules and out of `starship typecheck`.
+
+#### How the Effect plugin merges
+
+A tsconfig that sets the `@effect/language-service` plugin merges it into the plugin it extends:
+
+| Field | Result |
+| :--- | :--- |
+| `diagnosticSeverity` | Merged rule by rule; the child wins. |
+| `overrides` | The child's entries follow the parent's. |
+| Any other field, `allowedUnstableApis` included | The child's value replaces the parent's. To add an API to a preset's list, repeat the list. |
+
+In an `extends` array, a later entry that sets the plugin in its own file merges only the fields that
+file writes. A later entry that only inherits the plugin replaces the earlier entry's plugin, with its
+`overrides`. `@stacbuild/starship/effect/tsconfig.json` only inherits it, so list that preset last to
+drop a legacy plugin. `@stacbuild/starship/effect/tsconfig.hybrid.json` sets it, so a legacy entry's
+`overrides` stay active; remove them from the legacy file.
+
+#### Effect overrides in tests
+
+An `overrides` entry may set `strictEffectProvide` and `asyncFunction` below `error` when `include` is
+a non-empty array and every glob in it ends in `.test` or `.testkit` plus `.ts`, `.tsx`, `.mts`, or
+`.cts`. The Effect presets ship such an entry for `.ts` and `.tsx` files. Every other weakening fails
+`starship/tsconfig-effect-plugin`: another required rule, a plugin flag, a wider glob such as
+`**/*.ts`, or a missing or empty `include`, which `effect-tsgo` applies to every file.
+
+`effect-tsgo` resolves `include` from the directory of the tsconfig that declares it, not from the
+tsconfig that extends it.
 
 ### lintBugs
 

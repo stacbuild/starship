@@ -38,8 +38,12 @@ type TsconfigFile = typeof TsconfigFile.Type;
 
 const PathMappings = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
-type Chain = {
+type Layer = {
   readonly options: Readonly<Record<string, TsconfigValue>>;
+  readonly ownPlugins: TsconfigValue | undefined;
+};
+
+type Chain = Layer & {
   readonly origins: Readonly<Record<string, string>>;
 };
 
@@ -60,53 +64,65 @@ function mergeJsonObjects(parent: JsonObject, child: JsonObject): Record<string,
   return Record.fromEntries([...Record.toEntries(parent), ...Record.toEntries(child)]);
 }
 
-function mergeEffectPlugin(parent: JsonObject, child: JsonObject): JsonObject {
-  const parentSev = parent.diagnosticSeverity;
-  const childSev = child.diagnosticSeverity;
-  const diagnosticSeverity =
-    childSev === undefined
-      ? parentSev
-      : isJsonObject(parentSev) && isJsonObject(childSev)
-        ? mergeJsonObjects(parentSev, childSev)
-        : childSev;
-  const parentOverrides = parent.overrides;
-  const childOverrides = child.overrides;
-  const overrides =
-    childOverrides === undefined
-      ? parentOverrides
-      : isJsonArray(parentOverrides) && isJsonArray(childOverrides)
-        ? [...parentOverrides, ...childOverrides]
-        : childOverrides;
-  const merged = mergeJsonObjects(parent, child);
-  if (diagnosticSeverity !== undefined) {
-    merged.diagnosticSeverity = diagnosticSeverity;
+function mergeEffectField(
+  key: string,
+  parent: Schema.Json | undefined,
+  child: Schema.Json,
+): Schema.Json {
+  if (key === "diagnosticSeverity" && isJsonObject(parent) && isJsonObject(child)) {
+    return mergeJsonObjects(parent, child);
   }
-  if (overrides !== undefined) {
-    merged.overrides = overrides;
+  if (key === "overrides" && isJsonArray(parent) && isJsonArray(child)) {
+    return [...parent, ...child];
   }
-  return merged;
+  return child;
 }
 
-function mergePlugins(parent: TsconfigValue | undefined, child: TsconfigValue): TsconfigValue {
-  if (!isJsonArray(parent) || !isJsonArray(child)) {
-    return child;
-  }
-  const parentEffect = Array.findFirst(parent, isEffectPlugin);
-  if (Option.isNone(parentEffect)) {
-    return child;
-  }
-  return Array.map(child, (entry) =>
-    isEffectPlugin(entry) ? mergeEffectPlugin(parentEffect.value, entry) : entry,
+function mergeEffectPlugin(parent: JsonObject, child: JsonObject, own: JsonObject): JsonObject {
+  return mergeJsonObjects(
+    parent,
+    Record.fromEntries(
+      Array.flatMap(Record.toEntries(child), ([key, value]): Array<[string, Schema.Json]> =>
+        own[key] === undefined ? [] : [[key, mergeEffectField(key, parent[key], value)]],
+      ),
+    ),
   );
 }
 
-function mergeCompilerOptions(
-  records: ReadonlyArray<Readonly<Record<string, TsconfigValue>>>,
-): Record<string, TsconfigValue> {
+function activeEffectPlugin(plugins: TsconfigValue | undefined): JsonObject | undefined {
+  const plugin = isJsonArray(plugins)
+    ? Option.getOrUndefined(Array.findFirst(plugins, isEffectPlugin))
+    : undefined;
+  return plugin?.diagnosticSeverity === null ? undefined : plugin;
+}
+
+function mergePlugins(
+  parent: TsconfigValue | undefined,
+  child: TsconfigValue,
+  own: TsconfigValue | undefined,
+): TsconfigValue {
+  const parentEffect = activeEffectPlugin(parent);
+  if (parent === undefined || parentEffect === undefined) {
+    return child;
+  }
+  if (own === undefined) {
+    return activeEffectPlugin(child) === undefined ? parent : child;
+  }
+  const ownEffect = isJsonArray(own)
+    ? Option.getOrUndefined(Array.findFirst(own, isEffectPlugin))
+    : undefined;
+  return ownEffect === undefined || !isJsonArray(child)
+    ? child
+    : Array.map(child, (entry) =>
+        isEffectPlugin(entry) ? mergeEffectPlugin(parentEffect, entry, ownEffect) : entry,
+      );
+}
+
+function mergeCompilerOptions(layers: ReadonlyArray<Layer>): Record<string, TsconfigValue> {
   const out: Record<string, TsconfigValue> = {};
-  for (const record of records) {
-    for (const [key, value] of Record.toEntries(record)) {
-      out[key] = key === "plugins" ? mergePlugins(out.plugins, value) : value;
+  for (const { options, ownPlugins } of layers) {
+    for (const [key, value] of Record.toEntries(options)) {
+      out[key] = key === "plugins" ? mergePlugins(out.plugins, value, ownPlugins) : value;
     }
   }
   return out;
@@ -206,7 +222,8 @@ export function tsconfigResolver(root: string): TsconfigResolver {
     }
     const own = file.success.compilerOptions ?? {};
     return Result.succeed({
-      options: mergeCompilerOptions([...Array.map(parents, (parent) => parent.options), own]),
+      options: mergeCompilerOptions([...parents, { options: own, ownPlugins: own.plugins }]),
+      ownPlugins: own.plugins,
       origins: mergedOrigins([
         ...Array.map(parents, (parent) => parent.origins),
         Record.fromEntries(Array.map(Record.keys(own), (key): [string, string] => [key, path])),

@@ -183,6 +183,10 @@ export const EFFECT_STRICT_RULES: ReadonlyArray<string> = [
   ...EFFECT_STRICT_ONLY_RULES,
 ];
 
+const TEST_RELAXABLE_RULES: ReadonlyArray<string> = ["asyncFunction", "strictEffectProvide"];
+
+const TEST_FILE_GLOB = /\.(?:test|testkit)\.(?:ts|tsx|mts|cts)$/;
+
 export type TsconfigValue = Schema.Json;
 
 export type ResolvedTsconfig =
@@ -288,6 +292,14 @@ function formatRuleSample(rules: ReadonlyArray<string>): string {
   return `${Array.join(head, ", ")}${tail}`;
 }
 
+function isTestOnly(include: Schema.Json | undefined): boolean {
+  return (
+    isList(include) &&
+    include.length > 0 &&
+    Array.every(include, (glob) => Predicate.isString(glob) && TEST_FILE_GLOB.test(glob))
+  );
+}
+
 function checkOverrides(
   overrides: Schema.Json,
   requiredSet: ReadonlySet<string>,
@@ -317,8 +329,9 @@ function checkOverrides(
     if (!isJsonObject(severity)) {
       return "overrides diagnosticSeverity must be an object";
     }
+    const relaxable = isTestOnly(entry.include) ? TEST_RELAXABLE_RULES : [];
     for (const [rule, level] of Record.toEntries(severity)) {
-      if (requiredSet.has(rule) && level !== "error") {
+      if (requiredSet.has(rule) && level !== "error" && !Array.contains(relaxable, rule)) {
         return `overrides weakens required rule ${rule}`;
       }
     }

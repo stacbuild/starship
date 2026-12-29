@@ -11,6 +11,8 @@
         "ignoreEffectWarningsInTscExitCode": false,
         "ignoreEffectSuggestionsInTscExitCode": false,
         "allowedUnstableApis": [
+          "@effect/sql-pg",
+          "effect/Effect#withErrorReporting",
           "effect/ErrorReporter",
           "effect/Path",
           "effect/cli",
@@ -18,7 +20,9 @@
           "effect/encoding",
           "effect/http",
           "effect/http-api",
+          "effect/jose",
           "effect/process",
+          "effect/sql",
           "effect/testing"
         ],
         "barrelImportPackages": [
@@ -180,7 +184,34 @@
           "unsafeEffectTypeAssertion": "error",
           "unstableApiUsage": "error",
           "yieldInCallArgument": "error"
-        }
+        },
+        "overrides": [
+          {
+            "include": [
+              "../**/*.test.ts",
+              "../**/*.test.tsx",
+              "../**/*.testkit.ts",
+              "../**/*.testkit.tsx",
+              "../../../../**/*.test.ts",
+              "../../../../**/*.test.tsx",
+              "../../../../**/*.testkit.ts",
+              "../../../../**/*.testkit.tsx",
+              "../../../../../../../**/*.test.ts",
+              "../../../../../../../**/*.test.tsx",
+              "../../../../../../../**/*.testkit.ts",
+              "../../../../../../../**/*.testkit.tsx",
+              "/**/*.test.ts",
+              "/**/*.test.tsx",
+              "/**/*.testkit.ts",
+              "/**/*.testkit.tsx"
+            ],
+            "options": {
+              "diagnosticSeverity": {
+                "strictEffectProvide": "off"
+              }
+            }
+          }
+        ]
       }
     ]
   }

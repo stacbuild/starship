@@ -1,6 +1,6 @@
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Order, Record } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pack, StarshipConfig, StarshipKind } from "../core/index.ts";
@@ -10,6 +10,7 @@ import {
   EFFECT_STRICT_RULES,
   Starship,
 } from "../core/index.ts";
+import { effectDiagnostics, json, makeEffectRepo, PRESETS } from "./effect-tsgo.testkit.ts";
 import type { TsconfigFinding } from "./index.ts";
 import { checkTsconfigs, typecheckProjects } from "./index.ts";
 
@@ -31,9 +32,6 @@ function makeRepo(files: Readonly<Record<string, string>>): string {
   }
   return dir;
 }
-
-const json = (value: unknown): string =>
-  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 const FLOOR = json({
   compilerOptions: {
@@ -99,6 +97,22 @@ const pkg = (name: string): string => json({ name });
 function rulesOf(findings: ReadonlyArray<TsconfigFinding>): ReadonlyArray<string> {
   return Array.map(findings, (finding) => `${finding.rule} ${finding.file}`);
 }
+
+const extendingLegacy = (preset: string): string =>
+  json({ extends: ["../../tsconfig/function.json", join(PRESETS, preset)] });
+
+const relaxingTests = (include: ReadonlyArray<string>, rule: string): string =>
+  json({
+    extends: join(PRESETS, "effect.json"),
+    compilerOptions: {
+      plugins: [
+        {
+          name: "@effect/language-service",
+          overrides: [{ include, options: { diagnosticSeverity: { [rule]: "off" } } }],
+        },
+      ],
+    },
+  });
 
 describe("checkTsconfigs", () => {
   test("checks every tsconfig.json and tsconfig.*.json of a declared workspace, nested ones included", () => {
@@ -352,6 +366,66 @@ describe("checkTsconfigs", () => {
     ]);
   });
 
+  test("judges a legacy sibling's overrides the way effect-tsgo applies them", () => {
+    const legacy = json({
+      compilerOptions: {
+        plugins: [
+          {
+            name: "@effect/language-service",
+            overrides: [
+              {
+                include: ["../tools/env/**/*.ts"],
+                options: { diagnosticSeverity: { processEnv: "off", strictEffectProvide: "off" } },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "tsconfig/function.json": legacy,
+      "packages/api/package.json": pkg("@x/api"),
+      "packages/api/tsconfig.json": extendingLegacy("effect.json"),
+      "packages/tool/package.json": pkg("@x/tool"),
+      "packages/tool/tsconfig.json": extendingLegacy("effect.hybrid.json"),
+    });
+    const report = checkTsconfigs(
+      repo,
+      configOf(["@x/api", "@x/tool"], [Starship.core(), Starship.effect()], {
+        "@x/api": "service",
+      }),
+    );
+    expect(Array.map(report.findings, ({ detail }) => detail)).toEqual([
+      `packages/tool/tsconfig.json: plugins (set in ${join(PRESETS, "effect.hybrid.json")}): @effect/language-service overrides weakens required rule strictEffectProvide`,
+    ]);
+  });
+
+  test("lets a workspace add test-only overrides for the two rules tests may break, and no others", () => {
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "packages/ok/package.json": pkg("@x/ok"),
+      "packages/ok/tsconfig.json": relaxingTests(["test/**/*.test.mts"], "asyncFunction"),
+      "packages/rule/package.json": pkg("@x/rule"),
+      "packages/rule/tsconfig.json": relaxingTests(["**/*.test.ts"], "floatingEffect"),
+      "packages/wide/package.json": pkg("@x/wide"),
+      "packages/wide/tsconfig.json": relaxingTests(["**/*.test.ts", "src/**"], "asyncFunction"),
+    });
+    const names = ["@x/ok", "@x/rule", "@x/wide"];
+    const report = checkTsconfigs(
+      repo,
+      configOf(
+        names,
+        [Starship.core(), Starship.effect()],
+        Record.fromEntries(Array.map(names, (name): [string, StarshipKind] => [name, "service"])),
+      ),
+    );
+    expect(rulesOf(report.findings)).toEqual([
+      "starship/tsconfig-effect-plugin packages/rule/tsconfig.json",
+      "starship/tsconfig-effect-plugin packages/wide/tsconfig.json",
+    ]);
+  });
+
   test("reads only the files it is given, and reports an unresolvable extends", () => {
     const repo = makeRepo({
       "package.json": ROOT,
@@ -389,4 +463,117 @@ describe("checkTsconfigs", () => {
     expect(checkTsconfigs(repo, config)).toEqual({ checked: ["tsconfig.json"], findings: [] });
     expect(typecheckProjects(repo, config)).toEqual(["tsconfig.json"]);
   });
+});
+
+const PROBE = Array.join(
+  [
+    'import { Context, Effect, Layer } from "effect";',
+    'export class Port extends Context.Service<Port, { readonly n: number }>()("probe/Port") {}',
+    "const live = Layer.effect(Port, Effect.map(Effect.succeed(1), (n) => ({ n })));",
+    "export const provided = Effect.provide(Effect.map(Port, ({ n }) => n), live);",
+    "export const later = async () => 1;",
+    "export const floating = () => {",
+    "  Effect.succeed(1);",
+    "};",
+    'export const mapped = Effect.fail("a").pipe(Effect.catch((e) => Effect.fail(`${e}!`)));',
+    "export const doubled = [1, 2].map((n) => n * 2);",
+    "",
+  ],
+  "\n",
+);
+
+const PRODUCTION_FILES = ["src/orders.ts", "src/test.ts", "src/view.tsx"];
+
+const TEST_FILES = [
+  "src/orders.contract.test.ts",
+  "src/orders.oracle.test.ts",
+  "src/orders.test.ts",
+  "src/orders.testkit.ts",
+  "src/panel.test.tsx",
+  "src/panel.testkit.tsx",
+];
+
+const KEPT_RULES = [
+  "catchAllToMapError",
+  "deterministicKeys",
+  "floatingEffect",
+  "preferEffectArray",
+];
+
+const UNSTABLE_ALLOWED = Array.join(
+  [
+    'import { Effect } from "effect";',
+    'import { Jwt } from "effect/jose";',
+    'import { SqlClient, SqlConnection, SqlError } from "effect/sql";',
+    'import { PgClient } from "@effect/sql-pg";',
+    "export const reported = Effect.withErrorReporting(Effect.succeed(1));",
+    "export const modules = [Jwt, SqlClient, SqlConnection, SqlError.SqlError, PgClient];",
+    "",
+  ],
+  "\n",
+);
+
+const UNSTABLE_BANNED = Array.join(
+  [
+    'import { Rpc } from "effect/rpc";',
+    'import { thing } from "@acme/unstable";',
+    "export const modules = [Rpc.make, thing];",
+    "",
+  ],
+  "\n",
+);
+
+const unstablePackage = (name: string, constant: string): Readonly<Record<string, string>> => ({
+  [`node_modules/${name}/package.json`]: json({ name, version: "1.0.0", types: "./index.d.ts" }),
+  [`node_modules/${name}/index.d.ts`]: `/** @stability unstable */\nexport declare const ${constant}: number;\n`,
+});
+
+const INSTALLS = [
+  "node_modules/@stacbuild/starship",
+  "node_modules/.bun/@stacbuild+starship@1.0.0/node_modules/@stacbuild/starship",
+];
+
+const PRESET_RULES: ReadonlyArray<{
+  readonly preset: string;
+  readonly production: ReadonlyArray<string>;
+}> = [
+  { preset: "effect.json", production: ["asyncFunction", "strictEffectProvide"] },
+  { preset: "effect.hybrid.json", production: ["strictEffectProvide"] },
+];
+
+describe("the Effect presets under effect-tsgo", () => {
+  test.each(
+    Array.flatMap(INSTALLS, (install) =>
+      Array.map(PRESET_RULES, (rules) => ({ install, ...rules })),
+    ),
+  )(
+    "$preset in $install relaxes only its test-only rules, and only in test and testkit files",
+    async ({ install, preset, production }) => {
+      const repo = makeEffectRepo({
+        ...Record.fromEntries(
+          Array.map([...PRODUCTION_FILES, ...TEST_FILES], (file) => [file, PROBE]),
+        ),
+        "src/allowed.ts": UNSTABLE_ALLOWED,
+        "src/banned.ts": UNSTABLE_BANNED,
+        ...unstablePackage("@effect/sql-pg", "PgClient"),
+        ...unstablePackage("@acme/unstable", "thing"),
+        "tsconfig.json": json({
+          extends: `./${install}/tsconfig/${preset}`,
+          compilerOptions: { jsx: "preserve" },
+          include: ["src"],
+        }),
+      });
+      dirs.push(repo);
+      cpSync(PRESETS, join(repo, install, "tsconfig"), { recursive: true });
+
+      const expected = [
+        "src/banned.ts unstableApiUsage",
+        ...Array.flatMap(PRODUCTION_FILES, (file) =>
+          Array.map([...KEPT_RULES, ...production], (rule) => `${file} ${rule}`),
+        ),
+        ...Array.flatMap(TEST_FILES, (file) => Array.map(KEPT_RULES, (rule) => `${file} ${rule}`)),
+      ];
+      expect(await effectDiagnostics(repo)).toEqual(Array.sort(expected, Order.String));
+    },
+  );
 });

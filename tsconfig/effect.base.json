@@ -16,7 +16,35 @@
           "newPromise": "error",
           "nodeBuiltinImport": "error",
           "processEnv": "error"
-        }
+        },
+        "overrides": [
+          {
+            "include": [
+              "../**/*.test.ts",
+              "../**/*.test.tsx",
+              "../**/*.testkit.ts",
+              "../**/*.testkit.tsx",
+              "../../../../**/*.test.ts",
+              "../../../../**/*.test.tsx",
+              "../../../../**/*.testkit.ts",
+              "../../../../**/*.testkit.tsx",
+              "../../../../../../../**/*.test.ts",
+              "../../../../../../../**/*.test.tsx",
+              "../../../../../../../**/*.testkit.ts",
+              "../../../../../../../**/*.testkit.tsx",
+              "/**/*.test.ts",
+              "/**/*.test.tsx",
+              "/**/*.testkit.ts",
+              "/**/*.testkit.tsx"
+            ],
+            "options": {
+              "diagnosticSeverity": {
+                "asyncFunction": "off",
+                "strictEffectProvide": "off"
+              }
+            }
+          }
+        ]
       }
     ]
   }

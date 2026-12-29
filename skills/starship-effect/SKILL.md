@@ -221,6 +221,11 @@ call `TestClock.adjust`. Take a database per test from
 `@stacbuild/starship/testing/postgres` with `database(template)`, and run the
 package's tests with `starship-test --postgres`.
 
+The Effect tsconfig presets turn `strictEffectProvide` and `asyncFunction` off
+in `*.test.ts`, `*.test.tsx`, `*.testkit.ts`, and `*.testkit.tsx` files, so a
+test may provide a Layer in place and use an `async` callback. Every other
+Effect diagnostic stays an error in tests, and production files keep both.
+
 ## Rule index
 
 Every finding names its rule. Run `starship explain <rule-id>` for why the rule

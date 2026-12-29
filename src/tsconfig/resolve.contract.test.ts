@@ -1,8 +1,9 @@
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Record } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { effectDiagnostics, json, makeEffectRepo } from "./effect-tsgo.testkit.ts";
 import { resolveTsconfig, tsconfigResolver } from "./index.ts";
 
 const dirs: Array<string> = [];
@@ -23,9 +24,6 @@ function makeRepo(files: Readonly<Record<string, string>>): string {
   }
   return dir;
 }
-
-const json = (value: unknown): string =>
-  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 describe("resolveTsconfig", () => {
   test("merges an extends chain child over parent, replaces arrays, and names the file that set each key", () => {
@@ -229,5 +227,175 @@ describe("resolveTsconfig", () => {
     expect(resolveTsconfig(repo, "cleared/tsconfig.json")).toMatchObject({
       options: { plugins: [{ name: "other" }] },
     });
+  });
+});
+
+const PROBES = Array.join(
+  [
+    "export const later = async () => 1;",
+    "export const pending = new Promise<number>(() => {});",
+    "export const now = Date.now();",
+    "export const chance = Math.random();",
+    "",
+  ],
+  "\n",
+);
+
+const PROBE_OPTIONS = { strict: true, target: "es2024", module: "esnext", types: [] };
+
+type Severities = Readonly<Record<string, "error" | "off">>;
+
+const effectPlugin = (options: Readonly<Record<string, unknown>>): Record<string, unknown> => ({
+  name: "@effect/language-service",
+  ...options,
+});
+
+const everywhere = (diagnosticSeverity: Severities) => [
+  { include: ["src/**/*.ts"], options: { diagnosticSeverity } },
+];
+
+const LEGACY = effectPlugin({
+  diagnosticSeverity: { globalRandom: "error" },
+  overrides: everywhere({ asyncFunction: "off" }),
+});
+
+const STRICT = effectPlugin({
+  diagnosticSeverity: { asyncFunction: "error", newPromise: "error" },
+});
+
+type Entry = {
+  readonly extends?: string | ReadonlyArray<string>;
+  readonly plugins?: ReadonlyArray<Readonly<Record<string, unknown>>>;
+};
+
+type Shape = {
+  readonly name: string;
+  readonly files: Readonly<Record<string, Entry>>;
+  readonly rules: ReadonlyArray<string>;
+};
+
+const SHAPES: ReadonlyArray<Shape> = [
+  {
+    name: "a later extends entry that only inherits its plugin replaces an earlier sibling's",
+    files: {
+      "legacy.json": { plugins: [LEGACY] },
+      "base.json": { plugins: [STRICT] },
+      "preset.json": { extends: "./base.json" },
+      "tsconfig.json": { extends: ["./legacy.json", "./preset.json"] },
+    },
+    rules: ["asyncFunction", "newPromise"],
+  },
+  {
+    name: "a later extends entry that sets the plugin itself keeps an earlier sibling's overrides",
+    files: {
+      "legacy.json": { plugins: [LEGACY] },
+      "base.json": { plugins: [STRICT] },
+      "tsconfig.json": { extends: ["./legacy.json", "./base.json"] },
+    },
+    rules: ["globalRandom", "newPromise"],
+  },
+  {
+    name: "a later extends entry brings only the plugin fields its own file sets",
+    files: {
+      "legacy.json": { plugins: [LEGACY] },
+      "base.json": { plugins: [STRICT] },
+      "partial.json": {
+        extends: "./base.json",
+        plugins: [effectPlugin({ overrides: everywhere({ globalDate: "error" }) })],
+      },
+      "tsconfig.json": { extends: ["./legacy.json", "./partial.json"] },
+    },
+    rules: ["globalDate", "globalRandom"],
+  },
+  {
+    name: "a child merges severities and appends overrides to the config it extends",
+    files: {
+      "hybrid.json": {
+        plugins: [
+          effectPlugin({
+            diagnosticSeverity: { asyncFunction: "error", globalRandom: "error" },
+            overrides: everywhere({ globalRandom: "off" }),
+          }),
+        ],
+      },
+      "base.json": {
+        extends: "./hybrid.json",
+        plugins: [
+          effectPlugin({
+            diagnosticSeverity: { newPromise: "error" },
+            overrides: everywhere({ globalDate: "error" }),
+          }),
+        ],
+      },
+      "tsconfig.json": {
+        extends: "./base.json",
+        plugins: [effectPlugin({ diagnosticSeverity: { asyncFunction: "off" } })],
+      },
+    },
+    rules: ["globalDate", "newPromise"],
+  },
+  {
+    name: "a plugin that a null diagnosticSeverity turns off passes nothing to its child",
+    files: {
+      "off.json": {
+        plugins: [
+          effectPlugin({
+            diagnosticSeverity: null,
+            overrides: everywhere({ globalDate: "error" }),
+          }),
+        ],
+      },
+      "tsconfig.json": { extends: "./off.json", plugins: [STRICT] },
+    },
+    rules: ["asyncFunction", "newPromise"],
+  },
+  {
+    name: "a later extends entry that inherits no Effect plugin keeps an earlier sibling's",
+    files: {
+      "base.json": { plugins: [STRICT] },
+      "other.json": { plugins: [{ name: "other" }] },
+      "preset.json": { extends: "./other.json" },
+      "tsconfig.json": { extends: ["./base.json", "./preset.json"] },
+    },
+    rules: ["asyncFunction", "newPromise"],
+  },
+  {
+    name: "a child that lists other plugins drops the Effect plugin it extends",
+    files: {
+      "base.json": { plugins: [STRICT] },
+      "tsconfig.json": { extends: "./base.json", plugins: [{ name: "other" }] },
+    },
+    rules: [],
+  },
+];
+
+const entryJson = ({ plugins, ...rest }: Entry): string =>
+  json({ ...rest, compilerOptions: plugins === undefined ? {} : { plugins } });
+
+const probeRepo = (files: Readonly<Record<string, string>>): string => {
+  const dir = makeEffectRepo({
+    "src/probe.ts": PROBES,
+    ...files,
+  });
+  dirs.push(dir);
+  return dir;
+};
+
+describe("resolveTsconfig agrees with effect-tsgo on the @effect/language-service plugin", () => {
+  test.each([...SHAPES])("$name", async ({ files, rules }) => {
+    const chained = probeRepo({
+      ...Record.map(files, entryJson),
+      "chain.json": entryJson(files["tsconfig.json"] ?? {}),
+      "tsconfig.json": json({ extends: "./chain.json", compilerOptions: PROBE_OPTIONS }),
+    });
+    const resolved = resolveTsconfig(chained, "tsconfig.json");
+    const flat = probeRepo({
+      "tsconfig.json": json({ compilerOptions: "error" in resolved ? {} : resolved.options }),
+    });
+
+    const expected = Array.map(rules, (rule) => `src/probe.ts ${rule}`);
+    const [real, ours] = await Promise.all([effectDiagnostics(chained), effectDiagnostics(flat)]);
+    expect(real).toEqual(expected);
+    expect(ours).toEqual(expected);
   });
 });

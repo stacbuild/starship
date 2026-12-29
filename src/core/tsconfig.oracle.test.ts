@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Array, Option, Record, Result, Schema, String } from "effect";
+import { Array, Option, Predicate, Record, Result, Schema, String } from "effect";
 import { CORE_RULE_META } from "./diagnostics.ts";
 import type { CoreRuleId } from "./diagnostics.ts";
 import type { RelaxableFlag } from "./packs.ts";
@@ -21,6 +21,7 @@ const LAW = {
       "Each floor flag must resolve to true unless relaxed, and no strict sub-flag may resolve to false.",
       "With the Effect pack, every tsconfig needs the Effect plugin with diagnostics active and suggestions failing tsc.",
       "Every required rule for the workspace kind must be error, with no override disabling flags or weakening rules.",
+      "One exception: an override scoped to test and testkit files alone may lower the layer-provision rule and the async-function rule.",
       "Each finding names the file and origin.",
     ],
     "\n",
@@ -28,7 +29,7 @@ const LAW = {
   authority:
     "Starship M2 blueprint, section 1.5 (tsconfig presets and floor: floor flags, strict sub-flags, relax, and the hardened Effect plugin check), rule table for starship/tsconfig-missing, tsconfig-unresolved, tsconfig-floor, and tsconfig-effect-plugin.",
   limits:
-    "Up to three workspaces with up to two resolved tsconfigs each; option values are true, false, the string true, or unset; plugins come from a fixed pool of valid strict/hybrid configs, bypass flags, weakened severities, malformed/weakening overrides, and non-lists; origins are known for every set option or for none. The law judges resolved options as given, not how the resolver merges an extends chain.",
+    "Up to three workspaces with up to two resolved tsconfigs each; option values are true, false, the string true, or unset; plugins come from a fixed pool of valid strict/hybrid configs, bypass flags, weakened severities, malformed/weakening overrides, and non-lists, or are a strict config with one override that sets one of three rules for up to three globs from a fixed pool of test, testkit, and wider globs, or for a missing or malformed include; origins are known for every set option or for none. The law judges resolved options as given, not how the resolver merges an extends chain.",
 } satisfies OracleLaw;
 
 const FLOOR: ReadonlyArray<string> = [
@@ -214,6 +215,63 @@ const PLUGINS: Readonly<Record<PluginPlan, TsconfigValue | undefined>> = {
   scalar: "@effect/language-service",
 };
 
+type ScopedOverride = {
+  readonly include: TsconfigValue | undefined;
+  readonly rule: "strictEffectProvide" | "asyncFunction" | "floatingEffect";
+  readonly level: "error" | "warning" | "off";
+  readonly diagnostics: boolean;
+};
+
+type Plugins = PluginPlan | ScopedOverride;
+
+const TEST_GLOBS: ReadonlyArray<string> = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.test.mts",
+  "**/*.test.cts",
+  "**/*.testkit.ts",
+  "**/*.testkit.tsx",
+  "**/*.testkit.mts",
+  "**/*.testkit.cts",
+  "../../src/**/*.oracle.test.ts",
+  "src/orders.test.ts",
+];
+
+const WIDER_GLOBS: ReadonlyArray<string> = [
+  "**/*.ts",
+  "src/**",
+  "../tools/env/**/*.ts",
+  "**/*.test.*",
+  "**/*.test.ts*",
+  "**/*.testkit.*s",
+  "**/*.test.ts/**",
+  "**/*.tests.ts",
+  "**/*test.ts",
+  "**/test.ts",
+  "**/*.test-ts",
+  "**/*.test.js",
+];
+
+const MALFORMED_INCLUDES: ReadonlyArray<TsconfigValue> = [
+  "**/*.test.ts",
+  null,
+  [null],
+  ["**/*.test.ts", 1],
+];
+
+const isTestScope = (include: TsconfigValue | undefined): boolean =>
+  Array.isArray(include) &&
+  include.length > 0 &&
+  Array.every(include, (glob) => Array.some(TEST_GLOBS, (known) => known === glob));
+
+const scopedEntry = ({ include, rule, level, diagnostics }: ScopedOverride): Schema.Json => {
+  const options = { diagnostics, diagnosticSeverity: { [rule]: level } };
+  return include === undefined ? { options } : { include, options };
+};
+
+const pluginsOf = (plan: Plugins): TsconfigValue | undefined =>
+  Predicate.isString(plan) ? PLUGINS[plan] : [{ ...STRICT_PLUGIN, overrides: [scopedEntry(plan)] }];
+
 type Value = "true" | "false" | "text" | "unset";
 
 type TsconfigPlan =
@@ -221,7 +279,7 @@ type TsconfigPlan =
   | {
       readonly floor: ReadonlyArray<Value>;
       readonly subs: ReadonlyArray<Value>;
-      readonly plugins: PluginPlan;
+      readonly plugins: Plugins;
       readonly origin: string | null;
     };
 
@@ -288,7 +346,7 @@ const resolvedOf = (plan: TsconfigPlan, file: string): ResolvedTsconfig => {
       flag,
       valueOf(plan.subs[index] ?? "unset"),
     ]),
-    ["plugins", PLUGINS[plan.plugins]],
+    ["plugins", pluginsOf(plan.plugins)],
   ];
   const set = Array.flatMap(
     entries,
@@ -335,10 +393,27 @@ const settingMentions = (
 const isHybridKind = (kind: StarshipKind | undefined): boolean =>
   kind !== undefined && Array.contains(HYBRID_EFFECT_KINDS, kind);
 
-const effectFailureMention = (
-  plan: PluginPlan,
+const scopedFailureMention = (
+  { include, rule, level, diagnostics }: ScopedOverride,
   kind: StarshipKind | undefined,
 ): string | undefined => {
+  if (!diagnostics) {
+    return "overrides violates diagnostics must not be disabled";
+  }
+  const required = rule !== "asyncFunction" || !isHybridKind(kind);
+  const relaxed = rule !== "floatingEffect" && isTestScope(include);
+  return level === "error" || !required || relaxed
+    ? undefined
+    : `overrides weakens required rule ${rule}`;
+};
+
+const effectFailureMention = (
+  plan: Plugins,
+  kind: StarshipKind | undefined,
+): string | undefined => {
+  if (!Predicate.isString(plan)) {
+    return scopedFailureMention(plan, kind);
+  }
   switch (plan) {
     case "strict":
     case "mixed":
@@ -391,7 +466,7 @@ const effectFailureMention = (
   }
 };
 
-const effectSatisfied = (plan: PluginPlan, kind: StarshipKind | undefined): boolean =>
+const effectSatisfied = (plan: Plugins, kind: StarshipKind | undefined): boolean =>
   effectFailureMention(plan, kind) === undefined;
 
 const missingOwed = (workspace: WorkspacePlan, index: number): Owed => ({
@@ -516,8 +591,25 @@ const STATE_EFFECT_MISSING = "effect-plugin-missing";
 const STATE_EFFECT_PRESENT = "effect-plugin-present";
 const STATE_EFFECT_HYBRID_PASS = "effect-hybrid-accepted-for-ui-tooling";
 const STATE_EFFECT_HYBRID_FAIL = "effect-hybrid-rejected-for-strict-kind";
+const STATE_TEST_RELAXED = "test-only-override-relaxes-a-required-rule";
+const STATE_TEST_OTHER_RULE = "test-only-override-weakens-another-rule";
+const STATE_WIDER_SCOPE = "wider-override-weakens-a-test-relaxable-rule";
 const STATE_ORIGIN_UNKNOWN = "origin-unknown";
 const STATE_CLEAN = "tsconfig-meets-the-floor";
+
+const scopedState = (plan: Plugins, kind: StarshipKind | undefined): string => {
+  if (Predicate.isString(plan) || !plan.diagnostics || plan.level === "error") {
+    return "";
+  }
+  if (plan.rule === "floatingEffect") {
+    return isTestScope(plan.include) ? STATE_TEST_OTHER_RULE : "";
+  }
+  return plan.rule === "asyncFunction" && isHybridKind(kind)
+    ? ""
+    : isTestScope(plan.include)
+      ? STATE_TEST_RELAXED
+      : STATE_WIDER_SCOPE;
+};
 
 const historyStates = (history: TsconfigHistory): ReadonlyArray<string> =>
   Array.filter(
@@ -566,6 +658,7 @@ const historyStates = (history: TsconfigHistory): ReadonlyArray<string> =>
           history.effect && plan.plugins === "hybrid" && !isHybridKind(workspace.kind)
             ? STATE_EFFECT_HYBRID_FAIL
             : "",
+          history.effect ? scopedState(plan.plugins, workspace.kind) : "",
           plan.origin === null && !clean ? STATE_ORIGIN_UNKNOWN : "",
           clean ? STATE_CLEAN : "",
         ];
@@ -625,6 +718,37 @@ const KINDS: ReadonlyArray<StarshipKind | undefined> = [
   "tooling",
 ];
 
+const includeArbitrary: fc.Arbitrary<TsconfigValue | undefined> = fc.oneof(
+  { weight: 4, arbitrary: fc.array(fc.constantFrom(...TEST_GLOBS), { maxLength: 3 }) },
+  {
+    weight: 3,
+    arbitrary: fc.array(fc.constantFrom(...TEST_GLOBS, ...WIDER_GLOBS), {
+      minLength: 1,
+      maxLength: 3,
+    }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.constantFrom<TsconfigValue | undefined>(undefined, ...MALFORMED_INCLUDES),
+  },
+);
+
+const pluginsArbitrary: fc.Arbitrary<Plugins> = fc.oneof(
+  { weight: 3, arbitrary: fc.constantFrom(...PLUGIN_PLANS) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      include: includeArbitrary,
+      rule: fc.constantFrom("strictEffectProvide", "asyncFunction", "floatingEffect"),
+      level: fc.constantFrom("off", "warning", "error"),
+      diagnostics: fc.oneof(
+        { weight: 6, arbitrary: fc.constant(true) },
+        { weight: 1, arbitrary: fc.constant(false) },
+      ),
+    }),
+  },
+);
+
 const tsconfigArbitrary: fc.Arbitrary<TsconfigPlan> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ error: fc.constantFrom("extends cycle", "no such file") }) },
   {
@@ -632,7 +756,7 @@ const tsconfigArbitrary: fc.Arbitrary<TsconfigPlan> = fc.oneof(
     arbitrary: fc.record({
       floor: fc.array(valueArbitrary, { minLength: FLOOR.length, maxLength: FLOOR.length }),
       subs: fc.array(subArbitrary, { minLength: SUB_FLAGS.length, maxLength: SUB_FLAGS.length }),
-      plugins: fc.constantFrom(...PLUGIN_PLANS),
+      plugins: pluginsArbitrary,
       origin: fc.option(fc.constantFrom("tooling/base.json", "tsconfig.json"), { nil: null }),
     }),
   },
@@ -645,6 +769,46 @@ const workspaceArbitrary: fc.Arbitrary<WorkspacePlan> = fc.record({
   hasTsconfig: fc.boolean(),
   tsconfigs: fc.array(tsconfigArbitrary, { maxLength: 2 }),
 });
+
+const scopedOverride = (
+  include: TsconfigValue | undefined,
+  rule: ScopedOverride["rule"],
+  rest: Partial<Pick<ScopedOverride, "level" | "diagnostics">> = {},
+): ScopedOverride => ({ include, rule, level: "off", diagnostics: true, ...rest });
+
+const scopedWorkspace = (
+  dir: string,
+  kind: StarshipKind,
+  overrides: ReadonlyArray<ScopedOverride>,
+): WorkspacePlan => ({
+  dir,
+  kind,
+  hasTypeScript: true,
+  hasTsconfig: true,
+  tsconfigs: Array.map(overrides, (plugins) => ({
+    floor: ALL_TRUE,
+    subs: SUBS_TRUE,
+    plugins,
+    origin: null,
+  })),
+});
+
+const scopedHistory = (
+  kind: StarshipKind,
+  overrides: ReadonlyArray<ScopedOverride>,
+): TsconfigHistory => ({
+  workspaces: Array.map(Array.chunksOf(overrides, 2), (pair, index) =>
+    scopedWorkspace(index === 0 ? "." : "pkgs/a", kind, pair),
+  ),
+  relax: [],
+  effect: true,
+});
+
+const widerScopes = (globs: ReadonlyArray<string>): TsconfigHistory =>
+  scopedHistory(
+    "service",
+    Array.map(globs, (glob) => scopedOverride(["**/*.test.ts", glob], "strictEffectProvide")),
+  );
 
 const ALL_TRUE: ReadonlyArray<Value> = Array.map(FLOOR, (): Value => "true");
 
@@ -676,6 +840,9 @@ oracleProperty({
       STATE_EFFECT_PRESENT,
       STATE_EFFECT_HYBRID_PASS,
       STATE_EFFECT_HYBRID_FAIL,
+      STATE_TEST_RELAXED,
+      STATE_TEST_OTHER_RULE,
+      STATE_WIDER_SCOPE,
       STATE_ORIGIN_UNKNOWN,
       STATE_CLEAN,
     ],
@@ -897,6 +1064,49 @@ oracleProperty({
           relax: [],
           effect: true,
         }),
+      },
+      {
+        name: "every test and testkit glob relaxes both rules",
+        enters: [STATE_TEST_RELAXED, STATE_EFFECT_PRESENT, STATE_CLEAN],
+        build: () =>
+          scopedHistory("service", [
+            ...Array.map(Array.chunksOf(TEST_GLOBS, 3), (globs) =>
+              scopedOverride(globs, "strictEffectProvide"),
+            ),
+            scopedOverride(Array.take(TEST_GLOBS, 1), "asyncFunction"),
+            scopedOverride(Array.take(TEST_GLOBS, 1), "asyncFunction", { level: "warning" }),
+          ]),
+      },
+      {
+        name: "a missing, empty, or malformed include relaxes nothing",
+        enters: [STATE_WIDER_SCOPE, STATE_ORIGIN_UNKNOWN, STATE_EFFECT_MISSING],
+        build: () =>
+          scopedHistory(
+            "service",
+            Array.map([undefined, [], ...MALFORMED_INCLUDES], (include) =>
+              scopedOverride(include, "asyncFunction"),
+            ),
+          ),
+      },
+      {
+        name: "one wider glob beside a test glob relaxes nothing",
+        enters: [STATE_WIDER_SCOPE, STATE_ORIGIN_UNKNOWN, STATE_EFFECT_MISSING],
+        build: () => widerScopes(Array.take(WIDER_GLOBS, 6)),
+      },
+      {
+        name: "a glob that only resembles a test glob relaxes nothing",
+        enters: [STATE_WIDER_SCOPE, STATE_ORIGIN_UNKNOWN, STATE_EFFECT_MISSING],
+        build: () => widerScopes(Array.drop(WIDER_GLOBS, 6)),
+      },
+      {
+        name: "a test-only override relaxes no other rule and no flag",
+        enters: [STATE_TEST_OTHER_RULE, STATE_ORIGIN_UNKNOWN, STATE_EFFECT_MISSING],
+        build: () =>
+          scopedHistory("tooling", [
+            scopedOverride(["**/*.test.ts"], "floatingEffect"),
+            scopedOverride(["**/*.testkit.ts"], "strictEffectProvide", { diagnostics: false }),
+            scopedOverride(["src/**"], "asyncFunction"),
+          ]),
       },
       {
         name: "override with flags only passes",
