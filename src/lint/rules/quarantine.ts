@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { formatOxlintMessage } from "../../core/index.ts";
+import { formatOxlintMessage, matchGlobWithin } from "../../core/index.ts";
 import { Array, Result, Schema, String } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import type { RuleDefinition } from "./ast.ts";
@@ -15,31 +15,42 @@ const QuarantineOptions = Schema.Struct({
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(QuarantineOptions));
 
-const globCache = new Map<string, ReadonlyArray<Bun.Glob>>();
+type PathMatcher = (rel: string) => boolean;
 
-function pathGlobs(paths: ReadonlyArray<string>): ReadonlyArray<Bun.Glob> {
+const LITERAL_BRACKET = /[[\]{}]/;
+
+const matcherCache = new Map<string, ReadonlyArray<PathMatcher>>();
+
+function pathMatchers(paths: ReadonlyArray<string>): ReadonlyArray<PathMatcher> {
   const key = Result.getOrThrow(
     Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(paths),
   );
-  const cached = globCache.get(key);
+  const cached = matcherCache.get(key);
   if (cached !== undefined) {
     return cached;
   }
-  const globs = Array.flatMap(paths, (pattern) => {
+  const matchers = Array.flatMap(paths, (pattern): ReadonlyArray<PathMatcher> => {
     const normalized = String.replace(
       /\/+$/,
       "",
     )(String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(pattern)));
-    return normalized.length === 0 || normalized === "."
-      ? []
-      : [new Bun.Glob(normalized), new Bun.Glob(`${normalized}/**`)];
+    if (normalized.length === 0 || normalized === ".") {
+      return [];
+    }
+    const globs = [new Bun.Glob(normalized), new Bun.Glob(`${normalized}/**`)];
+    return [
+      (rel) => Array.some(globs, (glob) => glob.match(rel)),
+      ...(LITERAL_BRACKET.test(normalized)
+        ? [(rel: string): boolean => matchGlobWithin(normalized, rel)]
+        : []),
+    ];
   });
-  globCache.set(key, globs);
-  return globs;
+  matcherCache.set(key, matchers);
+  return matchers;
 }
 
 export function clearQuarantineCache(): void {
-  globCache.clear();
+  matcherCache.clear();
 }
 
 export const noQuarantinedImports: RuleDefinition = {
@@ -63,12 +74,12 @@ export const noQuarantinedImports: RuleDefinition = {
   },
   create(context) {
     const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
-    const globs = pathGlobs(options?.paths ?? []);
-    if (options === undefined || globs.length === 0) {
+    const matchers = pathMatchers(options?.paths ?? []);
+    if (options === undefined || matchers.length === 0) {
       return {};
     }
     const quarantined = (rel: string | undefined): boolean =>
-      rel !== undefined && Array.some(globs, (glob) => glob.match(rel));
+      rel !== undefined && Array.some(matchers, (matches) => matches(rel));
     const current = resolve(context.filename);
     if (quarantined(repoRelative(options.root, current))) {
       return {};

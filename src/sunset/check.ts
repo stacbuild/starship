@@ -10,6 +10,7 @@ import type {
   SunsetWaivers,
 } from "./evaluate.ts";
 import { evaluateSunsets, normalizeRepoPath, sunsetWaivers } from "./evaluate.ts";
+import { groupLintOverrides, lintOverrideFiles, sunsetPathMatcher } from "./paths.ts";
 import type { Sunset } from "./schema.ts";
 import { SunsetsFile } from "./schema.ts";
 
@@ -262,7 +263,12 @@ export const sunsetLintOverrides: {
 } = Function.dual(
   (args) => args.length >= 1,
   (root: string, file: string = DEFAULT_SUNSETS_FILE): ReadonlyArray<SunsetLintOverride> =>
-    declaredWaivers(root, file).lintOverrides,
+    groupLintOverrides(
+      Array.map(declaredWaivers(root, file).lintOverrides, ({ files, rules }) => ({
+        files: lintOverrideFiles(root, files),
+        rules,
+      })),
+    ),
 );
 
 export const sunsetOwnershipWaivers: {
@@ -313,13 +319,15 @@ export const checkSunsets: {
   }
   const entries = parsed.success;
   const repoFiles = entries.length > 0 ? listRepoFiles(root) : [];
+  const matchers = new Map<string, (path: string) => boolean>();
   return evaluateSunsets(entries, {
     today: options.today,
     warnDue: options.warnDue === true,
     trackedFiles: repoFiles,
     glob: (pattern) => {
-      const glob = new Bun.Glob(pattern);
-      return (path) => glob.match(path);
+      const matches = matchers.get(pattern) ?? sunsetPathMatcher(root, pattern);
+      matchers.set(pattern, matches);
+      return matches;
     },
     versions: (name) => readPackageVersions(root, name, repoFiles),
     satisfies: (version, range) => Bun.semver.satisfies(version, range),

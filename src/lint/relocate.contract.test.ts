@@ -48,6 +48,11 @@ describe("oxlint relocation and runner hardening", () => {
     expect(relocateOverrideGlob("!apps/api/src/keep.ts", dir)).toBe(
       `!${expectedRoot}/apps/api/src/keep.ts`,
     );
+    const escaped = globalThis.String.raw`app/users/\[userId\]/\(tab\)/page.tsx`;
+    expect(relocateOverrideGlob(escaped, dir)).toBe(`${expectedRoot}/${escaped}`);
+    expect(relocateOverrideGlob(globalThis.String.raw`src\legacy\a.ts`, dir)).toBe(
+      `${expectedRoot}/src/legacy/a.ts`,
+    );
   });
 
   test("rewrites positional targets and path flags relative to repo root", () => {

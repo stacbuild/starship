@@ -342,6 +342,31 @@ export function unloadableConfig(diagnostics: string): string | undefined {
   return CONFIG_LOAD_ERROR.exec(diagnostics)?.[1];
 }
 
+const HEAVY_CONFIG_BYTES = 256 * 1024;
+
+function isHeavyConfig(path: string | undefined): boolean {
+  return (
+    path !== undefined &&
+    (statSync(path, { throwIfNoEntry: false })?.size ?? 0) > HEAVY_CONFIG_BYTES
+  );
+}
+
+type ProbeResult = {
+  readonly status: number;
+  readonly output: string;
+  readonly errors: string;
+};
+
+async function probe(command: ReadonlyArray<string>, cwd: string): Promise<ProbeResult> {
+  const child = Bun.spawn([...command], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [output, errors, status] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { status, output, errors };
+}
+
 export const runStarshipLint: {
   (
     cwd?: string,
@@ -408,27 +433,13 @@ export const runStarshipLint: {
         stdout: "inherit",
         stderr: "inherit",
       });
-      const doctor = Bun.spawn([bun, ...doctorArgsOf(effectiveArgs, typeAware)], {
-        cwd: runCwd,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const listed = Bun.spawn([bun, ...listFilesArgsOf(effectiveArgs, typeAware)], {
-        cwd: runCwd,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [status, report, diagnostics, doctorStatus, listedFiles, listedErrors, listedStatus] =
-        await Promise.all([
-          lint.exited,
-          new Response(doctor.stdout).text(),
-          new Response(doctor.stderr).text(),
-          doctor.exited,
-          new Response(listed.stdout).text(),
-          new Response(listed.stderr).text(),
-          listed.exited,
-        ]);
-      const unloadable = doctorStatus === 0 ? undefined : unloadableConfig(diagnostics);
+      const doctoring = probe([bun, ...doctorArgsOf(effectiveArgs, typeAware)], runCwd);
+      if (!explicit && isHeavyConfig(activeGenerated?.configPath)) {
+        await doctoring;
+      }
+      const listing = probe([bun, ...listFilesArgsOf(effectiveArgs, typeAware)], runCwd);
+      const [status, doctor, listed] = await Promise.all([lint.exited, doctoring, listing]);
+      const unloadable = doctor.status === 0 ? undefined : unloadableConfig(doctor.errors);
       if (unloadable !== undefined) {
         process.stderr.write(
           `starship lint: bun lint cannot load ${unloadable}; fix the error it printed above.\n`,
@@ -436,18 +447,18 @@ export const runStarshipLint: {
         return status === 0 ? 2 : status;
       }
       const problems = [
-        ...(doctorStatus === 0
-          ? doctorProblems(report)
-          : [`bun lint --doctor exited ${doctorStatus}: ${tail(diagnostics)}`]),
+        ...(doctor.status === 0
+          ? doctorProblems(doctor.output)
+          : [`bun lint --doctor exited ${doctor.status}: ${tail(doctor.errors)}`]),
         ...(targets === undefined
           ? []
-          : listedStatus === 0
-            ? unlintedTestProblems(runnableTestFiles(targets, runCwd), listedFiles, runCwd)
-            : [`bun lint --list-files exited ${listedStatus}: ${tail(listedErrors)}`]),
+          : listed.status === 0
+            ? unlintedTestProblems(runnableTestFiles(targets, runCwd), listed.output, runCwd)
+            : [`bun lint --list-files exited ${listed.status}: ${tail(listed.errors)}`]),
       ];
       if (problems.length === 0) {
-        if (status === 0 && listedStatus === 0 && printsPassSummary(args)) {
-          process.stdout.write(passSummary(listedFiles));
+        if (status === 0 && listed.status === 0 && printsPassSummary(args)) {
+          process.stdout.write(passSummary(listed.output));
         }
         return status;
       }

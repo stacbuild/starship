@@ -16,7 +16,7 @@ import {
   LEGACY_OXLINT_CONFIGS,
 } from "../lint/index.ts";
 import type { Sunset } from "../sunset/index.ts";
-import { checkSunsets, sunsetWaivers } from "../sunset/index.ts";
+import { checkSunsets, sunsetPathMatcher, sunsetWaivers } from "../sunset/index.ts";
 import { agentsImportProblem, CLAUDE_FILE } from "./agents-import.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkPlan, sunsetsFileOf } from "./packs.ts";
@@ -92,12 +92,12 @@ function enablesLint(config: StarshipConfig): boolean {
   );
 }
 
-function waivesStaleOxlint(entry: Sunset, file: string): boolean {
+function waivesStaleOxlint(root: string, entry: Sunset, file: string): boolean {
   return Array.some(
     sunsetWaivers([entry]).lintOverrides,
     ({ files, rules }) =>
       STALE_OXLINT_RULE in rules &&
-      Array.some(files, (pattern) => new Bun.Glob(pattern).match(file)),
+      Array.some(files, (pattern) => sunsetPathMatcher(root, pattern)(file)),
   );
 }
 
@@ -124,13 +124,13 @@ function staleOxlintJudge(
     : "";
   return (file) => {
     const blocked = Option.getOrUndefined(
-      Array.findFirst(entries, (entry) => waivesStaleOxlint(entry, file)),
+      Array.findFirst(entries, (entry) => waivesStaleOxlint(root, entry, file)),
     );
     const failure = Option.getOrUndefined(
       Array.findFirst(failures, ({ id }) => id === blocked?.id),
     );
     return {
-      waived: Array.some(active, (entry) => waivesStaleOxlint(entry, file)),
+      waived: Array.some(active, (entry) => waivesStaleOxlint(root, entry, file)),
       inactive:
         failure === undefined
           ? unreadable

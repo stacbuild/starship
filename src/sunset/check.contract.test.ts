@@ -215,7 +215,7 @@ describe("@stacbuild/starship/sunset", () => {
       { sunset: "covered", manifest: "apps/worker/package.json", specifier: "@x/api/client" },
     ]);
     expect(sunsetLintOverrides(repo, file)).toEqual([
-      { files: ["src/legacy.ts", "src/legacy.ts/**"], rules: { "no-console": "off" } },
+      { files: ["src/legacy.ts"], rules: { "no-console": "off" } },
     ]);
     expect(quarantinedPaths(repo, file)).toEqual(["src/legacy.ts"]);
     expect(checkSunsets(repo, { today: "2026-06-01" }).count).toBe(0);
@@ -235,15 +235,19 @@ describe("@stacbuild/starship/sunset", () => {
     ]);
   });
 
-  test("turns lint waivers into one Oxlint override per path with every waived rule off", () => {
+  test("turns lint waivers into one Oxlint override per rule set, with a file alone and a directory or glob beside its /**", () => {
     const repo = makeRepo({
       "apps/web/src/legacy.ts": "",
+      "apps/web/src/view.tsx": "",
       "apps/web/src/old/a.ts": "",
+      "apps/web/src/c.ts": "",
       "sunsets.yaml": Array.join(
         [
           ...lintEntry("web-legacy", "apps/web/src", [
             "{ rule: starship/no-ambient-env, path: apps/web/src/legacy.ts }",
             "{ rule: no-console, path: ./apps/web/src/old/ }",
+            "{ rule: no-console, path: apps/web/src/c.ts }",
+            "{ rule: no-console, path: apps/web/src/*.tsx }",
             "{ rule: starship/external-imports, path: apps/web/src/legacy.ts }",
           ]),
           ...lintEntry("web-tests", "apps/web/src/legacy.ts", [
@@ -257,16 +261,72 @@ describe("@stacbuild/starship/sunset", () => {
     expect(checkSunsets(repo, { today: "2026-06-01" }).findings).toEqual([]);
     expect(sunsetLintOverrides(repo)).toEqual([
       {
-        files: ["apps/web/src/legacy.ts", "apps/web/src/legacy.ts/**"],
+        files: ["apps/web/src/legacy.ts"],
         rules: {
           "bun:test/expect-expect": "off",
           "starship/external-imports": "off",
           "starship/no-ambient-env": "off",
         },
       },
-      { files: ["apps/web/src/old", "apps/web/src/old/**"], rules: { "no-console": "off" } },
+      {
+        files: [
+          "apps/web/src/old",
+          "apps/web/src/old/**",
+          "apps/web/src/c.ts",
+          "apps/web/src/*.tsx",
+          "apps/web/src/*.tsx/**",
+        ],
+        rules: { "no-console": "off" },
+      },
     ]);
     expect(sunsetLintOverrides(makeRepo({ "sunsets.yaml": "[]\n" }))).toEqual([]);
+  });
+
+  test("reads the part of a path that exists on disk literally, in every path field, and escapes it for Oxlint", () => {
+    const page = "app/(shop)/[...slug]/page.ts";
+    const repo = makeRepo({
+      [page]: "",
+      "app/{b}/x.ts": "",
+      "app/u/page.ts": "",
+      "sunsets.yaml": Array.join(
+        [
+          ...lintEntry("pages", '"app/(shop)/[...slug]", "app/{b}"', [
+            `{ rule: no-console, path: "${page}" }`,
+            '{ rule: no-console, path: "app/(shop)/[...slug]/" }',
+            '{ rule: no-console, path: "app/{b}/*.ts" }',
+          ]),
+          ...ownershipEntry("owned", '"app/(shop)/[...slug]/**"', [`"${page}"`]),
+          ...lintEntry("gone", '"app/[gone]/page.ts"', [
+            '{ rule: no-console, path: "app/[gone]/page.ts" }',
+          ]),
+        ],
+        "\n",
+      ),
+    });
+    expect(
+      Array.map(checkSunsets(repo, { today: "2026-06-01" }).findings, ({ id, kind, detail }) => [
+        id,
+        kind,
+        detail,
+      ]),
+    ).toEqual([
+      [
+        "gone",
+        "orphan",
+        "lint waiver no-console at app/[gone]/page.ts matches no tracked repository file",
+      ],
+      ["gone", "orphan", "path matches no tracked repository file (app/[gone]/page.ts)"],
+    ]);
+    const raw = globalThis.String.raw;
+    expect(sunsetLintOverrides(repo)[0]?.files).toEqual([
+      raw`app/\(shop\)/\[...slug\]/page.ts`,
+      raw`app/\(shop\)/\[...slug\]`,
+      raw`app/\(shop\)/\[...slug\]/**`,
+      raw`app/\{b\}/*.ts`,
+      raw`app/\{b\}/*.ts/**`,
+      "app/[gone]/page.ts",
+      "app/[gone]/page.ts/**",
+    ]);
   });
 
   test("fails lint waivers whose path matches no file, falls outside the entry's paths, or leaves the repository, and rule names that are not rule names", () => {
@@ -391,7 +451,7 @@ describe("@stacbuild/starship/sunset", () => {
       "ops/empty.yaml": "",
     });
     expect(sunsetLintOverrides(quoted, "ops/sunsets.yaml")).toEqual([
-      { files: ["src/a.ts", "src/a.ts/**"], rules: { "@nkzw/no-instanceof": "off" } },
+      { files: ["src/a.ts"], rules: { "@nkzw/no-instanceof": "off" } },
     ]);
     expect(() => quarantinedPaths(quoted, "ops/empty.yaml")).toThrow(
       /^ops\/empty\.yaml is invalid/,

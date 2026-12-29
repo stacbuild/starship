@@ -854,6 +854,11 @@ through `sunsetOwnershipWaivers(root, file)` and adds them to the package's excl
 `starship check` fails a `waiveOwnership` path that matches no tracked file or falls outside the
 entry's `paths`. Deleting the entry makes the code strict-owned again.
 
+A ledger path may hold literal brackets, parentheses, or braces, such as
+`src/app/(dashboard)/[...slug]/page.tsx`. Starship reads the leading part of a path that exists on
+disk literally and the rest as a glob, so `src/app/users/[userId]/*.tsx` works too. Quote a path
+that holds brackets or braces inside `{ path: ... }` or `[...]`, where YAML gives them a meaning.
+
 ```yaml
 - id: payments-oracles
   paths:
@@ -1021,7 +1026,7 @@ type ToOxlintOptions = {
 | `root` | The repository root, usually `import.meta.dir`. Discovery and every repository-relative path start here. |
 | `waivers` | Exact imports `starship/boundary-imports` allows; pass `sunsetImportWaivers(root)`. |
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
-| `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. |
+| `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. It returns one override per set of waived rules, with every path that waives that set in `files`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
 | `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to [the defaults](#oxlint). |

@@ -121,6 +121,17 @@ describe("starship oracle --ownership-only", () => {
     expect(whole.exitCode).toBe(0);
   });
 
+  test("leaves out an excluded path with literal brackets, by file and by directory", async () => {
+    const pkg = packageOf({
+      "src/users/[userId]/get.ts": ORPHAN,
+      "src/users/other/get.ts": ORPHAN,
+    });
+    for (const path of ["src/users/[userId]/get.ts", "src/users/[userId]"]) {
+      const { report } = await ownershipOf(pkg, strictly({ exclude: [path] }));
+      expect(report?.unownedFunctions).toEqual(["src/users/other/get.ts#double"]);
+    }
+  });
+
   test("runs no oracle file, so a law that fails or throws on load does not change its answer", async () => {
     const marker = "ran.txt";
     const pkg = packageOf({

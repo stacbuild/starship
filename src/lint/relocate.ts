@@ -5,6 +5,8 @@ import type { OxlintConfig, OxlintOverride } from "./oxlint-types.ts";
 
 const GLOB_META = /[*?[\]{}()!\\]/g;
 
+const WINDOWS_SEPARATOR = /\\(?![*?[\]{}()!])/g;
+
 const PATH_VALUE_FLAGS = new Set([
   "-c",
   "--config",
@@ -85,7 +87,7 @@ export const relocateOverrideGlob: {
 } = Function.dual(2, (pattern: string, root: string): string => {
   const negated = String.startsWith("!")(pattern);
   const raw = negated ? String.slice(1)(pattern) : pattern;
-  const normalized = normalizePattern(raw);
+  const normalized = String.replace(/^\.\//, "")(String.replaceAll(WINDOWS_SEPARATOR, "/")(raw));
   const relocated = String.startsWith("/")(normalized)
     ? normalized
     : `${escapeGlobPath(String.replace(/\/+$/, "")(canonicalPath(root)))}/${normalized}`;

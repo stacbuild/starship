@@ -379,6 +379,24 @@ describe("checkDeadCode", () => {
     ]);
     expect(report.findings[0]?.sunset).toBe("legacy-cleanup");
   });
+
+  test("waives a finding at a path with literal brackets, by file and by directory", () => {
+    const page = "packages/lib/src/app/(shop)/[...slug]/page.ts";
+    const files = {
+      "package.json": ROOT,
+      ...LIB,
+      "packages/lib/src/index.ts": "export const api = 1;\n",
+      [page]: "export {};\n",
+      "packages/lib/src/app/(shop)/s/page.ts": "export {};\n",
+    };
+    for (const path of [page, "packages/lib/src/app/(shop)/[...slug]"]) {
+      const waivers = [{ path, rule: "starship/dead-file", sunset: "slug-page" }];
+      expect(linesOf(run(files, ["@x/lib"], {}, { waivers }))).toEqual([
+        `waived dead ${page}`,
+        "fail dead packages/lib/src/app/(shop)/s/page.ts",
+      ]);
+    }
+  });
 });
 
 describe("misnamed test files", () => {

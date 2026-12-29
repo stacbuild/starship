@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,6 +83,36 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+async function probesWith(configBytes: number): Promise<string> {
+  const dir = project({ "oxlint.json": String.repeat(configBytes)(" ") });
+  const bun = join(dir, "bun");
+  const log = join(dir, "probes.log");
+  writeFileSync(
+    bun,
+    Array.join(
+      [
+        "#!/bin/sh",
+        'case "$*" in',
+        `*--doctor*) echo "doctor starts" >> "${log}"`,
+        "  tries=0",
+        `  while [ $tries -lt 300 ] && ! grep -q list "${log}"; do tries=$((tries + 1)); done`,
+        `  echo "doctor ends" >> "${log}";;`,
+        `*--list-files*) echo "list starts" >> "${log}";;`,
+        "esac",
+        "",
+      ],
+      "\n",
+    ),
+  );
+  chmodSync(bun, 0o755);
+  await runStarshipLint(["."], dir, bun, {
+    root: dir,
+    configPath: join(dir, "oxlint.json"),
+    ignoreFlags: [],
+  });
+  return readFileSync(log, "utf8");
+}
 
 describe("starship-lint runner", () => {
   test("fails a test file that arms a real timer, and passes it without", async () => {
@@ -239,6 +269,12 @@ describe("starship-lint runner", () => {
     );
     chmodSync(bun, 0o755);
     expect(await runStarshipLint(["."], dir, bun)).toBe(2);
+  });
+
+  test("runs --doctor and --list-files at once, and in turn when the generated config is over 256 KiB", async () => {
+    const [light, heavy] = await Promise.all([probesWith(1024), probesWith(256 * 1024 + 1)]);
+    expect(String.endsWith("doctor ends\n")(light)).toBe(true);
+    expect(heavy).toBe("doctor starts\ndoctor ends\nlist starts\n");
   });
 });
 
