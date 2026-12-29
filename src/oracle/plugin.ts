@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Option, Record, Schema, String } from "effect";
 import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement, StarshipKind } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import {
@@ -77,7 +77,7 @@ export const DEFAULT_TEST_HARNESSES: ReadonlyArray<string> = [STARSHIP_HARNESS, 
 const DEFAULT_HARNESSES: ReadonlySet<string> = new Set(DEFAULT_TEST_HARNESSES);
 
 const HarnessOptions = Schema.Struct({
-  harnesses: Schema.optionalKey(Schema.Array(Schema.String)),
+  harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const decodeHarnessOptions = Schema.decodeUnknownOption(HarnessOptions);
@@ -227,7 +227,9 @@ function insideFacade(filename: string): boolean {
   const owner = nearestPackage(filename);
   return (
     owner?.name === FACADE_PACKAGE &&
-    relative(owner.dir, resolve(filename)).replaceAll("\\", "/").startsWith(FACADE_DIR)
+    String.startsWith(FACADE_DIR)(
+      String.replaceAll("\\", "/")(relative(owner.dir, resolve(filename))),
+    )
   );
 }
 
@@ -285,7 +287,7 @@ function registrationOf(
   if (
     name === undefined ||
     !names.has(name) ||
-    !modifiers.every((modifier) => REGISTRAR_MODIFIERS.has(modifier))
+    !Array.every(modifiers, (modifier) => REGISTRAR_MODIFIERS.has(modifier))
   ) {
     return undefined;
   }
@@ -319,8 +321,11 @@ function isRequire(callee: AstNode | null | undefined): boolean {
 }
 
 function hasValueSpecifier(node: AstNode, kindField: "importKind" | "exportKind"): boolean {
-  const specifiers = (node.specifiers ?? []).filter(isAstNode);
-  return specifiers.length === 0 || specifiers.some((specifier) => specifier[kindField] !== "type");
+  const specifiers = Array.filter(node.specifiers ?? [], isAstNode);
+  return (
+    specifiers.length === 0 ||
+    Array.some(specifiers, (specifier) => specifier[kindField] !== "type")
+  );
 }
 
 function moduleReference(node: AstNode): ModuleReference | undefined {
@@ -386,7 +391,7 @@ const noDirectTanstack: RuleDefinition = {
         });
       }
     };
-    return Object.fromEntries(MODULE_LISTENERS.map((type) => [type, check]));
+    return Record.fromEntries(Array.map(MODULE_LISTENERS, (type) => [type, check]));
   },
 };
 
@@ -554,11 +559,11 @@ function ambientValue(value: SymbolicValue | undefined): string | undefined {
       }
       return global === "Date" ? "Date()" : undefined;
     }
-    const key = [global, ...value.path].join(".");
+    const key = Array.join([global, ...value.path], ".");
     return AMBIENT_GLOBALS.has(key) ? `${key}()` : undefined;
   }
   if (moduleOf(value) === "node:crypto") {
-    const key = value.path.join(".");
+    const key = Array.join(value.path, ".");
     return AMBIENT_CRYPTO.has(key) ? `crypto.${key}()` : undefined;
   }
   return undefined;
@@ -786,7 +791,8 @@ const replayableSeed: RuleDefinition = {
       Option.getOrUndefined(decodeReplayOptions(context.options?.[0]))?.envPrefix ??
       DEFAULT_ENV_PREFIX;
     const isReplayVariable = (name: string): boolean =>
-      name.startsWith(`${prefix}_`) && REPLAY_SETTINGS.has(name.slice(prefix.length + 1));
+      String.startsWith(`${prefix}_`)(name) &&
+      REPLAY_SETTINGS.has(String.slice(prefix.length + 1)(name));
     const reported = new Set<AstNode>();
     const report = (node: AstNode, detail: string): void => {
       if (reported.has(node)) {
@@ -897,7 +903,7 @@ const replayableSeed: RuleDefinition = {
 function isTypeLevel(node: AstNode): boolean {
   let current = node.parent ?? undefined;
   while (current !== undefined) {
-    if (current.type.startsWith("TS") && !isValueWrapper(current)) {
+    if (String.startsWith("TS")(current.type) && !isValueWrapper(current)) {
       return true;
     }
     current = current.parent ?? undefined;
@@ -974,7 +980,7 @@ function declaresName(statement: AstNode, name: string): boolean {
       ? (single(statement.declaration) ?? statement)
       : statement;
   if (inner.type === "VariableDeclaration") {
-    return (inner.declarations ?? []).some((declarator) => bindsName(declarator.id, name));
+    return Array.some(inner.declarations ?? [], (declarator) => bindsName(declarator.id, name));
   }
   return (
     (inner.type === "FunctionDeclaration" || inner.type === "ClassDeclaration") &&
@@ -1014,7 +1020,10 @@ function guardOf(statement: AstNode): GuardFinding {
     const statements = blockStatements(node);
     if (statements !== undefined) {
       const index = statements.indexOf(child);
-      const declared = statements.findIndex((candidate) => declaresName(candidate, "probing"));
+      const declared = Option.getOrElse(
+        Array.findFirstIndex(statements, (candidate) => declaresName(candidate, "probing")),
+        () => -1,
+      );
       if (declared !== -1) {
         const declaration = statements[declared];
         return declaration !== undefined && declared < index && isGuardStatement(declaration)
@@ -1029,7 +1038,8 @@ function guardOf(statement: AstNode): GuardFinding {
       (node.type === "ForStatement" ||
         node.type === "ForInStatement" ||
         node.type === "ForOfStatement") &&
-      ((node.type === "ForStatement" ? node.init : node.left)?.declarations ?? []).some(
+      Array.some(
+        (node.type === "ForStatement" ? node.init : node.left)?.declarations ?? [],
         (declarator) => bindsName(declarator.id, "probing"),
       )
     ) {
@@ -1076,7 +1086,7 @@ function probeProblem(member: AstNode): string | undefined {
     return "call the hook optionally, `globalThis.__oracleProbe?.(...)`";
   }
   const args = call.arguments ?? [];
-  if (args.length !== 2 || args.some((arg) => arg?.type === "SpreadElement")) {
+  if (args.length !== 2 || Array.some(args, (arg) => arg?.type === "SpreadElement")) {
     return "pass exactly a probe name and a condition";
   }
   if (!PROBE_NAME.test(literalString(args[0]) ?? "")) {
@@ -1221,7 +1231,7 @@ function canonicalFile(path: string): string {
 }
 
 function normalize(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
+  return String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(path));
 }
 
 function owningWorkspace(
@@ -1231,7 +1241,7 @@ function owningWorkspace(
   let best: OracleWorkspace | undefined;
   for (const workspace of workspaces) {
     const inside =
-      workspace.dir === "." || rel === workspace.dir || rel.startsWith(`${workspace.dir}/`);
+      workspace.dir === "." || rel === workspace.dir || String.startsWith(`${workspace.dir}/`)(rel);
     if (inside && (best === undefined || depth(workspace.dir) > depth(best.dir))) {
       best = workspace;
     }
@@ -1244,24 +1254,20 @@ function depth(dir: string): number {
 }
 
 function workspaceRelative(dir: string, rel: string): string {
-  return dir === "." ? rel : rel.slice(dir.length + 1);
+  return dir === "." ? rel : String.slice(dir.length + 1)(rel);
 }
 
 const RequireOracleTestsOptions = Schema.Struct({
   root: Schema.optionalKey(Schema.String),
-  workspaces: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        name: Schema.String,
-        dir: Schema.String,
-        kind: StarshipKind,
-        db: Schema.optionalKey(Schema.String),
-        uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-    ),
-  ),
-  e2e: Schema.optionalKey(Schema.Array(Schema.String)),
-  harnesses: Schema.optionalKey(Schema.Array(Schema.String)),
+  workspaces: Schema.Struct({
+    name: Schema.String,
+    dir: Schema.String,
+    kind: StarshipKind,
+    db: Schema.optionalKey(Schema.String),
+    uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  }).pipe(Schema.Array, Schema.optionalKey),
+  e2e: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const decodeRequireOracleTestsOptions = Schema.decodeUnknownOption(RequireOracleTestsOptions);
@@ -1287,7 +1293,7 @@ function registrationLabel(node: AstNode, harnesses: ReadonlySet<string>): strin
   const registration = registrationCall(node, SUITE_REGISTRARS, harnesses);
   return registration === undefined
     ? undefined
-    : [registration.name, ...registration.modifiers].join(".");
+    : Array.join([registration.name, ...registration.modifiers], ".");
 }
 
 function testCodeOf(node: AstNode, harnesses: ReadonlySet<string>): TestCode | undefined {
@@ -1499,7 +1505,7 @@ const noFakeAttribution: RuleDefinition = {
         const authority = lawText(node, "authority");
         if (
           authority === undefined ||
-          !FAKE_ATTRIBUTION.some((pattern) => pattern.test(authority.text))
+          !Array.some(FAKE_ATTRIBUTION, (pattern) => pattern.test(authority.text))
         ) {
           return;
         }

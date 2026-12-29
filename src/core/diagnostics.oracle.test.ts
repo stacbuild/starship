@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
 import {
   CORE_RULE_IDS,
   formatCliFinding,
@@ -11,16 +11,19 @@ import {
 import type { CustomRule, FixWay, RuleExample, RuleMeta } from "./schema.ts";
 
 const LAW = {
-  statement: [
-    "Every built-in rule id returns metadata with that id.",
-    "- The reason, each fix, and both sides of the example take one line.",
-    "- Fixes run safe, care, then person.",
-    "A custom rule id returns its own metadata, and an unknown id returns nothing.",
-    "Each message prints its parts in a fixed order:",
-    "- A lint message prints the detail, the first fix with its safety, and the explain command.",
-    "- An explanation prints the id, the reason, the fixes in order, and any example.",
-    "- A command-line finding prints the rule with its detail, any file, the explanation, and the explain command.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "Every built-in rule id returns metadata with that id.",
+      "- The reason, each fix, and both sides of the example take one line.",
+      "- Fixes run safe, care, then person.",
+      "A custom rule id returns its own metadata, and an unknown id returns nothing.",
+      "Each message prints its parts in a fixed order:",
+      "- A lint message prints the detail, the first fix with its safety, and the explain command.",
+      "- An explanation prints the id, the reason, the fixes in order, and any example.",
+      "- A command-line finding prints the rule with its detail, any file, the explanation, and the explain command.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.3 (structured agent-steering diagnostics), approved for SV1.",
   limits:
@@ -160,19 +163,20 @@ const bodyLines = (meta: RuleMeta): ReadonlyArray<string> => {
 };
 
 const oneLine = (value: unknown): boolean =>
-  typeof value === "string" && value.length > 0 && !value.includes("\n");
+  typeof value === "string" && value.length > 0 && !String.includes("\n")(value);
 
 const shapeOf = (id: string, meta: ObservedMeta | undefined): RegistryShape => {
   const ways = meta?.ways ?? [];
-  const ranks = ways.map((fix) => rankOf(fix.safety));
+  const ranks = Array.map(ways, (fix) => rankOf(fix.safety));
   return {
     id,
     resolved: meta !== undefined,
     sameId: meta?.id === id,
     why: oneLine(meta?.why),
     ways:
-      ways.length > 0 && ways.every((fix, index) => oneLine(fix.text) && (ranks[index] ?? -1) >= 0),
-    ordered: ranks.every((rank, index) => index === 0 || (ranks[index - 1] ?? 3) <= rank),
+      ways.length > 0 &&
+      Array.every(ways, (fix, index) => oneLine(fix.text) && (ranks[index] ?? -1) >= 0),
+    ordered: Array.every(ranks, (rank, index) => index === 0 || (ranks[index - 1] ?? 3) <= rank),
     example: oneLine(meta?.example?.finding) && oneLine(meta?.example?.fixed),
   };
 };
@@ -194,7 +198,9 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 const STATE_EXAMPLE = "meta-with-example";
 const STATE_NO_EXAMPLE = "meta-without-example";
@@ -282,16 +288,21 @@ oracleProperty({
     const meta = metaOf(history.meta);
     const [head] = meta.ways;
     const probeId = history.probe.kind === "core" ? undefined : history.probe.id;
-    const declared = history.rules.find((rule) => rule.id === probeId);
+    const declared = Option.getOrUndefined(
+      Array.findFirst(history.rules, (rule) => rule.id === probeId),
+    );
     return {
       oxlint: `${history.detail} [${head.safety}] ${head.text} (run \`starship explain ${meta.id}\`)`,
-      explanation: [meta.id, ...bodyLines(meta)].join("\n"),
-      cli: [
-        `${meta.id}: ${history.detail}`,
-        ...(history.file === null ? [] : [`  file: ${history.file}`]),
-        ...bodyLines(meta),
-        `  explain: starship explain ${meta.id}`,
-      ].join("\n"),
+      explanation: Array.join([meta.id, ...bodyLines(meta)], "\n"),
+      cli: Array.join(
+        [
+          `${meta.id}: ${history.detail}`,
+          ...(history.file === null ? [] : [`  file: ${history.file}`]),
+          ...bodyLines(meta),
+          `  explain: starship explain ${meta.id}`,
+        ],
+        "\n",
+      ),
       lookup:
         history.probe.kind === "core"
           ? "registry"
@@ -302,7 +313,7 @@ oracleProperty({
   },
   driver: (history, observe) => {
     const meta = metaOf(history.meta);
-    const rules = history.rules.map(ruleOf);
+    const rules = Array.map(history.rules, ruleOf);
     const probe =
       history.probe.kind === "core" ? (CORE_RULE_IDS[history.probe.index] ?? "") : history.probe.id;
     observe(
@@ -325,11 +336,19 @@ oracleProperty({
     );
     observe(
       "lookup",
-      attempt(() => lookupRuleMeta(probe, rules)),
+      attempt(() => {
+        const found = lookupRuleMeta(probe, rules);
+        return typeof found === "function" ? "function" : found;
+      }),
     );
     observe(
       "registry",
-      attempt(() => CORE_RULE_IDS.map((id) => ({ id, meta: lookupRuleMeta(id) }))),
+      attempt(() =>
+        Array.map(CORE_RULE_IDS, (id) => {
+          const found = lookupRuleMeta(id);
+          return { id, meta: typeof found === "function" ? "function" : found };
+        }),
+      ),
     );
   },
   check: (history, observations, expected) => {
@@ -352,14 +371,14 @@ oracleProperty({
       differs(
         "registry",
         "registry ids",
-        entries.map((entry) => entry.id),
-        [...new Set(CORE_RULE_IDS)].filter((id) => id.startsWith("starship/")),
+        Array.map(entries, (entry) => entry.id),
+        Array.filter([...new Set(CORE_RULE_IDS)], (id) => String.startsWith("starship/")(id)),
       ) ??
       differs(
         "registry",
         "registry shape",
-        entries.map((entry) => shapeOf(entry.id, entry.meta)),
-        CORE_RULE_IDS.map((id): RegistryShape => ({
+        Array.map(entries, (entry) => shapeOf(entry.id, entry.meta)),
+        Array.map(CORE_RULE_IDS, (id): RegistryShape => ({
           id,
           resolved: true,
           sameId: true,
@@ -390,7 +409,9 @@ oracleProperty({
     } else {
       const probe = history.probe;
       hit.push(
-        history.rules.some((rule) => rule.id === probe.id) ? STATE_CUSTOM_HIT : STATE_CUSTOM_MISS,
+        Array.some(history.rules, (rule) => rule.id === probe.id)
+          ? STATE_CUSTOM_HIT
+          : STATE_CUSTOM_MISS,
       );
     }
     return hit;
@@ -403,7 +424,7 @@ oracleProperty({
         constructed: "a finding with a file and an example resolves a declared custom rule",
       },
       corrupt: (observations, history) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "oxlint"
             ? { ...observation, value: `${history.detail} [safe] ${SAFE.text}` }
             : observation,
@@ -414,11 +435,11 @@ oracleProperty({
       law: "registry shape",
       history: { constructed: "a finding without a file or example resolves a built-in rule" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "registry"
             ? {
                 ...observation,
-                value: CORE_RULE_IDS.map((id) => ({
+                value: Array.map(CORE_RULE_IDS, (id) => ({
                   id,
                   meta: { id, why: "keep layers apart", ways: [SAFE] },
                 })),

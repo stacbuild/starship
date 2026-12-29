@@ -1,7 +1,7 @@
+import { Array, Result, Schema, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Schema } from "effect";
 import { inputsOf } from "./package-inputs.ts";
 import {
   E2E_TIMEOUT_MS,
@@ -31,12 +31,24 @@ const COMPILER_OPTIONS = {
   types: [],
 };
 
-const TSCONFIG = JSON.stringify({ compilerOptions: COMPILER_OPTIONS, include: ["src"] });
+const TSCONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: COMPILER_OPTIONS,
+    include: ["src"],
+  }),
+);
 
 const EXPORTS = { "./limits": "./src/limits.ts", "./names": "./src/names.ts" };
 
 const modelManifest = (manifest: Manifest = {}): string =>
-  JSON.stringify({ name: "@fixture/model", type: "module", exports: EXPORTS, ...manifest });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "@fixture/model",
+      type: "module",
+      exports: EXPORTS,
+      ...manifest,
+    }),
+  );
 
 const withExports = (exports: Manifest, manifest: Manifest = {}): string =>
   modelManifest({ exports: { ...EXPORTS, ...exports }, ...manifest });
@@ -56,16 +68,24 @@ const workspaceOf = (files: Readonly<Record<string, string>> = {}): string => {
   symlinkSync(join(root, "packages/model"), join(root, "node_modules/@fixture/model"), "dir");
   symlinkSync(join(root, "packages/model"), join(root, "node_modules/limits-of-ages"), "dir");
   writeFiles(root, {
-    "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+    ),
     "packages/model/package.json": modelManifest(),
     "packages/model/tsconfig.json": TSCONFIG,
     "packages/model/src/limits.ts": "export const LIMIT = 18;\n",
     "packages/model/src/names.ts": 'export const NAME = "adult";\n',
-    "packages/people/package.json": JSON.stringify({
-      name: "@fixture/people",
-      type: "module",
-      dependencies: { "@fixture/model": "workspace:*" },
-    }),
+    "packages/people/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/people",
+        type: "module",
+        dependencies: { "@fixture/model": "workspace:*" },
+      }),
+    ),
     "packages/people/tsconfig.json": TSCONFIG,
     "packages/people/src/adult.ts": ADULT_BY_LIMIT,
     "packages/people/src/adult.oracle.test.ts": adultOracle(),
@@ -116,8 +136,10 @@ describe("the exports of a workspace package in the oracle cache key", () => {
       modelManifest({ exports: { default: "./src/limits.ts" } }),
       modelManifest({ exports: undefined }),
     ];
-    const kept = await Promise.all(changes.map((manifest) => keepsKey(workspaceOf(), manifest)));
-    expect(kept).toEqual(changes.map(() => false));
+    const kept = await Promise.all(
+      Array.map(changes, (manifest) => keepsKey(workspaceOf(), manifest)),
+    );
+    expect(kept).toEqual(Array.map(changes, () => false));
 
     writeFiles(root, { "packages/model/package.json": withExports({ "./*": "./src/*.ts" }) });
     const before = await configOf(root);
@@ -137,9 +159,9 @@ describe("the exports of a workspace package in the oracle cache key", () => {
       { type: "commonjs" },
     ];
     const kept = await Promise.all(
-      fields.map((manifest) => keepsKey(workspaceOf(), modelManifest(manifest))),
+      Array.map(fields, (manifest) => keepsKey(workspaceOf(), modelManifest(manifest))),
     );
-    expect(kept).toEqual(fields.map(() => false));
+    expect(kept).toEqual(Array.map(fields, () => false));
     expect(await keepsKey(workspaceOf(), modelManifest({ scripts: { dev: "bun run" } }))).toBe(
       true,
     );
@@ -163,22 +185,38 @@ describe("the exports of a workspace package in the oracle cache key", () => {
       },
       {
         "packages/people/src/adult.ts": `${ADULT_BY_LIMIT}export { NAMES } from "@fixture/list";\n`,
-        "node_modules/@fixture/list/package.json": JSON.stringify({ name: "@fixture/list" }),
-        "packages/people/tsconfig.json": JSON.stringify({
-          compilerOptions: {
-            ...COMPILER_OPTIONS,
-            paths: { "@fixture/list": ["../list/src/index.ts"] },
-          },
-          include: ["src"],
-        }),
-        "packages/list/package.json": JSON.stringify({ name: "@fixture/list" }),
+        "node_modules/@fixture/list/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/list",
+          }),
+        ),
+        "packages/people/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            compilerOptions: {
+              ...COMPILER_OPTIONS,
+              paths: { "@fixture/list": ["../list/src/index.ts"] },
+            },
+            include: ["src"],
+          }),
+        ),
+        "packages/list/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/list",
+          }),
+        ),
         "packages/list/src/index.ts":
           'import { NAME } from "@fixture/model/names";\nexport const NAMES = [NAME];\n',
       },
-      { "packages/people/package.json": JSON.stringify(peopleManifest) },
+      {
+        "packages/people/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(peopleManifest),
+        ),
+      },
     ];
-    const kept = await Promise.all(importers.map((files) => keepsKey(workspaceOf(files), names)));
-    expect(kept).toEqual(importers.map(() => false));
+    const kept = await Promise.all(
+      Array.map(importers, (files) => keepsKey(workspaceOf(files), names)),
+    );
+    expect(kept).toEqual(Array.map(importers, () => false));
   });
 
   test("all count when a file that runs loads a module whose name the source does not spell out", async () => {
@@ -190,14 +228,14 @@ describe("the exports of a workspace package in the oracle cache key", () => {
       'import { createRequire } from "node:module";\nexport const load = createRequire(import.meta.url);',
     ];
     const kept = await Promise.all(
-      loads.map((load) =>
+      Array.map(loads, (load) =>
         keepsKey(
           workspaceOf({ "packages/people/src/adult.ts": `${ADULT_BY_LIMIT}${load}\n` }),
           NEVER_USED,
         ),
       ),
     );
-    expect(kept).toEqual(loads.map(() => false));
+    expect(kept).toEqual(Array.map(loads, () => false));
 
     const typedOnly = workspaceOf({
       "packages/people/src/adult.contract.test.ts": `${loads[0]}\n`,
@@ -207,12 +245,17 @@ describe("the exports of a workspace package in the oracle cache key", () => {
 
   test("count under a dependency name that is an alias of the package", async () => {
     const root = workspaceOf({
-      "packages/people/package.json": JSON.stringify({
-        name: "@fixture/people",
-        type: "module",
-        dependencies: { "limits-of-ages": "workspace:@fixture/model@*" },
-      }),
-      "packages/people/src/adult.ts": ADULT_BY_LIMIT.replace("@fixture/model", "limits-of-ages"),
+      "packages/people/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@fixture/people",
+          type: "module",
+          dependencies: { "limits-of-ages": "workspace:@fixture/model@*" },
+        }),
+      ),
+      "packages/people/src/adult.ts": String.replace(
+        "@fixture/model",
+        "limits-of-ages",
+      )(ADULT_BY_LIMIT),
     });
     expect(await keepsKey(root, withExports({ "./limits": { default: "./src/limits.ts" } }))).toBe(
       false,
@@ -223,12 +266,14 @@ describe("the exports of a workspace package in the oracle cache key", () => {
   test("all count when an installed package depends on the workspace package", async () => {
     const root = workspaceOf({
       "packages/people/src/adult.ts": `import { rate } from "rates";\nvoid rate;\n${ADULT_BY_LIMIT}`,
-      "node_modules/rates/package.json": JSON.stringify({
-        name: "rates",
-        version: "1.0.0",
-        main: "index.js",
-        peerDependencies: { "@fixture/model": "*" },
-      }),
+      "node_modules/rates/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "rates",
+          version: "1.0.0",
+          main: "index.js",
+          peerDependencies: { "@fixture/model": "*" },
+        }),
+      ),
       "node_modules/rates/index.js": "export const rate = 1;\n",
     });
     expect(await keepsKey(root, NEVER_USED)).toBe(false);
@@ -242,7 +287,11 @@ describe("the exports of a workspace package in the oracle cache key", () => {
         const { io, stderr } = capture();
         const cwd = join(root, "packages/people");
         const { packages } = await run(root, { cwd, io });
-        return [packages[0]?.status, packages[0]?.reused, stderr().includes("config changed")];
+        return [
+          packages[0]?.status,
+          packages[0]?.reused,
+          String.includes("config changed")(stderr()),
+        ];
       };
       expect(await check()).toEqual(["passed", false, false]);
       writeFiles(root, { "packages/model/package.json": NEVER_USED });

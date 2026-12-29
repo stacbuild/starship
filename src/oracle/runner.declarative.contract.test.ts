@@ -1,3 +1,4 @@
+import { Array, Order, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,10 @@ function unowned(fn: string, id: string) {
 }
 
 function sorted(bindings: ReadonlySet<string>): ReadonlyArray<string> {
-  return [...bindings].toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    [...bindings],
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 describe("declarativeBindings", () => {
@@ -90,14 +94,17 @@ describe("declarativeBindings", () => {
   });
 
   test("judges a long method chain once per link", () => {
-    const links = Array.from({ length: 60 }, () => ".pipe(run)").join("");
+    const links = Array.join(
+      globalThis.Array.from({ length: 60 }, () => ".pipe(run)"),
+      "",
+    );
     const bindings = declarativeBindings(
       "src/chain.ts",
       lines(
         'import { Schema } from "effect";',
         'import { run, start } from "./effects.ts";',
         `export const Program = start()${links};`,
-        `export const Rows = Schema.Array(Schema.String)${'.pipe(Schema.brand("x"))'.repeat(60)};`,
+        `export const Rows = Schema.Array(Schema.String)${String.repeat(60)('.pipe(Schema.brand("x"))')};`,
       ),
     );
     expect(sorted(bindings)).toEqual(["Rows"]);
@@ -180,7 +187,7 @@ describe("declarativeBindings", () => {
           unowned("refuse", "errors.ts:M5"),
         ],
       },
-      new Set([...bindings].map((name) => `src/errors.ts#${name}`)),
+      new Set(Array.map([...bindings], (name) => `src/errors.ts#${name}`)),
     );
     expect(ownership.functions).toEqual([
       "src/errors.ts#isPaid",
@@ -395,7 +402,9 @@ describe("declarativeBindings on schema helpers", () => {
     const root = scratch.make();
     const combinator = "(max: number) => Schema.String.check(Schema.isMaxLength(max));";
     writeFiles(root, {
-      "package.json": JSON.stringify({ name: "@acme/wire" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/wire" }),
+      ),
       "src/text.ts": lines(
         'import { Schema } from "effect";',
         'import { wrap } from "./api.ts";',
@@ -412,7 +421,9 @@ describe("declarativeBindings on schema helpers", () => {
         'export * from "./text.ts";',
         "export const short = (max: number) => Schema.String.check(Schema.makeFilter((s) => s.length < max));",
       ),
-      "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
+      "nested/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/nested" }),
+      ),
       "nested/text.ts": lines(
         'import { Schema } from "effect";',
         `export const outside = ${combinator}`,
@@ -481,7 +492,11 @@ const setupError = (id: string, fn: string) => ({
 async function fakeRun(root: string, pkg: string, results: ReadonlyArray<object>) {
   const output = capture();
   const report = { baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }], results };
-  const fake = { results: JSON.stringify(report) };
+  const fake = {
+    results: Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(report),
+    ),
+  };
   const result = await run(root, { cwd: pkg, io: output.io, fake });
   return { result, stdout: output.stdout() };
 }
@@ -494,7 +509,7 @@ describe("a setup error starship oracle reports", () => {
 
     const failed = await fakeRun(root, pkg, [KILLED, ...broken]);
     expect(failed.result.exitCode).toBe(1);
-    expect(failed.result.packages[0]?.gaps.map((gap) => gap.id)).toEqual([
+    expect(Array.map(failed.result.packages[0]?.gaps ?? [], (gap) => gap.id)).toEqual([
       "schemas.ts:M1",
       "schemas.ts:M2",
     ]);

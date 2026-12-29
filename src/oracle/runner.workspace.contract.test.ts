@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,26 +28,33 @@ const ADULT_FROM_FILE = lines(
   "}",
 );
 
-const manifest = (name: string): string => JSON.stringify({ name, private: true });
+const manifest = (name: string): string =>
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name, private: true }),
+  );
 
 const PASSING = {
-  results: JSON.stringify({
-    baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
-    results: [{ id: "adult.ts:M1", outcome: "killed" }],
-  }),
+  results: Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
+      results: [{ id: "adult.ts:M1", outcome: "killed" }],
+    }),
+  ),
 };
 
 describe("workspacePackageDirs", () => {
   test("reads { packages }, trims patterns, drops negated directories with their subtrees, and names a symlinked member once", () => {
     const root = scratch.make();
     writeFiles(root, {
-      "package.json": JSON.stringify({
-        name: "root",
-        private: true,
-        workspaces: {
-          packages: [" ./packages/** ", "!packages/excluded/", "elsewhere/*", "linked/*"],
-        },
-      }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: {
+            packages: [" ./packages/** ", "!packages/excluded/", "elsewhere/*", "linked/*"],
+          },
+        }),
+      ),
       "packages/a/package.json": manifest("a"),
       "packages/excluded/package.json": manifest("excluded"),
       "packages/excluded/nested/package.json": manifest("nested"),
@@ -65,7 +73,13 @@ describe("workspacePackageDirs", () => {
   test("finds a member reached only through a symlink", () => {
     const root = scratch.make();
     writeFiles(root, {
-      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
       "outside/real/package.json": manifest("real"),
     });
     mkdirSync(join(root, "packages"));
@@ -76,7 +90,13 @@ describe("workspacePackageDirs", () => {
   test('never names the workspace root, even for ["**"]', () => {
     const root = scratch.make();
     writeFiles(root, {
-      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["**"] }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: ["**"],
+        }),
+      ),
       "a/package.json": manifest("a"),
       "node_modules/dep/package.json": manifest("dep"),
     });
@@ -117,7 +137,7 @@ describe("starship oracle across packages", () => {
       fake: PASSING,
     });
     expect(result.exitCode).toBe(0);
-    expect(result.packages.map((report) => [report.name, report.package])).toEqual([
+    expect(Array.map(result.packages, (report) => [report.name, report.package])).toEqual([
       ["@x/solo", solo],
     ]);
   });
@@ -126,7 +146,13 @@ describe("starship oracle across packages", () => {
     const root = scratch.make();
     const workspace = join(root, "repo");
     writeFiles(workspace, {
-      "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "repo",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
     });
     const files = { "src/adult.ts": ADULT, "src/adult.oracle.test.ts": adultOracle() };
     fixturePackage(join(workspace, "packages", "one"), "@x/same", files);
@@ -137,14 +163,19 @@ describe("starship oracle across packages", () => {
       fake: PASSING,
     });
     expect(result.exitCode).toBe(0);
-    expect(result.packages.map((report) => report.out)).toEqual([
+    expect(Array.map(result.packages, (report) => report.out)).toEqual([
       join(root, "out", "x+same"),
       join(root, "out", "x+same-2"),
     ]);
 
     const unnamed = join(root, "unnamed");
     fixturePackage(unnamed, "placeholder", files);
-    writeFileSync(join(unnamed, "package.json"), JSON.stringify({ private: true }));
+    writeFileSync(
+      join(unnamed, "package.json"),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ private: true }),
+      ),
+    );
     const alone = await run(root, { cwd: unnamed, io: capture().io, fake: PASSING });
     expect(alone.packages[0]?.out).toBe(join(root, "out", "package"));
   });
@@ -155,7 +186,13 @@ describe("starship oracle across packages", () => {
       const root = scratch.make();
       const workspace = join(root, "repo");
       writeFiles(workspace, {
-        "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "repo",
+            private: true,
+            workspaces: ["packages/*"],
+          }),
+        ),
       });
       for (const [name, limit] of [
         ["right", "18"],
@@ -168,7 +205,7 @@ describe("starship oracle across packages", () => {
         });
       }
       const result = await run(root, { cwd: workspace, io: capture().io });
-      expect(result.packages.map(({ name, status }) => [name, status])).toEqual([
+      expect(Array.map(result.packages, ({ name, status }) => [name, status])).toEqual([
         ["@fixture/right", "passed"],
         ["@fixture/wrong", "failed"],
       ]);
@@ -184,46 +221,60 @@ describe("starship oracle across packages", () => {
       const wireDir = join(root, "packages", "wire");
       const appDir = join(root, "apps", "app");
       writeFiles(root, {
-        "package.json": JSON.stringify({
-          name: "repo",
-          private: true,
-          workspaces: ["packages/*", "apps/*"],
-        }),
-        "packages/model/package.json": JSON.stringify({
-          name: "@fixture/model",
-          type: "module",
-          exports: {
-            ".": "./src/index.ts",
-            "./split": "./src/split.ts",
-          },
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "repo",
+            private: true,
+            workspaces: ["packages/*", "apps/*"],
+          }),
+        ),
+        "packages/model/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/model",
+            type: "module",
+            exports: {
+              ".": "./src/index.ts",
+              "./split": "./src/split.ts",
+            },
+          }),
+        ),
         "packages/model/src/index.ts": "export const MIN_AGE = 18;\n",
         "packages/model/src/split.ts": "export const bonus = (n: number): number => n + 0;\n",
-        "packages/wire/package.json": JSON.stringify({
-          name: "@fixture/wire",
-          type: "module",
-          exports: { ".": "./src/index.ts" },
-          dependencies: { "@fixture/model": "workspace:*" },
-        }),
-        "packages/wire/src/index.ts": [
-          'import { MIN_AGE } from "@fixture/model";',
-          'import { bonus } from "@fixture/model/split";',
-          "export const threshold = (): number => bonus(MIN_AGE);",
-          "",
-        ].join("\n"),
+        "packages/wire/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/wire",
+            type: "module",
+            exports: { ".": "./src/index.ts" },
+            dependencies: { "@fixture/model": "workspace:*" },
+          }),
+        ),
+        "packages/wire/src/index.ts": Array.join(
+          [
+            'import { MIN_AGE } from "@fixture/model";',
+            'import { bonus } from "@fixture/model/split";',
+            "export const threshold = (): number => bonus(MIN_AGE);",
+            "",
+          ],
+          "\n",
+        ),
       });
       fixturePackage(appDir, "@fixture/app", {
-        "package.json": JSON.stringify({
-          name: "@fixture/app",
-          private: true,
-          type: "module",
-          dependencies: { "@fixture/wire": "workspace:*" },
-        }),
-        "src/adult.ts": [
-          'import { threshold } from "@fixture/wire";',
-          "export const isAdult = (age: number): boolean => age >= threshold();",
-          "",
-        ].join("\n"),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/app",
+            private: true,
+            type: "module",
+            dependencies: { "@fixture/wire": "workspace:*" },
+          }),
+        ),
+        "src/adult.ts": Array.join(
+          [
+            'import { threshold } from "@fixture/wire";',
+            "export const isAdult = (age: number): boolean => age >= threshold();",
+            "",
+          ],
+          "\n",
+        ),
         "src/adult.oracle.test.ts": adultOracle(),
       });
       mkdirSync(join(wireDir, "node_modules", "@fixture"), { recursive: true });

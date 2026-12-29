@@ -1,3 +1,4 @@
+import { Array, Order, String } from "effect";
 import type { FileSpending, MutantSpending, SpentSeconds } from "../timings.ts";
 import type { MutantCopy, Task, TaskReply } from "./messages.ts";
 import type { Spent } from "./meter.ts";
@@ -20,7 +21,7 @@ const isBaseline = (task: Task): boolean =>
   task.kind === "share" || (task.kind === "whole" && task.records);
 
 const nameOfCopy = ({ mutant, file, bundle }: MutantCopy): string =>
-  mutant < 0 ? bundle.slice(file.length + 1) : String(mutant);
+  mutant < 0 ? String.slice(file.length + 1)(bundle) : globalThis.String(mutant);
 
 const wallOf = ({ baseline, mutants }: FileSpent): number => baseline.wallMs + mutants.wallMs;
 
@@ -46,22 +47,35 @@ export const createSpending = (): Spending => {
         addMutant(nameOfCopy(task), spent);
       } else if (reply.kind === "searched") {
         for (const searched of reply.search.spent) {
-          addMutant(String(searched.mutant), searched);
+          addMutant(globalThis.String(searched.mutant), searched);
         }
       }
     },
     files: (nameOf) =>
-      [...files]
-        .toSorted(([, a], [, b]) => wallOf(b) - wallOf(a))
-        .map(([file, spent]) => ({
+      Array.map(
+        Array.sort(
+          [...files],
+          Order.make<readonly [string, FileSpent]>(([, a], [, b]) => {
+            const diff = wallOf(b) - wallOf(a);
+            return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+          }),
+        ),
+        ([file, spent]) => ({
           file: nameOf(file),
           baseline: inSeconds(spent.baseline),
           mutants: inSeconds(spent.mutants),
-        })),
+        }),
+      ),
     slowestMutants: (most) =>
-      [...mutants]
-        .toSorted(([, a], [, b]) => b.wallMs - a.wallMs)
-        .slice(0, most)
-        .map(([name, spent]) => ({ name, ...inSeconds(spent) })),
+      Array.map(
+        Array.sort(
+          [...mutants],
+          Order.make<readonly [string, Spent]>(([, a], [, b]) => {
+            const diff = b.wallMs - a.wallMs;
+            return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+          }),
+        ).slice(0, most),
+        ([name, spent]) => ({ name, ...inSeconds(spent) }),
+      ),
   };
 };

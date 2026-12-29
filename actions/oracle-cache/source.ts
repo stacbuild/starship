@@ -42,11 +42,11 @@ export function oracleCache({ key = "oracle" }: OracleCacheOptions = {}): Step {
       }
       const { workspace } = ctx;
       const machine = `${platform()}-${arch()}`;
-      await Promise.all(
-        oracleCaches({ key, machine, workspace, env: process.env }).map((each) =>
-          restore(each, ctx),
-        ),
-      );
+      const tasks: Array<Promise<void>> = [];
+      for (const each of oracleCaches({ key, machine, workspace, env: process.env })) {
+        tasks.push(restore(each, ctx));
+      }
+      await Promise.all(tasks);
     },
   };
 }

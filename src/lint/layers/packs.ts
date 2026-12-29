@@ -1,3 +1,4 @@
+import { Array, Function, Option, Record, String } from "effect";
 import type {
   AmbientEnvPack,
   CompiledPolicy,
@@ -85,14 +86,27 @@ type PacksLayerOptions = {
   readonly guards: ReadonlyArray<WorkspaceGuard>;
 };
 
-export function packOf<P extends Pack["pack"]>(
-  config: Pick<StarshipConfig, "packs">,
-  tag: P,
-): Extract<Pack, { readonly pack: P }> | undefined {
-  return config.packs.find(
-    (pack): pack is Extract<Pack, { readonly pack: P }> => pack.pack === tag,
-  );
-}
+export const packOf: {
+  <P extends Pack["pack"]>(
+    tag: P,
+  ): (config: Pick<StarshipConfig, "packs">) => Extract<Pack, { readonly pack: P }> | undefined;
+  <P extends Pack["pack"]>(
+    config: Pick<StarshipConfig, "packs">,
+    tag: P,
+  ): Extract<Pack, { readonly pack: P }> | undefined;
+} = Function.dual(
+  2,
+  <P extends Pack["pack"]>(
+    config: Pick<StarshipConfig, "packs">,
+    tag: P,
+  ): Extract<Pack, { readonly pack: P }> | undefined =>
+    Option.getOrUndefined(
+      Array.findFirst(
+        config.packs,
+        (pack): pack is Extract<Pack, { readonly pack: P }> => pack.pack === tag,
+      ),
+    ),
+);
 
 function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
   const deterministicKinds = [...(pack.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS)];
@@ -173,7 +187,7 @@ function fileSizeRule(
     "error",
     {
       root,
-      budgets: fileBudgets(pack, policy).map((budget) => ({
+      budgets: Array.map(fileBudgets(pack, policy), (budget) => ({
         max: budget.max,
         paths: [...budget.paths],
       })),
@@ -199,7 +213,7 @@ function thinShellRules(
             ...scope,
             serviceMaxComplexity: pack.serviceMaxComplexity ?? DEFAULT_SERVICE_MAX_COMPLEXITY,
             uiMaxComplexity: pack.uiMaxComplexity ?? DEFAULT_UI_MAX_COMPLEXITY,
-            budgets: (pack.budgets ?? []).map((budget) => ({
+            budgets: Array.map(pack.budgets ?? [], (budget) => ({
               maxComplexity: budget.maxComplexity,
               paths: [...budget.paths],
             })),
@@ -225,11 +239,11 @@ function thinShellOverrides(
   pack: ThinShellPack | undefined,
   policy: CompiledPolicy,
 ): ReadonlyArray<OxlintOverride> {
-  const prefixes = policy.workspaces.flatMap(({ kind, dir }) =>
+  const prefixes = Array.flatMap(policy.workspaces, ({ kind, dir }) =>
     SHELL_KINDS.includes(kind) ? [dir === "." ? "" : `${dir}/`] : [],
   );
-  const nested = policy.workspaces.flatMap(({ kind, dir }) =>
-    !SHELL_KINDS.includes(kind) && prefixes.some((prefix) => dir.startsWith(prefix))
+  const nested = Array.flatMap(policy.workspaces, ({ kind, dir }) =>
+    !SHELL_KINDS.includes(kind) && Array.some(prefixes, (prefix) => String.startsWith(prefix)(dir))
       ? [`${dir}/**`]
       : [],
   );
@@ -237,10 +251,12 @@ function thinShellOverrides(
     ? []
     : [
         {
-          files: prefixes.map((prefix) => `${prefix}**`),
+          files: Array.map(prefixes, (prefix) => `${prefix}**`),
           excludeFiles: [
             ...nested,
-            ...prefixes.flatMap((prefix) => TEST_SUPPORT_FILES.map((glob) => `${prefix}${glob}`)),
+            ...Array.flatMap(prefixes, (prefix) =>
+              Array.map(TEST_SUPPORT_FILES, (glob) => `${prefix}${glob}`),
+            ),
           ],
           rules: {
             "max-depth": ["error", pack.maxDepth ?? DEFAULT_SHELL_MAX_DEPTH],
@@ -262,10 +278,10 @@ function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
     "error",
     definedFields({
       ...scope,
-      allow: (pack.allow ?? []).map(selectorOption),
+      allow: Array.map(pack.allow ?? [], selectorOption),
       allowPaths: pack.allowPaths === undefined ? undefined : [...pack.allowPaths],
       allowTests: true,
-      envModules: (pack.envModules ?? []).map((module) => ({
+      envModules: Array.map(pack.envModules ?? [], (module) => ({
         source: module.source,
         imports: [...module.imports],
       })),
@@ -358,7 +374,7 @@ function e2eOverrides(
   if (e2e === undefined || "disabled" in e2e) {
     return [];
   }
-  const dirs = policy.workspaces.flatMap((workspace) =>
+  const dirs = Array.flatMap(policy.workspaces, (workspace) =>
     e2e.workspaces.includes(workspace.name)
       ? [workspace.dir === "." ? "**" : `${workspace.dir}/**`]
       : [],
@@ -430,7 +446,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
       : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
   ];
   return {
-    rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),
+    rules: Record.fromEntries(Array.flatMap(tables, (table) => Record.toEntries(table))),
     overrides: [...thinShellOverrides(thinShell, policy), ...e2eOverrides(e2e, policy, scope)],
     jsPlugins: [],
   };

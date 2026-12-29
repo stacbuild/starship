@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,18 +20,20 @@ afterEach(() => {
 
 const EFFECT = dirname(fileURLToPath(import.meta.resolve("effect/package.json")));
 
-const TSCONFIG = JSON.stringify({
-  compilerOptions: {
-    strict: true,
-    noEmit: true,
-    skipLibCheck: true,
-    module: "esnext",
-    moduleResolution: "bundler",
-    allowImportingTsExtensions: true,
-    types: [],
-  },
-  include: ["src"],
-});
+const TSCONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      module: "esnext",
+      moduleResolution: "bundler",
+      allowImportingTsExtensions: true,
+      types: [],
+    },
+    include: ["src"],
+  }),
+);
 
 const CARD = lines(
   'import { Schema } from "effect";',

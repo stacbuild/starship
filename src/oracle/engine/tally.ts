@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { FinishedCopy } from "./messages.ts";
 
 type Counts = {
@@ -48,7 +49,7 @@ export const createTally = (): Tally => {
       counts.computed += cases;
     },
     countUnmutated: (runs, needed) => {
-      outputs.push(...runs.map(({ output }) => output));
+      outputs.push(...Array.map(runs, ({ output }) => output));
       counts.computed += needed;
     },
     countUnchanged: () => {
@@ -58,6 +59,6 @@ export const createTally = (): Tally => {
       counts.budget += 1;
     },
     counts: () => ({ ...counts }),
-    output: () => outputs.join(""),
+    output: () => Array.join(outputs, ""),
   };
 };

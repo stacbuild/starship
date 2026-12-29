@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { RuleMeta, StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Option, Schema } from "effect";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
@@ -61,8 +61,10 @@ const budgetOf = (
   budgets: ReadonlyArray<FileBudgetOption>,
   rel: string,
 ): FileBudgetOption | undefined =>
-  budgets.findLast((budget) =>
-    budget.paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
+  Option.getOrUndefined(
+    Array.findLast(budgets, (budget) =>
+      Array.some(budget.paths, (path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
+    ),
   );
 
 export const fileSize: RuleDefinition = {

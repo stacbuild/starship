@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, single, unwrap } from "./ast.ts";
 
@@ -53,7 +54,7 @@ function templateText(node: AstNode, lookup: StaticLookup, depth: number): strin
       if (value === undefined) {
         return undefined;
       }
-      text += String(value);
+      text += globalThis.String(value);
     }
   }
   return text;
@@ -68,16 +69,43 @@ function concatenation(node: AstNode, lookup: StaticLookup, depth: number): Scal
   return typeof left === "number" && typeof right === "number" ? left + right : `${left}${right}`;
 }
 
-function joinedText(node: AstNode, lookup: StaticLookup, depth: number): string | undefined {
+function joinArgs(
+  node: AstNode,
+):
+  | { readonly target: AstNode | null | undefined; readonly separator: AstNode | undefined }
+  | undefined {
   const callee = unwrap(node.callee);
   const args = node.arguments ?? [];
-  if (callee?.type !== "MemberExpression" || memberName(callee) !== "join" || args.length > 1) {
+  if (callee?.type === "MemberExpression" && memberName(callee) === "join") {
+    if (args.length <= 1) {
+      return { target: callee.object, separator: args[0] ?? undefined };
+    }
+    if (args.length === 2) {
+      return { target: args[0], separator: args[1] ?? undefined };
+    }
+  }
+  if (callee?.type === "CallExpression" && args.length === 1) {
+    const innerCallee = unwrap(callee.callee);
+    const innerArgs = callee.arguments ?? [];
+    if (
+      innerCallee?.type === "MemberExpression" &&
+      memberName(innerCallee) === "join" &&
+      innerArgs.length === 1
+    ) {
+      return { target: args[0], separator: innerArgs[0] ?? undefined };
+    }
+  }
+  return undefined;
+}
+
+function joinedText(node: AstNode, lookup: StaticLookup, depth: number): string | undefined {
+  const spec = joinArgs(node);
+  if (spec === undefined) {
     return undefined;
   }
-  const items = staticArray(callee.object, lookup, depth + 1);
-  const separatorNode = args[0];
+  const items = staticArray(spec.target, lookup, depth + 1);
   const separator =
-    separatorNode === undefined ? "," : staticScalar(separatorNode, lookup, depth + 1);
+    spec.separator === undefined ? "," : staticScalar(spec.separator, lookup, depth + 1);
   if (items === undefined || separator === undefined) {
     return undefined;
   }
@@ -87,9 +115,9 @@ function joinedText(node: AstNode, lookup: StaticLookup, depth: number): string 
     if (value === undefined) {
       return undefined;
     }
-    parts.push(String(value));
+    parts.push(globalThis.String(value));
   }
-  return parts.join(String(separator));
+  return Array.join(parts, globalThis.String(separator));
 }
 
 function staticArray(
@@ -158,44 +186,59 @@ type StaticProperty =
   | { readonly kind: "unknown" }
   | { readonly kind: "found"; readonly value: AstNode };
 
-export function findStaticProperty(
-  node: AstNode | null | undefined,
-  key: string,
-  lookup: StaticLookup,
-  depth = 0,
-): StaticProperty {
-  const object = staticObject(node, lookup, depth);
-  if (object === undefined) {
-    return { kind: "unknown" };
-  }
-  const properties = object.properties ?? [];
-  for (let index = properties.length - 1; index >= 0; index--) {
-    const property = properties[index];
-    if (property === null || property === undefined) {
-      continue;
+export const findStaticProperty: {
+  (
+    key: string,
+    lookup: StaticLookup,
+    depth?: number,
+  ): (node: AstNode | null | undefined) => StaticProperty;
+  (
+    node: AstNode | null | undefined,
+    key: string,
+    lookup: StaticLookup,
+    depth?: number,
+  ): StaticProperty;
+} = Function.dual(
+  (args) => args.length >= 3 && typeof args[1] === "string",
+  (
+    node: AstNode | null | undefined,
+    key: string,
+    lookup: StaticLookup,
+    depth: number = 0,
+  ): StaticProperty => {
+    const object = staticObject(node, lookup, depth);
+    if (object === undefined) {
+      return { kind: "unknown" };
     }
-    if (property.type === "SpreadElement") {
-      const spread = findStaticProperty(property.argument, key, lookup, depth + 1);
-      if (spread.kind !== "absent") {
-        return spread;
+    const properties = object.properties ?? [];
+    for (let index = properties.length - 1; index >= 0; index--) {
+      const property = properties[index];
+      if (property === null || property === undefined) {
+        continue;
       }
-      continue;
+      if (property.type === "SpreadElement") {
+        const spread = findStaticProperty(property.argument, key, lookup, depth + 1);
+        if (spread.kind !== "absent") {
+          return spread;
+        }
+        continue;
+      }
+      if (property.type !== "Property") {
+        return { kind: "unknown" };
+      }
+      if (property.computed === true && propertyName(property) === undefined) {
+        return { kind: "unknown" };
+      }
+      if (propertyName(property) === key) {
+        const value = single(property.value);
+        return property.kind === "init" && property.method !== true && value !== undefined
+          ? { kind: "found", value }
+          : { kind: "unknown" };
+      }
     }
-    if (property.type !== "Property") {
-      return { kind: "unknown" };
-    }
-    if (property.computed === true && propertyName(property) === undefined) {
-      return { kind: "unknown" };
-    }
-    if (propertyName(property) === key) {
-      const value = single(property.value);
-      return property.kind === "init" && property.method !== true && value !== undefined
-        ? { kind: "found", value }
-        : { kind: "unknown" };
-    }
-  }
-  return { kind: "absent" };
-}
+    return { kind: "absent" };
+  },
+);
 
 function staticProperty(
   node: AstNode | null | undefined,
@@ -207,39 +250,51 @@ function staticProperty(
   return found.kind === "found" ? found.value : undefined;
 }
 
-export function staticText(
-  node: AstNode | null | undefined,
-  lookup: StaticLookup,
-): string | undefined {
-  const value = staticScalar(node, lookup, 0);
-  return value === undefined ? undefined : String(value);
-}
+export const staticText: {
+  (lookup: StaticLookup): (node: AstNode | null | undefined) => string | undefined;
+  (node: AstNode | null | undefined, lookup: StaticLookup): string | undefined;
+} = Function.dual(
+  2,
+  (node: AstNode | null | undefined, lookup: StaticLookup): string | undefined => {
+    const value = staticScalar(node, lookup, 0);
+    return value === undefined ? undefined : globalThis.String(value);
+  },
+);
 
-export function staticStrings(
-  node: AstNode | null | undefined,
-  lookup: StaticLookup,
-): ReadonlyArray<string> | undefined {
-  const items = staticArray(node, lookup, 0);
-  if (items === undefined) {
-    return undefined;
-  }
-  const strings: Array<string> = [];
-  for (const item of items) {
-    const value = staticScalar(item, lookup, 1);
-    if (typeof value !== "string") {
+export const staticStrings: {
+  (lookup: StaticLookup): (node: AstNode | null | undefined) => ReadonlyArray<string> | undefined;
+  (node: AstNode | null | undefined, lookup: StaticLookup): ReadonlyArray<string> | undefined;
+} = Function.dual(
+  2,
+  (node: AstNode | null | undefined, lookup: StaticLookup): ReadonlyArray<string> | undefined => {
+    const items = staticArray(node, lookup, 0);
+    if (items === undefined) {
       return undefined;
     }
-    strings.push(value);
-  }
-  return strings;
-}
+    const strings: Array<string> = [];
+    for (const item of items) {
+      const value = staticScalar(item, lookup, 1);
+      if (typeof value !== "string") {
+        return undefined;
+      }
+      strings.push(value);
+    }
+    return strings;
+  },
+);
 
 export function normalizeLawText(text: string): string {
-  return text
-    .replaceAll("\r\n", "\n")
-    .split("\n")
-    .map((line) => line.replaceAll(/\s+/g, " ").trim())
-    .join("\n")
-    .replaceAll(/\n{3,}/g, "\n\n")
-    .trim();
+  return String.trim(
+    String.replaceAll(
+      /\n{3,}/g,
+      "\n\n",
+    )(
+      Array.join(
+        Array.map(String.split(String.replaceAll("\r\n", "\n")(text), "\n"), (line) =>
+          String.trim(String.replaceAll(/\s+/g, " ")(line)),
+        ),
+        "\n",
+      ),
+    ),
+  );
 }

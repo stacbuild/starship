@@ -1,3 +1,5 @@
+import { Array, Function, Option, Order, String } from "effect";
+import type { Dirent } from "node:fs";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { CompiledPolicy, CompiledWorkspace } from "../core/index.ts";
@@ -44,23 +46,23 @@ export function needsContextDoc(workspace: CompiledWorkspace): boolean {
 }
 
 function countLines(content: string): number {
-  const trimmed = content.endsWith("\n") ? content.slice(0, -1) : content;
+  const trimmed = String.endsWith("\n")(content) ? String.slice(0, -1)(content) : content;
   if (trimmed.length === 0) {
     return 0;
   }
-  return trimmed.split("\n").length;
+  return String.split(trimmed, "\n").length;
 }
 
 function stripFencedCodeBlocks(markdown: string): string {
-  const lines = markdown.split("\n");
+  const lines = String.split(markdown, "\n");
   const out: Array<string> = [];
   let fenceChar: string | undefined;
   let fenceLen = 0;
 
   for (const line of lines) {
-    const trimmed = line.trimStart();
+    const trimmed = String.trimStart(line);
     if (fenceChar === undefined) {
-      const open = trimmed.match(/^(`{3,}|~{3,})/);
+      const open = Option.getOrNull(String.match(/^(`{3,}|~{3,})/)(trimmed));
       if (open !== null && open[1] !== undefined) {
         fenceChar = open[1][0];
         fenceLen = open[1].length;
@@ -69,13 +71,20 @@ function stripFencedCodeBlocks(markdown: string): string {
       out.push(line);
     } else {
       const closePattern = fenceChar === "`" ? /^`+\s*$/ : /^~+\s*$/;
-      if (closePattern.test(trimmed) && trimmed.trim().length >= fenceLen) {
+      if (closePattern.test(trimmed) && String.trim(trimmed).length >= fenceLen) {
         fenceChar = undefined;
         fenceLen = 0;
       }
     }
   }
-  return out.join("\n");
+  return Array.join(out, "\n");
+}
+
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
+function indexOfFrom(text: string, search: string, start: number): number {
+  const found = String.indexOf(search)(String.slice(start)(text));
+  return Option.isSome(found) ? start + found.value : -1;
 }
 
 function stripInlineCodeSpans(text: string): string {
@@ -87,7 +96,7 @@ function stripInlineCodeSpans(text: string): string {
       while (i + ticks < text.length && text[i + ticks] === "`") {
         ticks++;
       }
-      const closeIndex = text.indexOf("`".repeat(ticks), i + ticks);
+      const closeIndex = indexOfFrom(text, String.repeat(ticks)("`"), i + ticks);
       if (closeIndex !== -1) {
         result += " ";
         i = closeIndex + ticks;
@@ -104,7 +113,7 @@ function extractInlineLinkTargets(text: string): ReadonlyArray<string> {
   const targets: Array<string> = [];
   let i = 0;
   while (i < text.length) {
-    const bracket = text.indexOf("](", i);
+    const bracket = indexOfFrom(text, "](", i);
     if (bracket === -1) {
       break;
     }
@@ -113,9 +122,9 @@ function extractInlineLinkTargets(text: string): ReadonlyArray<string> {
       j++;
     }
     if (text[j] === "<") {
-      const endAngle = text.indexOf(">", j + 1);
+      const endAngle = indexOfFrom(text, ">", j + 1);
       if (endAngle !== -1) {
-        targets.push(text.slice(j + 1, endAngle).trim());
+        targets.push(String.trim(String.slice(j + 1, endAngle)(text)));
         i = endAngle + 1;
         continue;
       }
@@ -136,7 +145,7 @@ function extractInlineLinkTargets(text: string): ReadonlyArray<string> {
       }
       j++;
     }
-    const raw = text.slice(start, j).trim();
+    const raw = String.trim(String.slice(start, j)(text));
     if (raw.length > 0) {
       targets.push(raw);
     }
@@ -149,7 +158,7 @@ function relativeLinkTargets(markdown: string): ReadonlyArray<string> {
   const stripped = stripInlineCodeSpans(stripFencedCodeBlocks(markdown));
   const rawTargets: Array<string> = [...extractInlineLinkTargets(stripped)];
 
-  for (const match of stripped.matchAll(/^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?/gm)) {
+  for (const match of String.matchAll(/^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?/gm)(stripped)) {
     if (match[1] !== undefined) {
       rawTargets.push(match[1]);
     }
@@ -160,7 +169,7 @@ function relativeLinkTargets(markdown: string): ReadonlyArray<string> {
     if (EXTERNAL_LINK_PREFIX.test(raw)) {
       continue;
     }
-    const clean = raw.replace(/[?#].*$/, "");
+    const clean = String.replace(/[?#].*$/, "")(raw);
     if (clean.length === 0) {
       continue;
     }
@@ -178,11 +187,11 @@ function existsWithExactCase(targetPath: string, root: string): boolean {
     return false;
   }
   const rel = relative(root, targetPath);
-  if (rel.startsWith("..") || rel.length === 0) {
+  if (String.startsWith("..")(rel) || rel.length === 0) {
     return true;
   }
   let current = root;
-  for (const segment of rel.split(/[/\\]/)) {
+  for (const segment of String.split(rel, /[/\\]/)) {
     if (segment.length === 0 || segment === ".") {
       continue;
     }
@@ -196,7 +205,7 @@ function existsWithExactCase(targetPath: string, root: string): boolean {
 }
 
 function escapeRegExp(value: string): string {
-  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  return String.replaceAll(/[.*+?^${}()|[\]\\]/g, globalThis.String.raw`\$&`)(value);
 }
 
 function mentionsExactIdentifier(markdown: string, token: string): boolean {
@@ -210,11 +219,11 @@ function linkFindings(
   content: string,
 ): ReadonlyArray<ContextFinding> {
   const baseDir = dirname(join(root, relPath));
-  return relativeLinkTargets(content).flatMap((target): ReadonlyArray<ContextFinding> => {
-    const resolved = target.startsWith("/")
-      ? resolve(root, target.slice(1))
+  return Array.flatMap(relativeLinkTargets(content), (target): ReadonlyArray<ContextFinding> => {
+    const resolved = String.startsWith("/")(target)
+      ? resolve(root, String.slice(1)(target))
       : resolve(baseDir, target);
-    if (relative(root, resolved).startsWith("..")) {
+    if (String.startsWith("..")(relative(root, resolved))) {
       return [
         {
           level: "fail",
@@ -239,8 +248,8 @@ function linkFindings(
 
 function placeholderFindings(relPath: string, content: string): ReadonlyArray<ContextFinding> {
   const prose = stripInlineCodeSpans(stripFencedCodeBlocks(content));
-  return INIT_TEMPLATE_PLACEHOLDERS.flatMap((token): ReadonlyArray<ContextFinding> =>
-    prose.includes(token)
+  return Array.flatMap(INIT_TEMPLATE_PLACEHOLDERS, (token): ReadonlyArray<ContextFinding> =>
+    String.includes(token)(prose)
       ? [
           {
             level: "fail",
@@ -324,17 +333,19 @@ function markdownFilesUnder(root: string, rel: string): ReadonlyArray<string> {
   if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
     return [];
   }
-  return readdirSync(dir, { withFileTypes: true })
-    .toSorted((a, b) => a.name.localeCompare(b.name))
-    .flatMap((entry) => {
-      const child = `${rel}/${entry.name}`;
-      if (entry.isDirectory()) {
-        return entry.name.startsWith(".") || SKIPPED_DOC_DIRS.has(entry.name)
-          ? []
-          : markdownFilesUnder(root, child);
-      }
-      return entry.isFile() && entry.name.endsWith(".md") ? [child] : [];
-    });
+  const entries: ReadonlyArray<Dirent> = Array.sort(
+    readdirSync(dir, { withFileTypes: true }),
+    Order.mapInput(localeOrder, (entry: Dirent) => entry.name),
+  );
+  return Array.flatMap(entries, (entry) => {
+    const child = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) {
+      return String.startsWith(".")(entry.name) || SKIPPED_DOC_DIRS.has(entry.name)
+        ? []
+        : markdownFilesUnder(root, child);
+    }
+    return entry.isFile() && String.endsWith(".md")(entry.name) ? [child] : [];
+  });
 }
 
 function linkedDocs(root: string): ReadonlyArray<string> {
@@ -344,48 +355,61 @@ function linkedDocs(root: string): ReadonlyArray<string> {
   ];
 }
 
-export function checkContext(
-  root: string,
-  policy: Pick<CompiledPolicy, "workspaces">,
-  options: CheckContextOptions = {},
-): ContextReport {
-  const agentsMax = options.agentsMaxLines ?? DEFAULT_AGENTS_MAX_LINES;
-  const contextMapMax = options.contextMapMaxLines ?? DEFAULT_CONTEXT_MAP_MAX_LINES;
-  const domainMax = options.domainContextMaxLines ?? DEFAULT_DOMAIN_CONTEXT_MAX_LINES;
+export const checkContext: {
+  (
+    policy: Pick<CompiledPolicy, "workspaces">,
+    options?: CheckContextOptions,
+  ): (root: string) => ContextReport;
+  (
+    root: string,
+    policy: Pick<CompiledPolicy, "workspaces">,
+    options?: CheckContextOptions,
+  ): ContextReport;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (
+    root: string,
+    policy: Pick<CompiledPolicy, "workspaces">,
+    options: CheckContextOptions = {},
+  ): ContextReport => {
+    const agentsMax = options.agentsMaxLines ?? DEFAULT_AGENTS_MAX_LINES;
+    const contextMapMax = options.contextMapMaxLines ?? DEFAULT_CONTEXT_MAP_MAX_LINES;
+    const domainMax = options.domainContextMaxLines ?? DEFAULT_DOMAIN_CONTEXT_MAX_LINES;
 
-  const domainCap = { max: domainMax, warnFrom: Math.floor(domainMax * CAP_WARNING_SHARE) };
+    const domainCap = { max: domainMax, warnFrom: Math.floor(domainMax * CAP_WARNING_SHARE) };
 
-  const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", "GLOSSARY.md"];
-  const findings: Array<ContextFinding> = [];
+    const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", "GLOSSARY.md"];
+    const findings: Array<ContextFinding> = [];
 
-  checkMarkdownFile(root, "AGENTS.md", { max: agentsMax }, findings);
-  const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", { max: contextMapMax }, findings);
-  checkMarkdownFile(root, "GLOSSARY.md", undefined, findings);
+    checkMarkdownFile(root, "AGENTS.md", { max: agentsMax }, findings);
+    const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", { max: contextMapMax }, findings);
+    checkMarkdownFile(root, "GLOSSARY.md", undefined, findings);
 
-  for (const workspace of policy.workspaces.filter(needsContextDoc)) {
-    const dir = workspace.dir.replaceAll("\\", "/");
-    const contextRel = dir === "." ? "CONTEXT.md" : `${dir}/CONTEXT.md`;
-    checkedFiles.push(contextRel);
-    checkMarkdownFile(root, contextRel, domainCap, findings);
+    for (const workspace of Array.filter(policy.workspaces, needsContextDoc)) {
+      const dir = String.replaceAll("\\", "/")(workspace.dir);
+      const contextRel = dir === "." ? "CONTEXT.md" : `${dir}/CONTEXT.md`;
+      checkedFiles.push(contextRel);
+      checkMarkdownFile(root, contextRel, domainCap, findings);
 
-    if (
-      contextMap !== undefined &&
-      !mentionsExactIdentifier(contextMap, dir) &&
-      !mentionsExactIdentifier(contextMap, workspace.name)
-    ) {
-      findings.push({
-        level: "fail",
-        file: "CONTEXT-MAP.md",
-        detail: `${workspace.kind} workspace \`${dir}\` is missing from CONTEXT-MAP.md`,
-        fix: `Add a row for \`${dir}\` in CONTEXT-MAP.md.`,
-      });
+      if (
+        contextMap !== undefined &&
+        !mentionsExactIdentifier(contextMap, dir) &&
+        !mentionsExactIdentifier(contextMap, workspace.name)
+      ) {
+        findings.push({
+          level: "fail",
+          file: "CONTEXT-MAP.md",
+          detail: `${workspace.kind} workspace \`${dir}\` is missing from CONTEXT-MAP.md`,
+          fix: `Add a row for \`${dir}\` in CONTEXT-MAP.md.`,
+        });
+      }
     }
-  }
 
-  for (const doc of linkedDocs(root)) {
-    checkedFiles.push(doc);
-    findings.push(...linkFindings(root, doc, readFileSync(join(root, doc), "utf8")));
-  }
+    for (const doc of linkedDocs(root)) {
+      checkedFiles.push(doc);
+      findings.push(...linkFindings(root, doc, readFileSync(join(root, doc), "utf8")));
+    }
 
-  return { checkedFiles, findings };
-}
+    return { checkedFiles, findings };
+  },
+);

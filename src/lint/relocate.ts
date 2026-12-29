@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import { realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { OxlintConfig, OxlintOverride } from "./oxlint-types.ts";
@@ -64,61 +65,69 @@ const STDIN_FLAG = /^--stdin(?:=|$)/;
 
 function canonicalPath(path: string): string {
   try {
-    return realpathSync(path).replaceAll("\\", "/");
+    return String.replaceAll("\\", "/")(realpathSync(path));
   } catch {
-    return resolve(path).replaceAll("\\", "/");
+    return String.replaceAll("\\", "/")(resolve(path));
   }
 }
 
 export function escapeGlobPath(path: string): string {
-  return path.replaceAll(GLOB_META, String.raw`\$&`);
+  return String.replaceAll(GLOB_META, globalThis.String.raw`\$&`)(path);
 }
 
 function normalizePattern(pattern: string): string {
-  return pattern.replaceAll("\\", "/").replace(/^\.\//, "");
+  return String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(pattern));
 }
 
-export function relocateOverrideGlob(pattern: string, root: string): string {
-  const negated = pattern.startsWith("!");
-  const raw = negated ? pattern.slice(1) : pattern;
+export const relocateOverrideGlob: {
+  (root: string): (pattern: string) => string;
+  (pattern: string, root: string): string;
+} = Function.dual(2, (pattern: string, root: string): string => {
+  const negated = String.startsWith("!")(pattern);
+  const raw = negated ? String.slice(1)(pattern) : pattern;
   const normalized = normalizePattern(raw);
-  const relocated = normalized.startsWith("/")
+  const relocated = String.startsWith("/")(normalized)
     ? normalized
-    : `${escapeGlobPath(canonicalPath(root).replace(/\/+$/, ""))}/${normalized}`;
+    : `${escapeGlobPath(String.replace(/\/+$/, "")(canonicalPath(root)))}/${normalized}`;
   return negated ? `!${relocated}` : relocated;
-}
+});
 
 function isRelativeSpec(value: string): boolean {
-  return value === "." || value === ".." || value.startsWith("./") || value.startsWith("../");
+  return (
+    value === "." ||
+    value === ".." ||
+    String.startsWith("./")(value) ||
+    String.startsWith("../")(value)
+  );
 }
 
 function relocateCliIgnorePattern(pattern: string, canonRoot: string, canonCwd: string): string {
-  const cwdRel = relative(canonRoot, canonCwd).replaceAll("\\", "/");
-  if (cwdRel === "" || cwdRel === "." || cwdRel === ".." || cwdRel.startsWith("../")) {
+  const cwdRel = String.replaceAll("\\", "/")(relative(canonRoot, canonCwd));
+  if (cwdRel === "" || cwdRel === "." || cwdRel === ".." || String.startsWith("../")(cwdRel)) {
     return pattern;
   }
-  const negated = pattern.startsWith("!");
-  const raw = negated ? pattern.slice(1) : pattern;
-  const normalized = raw.replaceAll("\\", "/");
-  if (normalized.startsWith("/") || normalized.startsWith("**/")) {
+  const negated = String.startsWith("!")(pattern);
+  const raw = negated ? String.slice(1)(pattern) : pattern;
+  const normalized = String.replaceAll("\\", "/")(raw);
+  if (String.startsWith("/")(normalized) || String.startsWith("**/")(normalized)) {
     return pattern;
   }
-  const trimmed = normalized.replace(/\/+$/, "");
-  const anchored = normalized.startsWith("./") || trimmed.includes("/");
+  const trimmed = String.replace(/\/+$/, "")(normalized);
+  const anchored = String.startsWith("./")(normalized) || String.includes("/")(trimmed);
   if (!anchored) {
     return pattern;
   }
-  const relocated = `${escapeGlobPath(cwdRel)}/${normalized.replace(/^\.\//, "")}`;
+  const relocated = `${escapeGlobPath(cwdRel)}/${String.replace(/^\.\//, "")(normalized)}`;
   return negated ? `!${relocated}` : relocated;
 }
 
 function toRootRelative(target: string, canonRoot: string, canonCwd: string): string {
   const abs = canonicalPath(resolve(canonCwd, target));
-  const rel = relative(canonRoot, abs).replaceAll("\\", "/");
+  const rel = String.replaceAll("\\", "/")(relative(canonRoot, abs));
   if (rel === "" || rel === ".") {
     return ".";
   }
-  if (rel === ".." || rel.startsWith("../")) {
+  if (rel === ".." || String.startsWith("../")(rel)) {
     return abs;
   }
   return rel;
@@ -129,18 +138,17 @@ function hasCwdFlag(args: ReadonlyArray<string>): boolean {
     if (arg === "--") {
       return false;
     }
-    if (arg === "--cwd" || arg.startsWith("--cwd=")) {
+    if (arg === "--cwd" || String.startsWith("--cwd=")(arg)) {
       return true;
     }
   }
   return false;
 }
 
-export function rewriteArgsForRoot(
-  args: ReadonlyArray<string>,
-  root: string,
-  cwd: string,
-): Array<string> {
+export const rewriteArgsForRoot: {
+  (root: string, cwd: string): (args: ReadonlyArray<string>) => Array<string>;
+  (args: ReadonlyArray<string>, root: string, cwd: string): Array<string>;
+} = Function.dual(3, (args: ReadonlyArray<string>, root: string, cwd: string): Array<string> => {
   const canonRoot = canonicalPath(root);
   const canonCwd = canonicalPath(cwd);
   if (canonRoot === canonCwd) {
@@ -165,8 +173,8 @@ export function rewriteArgsForRoot(
         }
         continue;
       }
-      if (arg.startsWith("--cwd=")) {
-        const val = arg.slice("--cwd=".length);
+      if (String.startsWith("--cwd=")(arg)) {
+        const val = String.slice("--cwd=".length)(arg);
         out.push(`--cwd=${toRootRelative(val, canonRoot, canonCwd)}`);
         continue;
       }
@@ -204,15 +212,15 @@ export function rewriteArgsForRoot(
       hasPrintConfig = true;
       const next = args[i + 1];
       out.push(arg);
-      if (next !== undefined && !next.startsWith("-")) {
+      if (next !== undefined && !String.startsWith("-")(next)) {
         out.push(toRootRelative(next, canonRoot, canonCwd));
         i++;
       }
       continue;
     }
-    if (arg.startsWith("--print-config=")) {
+    if (String.startsWith("--print-config=")(arg)) {
       hasPrintConfig = true;
-      const val = arg.slice("--print-config=".length);
+      const val = String.slice("--print-config=".length)(arg);
       out.push(`--print-config=${toRootRelative(val, canonRoot, canonCwd)}`);
       continue;
     }
@@ -224,8 +232,8 @@ export function rewriteArgsForRoot(
       }
       continue;
     }
-    if (arg.startsWith("--ignore-pattern=")) {
-      const val = arg.slice("--ignore-pattern=".length);
+    if (String.startsWith("--ignore-pattern=")(arg)) {
+      const val = String.slice("--ignore-pattern=".length)(arg);
       out.push(`--ignore-pattern=${relocateCliIgnorePattern(val, canonRoot, canonCwd)}`);
       continue;
     }
@@ -245,10 +253,10 @@ export function rewriteArgsForRoot(
       }
       continue;
     }
-    const eqIndex = arg.indexOf("=");
+    const eqIndex = Option.getOrElse(String.indexOf("=")(arg), () => -1);
     if (eqIndex > 0) {
-      const flag = arg.slice(0, eqIndex);
-      const val = arg.slice(eqIndex + 1);
+      const flag = String.slice(0, eqIndex)(arg);
+      const val = String.slice(eqIndex + 1)(arg);
       if (PATH_VALUE_FLAGS.has(flag)) {
         out.push(`${flag}=${toRootRelative(val, canonRoot, canonCwd)}`);
         continue;
@@ -266,7 +274,7 @@ export function rewriteArgsForRoot(
       }
       continue;
     }
-    if (arg.startsWith("-")) {
+    if (String.startsWith("-")(arg)) {
       out.push(arg);
       continue;
     }
@@ -278,7 +286,7 @@ export function rewriteArgsForRoot(
     out.push(toRootRelative(".", canonRoot, canonCwd));
   }
   return out;
-}
+});
 
 export type RelocatedOxlintConfig = {
   readonly config: OxlintConfig;
@@ -301,35 +309,43 @@ function expandIgnorePattern(raw: string): ReadonlyArray<string> {
   if (normalized.length === 0) {
     return [];
   }
-  const trimmed = normalized.replace(/\/+$/, "");
+  const trimmed = String.replace(/\/+$/, "")(normalized);
   if (trimmed.length === 0) {
     return [];
   }
-  if (normalized.endsWith("/")) {
+  if (String.endsWith("/")(normalized)) {
     return [`--ignore-pattern=${trimmed}`, `--ignore-pattern=${trimmed}/**`];
   }
-  if (trimmed.endsWith("/**")) {
+  if (String.endsWith("/**")(trimmed)) {
     return [`--ignore-pattern=${trimmed}`];
   }
-  const lastSegment = trimmed.split("/").at(-1) ?? "";
+  const lastSegment = String.split(trimmed, "/").at(-1) ?? "";
   if (/[*?[\]{}]/.test(lastSegment)) {
     return [`--ignore-pattern=${trimmed}`];
   }
   return [`--ignore-pattern=${trimmed}`, `--ignore-pattern=${trimmed}/**`];
 }
 
-export function relocateOxlintConfig(config: OxlintConfig, root: string): RelocatedOxlintConfig {
+export const relocateOxlintConfig: {
+  (root: string): (config: OxlintConfig) => RelocatedOxlintConfig;
+  (config: OxlintConfig, root: string): RelocatedOxlintConfig;
+} = Function.dual(2, (config: OxlintConfig, root: string): RelocatedOxlintConfig => {
   const ignoreFlags = [
-    ...new Set((config.ignorePatterns ?? []).flatMap((pattern) => expandIgnorePattern(pattern))),
+    ...new Set(
+      Array.flatMap(config.ignorePatterns ?? [], (pattern) => expandIgnorePattern(pattern)),
+    ),
   ];
   const relocate = (globs: ReadonlyArray<string>): ReadonlyArray<string> =>
-    globs.map((glob) => relocateOverrideGlob(glob, root));
-  const overrides = config.overrides?.map((override): OxlintOverride => {
-    const moved = { ...override, files: relocate(override.files) };
-    return override.excludeFiles === undefined
-      ? moved
-      : { ...moved, excludeFiles: relocate(override.excludeFiles) };
-  });
+    Array.map(globs, (glob) => relocateOverrideGlob(glob, root));
+  const overrides =
+    config.overrides === undefined
+      ? undefined
+      : Array.map(config.overrides, (override): OxlintOverride => {
+          const moved = { ...override, files: relocate(override.files) };
+          return override.excludeFiles === undefined
+            ? moved
+            : { ...moved, excludeFiles: relocate(override.excludeFiles) };
+        });
   const relocated: MutableOxlintConfig = {
     ...config,
     ignorePatterns: [],
@@ -341,4 +357,4 @@ export function relocateOxlintConfig(config: OxlintConfig, root: string): Reloca
     config: relocated,
     ignoreFlags,
   };
-}
+});

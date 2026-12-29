@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
 import type { BunPlugin } from "bun";
@@ -25,28 +26,31 @@ const patchedFramework: BunPlugin = {
   },
 };
 
-export const isEngineFile = (target: string): boolean => target.startsWith(`./${ENGINE}`);
+export const isEngineFile = (target: string): boolean => String.startsWith(`./${ENGINE}`)(target);
 
 export const builtEngineFile = (target: string): string =>
-  target.replace(`./${ENGINE}`, "./oracle/engine/").replace(/\.ts$/, ".js");
+  String.replace(/\.ts$/, ".js")(String.replace(`./${ENGINE}`, "./oracle/engine/")(target));
 
-export const buildEngine = async (
-  targets: ReadonlyArray<string>,
-  dist: string,
-): Promise<ReadonlyArray<string>> => {
-  const outdir = join(dist, "oracle/engine");
-  await Bun.build({
-    entrypoints: targets.map((target) => join(ROOT, target)),
-    root: join(ROOT, ENGINE),
-    outdir,
-    target: "bun",
-    format: "esm",
-    splitting: true,
-    naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]" },
-    external: PROVIDED_BY_HOST,
-    define: READ_NODE_ENV,
-    plugins: [patchedFramework],
-  });
-  cpSync(join(ROOT, ENGINE, NOTICES), join(outdir, NOTICES));
-  return ["oracle/engine"];
-};
+export const buildEngine: {
+  (dist: string): (targets: ReadonlyArray<string>) => Promise<ReadonlyArray<string>>;
+  (targets: ReadonlyArray<string>, dist: string): Promise<ReadonlyArray<string>>;
+} = Function.dual(
+  2,
+  async (targets: ReadonlyArray<string>, dist: string): Promise<ReadonlyArray<string>> => {
+    const outdir = join(dist, "oracle/engine");
+    await Bun.build({
+      entrypoints: Array.map(targets, (target) => join(ROOT, target)),
+      root: join(ROOT, ENGINE),
+      outdir,
+      target: "bun",
+      format: "esm",
+      splitting: true,
+      naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]" },
+      external: PROVIDED_BY_HOST,
+      define: READ_NODE_ENV,
+      plugins: [patchedFramework],
+    });
+    cpSync(join(ROOT, ENGINE, NOTICES), join(outdir, NOTICES));
+    return ["oracle/engine"];
+  },
+);

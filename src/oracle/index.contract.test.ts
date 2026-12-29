@@ -1,8 +1,9 @@
+import { Array, Record } from "effect";
 import { describe, expect, test } from "bun:test";
 
 function entries(module: unknown): ReadonlyMap<string, unknown> {
   return typeof module === "object" && module !== null
-    ? new Map(Object.entries(module))
+    ? new Map(Record.toEntries(module))
     : new Map<string, unknown>();
 }
 
@@ -10,7 +11,9 @@ function mismatched(
   expected: ReadonlyMap<string, unknown>,
   actual: ReadonlyMap<string, unknown>,
 ): ReadonlyArray<string> {
-  return [...expected].flatMap(([name, value]) => (actual.get(name) === value ? [] : [name]));
+  return Array.flatMap([...expected], ([name, value]) =>
+    actual.get(name) === value ? [] : [name],
+  );
 }
 
 describe("@stacbuild/starship/oracle runtime facade", () => {

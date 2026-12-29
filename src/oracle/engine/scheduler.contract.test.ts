@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { SharedCounters, Task } from "./messages.ts";
 import type { QueuedTask, RunnerState } from "./scheduler.ts";
@@ -71,7 +72,7 @@ describe("the engine's queue", () => {
     const later = queued(search("large"), 100);
     const { chosenBy } = scheduled(later, small, large);
     const runner = runnerWith();
-    expect([1, 2, 3, 4].map(() => chosenBy(runner))).toEqual([
+    expect(Array.map([1, 2, 3, 4], () => chosenBy(runner))).toEqual([
       large.id,
       small.id,
       later.id,

@@ -1,3 +1,4 @@
+import { Array, Option } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, memberAccess, propertyName, unwrapTypes } from "./rule.ts";
@@ -32,15 +33,18 @@ function isLayerCall(node: AstNode | null | undefined): boolean {
 }
 
 function staticLayer(node: AstNode): AstNode | undefined {
-  return classMembers(node).find(
-    (member) =>
-      member.type === "PropertyDefinition" &&
-      member.static === true &&
-      member.computed !== true &&
-      propertyName(member.key) === "layer" &&
-      typeof member.value === "object" &&
-      member.value !== null &&
-      isLayerCall(member.value),
+  return Option.getOrUndefined(
+    Array.findFirst(
+      classMembers(node),
+      (member) =>
+        member.type === "PropertyDefinition" &&
+        member.static === true &&
+        member.computed !== true &&
+        propertyName(member.key) === "layer" &&
+        typeof member.value === "object" &&
+        member.value !== null &&
+        isLayerCall(member.value),
+    ),
   );
 }
 

@@ -1,3 +1,4 @@
+import { Array, Function, Predicate, Result, Schema, String } from "effect";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
@@ -40,8 +41,8 @@ const FORMAT_NOTE =
   "Starship wrote the created files in its own format; run `bun fmt` before `starship check`, which fails on an unformatted file.";
 
 function relativeSchemaUrl(fromFile: string, schemaPath: string): string {
-  const rel = relative(dirname(fromFile), schemaPath).replaceAll("\\", "/");
-  return rel.startsWith(".") ? rel : `./${rel}`;
+  const rel = String.replaceAll("\\", "/")(relative(dirname(fromFile), schemaPath));
+  return String.startsWith(".")(rel) ? rel : `./${rel}`;
 }
 
 function schemaPathFor(root: string, schema: string): string {
@@ -51,10 +52,10 @@ function schemaPathFor(root: string, schema: string): string {
 
 function withSchema(placeholder: string, schema: string): TemplateTarget["render"] {
   return ({ template, root, destPath }) => ({
-    content: template.replace(
+    content: String.replace(
       placeholder,
       relativeSchemaUrl(destPath, schemaPathFor(root, schema)),
-    ),
+    )(template),
   });
 }
 
@@ -66,19 +67,24 @@ function packageDeclarations(workspaces: ReadonlyArray<DiscoveredWorkspace>): st
   if (workspaces.length === 0) {
     return EMPTY_PACKAGES;
   }
-  return [
-    "    packages: {",
-    ...workspaces.map(
-      (workspace) => `      ${JSON.stringify(workspace.name)}: { kind: "${INIT_KIND}" },`,
-    ),
-    "    },",
-    "",
-  ].join("\n");
+  return Array.join(
+    [
+      "    packages: {",
+      ...Array.map(
+        workspaces,
+        (workspace) =>
+          `      ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(workspace.name))}: { kind: "${INIT_KIND}" },`,
+      ),
+      "    },",
+      "",
+    ],
+    "\n",
+  );
 }
 
 function declareWorkspaces({ template, root }: RenderInput): Rendered {
   const { workspaces } = discoverWorkspaces(root);
-  const content = template.replace(EMPTY_PACKAGES, packageDeclarations(workspaces));
+  const content = String.replace(EMPTY_PACKAGES, packageDeclarations(workspaces))(template);
   return workspaces.length === 0
     ? { content }
     : {
@@ -103,34 +109,43 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
   { dest: "GLOSSARY.md", render: verbatim },
 ];
 
-export function runInit(root: string, options: RunInitOptions = {}): CliResult {
-  const lines: Array<string> = [];
-  let created = 0;
-  for (const target of TEMPLATE_TARGETS) {
-    const destPath = join(root, target.dest);
-    if (target.dest === CLAUDE_FILE && claudeLoadsAgents(root)) {
-      lines.push(`- skipped ${target.dest} (AGENTS.md is already loaded)`);
-      continue;
+export const runInit: {
+  (options?: RunInitOptions): (root: string) => CliResult;
+  (root: string, options?: RunInitOptions): CliResult;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (root: string, options: RunInitOptions = {}): CliResult => {
+    const lines: Array<string> = [];
+    let created = 0;
+    for (const target of TEMPLATE_TARGETS) {
+      const destPath = join(root, target.dest);
+      if (target.dest === CLAUDE_FILE && claudeLoadsAgents(root)) {
+        lines.push(`- skipped ${target.dest} (AGENTS.md is already loaded)`);
+        continue;
+      }
+      if (existsSync(destPath) && options.force !== true) {
+        lines.push(`- skipped ${target.dest} (already exists; pass --force to overwrite)`);
+        continue;
+      }
+      mkdirSync(dirname(destPath), { recursive: true });
+      const rendered = target.render({
+        template: readFileSync(join(TEMPLATES_DIR, target.dest), "utf8"),
+        root,
+        destPath,
+      });
+      writeFileSync(destPath, rendered.content);
+      created++;
+      lines.push(
+        `✓ created ${target.dest}${rendered.note === undefined ? "" : ` (${rendered.note})`}`,
+      );
     }
-    if (existsSync(destPath) && options.force !== true) {
-      lines.push(`- skipped ${target.dest} (already exists; pass --force to overwrite)`);
-      continue;
-    }
-    mkdirSync(dirname(destPath), { recursive: true });
-    const rendered = target.render({
-      template: readFileSync(join(TEMPLATES_DIR, target.dest), "utf8"),
-      root,
-      destPath,
-    });
-    writeFileSync(destPath, rendered.content);
-    created++;
     lines.push(
-      `✓ created ${target.dest}${rendered.note === undefined ? "" : ` (${rendered.note})`}`,
+      ...syncStarshipSkills(root, options.force === true),
+      ...ignoreSkillDirectories(root),
     );
-  }
-  lines.push(...syncStarshipSkills(root, options.force === true), ...ignoreSkillDirectories(root));
-  if (created > 0) {
-    lines.push(FORMAT_NOTE);
-  }
-  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
-}
+    if (created > 0) {
+      lines.push(FORMAT_NOTE);
+    }
+    return { exitCode: 0, stdout: `${Array.join(lines, "\n")}\n`, stderr: "" };
+  },
+);

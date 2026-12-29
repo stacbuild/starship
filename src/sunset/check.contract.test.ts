@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +25,7 @@ afterEach(() => {
 function makeRepo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-sunset-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -46,7 +47,7 @@ function lintEntry(
     "  remove: Rewrite the legacy code.",
     "  owner: alice",
     "  waiveLint:",
-    ...waivers.map((waiver) => `    - ${waiver}`),
+    ...Array.map(waivers, (waiver) => `    - ${waiver}`),
   ];
 }
 
@@ -64,7 +65,7 @@ function ownershipEntry(
     "  remove: Write the vendor oracles.",
     "  owner: alice",
     "  waiveOwnership:",
-    ...waivers.map((path) => `    - { path: ${path} }`),
+    ...Array.map(waivers, (path) => `    - { path: ${path} }`),
   ];
 }
 
@@ -91,7 +92,7 @@ function waiverEntry(
 
 describe("@stacbuild/starship/sunset", () => {
   test("committed sunsets.schema.json matches sunsetsJsonSchema() byte-for-byte", () => {
-    const expected = `${JSON.stringify(sunsetsJsonSchema(), null, 2)}\n`;
+    const expected = `${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(sunsetsJsonSchema()))}\n`;
     const actual = readFileSync(SCHEMA_FILE, "utf8");
     expect(actual).toBe(expected);
   });
@@ -101,22 +102,29 @@ describe("@stacbuild/starship/sunset", () => {
     expect(checkSunsets(emptyRepo, { today: "2026-06-01" }).findings).toEqual([]);
 
     const repo = makeRepo({
-      "package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          packageManager: "bun@1.4.4",
+        }),
+      ),
       "src/hack.ts": "export const x = 1;\n",
       "src/hack.json": "{}\n",
-      "sunsets.yaml": [
-        "- id: temp-hack",
-        "  paths:",
-        "    - src/{hack.ts,hack.json}",
-        "  reason: Temporary compatibility shim.",
-        "  trigger:",
-        "    kind: semver",
-        "    package: bun",
-        '    condition: ">=1.5.0"',
-        "  quarantine: true",
-        "  remove: Delete src/hack.ts.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: temp-hack",
+          "  paths:",
+          "    - src/{hack.ts,hack.json}",
+          "  reason: Temporary compatibility shim.",
+          "  trigger:",
+          "    kind: semver",
+          "    package: bun",
+          '    condition: ">=1.5.0"',
+          "  quarantine: true",
+          "  remove: Delete src/hack.ts.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
@@ -129,40 +137,47 @@ describe("@stacbuild/starship/sunset", () => {
     const repo = makeRepo({
       "apps/worker/package.json": "{}\n",
       "apps/api/package.json": "{}\n",
-      "sunsets.yaml": [
-        ...waiverEntry(
-          "covered",
-          "apps/worker/package.json",
-          "./apps/worker/package.json",
-          "2026-07-01",
-        ),
-        ...waiverEntry("by-directory", "apps/worker", "apps/worker/package.json", "2026-07-01"),
-        ...waiverEntry(
-          "uncovered",
-          "apps/api/package.json",
-          "apps/worker/package.json",
-          "2026-07-01",
-        ),
-        ...waiverEntry(
-          "expired",
-          "apps/worker/package.json",
-          "apps/worker/package.json",
-          "2026-06-01",
-        ),
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          ...waiverEntry(
+            "covered",
+            "apps/worker/package.json",
+            "./apps/worker/package.json",
+            "2026-07-01",
+          ),
+          ...waiverEntry("by-directory", "apps/worker", "apps/worker/package.json", "2026-07-01"),
+          ...waiverEntry(
+            "uncovered",
+            "apps/api/package.json",
+            "apps/worker/package.json",
+            "2026-07-01",
+          ),
+          ...waiverEntry(
+            "expired",
+            "apps/worker/package.json",
+            "apps/worker/package.json",
+            "2026-06-01",
+          ),
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((finding) => `${finding.id} ${finding.kind}`)).toEqual([
+    expect(Array.map(report.findings, (finding) => `${finding.id} ${finding.kind}`)).toEqual([
       "uncovered schema",
       "expired expired",
     ]);
     expect(report.findings[0]?.detail).toBe(
       "waiver manifest apps/worker/package.json is not covered by this entry's paths",
     );
-    expect(activeSunsets(report).map((sunset) => sunset.id)).toEqual(["covered", "by-directory"]);
+    expect(Array.map(activeSunsets(report), (sunset) => sunset.id)).toEqual([
+      "covered",
+      "by-directory",
+    ]);
     expect(
-      activeSunsets(checkSunsets(repo, { today: "2026-06-01", warnDue: true })).map(
+      Array.map(
+        activeSunsets(checkSunsets(repo, { today: "2026-06-01", warnDue: true })),
         (sunset) => sunset.id,
       ),
     ).toEqual(["covered", "by-directory", "expired"]);
@@ -179,16 +194,19 @@ describe("@stacbuild/starship/sunset", () => {
       "apps/worker/package.json": "{}\n",
       "src/legacy.ts": "",
       "sunsets.yaml": "[]\n",
-      "ops/sunsets.yaml": [
-        ...waiverEntry(
-          "covered",
-          "apps/worker/package.json",
-          "apps/worker/package.json",
-          "2026-07-01",
-        ),
-        ...lintEntry("legacy", "src/legacy.ts", ["{ rule: no-console, path: src/legacy.ts }"]),
-        "  quarantine: true",
-      ].join("\n"),
+      "ops/sunsets.yaml": Array.join(
+        [
+          ...waiverEntry(
+            "covered",
+            "apps/worker/package.json",
+            "apps/worker/package.json",
+            "2026-07-01",
+          ),
+          ...lintEntry("legacy", "src/legacy.ts", ["{ rule: no-console, path: src/legacy.ts }"]),
+          "  quarantine: true",
+        ],
+        "\n",
+      ),
     });
     const file = "ops/sunsets.yaml";
 
@@ -221,16 +239,19 @@ describe("@stacbuild/starship/sunset", () => {
     const repo = makeRepo({
       "apps/web/src/legacy.ts": "",
       "apps/web/src/old/a.ts": "",
-      "sunsets.yaml": [
-        ...lintEntry("web-legacy", "apps/web/src", [
-          "{ rule: starship/no-ambient-env, path: apps/web/src/legacy.ts }",
-          "{ rule: no-console, path: ./apps/web/src/old/ }",
-          "{ rule: starship/external-imports, path: apps/web/src/legacy.ts }",
-        ]),
-        ...lintEntry("web-tests", "apps/web/src/legacy.ts", [
-          "{ rule: bun:test/expect-expect, path: apps/web/src/legacy.ts }",
-        ]),
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          ...lintEntry("web-legacy", "apps/web/src", [
+            "{ rule: starship/no-ambient-env, path: apps/web/src/legacy.ts }",
+            "{ rule: no-console, path: ./apps/web/src/old/ }",
+            "{ rule: starship/external-imports, path: apps/web/src/legacy.ts }",
+          ]),
+          ...lintEntry("web-tests", "apps/web/src/legacy.ts", [
+            "{ rule: bun:test/expect-expect, path: apps/web/src/legacy.ts }",
+          ]),
+        ],
+        "\n",
+      ),
     });
 
     expect(checkSunsets(repo, { today: "2026-06-01" }).findings).toEqual([]);
@@ -252,15 +273,18 @@ describe("@stacbuild/starship/sunset", () => {
     const repo = makeRepo({
       "packages/x/src/y.ts": "",
       "apps/web/src/legacy.ts": "",
-      "sunsets.yaml": lintEntry("broken", "packages/x", [
-        "{ rule: no-console, path: packages/x/src/missing.ts }",
-        "{ rule: no-console, path: apps/web/src/legacy.ts }",
-        "{ rule: no-console, path: ../outside.ts }",
-      ]).join("\n"),
+      "sunsets.yaml": Array.join(
+        lintEntry("broken", "packages/x", [
+          "{ rule: no-console, path: packages/x/src/missing.ts }",
+          "{ rule: no-console, path: apps/web/src/legacy.ts }",
+          "{ rule: no-console, path: ../outside.ts }",
+        ]),
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((finding) => [finding.kind, finding.detail])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.kind, finding.detail])).toEqual([
       [
         "orphan",
         "lint waiver no-console at packages/x/src/missing.ts matches no tracked repository file",
@@ -275,9 +299,10 @@ describe("@stacbuild/starship/sunset", () => {
 
     const badRule = makeRepo({
       "src/a.ts": "",
-      "sunsets.yaml": lintEntry("bad-rule", "src/a.ts", [
-        '{ rule: "No Console", path: src/a.ts }',
-      ]).join("\n"),
+      "sunsets.yaml": Array.join(
+        lintEntry("bad-rule", "src/a.ts", ['{ rule: "No Console", path: src/a.ts }']),
+        "\n",
+      ),
     });
     expect(checkSunsets(badRule, { today: "2026-06-01" }).findings[0]?.detail).toContain(
       "schema mismatch",
@@ -291,11 +316,14 @@ describe("@stacbuild/starship/sunset", () => {
     const repo = makeRepo({
       "packages/kliva/src/rain.ts": "",
       "packages/kliva/src/http/client.ts": "",
-      "sunsets.yaml": ownershipEntry("kliva-staging", "packages/kliva", [
-        "./packages/kliva/src/",
-        "packages/kliva/src/rain.ts",
-        "packages/kliva/src",
-      ]).join("\n"),
+      "sunsets.yaml": Array.join(
+        ownershipEntry("kliva-staging", "packages/kliva", [
+          "./packages/kliva/src/",
+          "packages/kliva/src/rain.ts",
+          "packages/kliva/src",
+        ]),
+        "\n",
+      ),
     });
     expect(checkSunsets(repo, { today: "2026-06-01" }).findings).toEqual([]);
     expect(sunsetOwnershipWaivers(repo)).toEqual([
@@ -306,14 +334,17 @@ describe("@stacbuild/starship/sunset", () => {
     const broken = makeRepo({
       "packages/x/src/y.ts": "",
       "apps/web/src/legacy.ts": "",
-      "ops/sunsets.yaml": ownershipEntry("broken", "packages/x", [
-        "packages/x/src/missing.ts",
-        "apps/web/src/legacy.ts",
-        "../outside.ts",
-      ]).join("\n"),
+      "ops/sunsets.yaml": Array.join(
+        ownershipEntry("broken", "packages/x", [
+          "packages/x/src/missing.ts",
+          "apps/web/src/legacy.ts",
+          "../outside.ts",
+        ]),
+        "\n",
+      ),
     });
     const report = checkSunsets(broken, { today: "2026-06-01", file: "ops/sunsets.yaml" });
-    expect(report.findings.map((finding) => [finding.kind, finding.detail])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.kind, finding.detail])).toEqual([
       [
         "orphan",
         "ownership waiver at packages/x/src/missing.ts matches no tracked repository file",
@@ -332,9 +363,10 @@ describe("@stacbuild/starship/sunset", () => {
   test("every lint reader throws on a ledger that is not YAML or fails the schema, and reads no ledger as none", () => {
     const unquoted = makeRepo({
       "src/a.ts": "",
-      "sunsets.yaml": lintEntry("at-rule", "src/a.ts", [
-        "{ rule: @nkzw/no-instanceof, path: src/a.ts }",
-      ]).join("\n"),
+      "sunsets.yaml": Array.join(
+        lintEntry("at-rule", "src/a.ts", ["{ rule: @nkzw/no-instanceof, path: src/a.ts }"]),
+        "\n",
+      ),
     });
     expect(checkSunsets(unquoted, { today: "2026-06-01" }).findings[0]?.detail).toContain(
       "invalid YAML",
@@ -352,9 +384,10 @@ describe("@stacbuild/starship/sunset", () => {
 
     const quoted = makeRepo({
       "src/a.ts": "",
-      "ops/sunsets.yaml": lintEntry("at-rule", "src/a.ts", [
-        '{ rule: "@nkzw/no-instanceof", path: src/a.ts }',
-      ]).join("\n"),
+      "ops/sunsets.yaml": Array.join(
+        lintEntry("at-rule", "src/a.ts", ['{ rule: "@nkzw/no-instanceof", path: src/a.ts }']),
+        "\n",
+      ),
       "ops/empty.yaml": "",
     });
     expect(sunsetLintOverrides(quoted, "ops/sunsets.yaml")).toEqual([
@@ -379,15 +412,18 @@ describe("@stacbuild/starship/sunset", () => {
 
     const typo = makeRepo({
       "src/hack.ts": "",
-      "sunsets.yaml": [
-        "- id: typo-field",
-        "  paths: [src/hack.ts]",
-        "  reason: Typo in field name.",
-        "  trigger: { kind: state, check: Ready }",
-        '  expiry: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: typo-field",
+          "  paths: [src/hack.ts]",
+          "  reason: Typo in field name.",
+          "  trigger: { kind: state, check: Ready }",
+          '  expiry: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(typo, { today: "2026-06-01" });
@@ -399,26 +435,29 @@ describe("@stacbuild/starship/sunset", () => {
   test("rejects missing paths, bare directories, and node_modules matches", () => {
     const repo = makeRepo({
       "node_modules/pkg/index.ts": "export const y = 1;\n",
-      "sunsets.yaml": [
-        "- id: bare-dot",
-        "  paths: ['.']",
-        "  reason: Should not match a directory.",
-        "  trigger: { kind: state, check: Done }",
-        '  expires: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: node-mod-only",
-        "  paths: ['**/index.ts']",
-        "  reason: Must not match node_modules.",
-        "  trigger: { kind: state, check: Done }",
-        '  expires: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: bare-dot",
+          "  paths: ['.']",
+          "  reason: Should not match a directory.",
+          "  trigger: { kind: state, check: Done }",
+          '  expires: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: node-mod-only",
+          "  paths: ['**/index.ts']",
+          "  reason: Must not match node_modules.",
+          "  trigger: { kind: state, check: Done }",
+          '  expires: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((finding) => [finding.id, finding.kind])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.id, finding.kind])).toEqual([
       ["bare-dot", "orphan"],
       ["node-mod-only", "orphan"],
     ]);
@@ -427,16 +466,19 @@ describe("@stacbuild/starship/sunset", () => {
   test("accepts a directory path, which covers every file under it", () => {
     const repo = makeRepo({
       "src/retired/a.ts": "export const a = 1;\n",
-      "sunsets.yaml": [
-        "- id: retired-dir",
-        "  paths: [src/retired, src/retired/]",
-        "  reason: Whole folder is temporary.",
-        "  trigger: { kind: state, check: Done }",
-        '  expires: "2027-01-01"',
-        "  quarantine: true",
-        "  remove: Delete src/retired.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: retired-dir",
+          "  paths: [src/retired, src/retired/]",
+          "  reason: Whole folder is temporary.",
+          "  trigger: { kind: state, check: Done }",
+          '  expires: "2027-01-01"',
+          "  quarantine: true",
+          "  remove: Delete src/retired.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     expect(checkSunsets(repo, { today: "2026-06-01" }).findings).toEqual([]);
@@ -446,63 +488,78 @@ describe("@stacbuild/starship/sunset", () => {
   test("enforces required expires on state/command in schema and rejects impossible calendar dates", () => {
     const missingExpiry = makeRepo({
       "src/a.ts": "",
-      "sunsets.yaml": [
-        "- id: missing-expiry",
-        "  paths: [src/a.ts]",
-        "  reason: Needs expiry.",
-        "  trigger: { kind: state, check: Ready }",
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: missing-expiry",
+          "  paths: [src/a.ts]",
+          "  reason: Needs expiry.",
+          "  trigger: { kind: state, check: Ready }",
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
     expect(checkSunsets(missingExpiry, { today: "2026-06-01" }).findings[0]?.kind).toBe("schema");
 
     const badDate = makeRepo({
       "src/b.ts": "",
-      "sunsets.yaml": [
-        "- id: bad-date",
-        "  paths: [src/b.ts]",
-        "  reason: Impossible date.",
-        "  trigger: { kind: command, run: 'false' }",
-        '  expires: "2026-02-30"',
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: bad-date",
+          "  paths: [src/b.ts]",
+          "  reason: Impossible date.",
+          "  trigger: { kind: command, run: 'false' }",
+          '  expires: "2026-02-30"',
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
     expect(
-      checkSunsets(badDate, { today: "2026-06-01" }).findings.map((f) => [f.id, f.kind]),
+      Array.map(checkSunsets(badDate, { today: "2026-06-01" }).findings, (f) => [f.id, f.kind]),
     ).toEqual([["bad-date", "schema"]]);
   });
 
   test("validates semver package resolution and range syntax, and resolves node_modules versions", () => {
     const repo = makeRepo({
-      "package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
-      "node_modules/cool-lib/package.json": JSON.stringify({ version: "2.1.0" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          packageManager: "bun@1.4.4",
+        }),
+      ),
+      "node_modules/cool-lib/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ version: "2.1.0" }),
+      ),
       "src/a.ts": "",
-      "sunsets.yaml": [
-        "- id: bad-range",
-        "  paths: [src/a.ts]",
-        "  reason: Typo in range.",
-        "  trigger: { kind: semver, package: bun, condition: not-a-range }",
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: unknown-pkg",
-        "  paths: [src/a.ts]",
-        "  reason: Missing package.",
-        "  trigger: { kind: semver, package: does-not-exist, condition: '>=1.0.0' }",
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: satisfied-installed",
-        "  paths: [src/a.ts]",
-        "  reason: Waiting for cool-lib 2.0.",
-        "  trigger: { kind: semver, package: cool-lib, condition: '>=2.0.0' }",
-        "  remove: Delete src/a.ts.",
-        "  owner: bob",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: bad-range",
+          "  paths: [src/a.ts]",
+          "  reason: Typo in range.",
+          "  trigger: { kind: semver, package: bun, condition: not-a-range }",
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: unknown-pkg",
+          "  paths: [src/a.ts]",
+          "  reason: Missing package.",
+          "  trigger: { kind: semver, package: does-not-exist, condition: '>=1.0.0' }",
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: satisfied-installed",
+          "  paths: [src/a.ts]",
+          "  reason: Waiting for cool-lib 2.0.",
+          "  trigger: { kind: semver, package: cool-lib, condition: '>=2.0.0' }",
+          "  remove: Delete src/a.ts.",
+          "  owner: bob",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((f) => [f.id, f.level, f.kind])).toEqual([
+    expect(Array.map(report.findings, (f) => [f.id, f.level, f.kind])).toEqual([
       ["bad-range", "fail", "schema"],
       ["unknown-pkg", "fail", "schema"],
       ["satisfied-installed", "fail", "semver"],
@@ -511,46 +568,63 @@ describe("@stacbuild/starship/sunset", () => {
 
   test("resolves a package only workspaces pin or install, and triggers once every workspace's version satisfies", () => {
     const repo = makeRepo({
-      "package.json": JSON.stringify({ workspaces: ["packages/*", "!packages/ignored"] }),
-      "packages/a/package.json": JSON.stringify({
-        dependencies: { "young-lib": "0.0.5", "split-lib": "1.2.0" },
-      }),
-      "packages/b/package.json": JSON.stringify({
-        devDependencies: { "linked-lib": "^1.0.0", "split-lib": "0.9.0" },
-      }),
-      "packages/b/node_modules/linked-lib/package.json": JSON.stringify({ version: "1.1.0" }),
-      "packages/ignored/package.json": JSON.stringify({ dependencies: { "hidden-lib": "2.0.0" } }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          workspaces: ["packages/*", "!packages/ignored"],
+        }),
+      ),
+      "packages/a/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          dependencies: { "young-lib": "0.0.5", "split-lib": "1.2.0" },
+        }),
+      ),
+      "packages/b/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          devDependencies: { "linked-lib": "^1.0.0", "split-lib": "0.9.0" },
+        }),
+      ),
+      "packages/b/node_modules/linked-lib/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ version: "1.1.0" }),
+      ),
+      "packages/ignored/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          dependencies: { "hidden-lib": "2.0.0" },
+        }),
+      ),
       "src/a.ts": "",
-      "sunsets.yaml": [
-        "- id: young",
-        "  paths: [src/a.ts]",
-        "  reason: Waiting for young-lib 1.0.",
-        "  trigger: { kind: semver, package: young-lib, condition: '>=1.0.0' }",
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: linked",
-        "  paths: [src/a.ts]",
-        "  reason: Waiting for linked-lib 1.0.",
-        "  trigger: { kind: semver, package: linked-lib, condition: '>=1.0.0' }",
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: split",
-        "  paths: [src/a.ts]",
-        "  reason: Waiting for split-lib 1.0 everywhere.",
-        "  trigger: { kind: semver, package: split-lib, condition: '>=1.0.0' }",
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: hidden",
-        "  paths: [src/a.ts]",
-        "  reason: Only an excluded directory pins it.",
-        "  trigger: { kind: semver, package: hidden-lib, condition: '>=1.0.0' }",
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: young",
+          "  paths: [src/a.ts]",
+          "  reason: Waiting for young-lib 1.0.",
+          "  trigger: { kind: semver, package: young-lib, condition: '>=1.0.0' }",
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: linked",
+          "  paths: [src/a.ts]",
+          "  reason: Waiting for linked-lib 1.0.",
+          "  trigger: { kind: semver, package: linked-lib, condition: '>=1.0.0' }",
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: split",
+          "  paths: [src/a.ts]",
+          "  reason: Waiting for split-lib 1.0 everywhere.",
+          "  trigger: { kind: semver, package: split-lib, condition: '>=1.0.0' }",
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: hidden",
+          "  paths: [src/a.ts]",
+          "  reason: Only an excluded directory pins it.",
+          "  trigger: { kind: semver, package: hidden-lib, condition: '>=1.0.0' }",
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((f) => [f.id, f.level, f.kind, f.detail])).toEqual([
+    expect(Array.map(report.findings, (f) => [f.id, f.level, f.kind, f.detail])).toEqual([
       [
         "linked",
         "fail",
@@ -567,12 +641,17 @@ describe("@stacbuild/starship/sunset", () => {
 
     writeFileSync(
       join(repo, "packages/b/package.json"),
-      JSON.stringify({ devDependencies: { "split-lib": "1.0.0" } }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          devDependencies: { "split-lib": "1.0.0" },
+        }),
+      ),
     );
     expect(
-      checkSunsets(repo, { today: "2026-06-01" })
-        .findings.filter((f) => f.id === "split")
-        .map((f) => f.detail),
+      Array.map(
+        Array.filter(checkSunsets(repo, { today: "2026-06-01" }).findings, (f) => f.id === "split"),
+        (f) => f.detail,
+      ),
     ).toEqual([
       "retirement trigger satisfied: split-lib@1.0.0, split-lib@1.2.0 all satisfy >=1.0.0",
     ]);
@@ -581,33 +660,36 @@ describe("@stacbuild/starship/sunset", () => {
   test("distinguishes exit 0 (triggered), exit 1 (pending), and execution errors (fail)", () => {
     const repo = makeRepo({
       "src/cmd.ts": "",
-      "sunsets.yaml": [
-        "- id: cmd-ready",
-        "  paths: [src/cmd.ts]",
-        "  reason: Ready.",
-        "  trigger: { kind: command, run: 'exit 0' }",
-        '  expires: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: cmd-pending",
-        "  paths: [src/cmd.ts]",
-        "  reason: Pending.",
-        "  trigger: { kind: command, run: 'exit 1' }",
-        '  expires: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-        "- id: cmd-broken",
-        "  paths: [src/cmd.ts]",
-        "  reason: Broken binary.",
-        "  trigger: { kind: command, run: 'definitely-not-a-real-binary-xyz' }",
-        '  expires: "2027-01-01"',
-        "  remove: Delete.",
-        "  owner: alice",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: cmd-ready",
+          "  paths: [src/cmd.ts]",
+          "  reason: Ready.",
+          "  trigger: { kind: command, run: 'exit 0' }",
+          '  expires: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: cmd-pending",
+          "  paths: [src/cmd.ts]",
+          "  reason: Pending.",
+          "  trigger: { kind: command, run: 'exit 1' }",
+          '  expires: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+          "- id: cmd-broken",
+          "  paths: [src/cmd.ts]",
+          "  reason: Broken binary.",
+          "  trigger: { kind: command, run: 'definitely-not-a-real-binary-xyz' }",
+          '  expires: "2027-01-01"',
+          "  remove: Delete.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkSunsets(repo, { today: "2026-06-01" });
-    expect(report.findings.map((f) => [f.id, f.level, f.kind])).toEqual([
+    expect(Array.map(report.findings, (f) => [f.id, f.level, f.kind])).toEqual([
       ["cmd-ready", "fail", "command"],
       ["cmd-broken", "fail", "command-error"],
     ]);
@@ -619,15 +701,18 @@ describe("@stacbuild/starship/sunset", () => {
   test("downgrades due/expired sunsets to warn when warnDue is true while keeping schema errors failing", () => {
     const repo = makeRepo({
       "src/bypass.ts": "",
-      "sunsets.yaml": [
-        "- id: temp-bypass",
-        "  paths: [src/bypass.ts]",
-        "  reason: Temporary allowlist.",
-        "  trigger: { kind: state, check: Ready }",
-        '  expires: "2026-06-01"',
-        "  remove: Delete bypass.",
-        "  owner: bob",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: temp-bypass",
+          "  paths: [src/bypass.ts]",
+          "  reason: Temporary allowlist.",
+          "  trigger: { kind: state, check: Ready }",
+          '  expires: "2026-06-01"',
+          "  remove: Delete bypass.",
+          "  owner: bob",
+        ],
+        "\n",
+      ),
     });
 
     const pr = checkSunsets(repo, { today: "2026-06-01" });

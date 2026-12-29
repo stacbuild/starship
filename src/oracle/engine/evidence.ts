@@ -1,3 +1,4 @@
+import { Array, Function, Order, String } from "effect";
 import { baselineOf, outcomeOf, passOf } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { Baseline, Pass, Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import {
@@ -39,7 +40,7 @@ export type Evidence = {
 
 const SLOWER_THAN_UNMUTATED = 5;
 
-export const fileOf = (key: string): string => key.split(" > ", 1)[0] ?? key;
+export const fileOf = (key: string): string => String.split(key, " > ")[0] ?? key;
 
 export const backgroundOf = (file: string): string => `${file} > (background)`;
 
@@ -76,68 +77,98 @@ const fileWorkOf = ({ work }: Baseline): ReadonlyMap<string, number> => {
   return totals;
 };
 
-export const readEvidence = (
-  runs: ReadonlyMap<string, UnmutatedRuns>,
-  oracleFiles: ReadonlySet<string>,
-  options: { readonly hangLimit: number },
-): Evidence => {
-  const files = [...runs.keys()];
-  const passed = (of: ReadonlyArray<string>, run: 0 | 1): Pass =>
-    passOf([of.flatMap((file) => runs.get(file)?.[run].unit ?? [])]);
-  const first = passed(files, 0);
-  const broken = new Set(files.filter((file) => first.failing.get(file)?.[0] === file));
-  const judging = judgingFiles({
-    files,
-    oracleFiles,
-    failed: new Set(first.failed.keys()),
-    broken,
-    ordinary: false,
-  });
-  for (const key of first.rows.keys()) {
-    if (broken.has(fileOf(key))) {
-      first.rows.delete(key);
+export const readEvidence: {
+  (
+    oracleFiles: ReadonlySet<string>,
+    options: { readonly hangLimit: number },
+  ): (runs: ReadonlyMap<string, UnmutatedRuns>) => Evidence;
+  (
+    runs: ReadonlyMap<string, UnmutatedRuns>,
+    oracleFiles: ReadonlySet<string>,
+    options: { readonly hangLimit: number },
+  ): Evidence;
+} = Function.dual(
+  3,
+  (
+    runs: ReadonlyMap<string, UnmutatedRuns>,
+    oracleFiles: ReadonlySet<string>,
+    options: { readonly hangLimit: number },
+  ): Evidence => {
+    const files = [...runs.keys()];
+    const passed = (of: ReadonlyArray<string>, run: 0 | 1): Pass =>
+      passOf([
+        Array.flatMap(of, (file) => {
+          const unit = runs.get(file)?.[run].unit;
+          return unit === undefined ? [] : [unit];
+        }),
+      ]);
+    const first = passed(files, 0);
+    const broken = new Set(Array.filter(files, (file) => first.failing.get(file)?.[0] === file));
+    const judging = judgingFiles({
+      files,
+      oracleFiles,
+      failed: new Set(first.failed.keys()),
+      broken,
+      ordinary: false,
+    });
+    for (const key of first.rows.keys()) {
+      if (broken.has(fileOf(key))) {
+        first.rows.delete(key);
+      }
     }
-  }
-  const second = passed(judging, 1);
-  const failingLaws = new Set([...first.failing.values()].flat());
-  const baseline = baselineOf(first.rows, second.rows, [...failingLaws]);
-  const mostCalls = mostCallsOf([first.rows, second.rows]);
-  const tests = testsOf(first, second);
-  const testCalls = testCallsOf(first, second);
-  const slowest = (file: string): number =>
-    Math.max(...(runs.get(file) ?? []).map(({ unit }) => unit.seconds));
-  const ignored = [...baseline.leftOut].toSorted();
-  const describeFile = (file: string): FileEvidence => {
-    const fileBudget = callBudget(mostCalls.get(file));
-    return {
-      tests: tests.get(file) ?? [],
-      ignored: ignored.filter((key) => fileOf(key) === file),
-      callBudget: fileBudget,
-      callBudgetFor: (select) =>
-        select === null
-          ? fileBudget
-          : callBudget(Math.max(0, ...select.map((key) => testCalls.get(key) ?? 0))),
-      horizonMs: backstopMs(options.hangLimit, runs.get(file)?.[0].unit.seconds ?? 0),
-      limitMs: Math.max(MUTANT_LIMIT_MS, SLOWER_THAN_UNMUTATED * 1000 * slowest(file)),
+    const second = passed(judging, 1);
+    const failingLaws = new Set([...first.failing.values()].flat());
+    const baseline = baselineOf(first.rows, second.rows, [...failingLaws]);
+    const mostCalls = mostCallsOf([first.rows, second.rows]);
+    const tests = testsOf(first, second);
+    const testCalls = testCallsOf(first, second);
+    const slowest = (file: string): number =>
+      Math.max(...Array.map(runs.get(file) ?? [], ({ unit }) => unit.seconds));
+    const ignored = Array.sort([...baseline.leftOut], Order.String);
+    const describeFile = (file: string): FileEvidence => {
+      const fileBudget = callBudget(mostCalls.get(file));
+      return {
+        tests: tests.get(file) ?? [],
+        ignored: Array.filter(ignored, (key) => fileOf(key) === file),
+        callBudget: fileBudget,
+        callBudgetFor: (select) =>
+          select === null
+            ? fileBudget
+            : callBudget(Math.max(0, ...Array.map(select, (key) => testCalls.get(key) ?? 0))),
+        horizonMs: backstopMs(options.hangLimit, runs.get(file)?.[0].unit.seconds ?? 0),
+        limitMs: Math.max(MUTANT_LIMIT_MS, SLOWER_THAN_UNMUTATED * 1000 * slowest(file)),
+      };
     };
-  };
-  const described = new Map(judging.map((file) => [file, describeFile(file)]));
-  return {
-    first,
-    second,
-    judging,
-    broken,
-    failingLaws,
-    baseline,
-    valueChanges: valueChangesOf([first.rows, second.rows]),
-    unmutated: new Map(first.units.map((unit) => [unit.file, unit])),
-    fileWork: fileWorkOf(baseline),
-    ofFile: (file) => described.get(file) ?? describeFile(file),
-  };
-};
+    const described = new Map(Array.map(judging, (file) => [file, describeFile(file)]));
+    return {
+      first,
+      second,
+      judging,
+      broken,
+      failingLaws,
+      baseline,
+      valueChanges: valueChangesOf([first.rows, second.rows]),
+      unmutated: new Map(Array.map(first.units, (unit) => [unit.file, unit])),
+      fileWork: fileWorkOf(baseline),
+      ofFile: (file) => described.get(file) ?? describeFile(file),
+    };
+  },
+);
 
-export const kills = ({ baseline }: Evidence, unit: Unit): boolean =>
-  outcomeOf([countOnly(unit, baseline.work)], baseline.leftOut).outcome === "killed";
+export const kills: {
+  (unit: Unit): (arg0: Evidence) => boolean;
+  (arg0: Evidence, unit: Unit): boolean;
+} = Function.dual(
+  2,
+  ({ baseline }: Evidence, unit: Unit): boolean =>
+    outcomeOf([countOnly(unit, baseline.work)], baseline.leftOut).outcome === "killed",
+);
 
-export const passesAlone = ({ failingLaws }: Evidence, unit: Unit): boolean =>
-  !unit.timedOut && outcomeOf([unit], failingLaws).outcome === "survived";
+export const passesAlone: {
+  (unit: Unit): (arg0: Evidence) => boolean;
+  (arg0: Evidence, unit: Unit): boolean;
+} = Function.dual(
+  2,
+  ({ failingLaws }: Evidence, unit: Unit): boolean =>
+    !unit.timedOut && outcomeOf([unit], failingLaws).outcome === "survived",
+);

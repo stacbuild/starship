@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { parseSync } from "oxc-parser";
@@ -177,16 +178,17 @@ function isEffectRuntime(use: ModuleUse): boolean {
   if (packageNameOf(use.specifier) !== "effect") {
     return false;
   }
-  const module = use.specifier.split("/")[1];
+  const module = String.split(use.specifier, "/")[1];
   return module === undefined
-    ? use.names === undefined || use.names.some((name) => EFFECT_RUNTIME_NAME.test(name))
+    ? use.names === undefined || Array.some(use.names, (name) => EFFECT_RUNTIME_NAME.test(name))
     : EFFECT_RUNTIME_NAME.test(module) ||
         EFFECT_HTTP_MODULE.test(use.specifier) ||
         matchModulePattern(EFFECT_UI_MODULE, use.specifier);
 }
 
 function hasAssetType(node: AstNode): boolean {
-  return childNodes(node).some(
+  return Array.some(
+    childNodes(node),
     ({ type, key, value }) =>
       type === "ImportAttribute" &&
       propertyName(key) === "type" &&
@@ -209,8 +211,8 @@ function isShellModule(
     kinds.get(name) === "platform" ||
     uiLibraries.has(name) ||
     NODE_BUILTINS.has(use.specifier) ||
-    RUNTIME_MODULES.some((pattern) => matchModulePattern(pattern, use.specifier)) ||
-    [...UI_PACKAGES, ...BROWSER_ADAPTER_PACKAGES, ...browserPackages].some((pattern) =>
+    Array.some(RUNTIME_MODULES, (pattern) => matchModulePattern(pattern, use.specifier)) ||
+    Array.some([...UI_PACKAGES, ...BROWSER_ADAPTER_PACKAGES, ...browserPackages], (pattern) =>
       matchPackagePattern(pattern, use.specifier),
     )
   );
@@ -226,7 +228,7 @@ function isWorkerHandler(value: AstNode | undefined, top: TopLevelValues): boole
   const object = value?.type === "Identifier" ? top.get(value.name ?? "") : value;
   return (
     object?.type === "ObjectExpression" &&
-    (object.properties ?? []).some((property) =>
+    Array.some(object.properties ?? [], (property) =>
       WORKER_HANDLERS.has(propertyName(property?.key) ?? ""),
     )
   );
@@ -239,7 +241,7 @@ function readsImportMetaEnv(node: AstNode): boolean {
     case "VariableDeclarator":
       return (
         isImportMeta(unwrapTypeWrappers(node.init)) &&
-        (node.id?.properties ?? []).some((property) => propertyName(property?.key) === "env")
+        Array.some(node.id?.properties ?? [], (property) => propertyName(property?.key) === "env")
       );
     default:
       return false;
@@ -274,7 +276,7 @@ function hasShellSyntax(program: AstNode): boolean {
       globals.push({ name: node.name, chain: [...ancestors] });
     }
   });
-  return found || globals.some(({ name, chain }) => !names.shadows(name, chain));
+  return found || Array.some(globals, ({ name, chain }) => !names.shadows(name, chain));
 }
 
 function rootTypeName(
@@ -304,7 +306,7 @@ function hasDomUiTypes(program: AstNode): boolean {
       const specifier = stringLiteralValue(node.source);
       const ui =
         specifier !== undefined &&
-        UI_PACKAGES.some((pattern) => matchPackagePattern(pattern, specifier));
+        Array.some(UI_PACKAGES, (pattern) => matchPackagePattern(pattern, specifier));
       for (const item of node.specifiers ?? []) {
         const name = item?.local?.name;
         if (name !== undefined) {
@@ -326,7 +328,8 @@ function hasDomUiTypes(program: AstNode): boolean {
       }
     }
   });
-  return refs.some(
+  return Array.some(
+    refs,
     ({ name, qualified }) =>
       uiTypes.has(name) ||
       (!localTypes.has(name) &&
@@ -337,7 +340,8 @@ function hasDomUiTypes(program: AstNode): boolean {
 function exportsWorkerHandler(program: AstNode): boolean {
   const body = programBody(program);
   const top = topLevelValues(body);
-  return body.some(
+  return Array.some(
+    body,
     (statement) =>
       statement.type === "ExportDefaultDeclaration" &&
       isWorkerHandler(unwrapTypeWrappers(statement.declaration), top),
@@ -373,19 +377,21 @@ type Reach = {
 };
 
 const productionFile = (candidates: ReadonlyArray<string>): ReadonlyArray<string> =>
-  candidates.filter(isProductionFile).slice(0, 1);
+  Array.filter(candidates, isProductionFile).slice(0, 1);
 
 function namedModules(
   specifier: string,
   { packages, workspace }: ShellSearch,
 ): ReadonlyArray<string> {
-  if (!specifier.startsWith("#")) {
+  if (!String.startsWith("#")(specifier)) {
     return [specifier];
   }
-  const own = packages.find(({ name }) => name === workspace.name);
+  const own = Option.getOrUndefined(
+    Array.findFirst(packages, ({ name }) => name === workspace.name),
+  );
   return own === undefined
     ? []
-    : subpathImportTargets(own, specifier).filter((target) => !isRelativeSpecifier(target));
+    : Array.filter(subpathImportTargets(own, specifier), (target) => !isRelativeSpecifier(target));
 }
 
 function reachOf(use: ModuleUse, file: string, search: ShellSearch): Reach {
@@ -394,16 +400,23 @@ function reachOf(use: ModuleUse, file: string, search: ShellSearch): Reach {
   if (typeOnly) {
     return { uses: [], files: [] };
   }
-  const files = resolveModuleTargets(file, specifier, packages, root).flatMap(productionFile);
+  const files = Array.flatMap(
+    resolveModuleTargets(file, specifier, packages, root),
+    productionFile,
+  );
   const name = packageNameOf(specifier);
   if (isRelativeSpecifier(specifier) || name === workspace.name) {
     return { uses: [], files };
   }
-  const aliased = files
-    .flatMap((target) => ownerOf(target) ?? [])
-    .filter((owner) => owner !== name && owner !== workspace.name);
+  const aliased = Array.filter(
+    Array.flatMap(files, (target) => {
+      const owner = ownerOf(target);
+      return owner === undefined ? [] : [owner];
+    }),
+    (owner) => owner !== name && owner !== workspace.name,
+  );
   return {
-    uses: [...namedModules(specifier, search), ...aliased].map((module) => ({
+    uses: Array.map([...namedModules(specifier, search), ...aliased], (module) => ({
       ...use,
       specifier: module,
     })),
@@ -411,7 +424,10 @@ function reachOf(use: ModuleUse, file: string, search: ShellSearch): Reach {
   };
 }
 
-export function reachesShell(program: AstNode, search: ShellSearch): boolean {
+export const reachesShell: {
+  (search: ShellSearch): (program: AstNode) => boolean;
+  (program: AstNode, search: ShellSearch): boolean;
+} = Function.dual(2, (program: AstNode, search: ShellSearch): boolean => {
   const seen = new Set([search.file]);
   const composed = new Set<string>();
   const pending: Array<{ readonly file: string; readonly program: AstNode }> = [
@@ -420,8 +436,8 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
   for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
     const { file, program: module } = current;
     const scan = scanIo(module);
-    const reaches = scan.modules.map((use) => reachOf(use, file, search));
-    const uses = reaches.flatMap((reach) => reach.uses);
+    const reaches = Array.map(scan.modules, (use) => reachOf(use, file, search));
+    const uses = Array.flatMap(reaches, (reach) => reach.uses);
     for (const { specifier } of uses) {
       const name = packageNameOf(specifier);
       const kind = search.kinds.get(name);
@@ -432,15 +448,15 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
     if (
       composed.size > 1 ||
       scan.globals.length > 0 ||
-      scan.modules.some(isAssetImport) ||
-      uses.some((use) => isShellModule(use, search)) ||
+      Array.some(scan.modules, isAssetImport) ||
+      Array.some(uses, (use) => isShellModule(use, search)) ||
       hasShellSyntax(module) ||
       (search.workspace.kind === "ui" && hasDomUiTypes(module)) ||
       exportsWorkerHandler(module)
     ) {
       return true;
     }
-    for (const target of reaches.flatMap(({ files }) => files)) {
+    for (const target of Array.flatMap(reaches, ({ files }) => files)) {
       if (!seen.has(target) && search.ownerOf(target) === search.workspace.name) {
         seen.add(target);
         const next = parseModule(target);
@@ -451,4 +467,4 @@ export function reachesShell(program: AstNode, search: ShellSearch): boolean {
     }
   }
   return false;
-}
+});

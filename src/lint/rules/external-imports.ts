@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage, matchPackagePattern } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Option, Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
@@ -28,7 +28,7 @@ const ExternalBan = Schema.Struct({
   from: Selectors,
   allowTests: Schema.optionalKey(Schema.Boolean),
   why: Schema.String,
-  except: Schema.optionalKey(Schema.Array(BanException)),
+  except: BanException.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type ExternalBan = typeof ExternalBan.Type;
@@ -71,15 +71,17 @@ export const externalImports: RuleDefinition = {
     }
     const inTest = isTestSupportFile(file);
     const picks = ({ from }: Pick<ExternalBan, "from">): boolean =>
-      from.some((selector) => selects(selector, current));
-    const bans = options.bans.flatMap((ban) =>
+      Array.some(from, (selector) => selects(selector, current));
+    const bans = Array.flatMap(options.bans, (ban) =>
       (ban.allowTests === true && inTest) || !picks(ban)
         ? []
         : [
             {
               why: ban.why,
               packages: ban.packages,
-              allowed: (ban.except ?? []).filter(picks).flatMap(({ packages }) => packages),
+              allowed: Array.flatMap(ban.except ?? [], (exception) =>
+                picks(exception) ? exception.packages : [],
+              ),
             },
           ],
     );
@@ -91,8 +93,10 @@ export const externalImports: RuleDefinition = {
         return;
       }
       const names = (patterns: ReadonlyArray<string>): boolean =>
-        patterns.some((pattern) => matchPackagePattern(pattern, specifier));
-      const ban = bans.find(({ packages, allowed }) => names(packages) && !names(allowed));
+        Array.some(patterns, (pattern) => matchPackagePattern(pattern, specifier));
+      const ban = Option.getOrUndefined(
+        Array.findFirst(bans, ({ packages, allowed }) => names(packages) && !names(allowed)),
+      );
       if (ban !== undefined) {
         context.report({
           node,

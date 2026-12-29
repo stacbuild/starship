@@ -307,7 +307,7 @@ declared workspace, nested ones included, minus `exclude` and `node_modules/`:
 | `starship/tsconfig-missing` | A declared workspace holds a `.ts`, `.tsx`, `.mts`, or `.cts` file and no `tsconfig.json`. |
 | `starship/tsconfig-unresolved` | A tsconfig or a file its `extends` chain names cannot be read, parsed, or resolved, or the chain cycles. |
 | `starship/tsconfig-floor` | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `noImplicitOverride`, or `noFallthroughCasesInSwitch` does not resolve to `true` and `relax` does not list it, or a strict sub-flag such as `strictNullChecks` resolves to `false`. |
-| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: no `@effect/language-service` plugin sets `ignoreEffectSuggestionsInTscExitCode: false`. |
+| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: the resolved `@effect/language-service` plugin is missing, disables diagnostics or suggestions, ignores exit codes, omits or weakens any required rule below `error` (139 rules for `ui` and `tooling`; 149 rules for all other kinds), or weakens them in `overrides`. |
 
 `extends` may be a string or an array; package specifiers resolve through `exports`.
 `compilerOptions` merge child over parent, and each finding names the file in the chain that set

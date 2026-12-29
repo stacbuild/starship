@@ -1,3 +1,4 @@
+import { Array, Option, Order, Record, String } from "effect";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,11 +11,17 @@ const LICENSE_FILE = /^licen[cs]e/i;
 const TRAILING_SPACE = /[\t \r]+$/gm;
 
 function licenseOf(dir: string): string {
-  const name = dir.slice(dir.lastIndexOf(MODULES) + MODULES.length);
-  const file = readdirSync(join(ROOT, dir)).find((entry) => LICENSE_FILE.test(entry));
+  const name = String.slice(
+    Option.getOrElse(String.lastIndexOf(MODULES)(dir), () => -1) + MODULES.length,
+  )(dir);
+  const file = Option.getOrUndefined(
+    Array.findFirst(readdirSync(join(ROOT, dir)), (entry) => LICENSE_FILE.test(entry)),
+  );
   const text =
-    file === undefined ? "No license file." : readFileSync(join(ROOT, dir, file), "utf8").trim();
-  return `${name}\n\n${text.replaceAll(TRAILING_SPACE, "")}\n`;
+    file === undefined
+      ? "No license file."
+      : String.trim(readFileSync(join(ROOT, dir, file), "utf8"));
+  return `${name}\n\n${String.replaceAll(TRAILING_SPACE, "")(text)}\n`;
 }
 
 async function render(): Promise<ReadonlyArray<readonly [file: string, content: string]>> {
@@ -31,25 +38,31 @@ async function render(): Promise<ReadonlyArray<readonly [file: string, content: 
     throw new Error("bun build wrote no bundle for actions/oracle-cache/github.ts");
   }
   const packages = new Set(
-    Object.keys(built.metafile.inputs).flatMap((input) => PACKAGE_DIR.exec(input)?.[1] ?? []),
+    Array.flatMap(Record.keys(built.metafile.inputs), (input) => {
+      const match = PACKAGE_DIR.exec(input)?.[1];
+      return match === undefined ? [] : [match];
+    }),
   );
-  const licenses = [...new Set([...packages].map(licenseOf))].toSorted();
+  const licenses = Array.sort([...new Set(Array.map([...packages], licenseOf))], Order.String);
   return [
     ["index.mjs", await output.text()],
-    ["licenses.txt", licenses.join(`\n${"-".repeat(80)}\n\n`)],
+    ["licenses.txt", Array.join(licenses, `\n${String.repeat(80)("-")}\n\n`)],
   ];
 }
 
 const files = await render();
 if (process.argv.includes("--check")) {
-  const stale = files.filter(([file, content]) => {
+  const stale = Array.filter(files, ([file, content]) => {
     const path = join(BUNDLE, file);
     return !existsSync(path) || readFileSync(path, "utf8") !== content;
   });
   process.stdout.write(
     stale.length === 0
       ? "✓ actions/oracle-cache/bundle is current\n"
-      : `✗ stale: ${stale.map(([file]) => file).join(", ")}; run \`bun run build:action\`\n`,
+      : `✗ stale: ${Array.join(
+          Array.map(stale, ([file]) => file),
+          ", ",
+        )}; run \`bun run build:action\`\n`,
   );
   process.exitCode = stale.length === 0 ? 0 : 1;
 } else {

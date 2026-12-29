@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import {
   keyName,
@@ -73,53 +74,62 @@ const scopeCache = new WeakMap<AstNode, ReadonlyMap<string, Declaration>>();
 
 type Bind = (name: string, path: ReadonlyArray<string> | undefined) => void;
 
-export function bindPattern(
-  pattern: AstNode | null | undefined,
-  path: ReadonlyArray<string> | undefined,
-  bind: Bind,
-): void {
-  if (pattern === null || pattern === undefined) {
-    return;
-  }
-  switch (pattern.type) {
-    case "Identifier":
-      if (pattern.name !== undefined) {
-        bind(pattern.name, path);
-      }
+export const bindPattern: {
+  (
+    path: ReadonlyArray<string> | undefined,
+    bind: Bind,
+  ): (pattern: AstNode | null | undefined) => void;
+  (pattern: AstNode | null | undefined, path: ReadonlyArray<string> | undefined, bind: Bind): void;
+} = Function.dual(
+  3,
+  (
+    pattern: AstNode | null | undefined,
+    path: ReadonlyArray<string> | undefined,
+    bind: Bind,
+  ): void => {
+    if (pattern === null || pattern === undefined) {
       return;
-    case "ObjectPattern":
-      for (const property of pattern.properties ?? []) {
-        if (property?.type === "Property") {
-          const key = propertyName(property);
-          const value = single(property.value);
-          bindPattern(
-            value,
-            path === undefined || key === undefined ? undefined : [...path, key],
-            bind,
-          );
-        } else if (property?.type === "RestElement") {
-          bindPattern(property.argument, undefined, bind);
+    }
+    switch (pattern.type) {
+      case "Identifier":
+        if (pattern.name !== undefined) {
+          bind(pattern.name, path);
         }
-      }
-      return;
-    case "ArrayPattern":
-      for (const element of pattern.elements ?? []) {
-        bindPattern(element, undefined, bind);
-      }
-      return;
-    case "AssignmentPattern":
-      bindPattern(pattern.left, path, bind);
-      return;
-    case "RestElement":
-      bindPattern(pattern.argument, undefined, bind);
-      return;
-    case "TSParameterProperty":
-      bindPattern(pattern.parameter, undefined, bind);
-      return;
-    default:
-      return;
-  }
-}
+        return;
+      case "ObjectPattern":
+        for (const property of pattern.properties ?? []) {
+          if (property?.type === "Property") {
+            const key = propertyName(property);
+            const value = single(property.value);
+            bindPattern(
+              value,
+              path === undefined || key === undefined ? undefined : [...path, key],
+              bind,
+            );
+          } else if (property?.type === "RestElement") {
+            bindPattern(property.argument, undefined, bind);
+          }
+        }
+        return;
+      case "ArrayPattern":
+        for (const element of pattern.elements ?? []) {
+          bindPattern(element, undefined, bind);
+        }
+        return;
+      case "AssignmentPattern":
+        bindPattern(pattern.left, path, bind);
+        return;
+      case "RestElement":
+        bindPattern(pattern.argument, undefined, bind);
+        return;
+      case "TSParameterProperty":
+        bindPattern(pattern.parameter, undefined, bind);
+        return;
+      default:
+        return;
+    }
+  },
+);
 
 function importSource(statement: AstNode): string {
   const source = stringValue(statement.source) ?? "";
@@ -314,15 +324,15 @@ function normalize(root: string, path: ReadonlyArray<string>): SymbolicValue {
   while (true) {
     const [head, ...rest] = currentPath;
     if (
-      currentRoot.startsWith("global:") &&
-      GLOBAL_ALIASES.has(currentRoot.slice(7)) &&
+      String.startsWith("global:")(currentRoot) &&
+      GLOBAL_ALIASES.has(String.slice(7)(currentRoot)) &&
       head !== undefined
     ) {
       currentRoot = `global:${head}`;
       currentPath = rest;
     } else if (
-      currentRoot.startsWith("module:") &&
-      ORACLE_MODULES.has(currentRoot.slice(7)) &&
+      String.startsWith("module:")(currentRoot) &&
+      ORACLE_MODULES.has(String.slice(7)(currentRoot)) &&
       currentRoot !== ORACLE_MODULE
     ) {
       currentRoot = ORACLE_MODULE;
@@ -365,39 +375,45 @@ function importValue(
   return normalize(root, [declaration.imported]);
 }
 
-export function valueOf(node: AstNode | null | undefined, depth = 0): SymbolicValue | undefined {
-  if (depth > MAX_DEPTH) {
-    return undefined;
-  }
-  const inner = unwrap(node);
-  if (inner === undefined) {
-    return undefined;
-  }
-  if (inner.type === "Identifier") {
-    const declaration = declarationOf(inner);
-    if (declaration === undefined) {
-      return inner.name === undefined ? undefined : normalize(`global:${inner.name}`, []);
+export const valueOf: {
+  (depth?: number): (node: AstNode | null | undefined) => SymbolicValue | undefined;
+  (node: AstNode | null | undefined, depth?: number): SymbolicValue | undefined;
+} = Function.dual(
+  (args) => args.length >= 2 || (args.length === 1 && typeof args[0] !== "number"),
+  (node: AstNode | null | undefined, depth: number = 0): SymbolicValue | undefined => {
+    if (depth > MAX_DEPTH) {
+      return undefined;
     }
-    if (declaration.kind === "import") {
-      return importValue(declaration);
+    const inner = unwrap(node);
+    if (inner === undefined) {
+      return undefined;
     }
-    if (declaration.kind === "variable" && declaration.path !== undefined) {
-      const base = valueOf(declaration.node.init, depth + 1);
-      return base === undefined
+    if (inner.type === "Identifier") {
+      const declaration = declarationOf(inner);
+      if (declaration === undefined) {
+        return inner.name === undefined ? undefined : normalize(`global:${inner.name}`, []);
+      }
+      if (declaration.kind === "import") {
+        return importValue(declaration);
+      }
+      if (declaration.kind === "variable" && declaration.path !== undefined) {
+        const base = valueOf(declaration.node.init, depth + 1);
+        return base === undefined
+          ? undefined
+          : normalize(base.root, [...base.path, ...declaration.path]);
+      }
+      return undefined;
+    }
+    if (inner.type === "MemberExpression") {
+      const name = memberName(inner);
+      const object = name === undefined ? undefined : valueOf(inner.object, depth + 1);
+      return object === undefined || name === undefined
         ? undefined
-        : normalize(base.root, [...base.path, ...declaration.path]);
+        : normalize(object.root, [...object.path, name]);
     }
     return undefined;
-  }
-  if (inner.type === "MemberExpression") {
-    const name = memberName(inner);
-    const object = name === undefined ? undefined : valueOf(inner.object, depth + 1);
-    return object === undefined || name === undefined
-      ? undefined
-      : normalize(object.root, [...object.path, name]);
-  }
-  return undefined;
-}
+  },
+);
 
 export function isValue(
   value: SymbolicValue | undefined,
@@ -408,29 +424,39 @@ export function isValue(
     value !== undefined &&
     value.root === root &&
     value.path.length === path.length &&
-    value.path.every((part, index) => part === path[index])
+    Array.every(value.path, (part, index) => part === path[index])
   );
 }
 
 export function moduleOf(value: SymbolicValue | undefined): string | undefined {
-  return value?.root.startsWith("module:") === true ? value.root.slice(7) : undefined;
+  return value !== undefined && String.startsWith("module:")(value.root)
+    ? String.slice(7)(value.root)
+    : undefined;
 }
 
 export function globalOf(value: SymbolicValue | undefined): string | undefined {
-  return value?.root.startsWith("global:") === true ? value.root.slice(7) : undefined;
+  return value !== undefined && String.startsWith("global:")(value.root)
+    ? String.slice(7)(value.root)
+    : undefined;
 }
 
-export function initializerOf(node: AstNode | null | undefined, depth = 0): AstNode | undefined {
-  const inner = unwrap(node);
-  if (inner?.type !== "Identifier" || depth > MAX_DEPTH) {
+export const initializerOf: {
+  (depth?: number): (node: AstNode | null | undefined) => AstNode | undefined;
+  (node: AstNode | null | undefined, depth?: number): AstNode | undefined;
+} = Function.dual(
+  (args) => args.length >= 2 || (args.length === 1 && typeof args[0] !== "number"),
+  (node: AstNode | null | undefined, depth: number = 0): AstNode | undefined => {
+    const inner = unwrap(node);
+    if (inner?.type !== "Identifier" || depth > MAX_DEPTH) {
+      return inner;
+    }
+    const declaration = declarationOf(inner);
+    if (declaration?.kind === "function") {
+      return declaration.node;
+    }
+    if (declaration?.kind === "variable" && declaration.path?.length === 0) {
+      return initializerOf(declaration.node.init, depth + 1);
+    }
     return inner;
-  }
-  const declaration = declarationOf(inner);
-  if (declaration?.kind === "function") {
-    return declaration.node;
-  }
-  if (declaration?.kind === "variable" && declaration.path?.length === 0) {
-    return initializerOf(declaration.node.init, depth + 1);
-  }
-  return inner;
-}
+  },
+);

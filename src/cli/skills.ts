@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import {
   existsSync,
   lstatSync,
@@ -43,14 +44,22 @@ export function starshipSkills(): ReadonlyArray<StarshipSkill> {
   if (!existsSync(SKILLS_DIR)) {
     return [];
   }
-  return readdirSync(SKILLS_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(join(SKILLS_DIR, entry.name, SKILL_FILE)))
-    .map((entry) => ({ name: entry.name, dir: join(SKILLS_DIR, entry.name) }))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const entries = Array.filter(
+    readdirSync(SKILLS_DIR, { withFileTypes: true }),
+    (entry) => entry.isDirectory() && existsSync(join(SKILLS_DIR, entry.name, SKILL_FILE)),
+  );
+  const skills = Array.map(entries, (entry): StarshipSkill => ({
+    name: entry.name,
+    dir: join(SKILLS_DIR, entry.name),
+  }));
+  return Array.sort(
+    skills,
+    Order.make<StarshipSkill>((a, b) => String.localeCompare(b.name)(a.name)),
+  );
 }
 
 function posix(path: string): string {
-  return path.replaceAll("\\", "/");
+  return String.replaceAll("\\", "/")(path);
 }
 
 function sameRealDirectory(a: string, b: string): boolean {
@@ -96,34 +105,46 @@ function ensureDirectory(dir: string): void {
 
 function skillFiles(dir: string): SkillFiles {
   return new Map(
-    readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((entry) => !entry.isDirectory() && !OS_FILES.has(entry.name))
-      .map((entry): readonly [string, string] => {
-        const full = join(entry.parentPath, entry.name);
-        return [
-          posix(relative(dir, full)),
-          entry.isFile() ? readFileSync(full, "utf8") : `symlink ${readlinkSync(full)}`,
-        ];
-      })
-      .toSorted(([a], [b]) => a.localeCompare(b)),
+    Array.sort(
+      Array.map(
+        Array.filter(
+          readdirSync(dir, { recursive: true, withFileTypes: true }),
+          (entry) => !entry.isDirectory() && !OS_FILES.has(entry.name),
+        ),
+        (entry): readonly [string, string] => {
+          const full = join(entry.parentPath, entry.name);
+          return [
+            posix(relative(dir, full)),
+            entry.isFile() ? readFileSync(full, "utf8") : `symlink ${readlinkSync(full)}`,
+          ];
+        },
+      ),
+      Order.make<readonly [string, string]>(([a], [b]) => String.localeCompare(b)(a)),
+    ),
   );
 }
 
 function sameText(a: string | undefined, b: string): boolean {
-  return a?.replaceAll("\r\n", "\n") === b.replaceAll("\r\n", "\n");
+  return (
+    a !== undefined && String.replaceAll("\r\n", "\n")(a) === String.replaceAll("\r\n", "\n")(b)
+  );
 }
 
 function firstDifference(copy: SkillFiles, shipped: SkillFiles): string | undefined {
-  const changed = [...shipped].find(([file, content]) => !sameText(copy.get(file), content));
+  const changed = Option.getOrUndefined(
+    Array.findFirst([...shipped], ([file, content]) => !sameText(copy.get(file), content)),
+  );
   if (changed !== undefined) {
     return copy.has(changed[0]) ? `${changed[0]} differs` : `${changed[0]} is missing`;
   }
-  const extra = [...copy.keys()].find((file) => !shipped.has(file));
+  const extra = Option.getOrUndefined(
+    Array.findFirst([...copy.keys()], (file) => !shipped.has(file)),
+  );
   return extra === undefined ? undefined : `${extra} is not a file of the installed skill`;
 }
 
 function isInstalledPath(path: string): boolean {
-  return posix(path).includes("/node_modules/");
+  return String.includes("/node_modules/")(posix(path));
 }
 
 function classifyLink(root: string, path: string, skill: StarshipSkill): SkillEntry {
@@ -135,7 +156,8 @@ function classifyLink(root: string, path: string, skill: StarshipSkill): SkillEn
   ) {
     return { state: "package-link" };
   }
-  const inRepo = real !== undefined && !posix(relative(realpathSync(root), real)).startsWith("..");
+  const inRepo =
+    real !== undefined && !String.startsWith("..")(posix(relative(realpathSync(root), real)));
   return inRepo &&
     lstatSync(real).isDirectory() &&
     firstDifference(skillFiles(real), skillFiles(skill.dir)) === undefined
@@ -214,13 +236,16 @@ function linksToAgents(root: string, name: string): boolean {
   );
 }
 
-export function syncStarshipSkills(root: string, force: boolean): ReadonlyArray<string> {
+export const syncStarshipSkills: {
+  (force: boolean): (root: string) => ReadonlyArray<string>;
+  (root: string, force: boolean): ReadonlyArray<string>;
+} = Function.dual(2, (root: string, force: boolean): ReadonlyArray<string> => {
   ensureDirectory(join(root, AGENTS_SKILLS_DIR));
   const shared = skillDirsAreShared(root);
   if (!shared) {
     ensureDirectory(join(root, CLAUDE_SKILLS_DIR));
   }
-  return starshipSkills().flatMap((skill) => {
+  return Array.flatMap(starshipSkills(), (skill) => {
     const copied = place({ root, rel: `${AGENTS_SKILLS_DIR}/${skill.name}`, skill, force });
     if (shared) {
       return [copied];
@@ -237,16 +262,16 @@ export function syncStarshipSkills(root: string, force: boolean): ReadonlyArray<
     );
     return [copied, place({ root, rel, skill, force, linkTo })];
   });
-}
+});
 
 export function skillDirectories(root: string): ReadonlyArray<string> {
   const realRoot = realpathSync(root);
-  const dirs = [AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR].flatMap((dir) =>
+  const dirs = Array.flatMap([AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR], (dir) =>
     existsSync(join(root, dir))
       ? [dir, posix(relative(realRoot, realpathSync(join(root, dir))))]
       : [],
   );
-  return [...new Set(dirs)].filter((dir) => dir !== "" && !dir.startsWith(".."));
+  return Array.filter([...new Set(dirs)], (dir) => dir !== "" && !String.startsWith("..")(dir));
 }
 
 function entryDetail(rel: string, entry: SkillEntry): string | undefined {
@@ -268,17 +293,27 @@ function entryDetail(rel: string, entry: SkillEntry): string | undefined {
 
 function retiredLinks(root: string, base: string): ReadonlyArray<SkillProblem> {
   const dir = join(root, base);
-  const shipped = new Set(starshipSkills().map(({ name }) => name));
+  const shipped = new Set(Array.map(starshipSkills(), ({ name }) => name));
   return existsSync(dir)
-    ? readdirSync(dir)
-        .filter((name) => !shipped.has(name) && isSymlink(join(dir, name)))
-        .filter((name) => !existsSync(join(dir, name)))
-        .map((name) => ({ name, target: posix(readlinkSync(join(dir, name))) }))
-        .filter(({ target }) => target.includes("/starship/skills/"))
-        .map(({ name, target }) => ({
+    ? Array.map(
+        Array.filter(
+          Array.map(
+            Array.filter(
+              Array.filter(
+                readdirSync(dir),
+                (name) => !shipped.has(name) && isSymlink(join(dir, name)),
+              ),
+              (name) => !existsSync(join(dir, name)),
+            ),
+            (name) => ({ name, target: posix(readlinkSync(join(dir, name))) }),
+          ),
+          ({ target }) => String.includes("/starship/skills/")(target),
+        ),
+        ({ name, target }) => ({
           file: `${base}/${name}`,
           detail: `broken Starship skill symlink ${base}/${name} -> ${target}; remove it`,
-        }))
+        }),
+      )
     : [];
 }
 
@@ -286,8 +321,8 @@ export function skillProblems(root: string): ReadonlyArray<SkillProblem> {
   const bases = skillDirsAreShared(root)
     ? [AGENTS_SKILLS_DIR]
     : [AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR];
-  const problems = starshipSkills().flatMap((skill) =>
-    bases.flatMap((base) => {
+  const problems = Array.flatMap(starshipSkills(), (skill) =>
+    Array.flatMap(bases, (base) => {
       if (
         base === CLAUDE_SKILLS_DIR &&
         existsSync(join(root, AGENTS_SKILLS_DIR)) &&
@@ -300,5 +335,5 @@ export function skillProblems(root: string): ReadonlyArray<SkillProblem> {
       return detail === undefined ? [] : [{ file, detail }];
     }),
   );
-  return [...problems, ...bases.flatMap((base) => retiredLinks(root, base))];
+  return [...problems, ...Array.flatMap(bases, (base) => retiredLinks(root, base))];
 }

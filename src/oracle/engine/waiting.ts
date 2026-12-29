@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { liveTimers, realClocks } from "./clocks.ts";
 import { outsideWork } from "./outside-work.ts";
 import type { RegisteredTest } from "./vitest-stand-in.ts";
@@ -22,7 +23,7 @@ const failed = (error: unknown): TestEnding => ({
 });
 
 const isWaiting = (now: number, horizon: number): boolean =>
-  outsideWork.pending > 0 || [...liveTimers.values()].some((due) => due - now <= horizon);
+  outsideWork.pending > 0 || Array.some([...liveTimers.values()], (due) => due - now <= horizon);
 
 const settle = async (
   running: PromiseLike<void>,
@@ -65,16 +66,19 @@ const settle = async (
   return ended;
 };
 
-export const runTest = async (
-  test: RegisteredTest,
-  horizon: number | undefined,
-): Promise<TestEnding> => {
-  try {
-    const running = test.run(contextOf(test, new AbortController().signal));
-    return running === undefined
-      ? { kind: "passed" }
-      : await settle(running, test.timeout, horizon);
-  } catch (error) {
-    return failed(error);
-  }
-};
+export const runTest: {
+  (horizon: number | undefined): (test: RegisteredTest) => Promise<TestEnding>;
+  (test: RegisteredTest, horizon: number | undefined): Promise<TestEnding>;
+} = Function.dual(
+  2,
+  async (test: RegisteredTest, horizon: number | undefined): Promise<TestEnding> => {
+    try {
+      const running = test.run(contextOf(test, new AbortController().signal));
+      return running === undefined
+        ? { kind: "passed" }
+        : await settle(running, test.timeout, horizon);
+    } catch (error) {
+      return failed(error);
+    }
+  },
+);

@@ -8,7 +8,7 @@ import type { Program } from "@tanstack/oracles/oracle-gaps/owners.mjs";
 import { instrument } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
 import type { InstrumentingCompiler, Mutant } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
 import type { FullCompiler } from "@tanstack/oracles/oracle-gaps/typescript";
-import { Schema } from "effect";
+import { Array, Order, Result, Schema } from "effect";
 import { tanstackDirectory } from "./engine-files.ts";
 import { stackOf } from "./error-text.ts";
 import type { OwnershipAnswer, OwnershipQuestion } from "./ownership-answers.ts";
@@ -52,8 +52,14 @@ const endedBy = (error: unknown): OwnershipAnswer =>
 
 const read = ({ directory, oracleFiles, sources }: OwnershipQuestion): Reading => {
   try {
-    const options = parseArgs(["--package", directory, "--source", sources.join(",")], directory);
-    const testFiles = oracleFiles.map((file) => join(options.pkg, file)).toSorted();
+    const options = parseArgs(
+      ["--package", directory, "--source", Array.join(sources, ",")],
+      directory,
+    );
+    const testFiles = Array.sort(
+      Array.map(oracleFiles, (file) => join(options.pkg, file)),
+      Order.String,
+    );
     const found = declarationsIn(typescript, options.pkg, options.sources, testFiles);
     const request = ownersRequest(options.pkg, found.sources, [], found.declarations);
     return { kind: "read", judged: found.sources, request };
@@ -82,7 +88,7 @@ const answer = (program: Program, reading: Reading): OwnershipAnswer => {
     const owners = ownership(typescript, program, pkg, declarations);
     const mutants = mutantsIn(pkg, judged);
     nameMutants(pkg, judged, declarations, mutants, owners);
-    const unowned = mutants.flatMap(({ id, source, position, probeGuard }) => {
+    const unowned = Array.flatMap(mutants, ({ id, source, position, probeGuard }) => {
       const unit = owners.at(source, position);
       return probeGuard === true || unit.owners.size > 0
         ? []
@@ -94,11 +100,13 @@ const answer = (program: Program, reading: Reading): OwnershipAnswer => {
   }
 };
 
-const questions = Schema.decodeSync(OwnershipQuestions)(readFileSync(STDIN, "utf8"));
-const readings = questions.map(read);
+const questions = Result.getOrThrow(
+  Schema.decodeResult(OwnershipQuestions)(readFileSync(STDIN, "utf8")),
+);
+const readings = Array.map(questions, read);
 const program = ownersProgram(
   typescript,
-  readings.flatMap((reading) => (reading.kind === "read" ? [reading.request] : [])),
+  Array.flatMap(readings, (reading) => (reading.kind === "read" ? [reading.request] : [])),
 );
-const answers = readings.map((reading) => answer(program, reading));
-process.stdout.write(Schema.encodeSync(OwnershipAnswers)(answers));
+const answers = Array.map(readings, (reading) => answer(program, reading));
+process.stdout.write(Result.getOrThrow(Schema.encodeResult(OwnershipAnswers)(answers)));

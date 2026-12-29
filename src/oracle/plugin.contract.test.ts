@@ -1,8 +1,10 @@
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
+import { nodeEntries } from "./ast.ts";
 import type { OracleWorkspaceOption } from "./lint.ts";
 import { ORACLE_PLUGIN_NAME, ORACLE_RULE_META, ORACLE_RULES, oracleRules } from "./lint.ts";
 import type { AstNode, RuleReport } from "./plugin.ts";
@@ -25,7 +27,7 @@ function isNode(value: unknown): value is AstNode {
 
 function linkParents(node: AstNode, parent: AstNode | null): void {
   Object.defineProperty(node, "parent", { value: parent, enumerable: false, configurable: true });
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of nodeEntries(node)) {
     if (key === "parent") {
       continue;
     }
@@ -44,7 +46,7 @@ function linkParents(node: AstNode, parent: AstNode | null): void {
 
 function visit(node: AstNode, listeners: Readonly<Record<string, (node: AstNode) => void>>): void {
   listeners[node.type]?.(node);
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of nodeEntries(node)) {
     if (key === "parent") {
       continue;
     }
@@ -74,7 +76,10 @@ function lint(
   const parsed = parseSync(filename, source, { preserveParens: false });
   if (parsed.errors.length > 0) {
     throw new Error(
-      `fixture does not parse: ${parsed.errors.map((error) => error.message).join("; ")}`,
+      `fixture does not parse: ${Array.join(
+        Array.map(parsed.errors, (error) => error.message),
+        "; ",
+      )}`,
     );
   }
   const program: unknown = parsed.program;
@@ -101,21 +106,28 @@ type FixtureManifest = {
 function packageDir(manifest: FixtureManifest): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-oracle-plugin-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: manifest.name }));
+  writeFileSync(
+    join(dir, "package.json"),
+    Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: manifest.name }),
+    ),
+  );
   mkdirSync(join(dir, "src"), { recursive: true });
   return dir;
 }
 
-const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 const ORACLE_FILE = "/repo/src/clamp.oracle.test.ts";
 
-const statementOf = (length: number): string => `For every order ${"x".repeat(length - 16)}`;
+const statementOf = (length: number): string =>
+  `For every order ${String.repeat(length - 16)("x")}`;
 
 function oracleKeys(names: ReadonlyArray<string>): ReadonlyArray<string> {
-  return names
-    .filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))
-    .toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    Array.filter(names, (name) => String.startsWith(`${ORACLE_PLUGIN_NAME}/`)(name)),
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 type Placed = (file: string, source?: string) => ReadonlyArray<string>;
@@ -141,20 +153,21 @@ const readability = (
     file,
     lines(
       'import { oracleProperty } from "@stacbuild/starship/oracle";',
-      `oracleProperty({ id: "law", law: { statement: ${JSON.stringify(statement)} } });`,
+      `oracleProperty({ id: "law", law: { statement: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(statement))} } });`,
     ),
     options,
   );
 
 describe("oracle Oxlint plugin", () => {
   test("ORACLE_RULES and oracleRules name exactly the rules the plugin defines, and allow the probe's short circuit", () => {
-    const defined = Object.keys(oraclePlugin.rules)
-      .map((name) => `${ORACLE_PLUGIN_NAME}/${name}`)
-      .toSorted((a, b) => a.localeCompare(b));
-    expect(oracleKeys(Object.keys(ORACLE_RULES))).toEqual(defined);
-    expect(oracleKeys(Object.keys(oracleRules()))).toEqual(defined);
-    expect(oracleKeys(Object.keys(ORACLE_RULE_META))).toEqual(defined);
-    for (const [id, meta] of Object.entries(ORACLE_RULE_META)) {
+    const defined = Array.sort(
+      Array.map(Record.keys(oraclePlugin.rules), (name) => `${ORACLE_PLUGIN_NAME}/${name}`),
+      Order.make<string>((a, b) => String.localeCompare(b)(a)),
+    );
+    expect(oracleKeys(Record.keys(ORACLE_RULES))).toEqual(defined);
+    expect(oracleKeys(Record.keys(oracleRules()))).toEqual(defined);
+    expect(oracleKeys(Record.keys(ORACLE_RULE_META))).toEqual(defined);
+    for (const [id, meta] of Record.toEntries(ORACLE_RULE_META)) {
       expect(meta.id).toBe(id);
     }
     expect(ORACLE_RULES["no-unused-expressions"]).toEqual(["error", { allowShortCircuit: true }]);
@@ -395,10 +408,12 @@ describe("oracle Oxlint plugin", () => {
           "void [createOracleReach, runOracleCampaign];",
         ),
       );
-      expect(messages.filter((message) => message.includes("raw campaign"))).toHaveLength(6);
-      expect(messages.filter((message) => message.includes("retired campaign API"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("raw campaign")(message)),
+      ).toHaveLength(6);
+      expect(
+        Array.filter(messages, (message) => String.includes("retired campaign API")(message)),
+      ).toHaveLength(2);
     });
 
     test("follows destructuring, local aliases, call/apply/bind, wrappers, and namespace access", () => {
@@ -423,10 +438,12 @@ describe("oracle Oxlint plugin", () => {
           "O.runOracleCampaign();",
         ),
       );
-      expect(messages.filter((message) => message.includes("raw campaign"))).toHaveLength(8);
-      expect(messages.filter((message) => message.includes("retired campaign API"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("raw campaign")(message)),
+      ).toHaveLength(8);
+      expect(
+        Array.filter(messages, (message) => String.includes("retired campaign API")(message)),
+      ).toHaveLength(2);
     });
 
     test("allows generators, unrelated assert methods, and raw campaigns outside oracle files", () => {
@@ -483,18 +500,22 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(8);
-      expect(messages.some((message) => message.includes("`Date.now()`"))).toBe(true);
+      expect(Array.some(messages, (message) => String.includes("`Date.now()`")(message))).toBe(
+        true,
+      );
       expect(
-        messages.some((message) =>
-          message.includes("`stamp()`, which reaches `performance.now()`"),
+        Array.some(messages, (message) =>
+          String.includes("`stamp()`, which reaches `performance.now()`")(message),
         ),
       ).toBe(true);
       expect(
-        messages.some((message) => message.includes("`nested()`, which reaches `setTimeout()`")),
+        Array.some(messages, (message) =>
+          String.includes("`nested()`, which reaches `setTimeout()`")(message),
+        ),
       ).toBe(true);
-      expect(messages.filter((message) => message.includes("calls `Math.random()`"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("calls `Math.random()`")(message)),
+      ).toHaveLength(2);
     });
 
     test("follows globals through globalThis and global, node:crypto, process timers, aliases, wrappers, and nested declarations", () => {
@@ -529,11 +550,13 @@ describe("oracle Oxlint plugin", () => {
       );
       expect(messages).toHaveLength(13);
       expect(
-        messages.some((message) =>
-          message.includes("`helper()`, which reaches `process.uptime()`"),
+        Array.some(messages, (message) =>
+          String.includes("`helper()`, which reaches `process.uptime()`")(message),
         ),
       ).toBe(true);
-      expect(messages.some((message) => message.includes("`crypto.randomBytes()`"))).toBe(true);
+      expect(
+        Array.some(messages, (message) => String.includes("`crypto.randomBytes()`")(message)),
+      ).toBe(true);
     });
 
     test("reports a helper on a cycle wherever it is called, once the cycle's other branch proves it impure", () => {
@@ -549,7 +572,9 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(2);
-      expect(messages.some((message) => message.includes("`b()`, which reaches"))).toBe(true);
+      expect(
+        Array.some(messages, (message) => String.includes("`b()`, which reaches")(message)),
+      ).toBe(true);
     });
 
     test("allows an ambient driver, dated constants, pure helpers, computed keys, and an unrelated oracleProperty", () => {
@@ -606,7 +631,9 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(7);
-      expect(messages.every((message) => message.includes("ORACLE_SEED"))).toBe(true);
+      expect(Array.every(messages, (message) => String.includes("ORACLE_SEED")(message))).toBe(
+        true,
+      );
     });
 
     test("follows destructured and global replay variables, namespaces, aliases, and seeds held in locals", () => {
@@ -805,7 +832,7 @@ describe("oracle Oxlint plugin", () => {
       { name: "@acme/testing", dir: "packages/testing", kind: "platform" },
     ];
 
-    const NON_E2E = WORKSPACES.filter((workspace) => workspace.name !== "@example/e2e");
+    const NON_E2E = Array.filter(WORKSPACES, (workspace) => workspace.name !== "@example/e2e");
 
     const repo = (): Placed =>
       placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"]);
@@ -1016,13 +1043,17 @@ describe("oracle Oxlint plugin", () => {
         const file = `${workspace.dir}/src/World.TestKit.TSX`;
         const messages = check(file, registering);
         expect(messages, file).toHaveLength(5);
-        expect(messages.map((message) => message.slice(0, message.indexOf("`", 1) + 1))).toEqual([
-          "`it`",
-          "`describe.skip`",
-          "`test.each`",
-          "`it.effect`",
-          "`oracleProperty`",
-        ]);
+        expect(
+          Array.map(messages, (message) =>
+            String.slice(
+              0,
+              String.indexOf("`")(String.slice(1)(message)).pipe(
+                Option.map((index) => index + 2),
+                Option.getOrElse(() => 0),
+              ),
+            )(message),
+          ),
+        ).toEqual(["`it`", "`describe.skip`", "`test.each`", "`it.effect`", "`oracleProperty`"]);
         expect(messages[0], file).toContain("testkit");
         expect(messages[0], file).toContain(EXPLAIN);
       }
@@ -1030,10 +1061,11 @@ describe("oracle Oxlint plugin", () => {
 
     test("a production file outside tooling and test-harness workspaces holds no test code", () => {
       const check = repo();
-      const checked = NON_E2E.filter(
+      const checked = Array.filter(
+        NON_E2E,
         (workspace) => workspace.kind !== "tooling" && workspace.name !== "@acme/testing",
       );
-      expect(checked.map((workspace) => workspace.kind)).toEqual([
+      expect(Array.map(checked, (workspace) => workspace.kind)).toEqual([
         "ui",
         "ui",
         "service",
@@ -1043,19 +1075,19 @@ describe("oracle Oxlint plugin", () => {
         "shared",
       ]);
       for (const workspace of checked) {
-        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+        for (const [name, source] of Record.toEntries(HIDDEN_TESTS)) {
           const file = `${workspace.dir}/${name}`;
           const messages = check(file, source);
           expect(messages, file).toHaveLength(1);
           expect(messages[0], file).toContain(`${file} is production code`);
           expect(messages[0], file).toContain(`\`kind: "${workspace.kind}"\``);
         }
-        for (const [name, source] of Object.entries(HELPERS)) {
+        for (const [name, source] of Record.toEntries(HELPERS)) {
           expect(check(`${workspace.dir}/${name}`, source), `${workspace.dir}/${name}`).toEqual([]);
         }
       }
       for (const dir of ["tooling/ci", "tooling/e2e", "packages/testing"]) {
-        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+        for (const [name, source] of Record.toEntries(HIDDEN_TESTS)) {
           expect(check(`${dir}/${name}`, source), `${dir}/${name}`).toEqual([]);
         }
       }
@@ -1113,31 +1145,36 @@ describe("oracle Oxlint plugin", () => {
       expect(ORACLE_RULES["oracle/law-readability"]).toBe("error");
       expect(
         readability(
-          [
-            "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
-            "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
-            'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
-            "Callers get read access. Buyers get released tickets. Sellers get named errors.",
-            "",
-            "* A star bullet stands on its own line",
-            "* So two star bullets never merge into one long sentence",
-            "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
-            "- A buyer pays in rUSD. The seller signs with ed25519.",
-            `- ${"word ".repeat(19)}end.`,
-          ].join("\n"),
+          Array.join(
+            [
+              "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
+              "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
+              'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
+              "Callers get read access. Buyers get released tickets. Sellers get named errors.",
+              "",
+              "* A star bullet stands on its own line",
+              "* So two star bullets never merge into one long sentence",
+              "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
+              "- A buyer pays in rUSD. The seller signs with ed25519.",
+              `- ${String.repeat(19)("word ")}end.`,
+            ],
+            "\n",
+          ),
         ),
       ).toEqual([]);
     });
 
     test("counts words per sentence and per line, without the bullet mark, against maxWords, including wrapped lines", () => {
-      const twentyOne = `${"word ".repeat(20)}end.`;
+      const twentyOne = `${String.repeat(20)("word ")}end.`;
       expect(readability(`A refund pays once. ${twentyOne}\n- ${twentyOne}`)).toEqual([
         expect.stringContaining("has 21 words, over the 20-word limit"),
         expect.stringContaining("has 21 words, over the 20-word limit"),
       ]);
-      expect(readability(`${"word ".repeat(10).trim()}\n${"word ".repeat(10)}end.`)).toEqual([
-        expect.stringContaining("has 21 words, over the 20-word limit"),
-      ]);
+      expect(
+        readability(
+          `${String.trim(String.repeat(10)("word "))}\n${String.repeat(10)("word ")}end.`,
+        ),
+      ).toEqual([expect.stringContaining("has 21 words, over the 20-word limit")]);
       expect(readability("- One two three.\n- One two three four.", [{ maxWords: 3 }])).toEqual([
         expect.stringContaining('"One two three four." has 4 words, over the 3-word limit'),
       ]);
@@ -1203,7 +1240,8 @@ describe("oracle Oxlint plugin", () => {
           lines(
             'import { oracleProperty } from "@stacbuild/starship/oracle";',
             'import { IMPORTED_LAW, IMPORTED_LIMITS, IMPORTED_SPEC, IMPORTED_STATEMENT } from "./shared.testkit.ts";',
-            String.raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
+            globalThis.String
+              .raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
             "oracleProperty({ id: 'const', law: { statement: RULES } });",
             "oracleProperty({ id: 'imported-law', law: IMPORTED_LAW });",
             "oracleProperty({ id: 'imported-statement', law: { statement: IMPORTED_STATEMENT } });",

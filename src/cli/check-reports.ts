@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import type { ContextReport, ProseReport } from "../context/index.ts";
 import { checkContext, checkProse } from "../context/index.ts";
 import type { StarshipConfig } from "../core/index.ts";
@@ -69,14 +70,18 @@ export const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] }
 const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "prose", "deadcode", "e2e"];
 
 function normalizeRepoPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  return String.replace(
+    /\/+$/,
+    "",
+  )(String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(path)));
 }
 
 function waives(entry: Sunset, finding: DagFinding): boolean {
   const edge = finding.edge;
   return (
     edge !== undefined &&
-    (entry.waiveDagEdges ?? []).some(
+    Array.some(
+      entry.waiveDagEdges ?? [],
       (waiver) =>
         normalizeRepoPath(waiver.manifest) === finding.file &&
         waiver.dependency === edge.to &&
@@ -85,33 +90,43 @@ function waives(entry: Sunset, finding: DagFinding): boolean {
   );
 }
 
-export function judgeDagFindings(
-  findings: ReadonlyArray<DagFinding>,
-  sunsets: SunsetsReport,
-): ReadonlyArray<DagVerdict> {
-  const active = new Set(activeSunsets(sunsets).map((entry) => entry.id));
-  return findings.map((finding) => {
-    const matching = sunsets.entries.filter((entry) => waives(entry, finding));
-    const waiver = matching.find((entry) => active.has(entry.id));
-    if (waiver !== undefined) {
-      return { finding, level: "warn", sunset: waiver.id };
-    }
-    const blocked = matching[0];
-    if (blocked === undefined) {
-      return { finding, level: "fail" };
-    }
-    const reason = sunsets.findings.find((item) => item.id === blocked.id && item.level === "fail");
-    return {
-      finding,
-      level: "fail",
-      inactive: { sunset: blocked.id, detail: reason?.detail ?? "not active" },
-    };
-  });
-}
+export const judgeDagFindings: {
+  (sunsets: SunsetsReport): (findings: ReadonlyArray<DagFinding>) => ReadonlyArray<DagVerdict>;
+  (findings: ReadonlyArray<DagFinding>, sunsets: SunsetsReport): ReadonlyArray<DagVerdict>;
+} = Function.dual(
+  2,
+  (findings: ReadonlyArray<DagFinding>, sunsets: SunsetsReport): ReadonlyArray<DagVerdict> => {
+    const active = new Set(Array.map(activeSunsets(sunsets), (entry) => entry.id));
+    return Array.map(findings, (finding) => {
+      const matching = Array.filter(sunsets.entries, (entry) => waives(entry, finding));
+      const waiver = Option.getOrUndefined(
+        Array.findFirst(matching, (entry) => active.has(entry.id)),
+      );
+      if (waiver !== undefined) {
+        return { finding, level: "warn", sunset: waiver.id };
+      }
+      const blocked = matching[0];
+      if (blocked === undefined) {
+        return { finding, level: "fail" };
+      }
+      const reason = Option.getOrUndefined(
+        Array.findFirst(
+          sunsets.findings,
+          (item) => item.id === blocked.id && item.level === "fail",
+        ),
+      );
+      return {
+        finding,
+        level: "fail",
+        inactive: { sunset: blocked.id, detail: reason?.detail ?? "not active" },
+      };
+    });
+  },
+);
 
 function deadCodeWaivers(sunsets: SunsetEvaluation | undefined): ReadonlyArray<DeadCodeWaiver> {
-  return (sunsets?.active ?? []).flatMap((entry) =>
-    (entry.waiveLint ?? []).map((waiver) => ({
+  return Array.flatMap(sunsets?.active ?? [], (entry) =>
+    Array.map(entry.waiveLint ?? [], (waiver) => ({
       path: normalizeRepoPath(waiver.path),
       rule: waiver.rule,
       sunset: entry.id,
@@ -120,13 +135,16 @@ function deadCodeWaivers(sunsets: SunsetEvaluation | undefined): ReadonlyArray<D
 }
 
 export function lockWorkspaces(root: string): ReadonlyArray<LockWorkspace> {
-  return discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir }));
+  return Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir }));
 }
 
-export function checkLockOf(root: string, config: StarshipConfig): OracleLockCheck | undefined {
+export const checkLockOf: {
+  (config: StarshipConfig): (root: string) => OracleLockCheck | undefined;
+  (root: string, config: StarshipConfig): OracleLockCheck | undefined;
+} = Function.dual(2, (root: string, config: StarshipConfig): OracleLockCheck | undefined => {
   const lock = oracleLockOf(config);
   return lock === undefined ? undefined : checkOracleLock(root, lockWorkspaces(root), lock);
-}
+});
 
 export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep> {
   const plan = checkPlan(config);
@@ -146,7 +164,7 @@ export function enabledCheckSteps(config: StarshipConfig): ReadonlySet<CheckStep
     ["ownership", declaresOracle(config)],
     ["oracle", declaresOracle(config)],
   ];
-  return new Set(gates.flatMap(([step, enabled]) => (enabled ? [step] : [])));
+  return new Set(Array.flatMap(gates, ([step, enabled]) => (enabled ? [step] : [])));
 }
 
 type MutableSunsetsOptions = {
@@ -167,64 +185,84 @@ function sunsetOptions(file: string, options: StepReportOptions): CheckSunsetsOp
   return sunsetsOptions;
 }
 
-export function collectStepReports(
-  root: string,
-  config: StarshipConfig,
-  steps: ReadonlySet<CheckStep>,
-  options: StepReportOptions,
-): StepReports {
-  const plan = checkPlan(config);
-  const enabled = enabledCheckSteps(config);
-  const runs = (step: CheckStep): boolean => steps.has(step) && enabled.has(step);
-  const sunsets =
-    (runs("ledgers") || runs("dag") || runs("deadcode")) && plan.sunsets !== undefined
-      ? { file: plan.sunsets, report: checkSunsets(root, sunsetOptions(plan.sunsets, options)) }
-      : undefined;
-  const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
-  const files = FILE_STEPS.some(runs) ? listRepoFiles(root) : [];
-  return {
-    sunsetsFile: sunsets?.file ?? DEFAULT_SUNSETS_FILE,
-    ledgers: runs("ledgers")
-      ? {
-          sunsets,
-          papercuts:
-            plan.papercuts === undefined
-              ? undefined
-              : {
-                  file: plan.papercuts,
-                  report: checkPapercuts(root, { today: options.today, file: plan.papercuts }),
-                },
-        }
-      : undefined,
-    dag:
-      runs("dag") && dag !== undefined
-        ? { report: dag, verdicts: judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS) }
+export const collectStepReports: {
+  (
+    config: StarshipConfig,
+    steps: ReadonlySet<CheckStep>,
+    options: StepReportOptions,
+  ): (root: string) => StepReports;
+  (
+    root: string,
+    config: StarshipConfig,
+    steps: ReadonlySet<CheckStep>,
+    options: StepReportOptions,
+  ): StepReports;
+} = Function.dual(
+  4,
+  (
+    root: string,
+    config: StarshipConfig,
+    steps: ReadonlySet<CheckStep>,
+    options: StepReportOptions,
+  ): StepReports => {
+    const plan = checkPlan(config);
+    const enabled = enabledCheckSteps(config);
+    const runs = (step: CheckStep): boolean => steps.has(step) && enabled.has(step);
+    const sunsets =
+      (runs("ledgers") || runs("dag") || runs("deadcode")) && plan.sunsets !== undefined
+        ? { file: plan.sunsets, report: checkSunsets(root, sunsetOptions(plan.sunsets, options)) }
+        : undefined;
+    const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
+    const files = Array.some(FILE_STEPS, runs) ? listRepoFiles(root) : [];
+    return {
+      sunsetsFile: sunsets?.file ?? DEFAULT_SUNSETS_FILE,
+      ledgers: runs("ledgers")
+        ? {
+            sunsets,
+            papercuts:
+              plan.papercuts === undefined
+                ? undefined
+                : {
+                    file: plan.papercuts,
+                    report: checkPapercuts(root, { today: options.today, file: plan.papercuts }),
+                  },
+          }
         : undefined,
-    tsconfig: runs("tsconfig") ? checkTsconfigs(root, config, { files }) : undefined,
-    context:
-      runs("context") && plan.context !== undefined && dag !== undefined
-        ? checkContext(root, dag.policy ?? { workspaces: [] }, plan.context)
+      dag:
+        runs("dag") && dag !== undefined
+          ? { report: dag, verdicts: judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS) }
+          : undefined,
+      tsconfig: runs("tsconfig") ? checkTsconfigs(root, config, { files }) : undefined,
+      context:
+        runs("context") && plan.context !== undefined && dag !== undefined
+          ? checkContext(root, dag.policy ?? { workspaces: [] }, plan.context)
+          : undefined,
+      prose: runs("prose") ? checkProse(root, { exclude: plan.prose?.exclude, files }) : undefined,
+      deadcode: runs("deadcode")
+        ? checkDeadCode(root, config, { files, waivers: deadCodeWaivers(sunsets?.report) })
         : undefined,
-    prose: runs("prose") ? checkProse(root, { exclude: plan.prose?.exclude, files }) : undefined,
-    deadcode: runs("deadcode")
-      ? checkDeadCode(root, config, { files, waivers: deadCodeWaivers(sunsets?.report) })
-      : undefined,
-    e2e:
-      runs("e2e") && plan.e2e !== undefined
-        ? checkE2e(root, plan.e2e, compilePolicy(config, lockWorkspaces(root)), files)
-        : undefined,
-    lock: runs("lock") ? checkLockOf(root, config) : undefined,
-  };
-}
+      e2e:
+        runs("e2e") && plan.e2e !== undefined
+          ? checkE2e(root, plan.e2e, compilePolicy(config, lockWorkspaces(root)), files)
+          : undefined,
+      lock: runs("lock") ? checkLockOf(root, config) : undefined,
+    };
+  },
+);
 
-export function collectCheckReports(root: string, options: CollectCheckOptions): CheckReports {
+export const collectCheckReports: {
+  (options: CollectCheckOptions): (root: string) => CheckReports;
+  (root: string, options: CollectCheckOptions): CheckReports;
+} = Function.dual(2, (root: string, options: CollectCheckOptions): CheckReports => {
   const setup = checkSetup(root, options);
   const config = setup.config;
   if (config === undefined) {
     return { setup, enabled: undefined, notEnabled: undefined, steps: undefined };
   }
   const enabled = enabledCheckSteps(config);
-  const notEnabled = (options.explicitOnly ?? []).find((step) => !enabled.has(step));
+  const notEnabled = Option.getOrUndefined(
+    Array.findFirst(options.explicitOnly ?? [], (step) => !enabled.has(step)),
+  );
   return {
     setup,
     enabled,
@@ -234,4 +272,4 @@ export function collectCheckReports(root: string, options: CollectCheckOptions):
         ? undefined
         : collectStepReports(root, config, options.steps, options),
   };
-}
+});

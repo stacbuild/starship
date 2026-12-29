@@ -1,8 +1,14 @@
 import { writeFileSync } from "node:fs";
 import { SQL } from "bun";
-import { Effect } from "effect";
+import { Array, Config, Effect, Record, Schema, String } from "effect";
 import { it } from "../it.ts";
 import { database } from "../postgres/index.ts";
+
+const pgEnvKeys = Array.filter(Record.keys({ ...process.env }), (name) =>
+  String.startsWith("PG")(name),
+);
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.effect("reports its environment and its database", () =>
   Effect.gen(function* () {
@@ -13,10 +19,8 @@ it.effect("reports its environment and its database", () =>
       await sql.close();
       return row?.name;
     });
-    const pg = Object.keys(process.env).filter((name) => name.startsWith("PG"));
-    writeFileSync(
-      process.env.STARSHIP_SAMPLE_OUT ?? "",
-      JSON.stringify({ pg, current, own: db.name }),
-    );
+    const outPath = yield* Config.String("STARSHIP_SAMPLE_OUT").pipe(Config.withDefault(""));
+    const payload = yield* encodeJson({ pg: pgEnvKeys, current, own: db.name });
+    writeFileSync(outPath, payload);
   }),
 );

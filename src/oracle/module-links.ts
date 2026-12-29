@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
@@ -49,10 +50,15 @@ function resolveModule(from: string, specifier: string): string | undefined {
   const base = resolve(dirname(from), specifier);
   const candidates = [
     base,
-    base.replace(EMITTED_EXTENSION, ".$1ts$2"),
-    ...SOURCE_SUFFIXES.map((suffix) => `${base}${suffix}`),
+    String.replace(EMITTED_EXTENSION, ".$1ts$2")(base),
+    ...Array.map(SOURCE_SUFFIXES, (suffix) => `${base}${suffix}`),
   ];
-  const found = candidates.find((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
+  const found = Option.getOrUndefined(
+    Array.findFirst(
+      candidates,
+      (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true,
+    ),
+  );
   return found !== undefined && nearestPackage(found)?.dir === nearestPackage(from)?.dir
     ? found
     : undefined;
@@ -98,9 +104,9 @@ export function patternNames(node: AstNode | null | undefined): ReadonlyArray<st
     case "RestElement":
       return patternNames(node.argument);
     case "ArrayPattern":
-      return (node.elements ?? []).flatMap(patternNames);
+      return Array.flatMap(node.elements ?? [], patternNames);
     case "ObjectPattern":
-      return (node.properties ?? []).flatMap((prop) =>
+      return Array.flatMap(node.properties ?? [], (prop) =>
         prop?.type === "RestElement"
           ? patternNames(prop.argument)
           : patternNames(single(prop?.value)),
@@ -113,9 +119,9 @@ export function patternNames(node: AstNode | null | undefined): ReadonlyArray<st
 function declaredNames(declaration: AstNode): ReadonlyArray<string> {
   const ids =
     declaration.type === "VariableDeclaration"
-      ? (declaration.declarations ?? []).map((declarator) => declarator.id)
+      ? Array.map(declaration.declarations ?? [], (declarator) => declarator.id)
       : [declaration.id];
-  return ids.flatMap(patternNames);
+  return Array.flatMap(ids, patternNames);
 }
 
 function explicitlyExports(statement: AstNode, name: string): boolean {
@@ -135,26 +141,42 @@ function explicitlyExports(statement: AstNode, name: string): boolean {
   if (declaration !== undefined) {
     return declaredNames(declaration).includes(name);
   }
-  return (statement.specifiers ?? []).some(
+  return Array.some(
+    statement.specifiers ?? [],
     (entry) => entry?.exportKind !== "type" && keyName(entry?.exported) === name,
   );
 }
 
-export function importedSite(
-  from: string,
-  name: string,
-  load: LoadProgram,
-  seen: ReadonlySet<string> = new Set(),
-): BindingSite | undefined {
-  const program = load(from);
-  const [head = "", member] = name.split(".");
-  const link = program === undefined ? undefined : importLinks(program).get(head);
-  const imported = link?.imported ?? member;
-  const target = link === undefined ? undefined : resolveModule(from, link.specifier);
-  return target === undefined || imported === undefined
-    ? undefined
-    : exportedSite(target, imported, load, seen);
-}
+export const importedSite: {
+  (
+    name: string,
+    load: LoadProgram,
+    seen?: ReadonlySet<string>,
+  ): (from: string) => BindingSite | undefined;
+  (
+    from: string,
+    name: string,
+    load: LoadProgram,
+    seen?: ReadonlySet<string>,
+  ): BindingSite | undefined;
+} = Function.dual(
+  (args) => args.length >= 3 && typeof args[2] === "function",
+  (
+    from: string,
+    name: string,
+    load: LoadProgram,
+    seen: ReadonlySet<string> = new Set(),
+  ): BindingSite | undefined => {
+    const program = load(from);
+    const [head = "", member] = String.split(name, ".");
+    const link = program === undefined ? undefined : importLinks(program).get(head);
+    const imported = link?.imported ?? member;
+    const target = link === undefined ? undefined : resolveModule(from, link.specifier);
+    return target === undefined || imported === undefined
+      ? undefined
+      : exportedSite(target, imported, load, seen);
+  },
+);
 
 function localSite(
   path: string,
@@ -197,7 +219,9 @@ function statementSite(
   if (declaration !== undefined) {
     return declaredNames(declaration).includes(name) ? site : undefined;
   }
-  const specifier = statement.specifiers?.find((entry) => keyName(entry?.exported) === name);
+  const specifier = Option.getOrUndefined(
+    Array.findFirst(statement.specifiers ?? [], (entry) => keyName(entry?.exported) === name),
+  );
   const local = specifier?.exportKind === "type" ? undefined : keyName(specifier?.local);
   if (local === undefined) {
     return undefined;

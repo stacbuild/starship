@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
 import {
@@ -131,7 +132,7 @@ function isDeclarativeNode(
           (inHttpApiCall && scope.localValues.has(inner.name)))
       );
     case "TemplateLiteral":
-      return (inner.expressions ?? []).every(declarative);
+      return Array.every(inner.expressions ?? [], declarative);
     case "UnaryExpression":
       return (
         (inner.operator === "-" || inner.operator === "+" || inner.operator === "!") &&
@@ -143,11 +144,14 @@ function isDeclarativeNode(
         (isHttpApiNamespaceMember(inner, scope) || declarative(inner.object))
       );
     case "ArrayExpression":
-      return (inner.elements ?? []).every((element) => element === null || declarative(element));
+      return Array.every(
+        inner.elements ?? [],
+        (element) => element === null || declarative(element),
+      );
     case "SpreadElement":
       return declarative(inner.argument);
     case "ObjectExpression":
-      return (inner.properties ?? []).every((prop) => {
+      return Array.every(inner.properties ?? [], (prop) => {
         if (prop === null) {
           return false;
         }
@@ -168,7 +172,7 @@ function isDeclarativeNode(
         unwrap(inner.callee)?.name === "RegExp" &&
         !scope.imported.has("RegExp") &&
         !scope.localBindings.has("RegExp") &&
-        (inner.arguments ?? []).every(declarative)
+        Array.every(inner.arguments ?? [], declarative)
       );
     case "CallExpression": {
       if (inSchemaCall && isPureHelperCall(inner, scope)) {
@@ -177,7 +181,9 @@ function isDeclarativeNode(
       const nextHttpApi = isHttpApiCallee(inner.callee, scope);
       return (
         isSchemaCallee(inner.callee, scope, inSchemaCall, nextHttpApi) &&
-        (inner.arguments ?? []).every((arg) => isDeclarativeNode(arg, scope, true, nextHttpApi))
+        Array.every(inner.arguments ?? [], (arg) =>
+          isDeclarativeNode(arg, scope, true, nextHttpApi),
+        )
       );
     }
     default:
@@ -191,7 +197,7 @@ function isDeclarativeClass(node: AstNode, scope: DeclarativeScope): boolean {
     node.type === "ClassDeclaration" &&
     (node.decorators?.length ?? 0) === 0 &&
     ((isDeclarativeNode(node.superClass, scope, false) &&
-      members.every((member) => isErrorReporterIgnoreMember(member, scope))) ||
+      Array.every(members, (member) => isErrorReporterIgnoreMember(member, scope))) ||
       (members.length === 0 && isAbstractPort(node.superClass, scope)))
   );
 }
@@ -225,7 +231,7 @@ function isSchemaCombinator(
 ): node is AstNode {
   const arrow = unwrap(node);
   const body = unwrap(isAstNode(arrow?.body) ? arrow.body : undefined);
-  const params = (arrow?.params ?? []).map((param) =>
+  const params = Array.map(arrow?.params ?? [], (param) =>
     param?.type === "Identifier" ? param.name : undefined,
   );
   const reserved = (name: string): boolean =>
@@ -236,14 +242,14 @@ function isSchemaCombinator(
     body?.type !== "CallExpression" ||
     unwrap(body.callee)?.type === "CallExpression" ||
     isHttpApiCallee(body.callee, scope) ||
-    !params.every((name) => name !== undefined && !reserved(name))
+    !Array.every(params, (name) => name !== undefined && !reserved(name))
   ) {
     return false;
   }
-  const paramSet = new Set(params.flatMap((name) => name ?? []));
+  const paramSet = new Set(Array.filter(params, (name): name is string => name !== undefined));
   const innerScope: DeclarativeScope = {
     ...scope,
-    declared: new Set([...scope.declared].filter((name) => !paramSet.has(name))),
+    declared: new Set(Array.filter([...scope.declared], (name) => !paramSet.has(name))),
     params: paramSet,
     isCombinator: (name) => !paramSet.has(name) && scope.isCombinator(name),
   };
@@ -267,7 +273,10 @@ const NO_BINDINGS: ModuleBindings = {
   declarativeOnly: false,
 };
 
-export function declarativeBindings(filePath: string, code: string): ReadonlySet<string> {
+export const declarativeBindings: {
+  (code: string): (filePath: string) => ReadonlySet<string>;
+  (filePath: string, code: string): ReadonlySet<string>;
+} = Function.dual(2, (filePath: string, code: string): ReadonlySet<string> => {
   const program = parseProgram(filePath, code);
   if (program === undefined) {
     return NO_BINDINGS.declared;
@@ -276,9 +285,12 @@ export function declarativeBindings(filePath: string, code: string): ReadonlySet
   const read = programLoader();
   const load: LoadProgram = (file) => (file === path ? program : read(file));
   return moduleBindings(path, program, { load, modules: new Map() }).declared;
-}
+});
 
-export function isDeclarativeModule(filePath: string, code: string): boolean {
+export const isDeclarativeModule: {
+  (code: string): (filePath: string) => boolean;
+  (filePath: string, code: string): boolean;
+} = Function.dual(2, (filePath: string, code: string): boolean => {
   const program = parseProgram(filePath, code);
   if (program === undefined) {
     return false;
@@ -287,7 +299,7 @@ export function isDeclarativeModule(filePath: string, code: string): boolean {
   const read = programLoader();
   const load: LoadProgram = (file) => (file === path ? program : read(file));
   return moduleBindings(path, program, { load, modules: new Map() }).declarativeOnly;
-}
+});
 
 function importedCombinator(path: string, name: string, reader: ModuleReader): boolean {
   const site = importedSite(path, name, reader.load);

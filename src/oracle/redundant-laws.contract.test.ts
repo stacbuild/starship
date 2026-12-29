@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ afterEach(() => {
 const IMPORT = 'import { oracleProperty } from "@stacbuild/starship/oracle";';
 
 const law = (id: string, owns: ReadonlyArray<string>): string =>
-  `oracleProperty({ id: ${JSON.stringify(id)}, owns: ${JSON.stringify(owns)}, law: { statement: "For every input, it holds." } });`;
+  `oracleProperty({ id: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(id))}, owns: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(owns))}, law: { statement: "For every input, it holds." } });`;
 
 const JOBS_POLICY = lines(
   "export const STAC_RETRIES = 5;",
@@ -31,7 +32,12 @@ const JOBS_POLICY = lines(
 
 function pkg(files: Readonly<Record<string, string>>): string {
   const dir = scratch.make();
-  writeFiles(dir, { "package.json": JSON.stringify({ name: "@acme/worker" }), ...files });
+  writeFiles(dir, {
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/worker" }),
+    ),
+    ...files,
+  });
   return dir;
 }
 
@@ -64,7 +70,10 @@ function findings(
 }
 
 function flaggedLaws(dir: string, oracleFile: string): ReadonlyArray<string> {
-  return findings(dir, oracleFile).map((message) => /^Law "([^"]+)"/.exec(message)?.[1] ?? "");
+  return Array.map(
+    findings(dir, oracleFile),
+    (message) => /^Law "([^"]+)"/.exec(message)?.[1] ?? "",
+  );
 }
 
 describe("oracle/no-redundant-callee-law", () => {
@@ -80,7 +89,9 @@ describe("oracle/no-redundant-callee-law", () => {
       ),
     );
     expect(
-      program === undefined ? [] : lawOwnsInProgram(program).map(({ id, owns }) => [id, owns]),
+      program === undefined
+        ? []
+        : Array.map(lawOwnsInProgram(program), ({ id, owns }) => [id, owns]),
     ).toEqual([
       ["a", ["src/a.ts#a", "src/b.ts#b"]],
       ["b", []],
@@ -116,7 +127,9 @@ describe("oracle/no-redundant-callee-law", () => {
         IMPORT,
         law("retry-delay", ["src/jobs-policy.ts#retryDelaySeconds"]),
       ),
-      "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
+      "nested/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/nested" }),
+      ),
       "nested/src/other.oracle.test.ts": lines(
         IMPORT,
         law("nested-settle", ["../src/jobs-policy.ts#settle"]),
@@ -297,7 +310,9 @@ describe("oracle/no-redundant-callee-law", () => {
         'import { ping } from "./ping.ts";',
         "export const pong = (n: number): number => (n === 0 ? 1 : ping(n - 1));",
       ),
-      "nested/package.json": JSON.stringify({ name: "@acme/nested" }),
+      "nested/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/nested" }),
+      ),
       "nested/src/host.ts": lines(
         'import { readsTicketFairy } from "../../src/jobs-policy.ts";',
         "export const host = (n: number) => readsTicketFairy(n);",
@@ -311,7 +326,11 @@ describe("oracle/no-redundant-callee-law", () => {
         law("pong", ["src/pong.ts#pong"]),
         law("missing", ["src/missing.ts#gone"]),
       ),
-      "partial/package.json": JSON.stringify({ name: "@acme/partial" }),
+      "partial/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@acme/partial",
+        }),
+      ),
       "partial/src/jobs-policy.ts": JOBS_POLICY,
       "partial/src/laws.oracle.test.ts": lines(
         IMPORT,
@@ -446,11 +465,14 @@ type SprawlLaw = {
 };
 
 const sized = (id: string, { owns, length, driver }: SprawlLaw): string =>
-  `oracleProperty({ id: "${id}", owns: ${JSON.stringify(owns)}, ${driver === undefined ? "" : `driver: ${driver}, `}law: { statement: "${"s".repeat(length)}" } });`;
+  `oracleProperty({ id: "${id}", owns: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(owns))}, ${driver === undefined ? "" : `driver: ${driver}, `}law: { statement: "${String.repeat(length)("s")}" } });`;
 
 const moduleOf = (count: number): string =>
   lines(
-    ...Array.from({ length: count }, (_, index) => `export const f${index} = () => ${index};\n`),
+    ...globalThis.Array.from(
+      { length: count },
+      (_, index) => `export const f${index} = () => ${index};\n`,
+    ),
   );
 
 const tokenLaws = (count: number, second: number): string =>
@@ -480,9 +502,12 @@ const folded = (
   file: string,
   options?: ReadonlyArray<unknown>,
 ): ReadonlyArray<string> =>
-  sprawl(dir, file, options)
-    .map((message) => /Fold "([^"]+)" into "([^"]+)"/.exec(message))
-    .map((match) => `${match?.[1] ?? ""} into ${match?.[2] ?? ""}`);
+  Array.map(
+    Array.map(sprawl(dir, file, options), (message) =>
+      /Fold "([^"]+)" into "([^"]+)"/.exec(message),
+    ),
+    (match) => `${match?.[1] ?? ""} into ${match?.[2] ?? ""}`,
+  );
 
 const harness = (sizes: ReadonlyArray<number>, driver = "drive"): string =>
   pkg({
@@ -491,7 +516,7 @@ const harness = (sizes: ReadonlyArray<number>, driver = "drive"): string =>
     "src/laws.oracle.test.ts": lines(
       IMPORT,
       "const drive = async () => undefined;",
-      ...sizes.map((length, index) =>
+      ...Array.map(sizes, (length, index) =>
         sized(`law-${index}`, {
           owns: index % 2 === 0 ? ["src/a.ts", "src/b.ts#f1"] : ["./src/b.ts#f1", "src/a.ts"],
           length,

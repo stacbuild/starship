@@ -1,15 +1,16 @@
+import { Array, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RemoteCache } from "./remote-cache.ts";
 import { remoteCache } from "./remote-cache.ts";
 import { remoteEnv, startRemoteCache } from "./remote-cache.testkit.ts";
 
-const KEY = "a".repeat(64);
+const KEY = String.repeat(64)("a");
 const BYTES = new TextEncoder().encode("a result");
 
 const servers: Array<ReturnType<typeof startRemoteCache>> = [];
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map(({ stop }) => stop()));
+  await Promise.all(Array.map(servers.splice(0), ({ stop }) => stop()));
 });
 
 const serve = (failure?: number): ReturnType<typeof startRemoteCache> => {

@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Schema } from "effect";
+import { Array, Option, Order, Result, Schema, String } from "effect";
 import type { RepoSignals, RungId, RungObjectiveInput, RungStates } from "./ladder.ts";
 import type {
   FindingCluster,
@@ -23,21 +23,24 @@ import { Starship } from "./starship.ts";
 import type { StarshipConfig } from "./starship.ts";
 
 const ORDER_LAW = {
-  statement: [
-    "The next command picks the first that applies:",
-    "- The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.",
-    "- A person's approval, when the oracle lock differs.",
-    "- The top cluster, or a person's decision without a safe or care fix.",
-    "- The next rung, else done.",
-    "Clusters rank by layer, fix class, kind, most findings, rule id, then key.",
-    "- Layers: inputs, architecture, static, specs, context.",
-    "- Fix classes: blocking, structural, local, cosmetic.",
-    "- Kinds: shared, platform, domain or vendor, service or ui, tooling, none.",
-    "Every rule has a layer and a fix class.",
-    "A cluster groups findings by rule and group.",
-    "It keeps 10 samples and 5 files, most findings then path, and counts the rest.",
-    "Only valid output survives a JSON round trip.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The next command picks the first that applies:",
+      "- The setup fix that blocks most: all, lint, oracle, none. Ties keep input order.",
+      "- A person's approval, when the oracle lock differs.",
+      "- The top cluster, or a person's decision without a safe or care fix.",
+      "- The next rung, else done.",
+      "Clusters rank by layer, fix class, kind, most findings, rule id, then key.",
+      "- Layers: inputs, architecture, static, specs, context.",
+      "- Fix classes: blocking, structural, local, cosmetic.",
+      "- Kinds: shared, platform, domain or vendor, service or ui, tooling, none.",
+      "Every rule has a layer and a fix class.",
+      "A cluster groups findings by rule and group.",
+      "It keeps 10 samples and 5 files, most findings then path, and counts the rest.",
+      "Only valid output survives a JSON round trip.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules; starship#48, items 3 to 5 (service and ui kinds and the thin-shell rules).",
   limits:
@@ -58,7 +61,9 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
 type Draft<T> = { -readonly [Key in keyof T]: T[Key] };
 
@@ -86,7 +91,8 @@ const pick = <A>(items: ReadonlyArray<A>, index: number): A => {
   return item;
 };
 
-const range = (count: number): ReadonlyArray<number> => Array.from({ length: count }, (_, i) => i);
+const range = (count: number): ReadonlyArray<number> =>
+  globalThis.Array.from({ length: count }, (_, i) => i);
 
 const LAYERS: ReadonlyArray<PyramidLayer> = [
   "inputs",
@@ -211,8 +217,8 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
 type RuleClassView = { readonly layer: PyramidLayer; readonly fixClass: FixClass };
 
 const LISTED_CLASSES: ReadonlyMap<string, RuleClassView> = new Map(
-  CLASS_TABLE.flatMap(([layer, fixClass, ids]) =>
-    ids.map((id): readonly [string, RuleClassView] => [id, { layer, fixClass }]),
+  Array.flatMap(CLASS_TABLE, ([layer, fixClass, ids]) =>
+    Array.map(ids, (id): readonly [string, RuleClassView] => [id, { layer, fixClass }]),
   ),
 );
 
@@ -232,7 +238,7 @@ const classOf = (rule: string, custom: ReadonlyArray<string>): RuleClassView =>
   LISTED_CLASSES.get(rule) ??
   (custom.includes(rule)
     ? { layer: "architecture", fixClass: "structural" }
-    : { layer: rule.startsWith("oracle/") ? "specs" : "static", fixClass: "local" });
+    : { layer: String.startsWith("oracle/")(rule) ? "specs" : "static", fixClass: "local" });
 
 const FINDING_RULES: ReadonlyArray<string> = [
   "starship/ledger-schema",
@@ -410,30 +416,30 @@ const findingOf = (plan: FindingPlan): NextFinding => {
 };
 
 const resolveOrder = (history: OrderHistory): OrderPlan => ({
-  setup: history.setup.map(setupOf),
+  setup: Array.map(history.setup, setupOf),
   lock:
     history.lock === null
       ? undefined
       : {
           file: "oracles.lock",
           laws: {
-            added: range(history.lock.added).map((i) => `added-law-${i}`),
-            changed: range(history.lock.changed).map((i) => `changed-law-${i}`),
-            removed: range(history.lock.removed).map((i) => `removed-law-${i}`),
+            added: Array.map(range(history.lock.added), (i) => `added-law-${i}`),
+            changed: Array.map(range(history.lock.changed), (i) => `changed-law-${i}`),
+            removed: Array.map(range(history.lock.removed), (i) => `removed-law-${i}`),
           },
         },
-  findings: history.findings.map(findingOf),
-  custom: CUSTOM_IDS.filter((_, index) => history.custom[index] === true),
+  findings: Array.map(history.findings, findingOf),
+  custom: Array.filter(CUSTOM_IDS, (_, index) => history.custom[index] === true),
   ways: new Map(
-    FINDING_RULES.map((rule, index): readonly [string, ReadonlyArray<FixWay>] => [
+    Array.map(FINDING_RULES, (rule, index): readonly [string, ReadonlyArray<FixWay>] => [
       rule,
-      (history.ways[index] ?? []).map((safety, n) => ({
+      Array.map(history.ways[index] ?? [], (safety, n) => ({
         safety: pick(SAFETIES, safety),
         text: `${rule} way ${n}`,
       })),
     ]),
   ),
-  guarded: FINDING_RULES.filter((_, index) => history.guarded[index] === true),
+  guarded: Array.filter(FINDING_RULES, (_, index) => history.guarded[index] === true),
   rung: history.rung === 0 ? undefined : pick(RUNG_INPUTS, history.rung - 1),
 });
 
@@ -447,16 +453,25 @@ const byCountThenPath = (
 ): number => (a.findings === b.findings ? (a.file < b.file ? -1 : 1) : b.findings - a.findings);
 
 const modelCluster = (plan: OrderPlan, key: string): FindingCluster => {
-  const members = plan.findings.filter((finding) => keyOf(finding) === key);
+  const members = Array.filter(plan.findings, (finding) => keyOf(finding) === key);
   const first = pick(members, 0);
-  const files = [
-    ...new Set(members.flatMap(({ sample }) => (sample.file === undefined ? [] : [sample.file]))),
-  ]
-    .map((file) => ({
-      file,
-      findings: members.filter(({ sample }) => sample.file === file).length,
-    }))
-    .toSorted(byCountThenPath);
+  const files = Array.sort(
+    Array.map(
+      [
+        ...new Set(
+          Array.flatMap(members, ({ sample }) => (sample.file === undefined ? [] : [sample.file])),
+        ),
+      ],
+      (file) => ({
+        file,
+        findings: Array.filter(members, ({ sample }) => sample.file === file).length,
+      }),
+    ),
+    Order.make<{ readonly file: string; readonly findings: number }>((left, right) => {
+      const diff = byCountThenPath(left, right);
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
   return {
     key,
     step: first.step,
@@ -465,7 +480,7 @@ const modelCluster = (plan: OrderPlan, key: string): FindingCluster => {
     scope: files.length === 1 ? { ...first.scope, file: pick(files, 0).file } : first.scope,
     findings: members.length,
     files: files.slice(0, 5),
-    samples: members.slice(0, 10).map(({ sample }) => sample),
+    samples: Array.map(members.slice(0, 10), ({ sample }) => sample),
     omitted: { files: Math.max(0, files.length - 5), samples: Math.max(0, members.length - 10) },
   };
 };
@@ -475,14 +490,20 @@ type RankTuple = readonly [number, number, number, number, string, string];
 const tupleOf = (cluster: FindingCluster): RankTuple => [
   LAYERS.indexOf(cluster.layer),
   CLASSES.indexOf(cluster.fixClass),
-  KIND_TIERS.findIndex((tier) => tier.includes(cluster.scope.kind)),
+  Option.getOrElse(
+    Array.findFirstIndex(KIND_TIERS, (tier) => tier.includes(cluster.scope.kind)),
+    () => -1,
+  ),
   -cluster.findings,
   cluster.rule,
   cluster.key,
 ];
 
 const firstDifference = (a: RankTuple, b: RankTuple): number =>
-  a.findIndex((value, index) => value !== b[index]);
+  Option.getOrElse(
+    Array.findFirstIndex(a, (value, index) => value !== b[index]),
+    () => -1,
+  );
 
 const compareTuples = (a: RankTuple, b: RankTuple): number => {
   const index = firstDifference(a, b);
@@ -493,7 +514,7 @@ const compareTuples = (a: RankTuple, b: RankTuple): number => {
 
 const verifyModel = (cluster: FindingCluster): string =>
   cluster.step === "lint"
-    ? ["starship", "lint", ...cluster.files.map(({ file }) => file)].join(" ")
+    ? Array.join(["starship", "lint", ...Array.map(cluster.files, ({ file }) => file)], " ")
     : cluster.step === "oracle"
       ? cluster.scope.workspace === undefined
         ? "starship oracle"
@@ -520,7 +541,9 @@ const lockChoice = ({ file, laws }: LockGateInput): Choice => ({
 type ClusterObjective = Extract<Objective, { readonly _tag: "Cluster" }>;
 
 const clusterChoice = (cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Choice => {
-  const fix = ways.find(({ safety }) => safety === "safe" || safety === "care");
+  const fix = Option.getOrUndefined(
+    Array.findFirst(ways, ({ safety }) => safety === "safe" || safety === "care"),
+  );
   const objective: Draft<ClusterObjective> = {
     _tag: "Cluster",
     step: cluster.step,
@@ -548,10 +571,13 @@ const clusterChoice = (cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Ch
           _tag: "HumanGate",
           gate: "person-only",
           detail: `${cluster.rule} has ${cluster.findings} finding(s) that only a person can fix`,
-          ask: ways.map(({ text }) => text).join(" "),
+          ask: Array.join(
+            Array.map(ways, ({ text }) => text),
+            " ",
+          ),
           never: [`disable ${cluster.rule}`, `waive ${cluster.rule} without its owner`],
           rule: cluster.rule,
-          files: cluster.files.map(({ file }) => file),
+          files: Array.map(cluster.files, ({ file }) => file),
           resume: "starship next",
         },
       }
@@ -562,7 +588,13 @@ const withGuard = (plan: OrderPlan, cluster: FindingCluster): FindingCluster =>
   plan.guarded.includes(cluster.rule) ? { ...cluster, guard: guardOf(cluster.rule) } : cluster;
 
 const modelChoice = (plan: OrderPlan, ranked: ReadonlyArray<FindingCluster>): Choice => {
-  const [setup] = plan.setup.toSorted((a, b) => BLOCK_RANK[a.blocks] - BLOCK_RANK[b.blocks]);
+  const [setup] = Array.sort(
+    plan.setup,
+    Order.make<SetupCandidate>((left, right) => {
+      const diff = BLOCK_RANK[left.blocks] - BLOCK_RANK[right.blocks];
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
   const [top] = ranked;
   return setup !== undefined
     ? {
@@ -600,7 +632,8 @@ const ERROR_OUTPUT: NextError = {
 
 const roundTrip = ({ NextOutput }: Objectives, output: NextReport | NextError): NextOutput => {
   const json = Schema.fromJsonString(NextOutput);
-  return Schema.decodeSync(json)(Schema.encodeSync(json)(output));
+  const encoded = Result.getOrThrow(Schema.encodeResult(json)(output));
+  return Result.getOrThrow(Schema.decodeResult(json)(encoded));
 };
 
 const RUNG_REPORT = reportOf({ _tag: "Rung", ...pick(RUNG_INPUTS, 0) });
@@ -626,9 +659,16 @@ const MALFORMED: ReadonlyArray<
 ];
 
 const acceptedMalformed = ({ NextOutput }: Objectives): ReadonlyArray<string> => {
-  const decode = Schema.decodeSync(Schema.fromJsonString(NextOutput));
-  return MALFORMED.flatMap(([part, output, valid, wrong]) =>
-    attempt(() => decode(JSON.stringify(output).replace(valid, wrong))) === THREW ? [] : [part],
+  const codec = Schema.fromJsonString(NextOutput);
+  const decode = Schema.decodeResult(codec);
+  const encode = Schema.encodeResult(codec);
+  return Array.flatMap(MALFORMED, ([part, output, valid, wrong]) =>
+    attempt(() => {
+      const encoded = Result.getOrThrow(encode(output));
+      return Result.getOrThrow(decode(String.replace(valid, wrong)(encoded)));
+    }) === THREW
+      ? []
+      : [part],
   );
 };
 
@@ -641,16 +681,24 @@ type OrderExpected = {
 };
 
 const modelOrder = (plan: OrderPlan): OrderExpected => {
-  const clusters = [...new Set(plan.findings.map(keyOf))].map((key) => modelCluster(plan, key));
-  const ranked = clusters.toSorted((a, b) => compareTuples(tupleOf(a), tupleOf(b)));
+  const clusters = Array.map([...new Set(Array.map(plan.findings, keyOf))], (key) =>
+    modelCluster(plan, key),
+  );
+  const ranked = Array.sort(
+    clusters,
+    Order.make<FindingCluster>((left, right) => {
+      const diff = compareTuples(tupleOf(left), tupleOf(right));
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
   const choice = modelChoice(plan, ranked);
   return {
-    classes: CLASSIFIED.map((id): readonly [string, RuleClassView] => [
+    classes: Array.map(CLASSIFIED, (id): readonly [string, RuleClassView] => [
       id,
       classOf(id, plan.custom),
     ]),
     clusters,
-    ranked: ranked.map(({ key }) => key),
+    ranked: Array.map(ranked, ({ key }) => key),
     choice,
     report: reportOf(choice.objective),
   };
@@ -690,7 +738,9 @@ const STAGE_STATES: Readonly<Record<Stage, string>> = {
 };
 
 const verifyStates = (expected: OrderExpected): ReadonlyArray<string> => {
-  const top = expected.clusters.find(({ key }) => key === expected.ranked[0]);
+  const top = Option.getOrUndefined(
+    Array.findFirst(expected.clusters, ({ key }) => key === expected.ranked[0]),
+  );
   return expected.choice.stage !== "cluster" || top === undefined
     ? []
     : top.step === "lint"
@@ -701,21 +751,26 @@ const verifyStates = (expected: OrderExpected): ReadonlyArray<string> => {
 };
 
 const orderStates = (plan: OrderPlan, expected: OrderExpected): ReadonlyArray<string> => {
-  const ranked = expected.ranked.flatMap((key) =>
-    expected.clusters.filter((cluster) => cluster.key === key),
+  const ranked = Array.flatMap(expected.ranked, (key) =>
+    Array.filter(expected.clusters, (cluster) => cluster.key === key),
   );
   return [
     STAGE_STATES[expected.choice.stage],
     ...(expected.choice.stage === "setup" &&
-    plan.setup.some(({ blocks }) => BLOCK_RANK[blocks] < BLOCK_RANK[pick(plan.setup, 0).blocks])
+    Array.some(
+      plan.setup,
+      ({ blocks }) => BLOCK_RANK[blocks] < BLOCK_RANK[pick(plan.setup, 0).blocks],
+    )
       ? [S_SETUP_BLOCKS]
       : []),
-    ...(expected.clusters.some(({ omitted }) => omitted.files > 0) ? [S_FILES_CAP] : []),
-    ...(expected.clusters.some(({ omitted }) => omitted.samples > 0) ? [S_SAMPLES_CAP] : []),
-    ...(expected.clusters.some(({ scope }) => scope.file !== undefined) ? [S_SINGLE_FILE] : []),
+    ...(Array.some(expected.clusters, ({ omitted }) => omitted.files > 0) ? [S_FILES_CAP] : []),
+    ...(Array.some(expected.clusters, ({ omitted }) => omitted.samples > 0) ? [S_SAMPLES_CAP] : []),
+    ...(Array.some(expected.clusters, ({ scope }) => scope.file !== undefined)
+      ? [S_SINGLE_FILE]
+      : []),
     ...(plan.custom.length > 0 ? [S_CUSTOM] : []),
     ...verifyStates(expected),
-    ...ranked.slice(1).flatMap((cluster, index) => {
+    ...Array.flatMap(ranked.slice(1), (cluster, index) => {
       const state = RANK_STATES[firstDifference(tupleOf(pick(ranked, index)), tupleOf(cluster))];
       return state === undefined ? [] : [state];
     }),
@@ -778,7 +833,7 @@ const finding = (
 ): FindingPlan => ({ step, rule, group, workspace, kind, file, line: 1, message: 0 });
 
 const repeat = (count: number, make: (index: number) => FindingPlan): ReadonlyArray<FindingPlan> =>
-  range(count).map(make);
+  Array.map(range(count), make);
 
 const NO_KIND = KINDS.length;
 
@@ -792,8 +847,8 @@ const quiet = (
   lock: null,
   findings,
   custom: [false, false, false],
-  ways: FINDING_RULES.map(() => [1]),
-  guarded: FINDING_RULES.map(() => false),
+  ways: Array.map(FINDING_RULES, () => [1]),
+  guarded: Array.map(FINDING_RULES, () => false),
   rung: 0,
   ...overrides,
 });
@@ -817,23 +872,10 @@ const RANK_FINDINGS: ReadonlyArray<FindingPlan> = [
   finding(5, 0, 0, 7),
 ];
 
-const OVERFLOW_FINDINGS: ReadonlyArray<FindingPlan> = [
-  0,
-  1,
-  1,
-  1,
-  2,
-  2,
-  3,
-  3,
-  3,
-  4,
-  5,
-  5,
-  6,
-  6,
-  NO_FILE,
-].map((file, i) => finding(5, 0, 5, file, 9, i % 4));
+const OVERFLOW_FINDINGS: ReadonlyArray<FindingPlan> = Array.map(
+  [0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 5, 5, 6, 6, NO_FILE],
+  (file, i) => finding(5, 0, 5, file, 9, i % 4),
+);
 
 const observeOrder = (
   next: Objectives,
@@ -843,14 +885,19 @@ const observeOrder = (
   observe(
     "classes",
     attempt(() =>
-      CLASSIFIED.map((id): readonly [string, unknown] => [id, next.classifyRule(id, plan.custom)]),
+      Array.map(CLASSIFIED, (id): readonly [string, unknown] => [
+        id,
+        next.classifyRule(id, plan.custom),
+      ]),
     ),
   );
   const clusters = attempt(() => next.clusterFindings(plan.findings, plan.custom));
   observe("clusters", clusters);
   observe(
     "ranked",
-    clusters === THREW ? THREW : attempt(() => next.rankClusters(clusters).map(({ key }) => key)),
+    clusters === THREW
+      ? THREW
+      : attempt(() => Array.map(next.rankClusters(clusters), ({ key }) => key)),
   );
   const objective =
     clusters === THREW
@@ -859,7 +906,7 @@ const observeOrder = (
           next.chooseObjective({
             setup: plan.setup,
             lock: plan.lock,
-            clusters: clusters.map((cluster) =>
+            clusters: Array.map(clusters, (cluster) =>
               plan.guarded.includes(cluster.rule)
                 ? { ...cluster, guard: guardOf(cluster.rule) }
                 : cluster,
@@ -933,12 +980,13 @@ oracleProperty({
         name: "every rank axis decides between neighbors",
         enters: [S_CLUSTER, S_SINGLE_FILE, S_VERIFY_LINT, ...RANK_STATES],
         build: (): OrderHistory =>
-          quiet(RANK_FINDINGS, { guarded: FINDING_RULES.map((_, index) => index === 1) }),
+          quiet(RANK_FINDINGS, { guarded: Array.map(FINDING_RULES, (_, index) => index === 1) }),
       },
       {
         name: "an overflowing cluster keeps five files and ten samples",
         enters: [S_CLUSTER, S_FILES_CAP, S_SAMPLES_CAP, S_VERIFY_LINT],
-        build: (): OrderHistory => quiet(OVERFLOW_FINDINGS, { ways: FINDING_RULES.map(() => []) }),
+        build: (): OrderHistory =>
+          quiet(OVERFLOW_FINDINGS, { ways: Array.map(FINDING_RULES, () => []) }),
       },
       {
         name: "a custom rule whose every way needs a person becomes a human gate",
@@ -946,7 +994,7 @@ oracleProperty({
         build: (): OrderHistory =>
           quiet([finding(6, 0, 4, 0), finding(6, 0, 4, 0), finding(4, 0, 0, 1)], {
             custom: [true, false, true],
-            ways: FINDING_RULES.map((_, index) => (index === 6 ? [2, 2] : [2, 0])),
+            ways: Array.map(FINDING_RULES, (_, index) => (index === 6 ? [2, 2] : [2, 0])),
           }),
       },
       {
@@ -959,10 +1007,10 @@ oracleProperty({
         enters: [S_CLUSTER, S_VERIFY_PACKAGE],
         build: (): OrderHistory =>
           quiet([finding(8, 1, 2, NO_FILE, 10, FINDING_WORKSPACES.length)], {
-            ways: FINDING_RULES.map(() => [2, 1, 0]),
+            ways: Array.map(FINDING_RULES, () => [2, 1, 0]),
           }),
       },
-      ...RUNG_INPUTS.map((_, index) => ({
+      ...Array.map(RUNG_INPUTS, (_, index) => ({
         name: `with nothing left to fix, rung input ${index + 1} is the objective`,
         enters: [S_RUNG],
         build: (): OrderHistory => quiet([], { rung: index + 1 }),
@@ -1025,7 +1073,7 @@ oracleProperty({
       law: "objective priority",
       history: { constructed: "a differing lock stops before the clusters" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "objective"
             ? { ...observation, value: { _tag: "Done" } }
             : observation,
@@ -1036,7 +1084,7 @@ oracleProperty({
       law: "malformed output",
       history: { constructed: "nothing left is done" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "malformed"
             ? { ...observation, value: ["report version"] }
             : observation,
@@ -1047,13 +1095,13 @@ oracleProperty({
       law: "clusters",
       history: { constructed: "an overflowing cluster keeps five files and ten samples" },
       corrupt: (observations, plan) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "clusters"
             ? {
                 ...observation,
-                value: modelOrder(plan).clusters.map((cluster) => ({
+                value: Array.map(modelOrder(plan).clusters, (cluster) => ({
                   ...cluster,
-                  samples: plan.findings.map(({ sample }) => sample),
+                  samples: Array.map(plan.findings, ({ sample }) => sample),
                 })),
               }
             : observation,
@@ -1063,19 +1111,22 @@ oracleProperty({
 });
 
 const LADDER_LAW = {
-  statement: [
-    "The ladder puts every rung in one list, in order:",
-    "- On, if config or default sets its guard.",
-    "- Missing, when the repository needs an absent guard.",
-    "- Skipped, with a reason, otherwise.",
-    "Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
-    "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
-    "Oracle lock, law hygiene, e2e, prose, and context come last.",
-    "The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or app ui workspaces.",
-    "The next rung is the first missing, or nothing.",
-    "- It carries a layer, skill, verify command, and any missing oracle install.",
-    "- Its snippet has no comments and takes repo sizes.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The ladder puts every rung in one list, in order:",
+      "- On, if config or default sets its guard.",
+      "- Missing, when the repository needs an absent guard.",
+      "- Skipped, with a reason, otherwise.",
+      "Rungs start with sunsets, papercuts, kinds, ui, database, ambient env, tsconfig, lint bugs, and lint style.",
+      "Dead code, testing, effect, effect transport, file size, thin shell, oracle, first law, and strict oracles follow.",
+      "Oracle lock, law hygiene, e2e, prose, and context come last.",
+      "The ladder ignores oracle files in service or ui, and enables e2e for e2e, service, or app ui workspaces.",
+      "The next rung is the first missing, or nothing.",
+      "- It carries a layer, skill, verify command, and any missing oracle install.",
+      "- Its snippet has no comments and takes repo sizes.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M5 blueprint (#34), section Rung ladder, with the M2 pyramid packs and the M3 kind-derived strict ownership of shared, domain, and vendor packages; starship#48, items 3 to 5 (service and ui kinds hold no oracle tests, and Starship.thinShell() takes no required option); starship#87 (e2e rung activates whenever an e2e, service, or ui workspace exists); starship#171 and GLOSSARY.md, UI library (a repository of ui libraries alone has no app for an E2E test to drive); starship#136 (vendor transport, the oracle lock, and law hygiene are on unless the config sets them to false).",
   limits:
@@ -1186,16 +1237,17 @@ const INSTALL = "bun add --dev --exact @tanstack/oracles@0.0.8 fast-check@4.11.0
 const E2E_WORKSPACE = "@acme/e2e";
 
 const signalsOf = (scenario: Scenario): RepoSignals => ({
-  workspaces: scenario.workspaces.map((workspace, index) => ({
+  workspaces: Array.map(scenario.workspaces, (workspace, index) => ({
     name: pick(WORKSPACE_NAMES, index),
     kind: workspace.kind === "none" ? undefined : workspace.kind,
     ui: workspace.ui,
     library: workspace.library,
     dependencies: [
-      ...workspace.deps.map((dep) => pick(DEPS, dep)),
-      ...workspace.uses
-        .filter((use) => use !== index && use < scenario.workspaces.length)
-        .map((use) => pick(WORKSPACE_NAMES, use)),
+      ...Array.map(workspace.deps, (dep) => pick(DEPS, dep)),
+      ...Array.map(
+        Array.filter(workspace.uses, (use) => use !== index && use < scenario.workspaces.length),
+        (use) => pick(WORKSPACE_NAMES, use),
+      ),
     ],
     serverPaths:
       workspace.servers === 0
@@ -1318,31 +1370,41 @@ const rung = (
 };
 
 const strings = (names: ReadonlyArray<string>): string =>
-  names.map((name) => `"${name}"`).join(", ");
+  Array.join(
+    Array.map(names, (name) => `"${name}"`),
+    ", ",
+  );
 
 const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<ModelRung> => {
   const workspaces = signals.workspaces;
-  const names = new Set(workspaces.map(({ name }) => name));
-  const product = workspaces.some(({ kind }) => kind !== undefined && kind !== "tooling");
-  const uis = workspaces.filter(
+  const names = new Set(Array.map(workspaces, ({ name }) => name));
+  const product = Array.some(workspaces, ({ kind }) => kind !== undefined && kind !== "tooling");
+  const uis = Array.filter(
+    workspaces,
     ({ kind, serverPaths, dependencies }) =>
-      kind === "ui" && serverPaths.length > 0 && dependencies.some((dep) => UI_DEPS.has(dep)),
+      kind === "ui" &&
+      serverPaths.length > 0 &&
+      Array.some(dependencies, (dep) => UI_DEPS.has(dep)),
   );
-  const dbUsers = workspaces.filter(({ dependencies }) =>
-    dependencies.some((dep) => DB_DEPS.has(dep)),
+  const dbUsers = Array.filter(workspaces, ({ dependencies }) =>
+    Array.some(dependencies, (dep) => DB_DEPS.has(dep)),
   );
   const dependentsOf = (name: string): number =>
-    workspaces.filter(({ dependencies }) => dependencies.includes(name)).length;
-  const most = Math.max(0, ...dbUsers.map(({ name }) => dependentsOf(name)));
-  const database = dbUsers.find(({ name }) => dependentsOf(name) === most)?.name;
+    Array.filter(workspaces, ({ dependencies }) => dependencies.includes(name)).length;
+  const most = Math.max(0, ...Array.map(dbUsers, ({ name }) => dependentsOf(name)));
+  const database = Option.getOrUndefined(
+    Array.findFirst(dbUsers, ({ name }) => dependentsOf(name) === most),
+  )?.name;
   const effectUsed =
     signals.rootDependencies.includes("effect") ||
-    workspaces.some(({ dependencies }) => dependencies.includes("effect"));
+    Array.some(workspaces, ({ dependencies }) => dependencies.includes("effect"));
   const { packs, core } = scenario;
-  const oracleOwners = workspaces.filter(
+  const oracleOwners = Array.filter(
+    workspaces,
     ({ kind, oracleFiles }) => oracleFiles !== 0 && kind !== "service" && kind !== "ui",
   );
-  const strictKind = workspaces.some(
+  const strictKind = Array.some(
+    workspaces,
     ({ kind }) => kind === "shared" || kind === "domain" || kind === "vendor",
   );
   return [
@@ -1369,10 +1431,15 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       DAG,
       { on: product, applies: workspaces.length >= 2 },
       inWorkspaces(
-        workspaces
-          .filter(({ dependencies }) => dependencies.every((dep) => !names.has(dep)))
-          .map(({ name }) => `"${name}": { kind: "shared" },`)
-          .join("\n"),
+        Array.join(
+          Array.map(
+            Array.filter(workspaces, ({ dependencies }) =>
+              Array.every(dependencies, (dep) => !names.has(dep)),
+            ),
+            ({ name }) => `"${name}": { kind: "shared" },`,
+          ),
+          "\n",
+        ),
       ),
     ),
     rung(
@@ -1380,15 +1447,16 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "architecture",
       "starship-architecture",
       DAG,
-      { on: uis.length > 0 && uis.every(({ ui }) => ui), applies: uis.length > 0 },
+      { on: uis.length > 0 && Array.every(uis, ({ ui }) => ui), applies: uis.length > 0 },
       inWorkspaces(
-        uis
-          .filter(({ ui }) => !ui)
-          .map(
+        Array.join(
+          Array.map(
+            Array.filter(uis, ({ ui }) => !ui),
             ({ name, serverPaths }) =>
               `"${name}": { kind: "ui", ui: { serverPaths: [${strings(serverPaths)}], allowServer: [] } },`,
-          )
-          .join("\n"),
+          ),
+          "\n",
+        ),
       ),
     ),
     rung(
@@ -1462,7 +1530,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       LINT,
       {
         on: packs.effect && scenario.ban !== OFF,
-        applies: effectUsed && workspaces.some(({ kind }) => kind === "vendor"),
+        applies: effectUsed && Array.some(workspaces, ({ kind }) => kind === "vendor"),
       },
       inOptions("effect", "banVendorTransport: true,"),
     ),
@@ -1483,7 +1551,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       LINT,
       {
         on: packs.thinShell,
-        applies: workspaces.some(({ kind }) => kind === "service" || kind === "ui"),
+        applies: Array.some(workspaces, ({ kind }) => kind === "service" || kind === "ui"),
       },
       inPacks("Starship.thinShell(),"),
     ),
@@ -1507,7 +1575,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       { on: packs.oracle && (scenario.strict === 2 || strictKind) },
       inOptions(
         "oracle",
-        `strict: [{ packages: [${strings(oracleOwners.map(({ name }) => name))}] }],`,
+        `strict: [{ packages: [${strings(Array.map(oracleOwners, ({ name }) => name))}] }],`,
       ),
     ),
     rung(
@@ -1534,13 +1602,19 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       {
         on: packs.e2e,
         applies:
-          workspaces.some(({ e2e }) => e2e) ||
-          workspaces.some(({ kind, library }) => kind === "service" || (kind === "ui" && !library)),
+          Array.some(workspaces, ({ e2e }) => e2e) ||
+          Array.some(
+            workspaces,
+            ({ kind, library }) => kind === "service" || (kind === "ui" && !library),
+          ),
       },
-      workspaces.some(({ e2e }) => e2e)
+      Array.some(workspaces, ({ e2e }) => e2e)
         ? inPacks(
             `Starship.e2e({ workspaces: [${strings(
-              workspaces.filter(({ e2e }) => e2e).map(({ name }) => name),
+              Array.map(
+                Array.filter(workspaces, ({ e2e }) => e2e),
+                ({ name }) => name,
+              ),
             )}], coverage: false }),`,
           )
         : undefined,
@@ -1576,25 +1650,32 @@ type LadderExpected = {
 };
 
 const modelStates = (rungs: ReadonlyArray<ModelRung>): StatesView => ({
-  on: rungs.flatMap(({ id, on }) => (on ? [id] : [])),
-  missing: rungs.flatMap(({ id, on, applies }) => (!on && applies ? [id] : [])),
-  skipped: rungs.flatMap(({ id, on, applies }) =>
+  on: Array.flatMap(rungs, ({ id, on }) => (on ? [id] : [])),
+  missing: Array.flatMap(rungs, ({ id, on, applies }) => (!on && applies ? [id] : [])),
+  skipped: Array.flatMap(rungs, ({ id, on, applies }) =>
     !on && !applies ? [{ rung: id, reason: true }] : [],
   ),
 });
 
 const modelLadder = (plan: LadderPlan): LadderExpected => {
-  const rungs = plan.repositories.map(({ scenario, signals }) => modelRungs(scenario, signals));
+  const rungs = Array.map(plan.repositories, ({ scenario, signals }) =>
+    modelRungs(scenario, signals),
+  );
   return {
-    states: rungs.map(modelStates),
-    next: rungs.map((list) => list.find(({ on, applies }) => !on && applies)?.view ?? null),
+    states: Array.map(rungs, modelStates),
+    next: Array.map(
+      rungs,
+      (list) =>
+        Option.getOrUndefined(Array.findFirst(list, ({ on, applies }) => !on && applies))?.view ??
+        null,
+    ),
   };
 };
 
 const statesView = ({ on, missing, skipped }: RungStates): StatesView => ({
   on,
   missing,
-  skipped: skipped.map(({ rung: id, reason }) => ({
+  skipped: Array.map(skipped, ({ rung: id, reason }) => ({
     rung: id,
     reason: typeof reason === "string" && reason.length > 0,
   })),
@@ -1604,15 +1685,20 @@ const nextView = (next: RungObjectiveInput | undefined): RungView | null =>
   next === undefined ? null : { ...next, why: typeof next.why === "string" && next.why.length > 0 };
 
 const ladderStates = (plan: LadderPlan): ReadonlyArray<string> =>
-  plan.repositories.flatMap(({ scenario, signals }) => {
+  Array.flatMap(plan.repositories, ({ scenario, signals }) => {
     const rungs = modelRungs(scenario, signals);
-    const first = rungs.find(({ on, applies }) => !on && applies);
+    const first = Option.getOrUndefined(
+      Array.findFirst(rungs, ({ on, applies }) => !on && applies),
+    );
     return [
       first === undefined ? "complete" : `next:${first.id}`,
-      ...rungs.filter(({ on, applies }) => !on && !applies).map(({ id }) => `skipped:${id}`),
-      ...(rungs.some(({ on, applies }) => on && !applies) ? ["on-without-signal"] : []),
-      ...(scenario.workspaces.some(({ library }) => library) &&
-      rungs.some(({ id, on, applies }) => id === "e2e" && !on && !applies)
+      ...Array.map(
+        Array.filter(rungs, ({ on, applies }) => !on && !applies),
+        ({ id }) => `skipped:${id}`,
+      ),
+      ...(Array.some(rungs, ({ on, applies }) => on && !applies) ? ["on-without-signal"] : []),
+      ...(Array.some(scenario.workspaces, ({ library }) => library) &&
+      Array.some(rungs, ({ id, on, applies }) => id === "e2e" && !on && !applies)
         ? ["libraries-without-app"]
         : []),
     ];
@@ -1889,7 +1975,7 @@ const LIBRARIES_WITH_APP: Scenario = {
 
 oracleProperty({
   id: "next-rung-ladder",
-  owns: ["src/core/ladder.ts"],
+  owns: ["src/core/ladder.ts", "src/core/ladder-signals.ts"],
   law: LADDER_LAW,
   histories: {
     arbitrary: fc.record({
@@ -1899,17 +1985,17 @@ oracleProperty({
     fixedSeeds: [1],
     bases: 1,
     states: [
-      ...RUNG_IDS.map((id) => `next:${id}`),
+      ...Array.map(RUNG_IDS, (id) => `next:${id}`),
       "complete",
-      ...CONDITIONAL_RUNGS.map((id) => `skipped:${id}`),
+      ...Array.map(CONDITIONAL_RUNGS, (id) => `skipped:${id}`),
       "on-without-signal",
       "libraries-without-app",
     ],
     constructed: [
       {
         name: "each rung in turn is the first missing one",
-        enters: RUNG_IDS.map((id) => `next:${id}`),
-        build: (): LadderHistory => ({ scenarios: RUNG_IDS.map((id) => FIRST_MISSING[id]) }),
+        enters: Array.map(RUNG_IDS, (id) => `next:${id}`),
+        build: (): LadderHistory => ({ scenarios: Array.map(RUNG_IDS, (id) => FIRST_MISSING[id]) }),
       },
       {
         name: "a single tooling package with Effect and oracles is complete with the rest skipped",
@@ -1939,7 +2025,7 @@ oracleProperty({
     ],
   },
   resolve: (history): LadderPlan => ({
-    repositories: history.scenarios.map((scenario) => ({
+    repositories: Array.map(history.scenarios, (scenario) => ({
       scenario,
       signals: signalsOf(scenario),
     })),
@@ -1947,7 +2033,7 @@ oracleProperty({
   model: (plan): LadderExpected => modelLadder(plan),
   driver: (plan, observe) => {
     observe("load", ladder === THREW ? THREW : "loaded");
-    const runs = plan.repositories.map(({ scenario, signals }) => {
+    const runs = Array.map(plan.repositories, ({ scenario, signals }) => {
       const config = attempt(() => configOf(scenario));
       return ladder === THREW || config === THREW
         ? { states: THREW, next: THREW }
@@ -1958,11 +2044,11 @@ oracleProperty({
     });
     observe(
       "states",
-      runs.map(({ states }) => states),
+      Array.map(runs, ({ states }) => states),
     );
     observe(
       "next",
-      runs.map(({ next }) => next),
+      Array.map(runs, ({ next }) => next),
     );
   },
   check: (_plan, observations, expected) =>
@@ -1980,13 +2066,13 @@ oracleProperty({
           "a single tooling package with Effect and oracles is complete with the rest skipped",
       },
       corrupt: (observations, plan) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "states"
             ? {
                 ...observation,
-                value: modelLadder(plan).states.map((states) => ({
+                value: Array.map(modelLadder(plan).states, (states) => ({
                   ...states,
-                  missing: [...states.missing, ...states.skipped.map(({ rung: id }) => id)],
+                  missing: [...states.missing, ...Array.map(states.skipped, ({ rung: id }) => id)],
                   skipped: [],
                 })),
               }
@@ -1998,7 +2084,7 @@ oracleProperty({
       law: "next rung",
       history: { constructed: "each rung in turn is the first missing one" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "next" ? { ...observation, value: [] } : observation,
         ),
     },

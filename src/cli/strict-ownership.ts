@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Array, Function, Option, Predicate, Result, String } from "effect";
 import type { CompiledPolicy, CompiledWorkspace, StarshipConfig } from "../core/index.ts";
 import {
   isProductionFile,
@@ -26,43 +26,60 @@ const ADAPTER_DIRS: ReadonlyArray<string> = ["src/repo/", "src/http/"];
 const GLOB_SEGMENT = /[*?[\]{}!]/;
 
 function literalPrefix(path: string): string {
-  const segments = path.split("/");
-  const stop = segments.findIndex((segment) => GLOB_SEGMENT.test(segment));
-  return (stop === -1 ? segments : segments.slice(0, stop)).join("/");
+  const segments = String.split(path, "/");
+  const stop = Option.getOrElse(
+    Array.findFirstIndex(segments, (segment) => GLOB_SEGMENT.test(segment)),
+    () => -1,
+  );
+  return Array.join(stop === -1 ? segments : segments.slice(0, stop), "/");
 }
 
 function workspaceRelative(dir: string, file: string): string {
-  return dir === "." ? file : file.slice(dir.length + 1);
+  return dir === "." ? file : String.slice(dir.length + 1)(file);
 }
 
 function globReaches(path: string, base: string, dir: string): boolean {
   return base !== path && holds(base, dir);
 }
 
-export function ownershipWaiversOf(
-  dir: string,
-  dirs: ReadonlyArray<string>,
-  waivers: ReadonlyArray<string>,
-  owned: ReadonlyArray<string> = [],
-): ReadonlyArray<string> {
-  return waivers.flatMap((path) => {
-    if (dir !== "." && (path === dir || dir.startsWith(`${path}/`))) {
-      return ["**"];
-    }
-    const prefix = literalPrefix(path);
-    const base = prefix.length === 0 ? "." : prefix;
-    if (holds(dir, path) && ownerDir(dirs, base) === dir) {
-      return [workspaceRelative(dir, path)];
-    }
-    return globReaches(path, base, dir)
-      ? owned.flatMap((file) =>
-          matchGlob(path, file) || matchGlobWithin(path, file)
-            ? [workspaceRelative(dir, file)]
-            : [],
-        )
-      : [];
-  });
-}
+export const ownershipWaiversOf: {
+  (
+    dirs: ReadonlyArray<string>,
+    waivers: ReadonlyArray<string>,
+    owned?: ReadonlyArray<string>,
+  ): (dir: string) => ReadonlyArray<string>;
+  (
+    dir: string,
+    dirs: ReadonlyArray<string>,
+    waivers: ReadonlyArray<string>,
+    owned?: ReadonlyArray<string>,
+  ): ReadonlyArray<string>;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (
+    dir: string,
+    dirs: ReadonlyArray<string>,
+    waivers: ReadonlyArray<string>,
+    owned: ReadonlyArray<string> = [],
+  ): ReadonlyArray<string> =>
+    Array.flatMap(waivers, (path) => {
+      if (dir !== "." && (path === dir || String.startsWith(`${path}/`)(dir))) {
+        return ["**"];
+      }
+      const prefix = literalPrefix(path);
+      const base = prefix.length === 0 ? "." : prefix;
+      if (holds(dir, path) && ownerDir(dirs, base) === dir) {
+        return [workspaceRelative(dir, path)];
+      }
+      return globReaches(path, base, dir)
+        ? Array.flatMap(owned, (file) =>
+            matchGlob(path, file) || matchGlobWithin(path, file)
+              ? [workspaceRelative(dir, file)]
+              : [],
+          )
+        : [];
+    }),
+);
 
 function passingAdapters(
   root: string,
@@ -70,9 +87,9 @@ function passingAdapters(
   owned: ReadonlyArray<string>,
   options: AdapterLockOptions,
 ): ReadonlyArray<string> {
-  return owned.flatMap((file) => {
+  return Array.flatMap(owned, (file) => {
     const relative = workspaceRelative(dir, file);
-    return ADAPTER_DIRS.some((adapter) => relative.startsWith(adapter)) &&
+    return Array.some(ADAPTER_DIRS, (adapter) => String.startsWith(adapter)(relative)) &&
       isProductionFile(relative) &&
       evaluateAdapterLocks(readFileSync(join(root, file), "utf8"), relative, options).passes
       ? [relative]
@@ -109,7 +126,7 @@ function readOwnershipWaivers(
   try {
     return Result.succeed(sunsetOwnershipWaivers(root, file));
   } catch (error) {
-    return Result.fail(error instanceof Error ? error.message : String(error));
+    return Result.fail(error instanceof Error ? error.message : globalThis.String(error));
   }
 }
 
@@ -118,50 +135,64 @@ const hasAdapters = (workspace: CompiledWorkspace): boolean =>
 
 const isGlob = (path: string): boolean => literalPrefix(path) !== path;
 
-export function strictPackagesOf(
-  root: string,
-  config: StarshipConfig,
-  policy: CompiledPolicy,
-): Result.Result<ReadonlyMap<string, StrictOwnership>, string> {
-  const strict = policy.workspaces.flatMap((workspace) => {
-    const ownership = strictOwnershipOf(config, workspace);
-    return ownership === undefined ? [] : [{ workspace, ownership }];
-  });
-  if (strict.length === 0) {
-    return Result.succeed(new Map());
-  }
-  const waivers = readOwnershipWaivers(root, config);
-  if (Result.isFailure(waivers)) {
-    return Result.fail(waivers.failure);
-  }
-  const dirs = policy.workspaces.map((workspace) => workspace.dir);
-  const walled = strict.some(({ workspace }) => hasAdapters(workspace));
-  const files = walled || waivers.success.some(isGlob) ? listRepoFiles(root) : [];
-  const options = walled ? adapterOptions(root, config, policy) : {};
-  return Result.succeed(
-    new Map(
-      strict.map(({ workspace, ownership }) => {
-        const owned = files.filter(
-          (file) =>
-            ownerDir(dirs, file) === workspace.dir &&
-            isProductionFile(workspaceRelative(workspace.dir, file)),
-        );
-        const exclude = [
-          ...ownership.exclude,
-          ...(hasAdapters(workspace) ? passingAdapters(root, workspace.dir, owned, options) : []),
-          ...ownershipWaiversOf(workspace.dir, dirs, waivers.success, owned),
-        ];
-        return [
-          workspace.name,
-          {
-            exclude: [...new Set(exclude)],
-            isStrictKind: STRICT_KINDS.includes(workspace.kind),
-          },
-        ] as const;
-      }),
-    ),
-  );
-}
+export const strictPackagesOf: {
+  (
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): (root: string) => Result.Result<ReadonlyMap<string, StrictOwnership>, string>;
+  (
+    root: string,
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): Result.Result<ReadonlyMap<string, StrictOwnership>, string>;
+} = Function.dual(
+  3,
+  (
+    root: string,
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): Result.Result<ReadonlyMap<string, StrictOwnership>, string> => {
+    const strict = Array.flatMap(policy.workspaces, (workspace) => {
+      const ownership = strictOwnershipOf(config, workspace);
+      return ownership === undefined ? [] : [{ workspace, ownership }];
+    });
+    if (strict.length === 0) {
+      return Result.succeed(new Map());
+    }
+    const waivers = readOwnershipWaivers(root, config);
+    if (Result.isFailure(waivers)) {
+      return Result.fail(waivers.failure);
+    }
+    const dirs = Array.map(policy.workspaces, (workspace) => workspace.dir);
+    const walled = Array.some(strict, ({ workspace }) => hasAdapters(workspace));
+    const files = walled || Array.some(waivers.success, isGlob) ? listRepoFiles(root) : [];
+    const options = walled ? adapterOptions(root, config, policy) : {};
+    return Result.succeed(
+      new Map(
+        Array.map(strict, ({ workspace, ownership }) => {
+          const owned = Array.filter(
+            files,
+            (file) =>
+              ownerDir(dirs, file) === workspace.dir &&
+              isProductionFile(workspaceRelative(workspace.dir, file)),
+          );
+          const exclude = [
+            ...ownership.exclude,
+            ...(hasAdapters(workspace) ? passingAdapters(root, workspace.dir, owned, options) : []),
+            ...ownershipWaiversOf(workspace.dir, dirs, waivers.success, owned),
+          ];
+          return [
+            workspace.name,
+            {
+              exclude: [...new Set(exclude)],
+              isStrictKind: STRICT_KINDS.includes(workspace.kind),
+            },
+          ] as const;
+        }),
+      ),
+    );
+  },
+);
 
 type UnstrictOraclePackage = {
   readonly workspace: CompiledWorkspace;
@@ -175,37 +206,50 @@ function isWaived(
   waivers: ReadonlyArray<string>,
 ): boolean {
   const sources = productionSources(join(root, dir));
-  const owned = dir === "." ? sources : sources.map((source) => `${dir}/${source}`);
+  const owned = dir === "." ? sources : Array.map(sources, (source) => `${dir}/${source}`);
   const waived = ownershipWaiversOf(dir, dirs, waivers, owned);
   return (
     waived.includes("**") ||
     (sources.length > 0 &&
-      sources.every((source) =>
-        waived.some((path) => matchGlob(path, source) || matchGlobWithin(path, source)),
+      Array.every(sources, (source) =>
+        Array.some(waived, (path) => matchGlob(path, source) || matchGlobWithin(path, source)),
       ))
   );
 }
 
-export function unstrictOraclePackages(
-  root: string,
-  config: StarshipConfig,
-  policy: CompiledPolicy,
-): ReadonlyArray<UnstrictOraclePackage> {
-  if (!declaresOracle(config)) {
-    return [];
-  }
-  const dirs = policy.workspaces.map(({ dir }) => dir);
-  const found = policy.workspaces.flatMap((workspace) => {
-    const isOptIn = workspace.kind === "platform" || workspace.kind === "tooling";
-    const oracleFiles =
-      isOptIn && strictOwnershipOf(config, workspace) === undefined
-        ? discoverOracleFiles(join(root, workspace.dir))
-        : [];
-    return oracleFiles.length === 0 ? [] : [{ workspace, oracleFiles }];
-  });
-  if (found.length === 0) {
-    return [];
-  }
-  const waivers = Result.getOrElse(readOwnershipWaivers(root, config), () => []);
-  return found.filter(({ workspace }) => !isWaived(root, workspace, dirs, waivers));
-}
+export const unstrictOraclePackages: {
+  (
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): (root: string) => ReadonlyArray<UnstrictOraclePackage>;
+  (
+    root: string,
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): ReadonlyArray<UnstrictOraclePackage>;
+} = Function.dual(
+  3,
+  (
+    root: string,
+    config: StarshipConfig,
+    policy: CompiledPolicy,
+  ): ReadonlyArray<UnstrictOraclePackage> => {
+    if (!declaresOracle(config)) {
+      return [];
+    }
+    const dirs = Array.map(policy.workspaces, ({ dir }) => dir);
+    const found = Array.flatMap(policy.workspaces, (workspace) => {
+      const isOptIn = workspace.kind === "platform" || workspace.kind === "tooling";
+      const oracleFiles =
+        isOptIn && strictOwnershipOf(config, workspace) === undefined
+          ? discoverOracleFiles(join(root, workspace.dir))
+          : [];
+      return oracleFiles.length === 0 ? [] : [{ workspace, oracleFiles }];
+    });
+    if (found.length === 0) {
+      return [];
+    }
+    const waivers = Result.getOrElse(readOwnershipWaivers(root, config), () => []);
+    return Array.filter(found, ({ workspace }) => !isWaived(root, workspace, dirs, waivers));
+  },
+);

@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,7 +27,7 @@ const DETAIL_LINE = /^\s+\S/;
 
 const readErrors = (directory: string, output: string): ReadonlyArray<TypeProblem> => {
   const errors: Array<TypeProblem> = [];
-  for (const line of output.split("\n")) {
+  for (const line of String.split(output, "\n")) {
     const found = ERROR_LINE.exec(line)?.groups;
     const last = errors.at(-1);
     if (found !== undefined) {
@@ -47,11 +48,16 @@ const readErrors = (directory: string, output: string): ReadonlyArray<TypeProble
 const checkTogether = async (
   projects: ReadonlyArray<TypeProject>,
 ): Promise<ReadonlyArray<TypeProblem>> => {
-  const files = projects.flatMap((project) => project.files);
+  const files = Array.flatMap(projects, (project) => project.files);
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "starship-oracle-types-")));
   const config = join(directory, "tsconfig.json");
-  const references = projects.map((project) => ({ path: project.config }));
-  writeFileSync(config, JSON.stringify({ files: [], references }));
+  const references = Array.map(projects, (project) => ({ path: project.config }));
+  writeFileSync(
+    config,
+    Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ files: [], references }),
+    ),
+  );
   try {
     const child = Bun.spawn(
       [
@@ -90,7 +96,7 @@ const checkTogether = async (
 
 const checkAlone = async (projects: ReadonlyArray<TypeProject>): Promise<TypeErrors> => {
   try {
-    const errors = await Promise.all(projects.map((project) => checkTogether([project])));
+    const errors = await Promise.all(Array.map(projects, (project) => checkTogether([project])));
     return { kind: "found", errors: errors.flat() };
   } catch (error) {
     return { kind: "failed", error: messageOf(error) };
@@ -103,8 +109,8 @@ export const findTypeErrors = async (
   const projects = packages.flat();
   try {
     const errors = projects.length === 0 ? [] : await checkTogether(projects);
-    return packages.map(() => ({ kind: "found", errors }));
+    return Array.map(packages, () => ({ kind: "found", errors }));
   } catch {
-    return Promise.all(packages.map(checkAlone));
+    return Promise.all(Array.map(packages, checkAlone));
   }
 };

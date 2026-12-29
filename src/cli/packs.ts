@@ -1,3 +1,4 @@
+import { Array, Option } from "effect";
 import type { CheckContextOptions } from "../context/index.ts";
 import type {
   DeadCodePack,
@@ -42,7 +43,9 @@ function packOf<Tag extends Pack["pack"]>(
   config: StarshipConfig,
   tag: Tag,
 ): PackOf<Tag> | undefined {
-  return config.packs.find((pack): pack is PackOf<Tag> => pack.pack === tag);
+  return Option.getOrUndefined(
+    Array.findFirst(config.packs, (pack): pack is PackOf<Tag> => pack.pack === tag),
+  );
 }
 
 export function checkPlan(config: StarshipConfig | undefined): CheckPlan {

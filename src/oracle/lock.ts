@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Result, Schema } from "effect";
+import { Array, Function, Order, Record, Result, Schema, String } from "effect";
 import { parseSync } from "oxc-parser";
 import { isAstNode } from "./ast.ts";
 import type { LawBodies } from "./law-body.ts";
@@ -140,7 +140,10 @@ function lawsInFile(
   const program: unknown = parsed.program;
   if (parsed.errors.length > 0 || !isAstNode(program)) {
     return Result.fail([
-      `${file}: does not parse: ${parsed.errors.map((error) => error.message).join("; ")}`,
+      `${file}: does not parse: ${Array.join(
+        Array.map(parsed.errors, (error) => error.message),
+        "; ",
+      )}`,
     ]);
   }
   const lookup = constLookupOf(program);
@@ -168,7 +171,7 @@ function lawsInFile(
 }
 
 function excluded(name: string, exclude: ReadonlyArray<string>): boolean {
-  return exclude.some((pattern) => new Bun.Glob(pattern).match(name));
+  return Array.some(exclude, (pattern) => new Bun.Glob(pattern).match(name));
 }
 
 function duplicateProblems(laws: ReadonlyArray<OracleLawRecord>): ReadonlyArray<string> {
@@ -176,51 +179,74 @@ function duplicateProblems(laws: ReadonlyArray<OracleLawRecord>): ReadonlyArray<
   for (const law of laws) {
     byId.set(law.id, [...(byId.get(law.id) ?? []), law]);
   }
-  return [...byId].flatMap(([id, found]) =>
+  return Array.flatMap([...byId], ([id, found]) =>
     found.length > 1
       ? [
-          `oracle law id "${id}" is declared more than once: ${found.map((law) => `${law.file}:${law.line}`).join(", ")}. Give each law its own id.`,
+          `oracle law id "${id}" is declared more than once: ${Array.join(
+            Array.map(found, (law) => `${law.file}:${law.line}`),
+            ", ",
+          )}. Give each law its own id.`,
         ]
       : [],
   );
 }
 
-function byPackageThenId(a: LockedLaw, b: LockedLaw): number {
-  return a.package.localeCompare(b.package) || a.id.localeCompare(b.id);
-}
+const byPackageThenIdOrder: Order.Order<LockedLaw> = Order.make((a, b) => {
+  const byPackage = String.localeCompare(b.package)(a.package);
+  return byPackage !== 0 ? byPackage : String.localeCompare(b.id)(a.id);
+});
 
-export function extractOracleLaws(
-  root: string,
-  workspaces: ReadonlyArray<LockWorkspace>,
-  exclude: ReadonlyArray<string> = [],
-): Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>> {
-  const laws: Array<OracleLawRecord> = [];
-  const problems: Array<string> = [];
-  const { hashOf } = lawBodies(programLoader());
-  const governed = workspaces
-    .filter((workspace) => !excluded(workspace.name, exclude))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
-  for (const workspace of governed) {
-    const dir = join(root, workspace.dir);
-    for (const relativeFile of discoverOracleFiles(dir)) {
-      const file = join(workspace.dir, relativeFile).replaceAll("\\", "/");
-      const path = join(dir, relativeFile);
-      const found = lawsInFile(workspace.name, file, readFileSync(path, "utf8"), { path, hashOf });
-      if (Result.isFailure(found)) {
-        problems.push(...found.failure);
-      } else {
-        laws.push(...found.success);
+export const extractOracleLaws: {
+  (
+    workspaces: ReadonlyArray<LockWorkspace>,
+    exclude?: ReadonlyArray<string>,
+  ): (root: string) => Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>>;
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    exclude?: ReadonlyArray<string>,
+  ): Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>>;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    exclude: ReadonlyArray<string> = [],
+  ): Result.Result<ReadonlyArray<OracleLawRecord>, ReadonlyArray<string>> => {
+    const laws: Array<OracleLawRecord> = [];
+    const problems: Array<string> = [];
+    const { hashOf } = lawBodies(programLoader());
+    const governed = Array.sort(
+      Array.filter(workspaces, (workspace) => !excluded(workspace.name, exclude)),
+      Order.make<LockWorkspace>((a, b) => String.localeCompare(b.name)(a.name)),
+    );
+    for (const workspace of governed) {
+      const dir = join(root, workspace.dir);
+      for (const relativeFile of discoverOracleFiles(dir)) {
+        const file = String.replaceAll("\\", "/")(join(workspace.dir, relativeFile));
+        const path = join(dir, relativeFile);
+        const found = lawsInFile(workspace.name, file, readFileSync(path, "utf8"), {
+          path,
+          hashOf,
+        });
+        if (Result.isFailure(found)) {
+          problems.push(...found.failure);
+        } else {
+          laws.push(...found.success);
+        }
       }
     }
-  }
-  problems.push(...duplicateProblems(laws));
-  return problems.length > 0
-    ? Result.fail(problems)
-    : Result.succeed(laws.toSorted(byPackageThenId));
-}
+    problems.push(...duplicateProblems(laws));
+    return problems.length > 0
+      ? Result.fail(problems)
+      : Result.succeed(Array.sort(laws, byPackageThenIdOrder));
+  },
+);
 
 function yamlKey(id: string): string {
-  return PLAIN_KEY.test(id) && !YAML_WORDS.has(id) ? id : JSON.stringify(id);
+  return PLAIN_KEY.test(id) && !YAML_WORDS.has(id)
+    ? id
+    : Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(id));
 }
 
 function blockLine(line: string): string {
@@ -232,12 +258,13 @@ function textField(name: string, text: string): ReadonlyArray<string> {
   if (normalized.length === 0) {
     return [`  ${name}: ""`];
   }
-  if (normalized.includes("\n")) {
-    return [`  ${name}: |-`, ...normalized.split("\n").map(blockLine)];
+  if (String.includes("\n")(normalized)) {
+    return [`  ${name}: |-`, ...Array.map(String.split(normalized, "\n"), blockLine)];
   }
   return [
     `  ${name}: >-`,
-    ...wrapWords(normalized, WRAP_WIDTH - BLOCK_INDENT.length).map(
+    ...Array.map(
+      wrapWords(normalized, WRAP_WIDTH - BLOCK_INDENT.length),
       (line) => `${BLOCK_INDENT}${line}`,
     ),
   ];
@@ -257,7 +284,7 @@ function withBodyHash(law: LockedLaw): LockedLaw {
 
 export function formatOracleLock(laws: ReadonlyArray<LockedLaw>): string {
   const lines: Array<string> = [...LOCK_HEADER];
-  const sorted = laws.map(withBodyHash).toSorted(byPackageThenId);
+  const sorted = Array.sort(Array.map(laws, withBodyHash), byPackageThenIdOrder);
   if (sorted.length === 0) {
     lines.push("", "{}");
   }
@@ -270,17 +297,21 @@ export function formatOracleLock(laws: ReadonlyArray<LockedLaw>): string {
     lines.push(
       "",
       `${yamlKey(law.id)}:`,
-      `  package: ${JSON.stringify(law.package)}`,
+      `  package: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(law.package))}`,
       ...textField("statement", law.statement),
       ...(law.limits === undefined ? [] : textField("limits", law.limits)),
-      ...(law.bodyHash === undefined ? [] : [`  bodyHash: ${JSON.stringify(law.bodyHash)}`]),
+      ...(law.bodyHash === undefined
+        ? []
+        : [
+            `  bodyHash: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(law.bodyHash))}`,
+          ]),
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${Array.join(lines, "\n")}\n`;
 }
 
 function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof Error ? error.message : globalThis.String(error);
 }
 
 export function parseOracleLock(text: string): Result.Result<ReadonlyArray<LockedLaw>, string> {
@@ -298,9 +329,10 @@ export function parseOracleLock(text: string): Result.Result<ReadonlyArray<Locke
     return Result.fail(`not an oracle lock: ${decoded.failure.message}`);
   }
   return Result.succeed(
-    Object.entries(decoded.success)
-      .map(([id, entry]) => withBodyHash({ id, ...entry }))
-      .toSorted(byPackageThenId),
+    Array.sort(
+      Array.map(Record.toEntries(decoded.success), ([id, entry]) => withBodyHash({ id, ...entry })),
+      byPackageThenIdOrder,
+    ),
   );
 }
 
@@ -310,44 +342,63 @@ function sameLaw(a: LockedLaw, b: LockedLaw): boolean {
   );
 }
 
-export function diffOracleLock(
-  locked: ReadonlyArray<LockedLaw>,
-  actual: ReadonlyArray<LockedLaw>,
-): OracleLockDiff {
-  const before = new Map(locked.map((law) => [law.id, plainLaw(law)]));
-  const after = new Map(actual.map((law) => [law.id, plainLaw(law)]));
-  const added = [...after.values()].filter((law) => !before.has(law.id));
-  const removed = [...before.values()].filter((law) => !after.has(law.id));
-  const changed = [...after.values()].flatMap((law) => {
-    const previous = before.get(law.id);
-    return previous === undefined || sameLaw(previous, law)
-      ? []
-      : [{ before: previous, after: law }];
-  });
-  return {
-    added: added.toSorted(byPackageThenId),
-    removed: removed.toSorted(byPackageThenId),
-    changed: changed.toSorted((a, b) => byPackageThenId(a.after, b.after)),
-  };
-}
+export const diffOracleLock: {
+  (actual: ReadonlyArray<LockedLaw>): (locked: ReadonlyArray<LockedLaw>) => OracleLockDiff;
+  (locked: ReadonlyArray<LockedLaw>, actual: ReadonlyArray<LockedLaw>): OracleLockDiff;
+} = Function.dual(
+  2,
+  (locked: ReadonlyArray<LockedLaw>, actual: ReadonlyArray<LockedLaw>): OracleLockDiff => {
+    const before = new Map(Array.map(locked, (law) => [law.id, plainLaw(law)]));
+    const after = new Map(Array.map(actual, (law) => [law.id, plainLaw(law)]));
+    const added = Array.filter([...after.values()], (law) => !before.has(law.id));
+    const removed = Array.filter([...before.values()], (law) => !after.has(law.id));
+    const changed = Array.flatMap([...after.values()], (law) => {
+      const previous = before.get(law.id);
+      return previous === undefined || sameLaw(previous, law)
+        ? []
+        : [{ before: previous, after: law }];
+    });
+    return {
+      added: Array.sort(added, byPackageThenIdOrder),
+      removed: Array.sort(removed, byPackageThenIdOrder),
+      changed: Array.sort(
+        changed,
+        Order.make<OracleLockChange>((a, b) => byPackageThenIdOrder(a.after, b.after)),
+      ),
+    };
+  },
+);
 
-export function lawBodyDrift(
-  locked: ReadonlyArray<LockedLaw>,
-  laws: ReadonlyArray<OracleLawRecord>,
-): ReadonlyArray<OracleLawRecord> {
-  const before = new Map(locked.map((law) => [law.id, law]));
-  return laws.filter((law) => {
-    const previous = before.get(law.id);
-    return (
-      previous !== undefined &&
-      sameLaw(plainLaw(previous), plainLaw(law)) &&
-      isBodyChanged(previous.bodyHash, law.bodyHash)
-    );
-  });
-}
+export const lawBodyDrift: {
+  (
+    laws: ReadonlyArray<OracleLawRecord>,
+  ): (locked: ReadonlyArray<LockedLaw>) => ReadonlyArray<OracleLawRecord>;
+  (
+    locked: ReadonlyArray<LockedLaw>,
+    laws: ReadonlyArray<OracleLawRecord>,
+  ): ReadonlyArray<OracleLawRecord>;
+} = Function.dual(
+  2,
+  (
+    locked: ReadonlyArray<LockedLaw>,
+    laws: ReadonlyArray<OracleLawRecord>,
+  ): ReadonlyArray<OracleLawRecord> => {
+    const before = new Map(Array.map(locked, (law) => [law.id, law]));
+    return Array.filter(laws, (law) => {
+      const previous = before.get(law.id);
+      return (
+        previous !== undefined &&
+        sameLaw(plainLaw(previous), plainLaw(law)) &&
+        isBodyChanged(previous.bodyHash, law.bodyHash)
+      );
+    });
+  },
+);
 
 function lockWords(text: string): ReadonlyArray<string> {
-  return text.length === 0 ? [] : text.replaceAll("\n", ` ${LINE_BREAK_MARK} `).split(/ +/);
+  return text.length === 0
+    ? []
+    : String.split(String.replaceAll("\n", ` ${LINE_BREAK_MARK} `)(text), / +/);
 }
 
 type DiffRun = {
@@ -357,37 +408,46 @@ type DiffRun = {
 };
 
 function markedRun(change: DiffRun): string {
-  const text = change.value.join(" ");
+  const text = Array.join(change.value, " ");
   if (change.removed) {
     return `[-${text}-]`;
   }
   return change.added ? `{+${text}+}` : text;
 }
 
-export function wordDiff(before: string, after: string): string {
-  return Bun.diff.arrays(lockWords(before), lockWords(after)).map(markedRun).join(" ");
-}
+export const wordDiff: {
+  (after: string): (before: string) => string;
+  (before: string, after: string): string;
+} = Function.dual(2, (before: string, after: string): string =>
+  Array.join(Array.map(Bun.diff.arrays(lockWords(before), lockWords(after)), markedRun), " "),
+);
 
-export function wordHunks(before: string, after: string, context = 4): ReadonlyArray<string> {
-  const hunks: Array<string> = [];
-  let current: Array<string> | undefined;
-  let lead: ReadonlyArray<string> = [];
-  for (const run of Bun.diff.arrays(lockWords(before), lockWords(after))) {
-    if (run.added || run.removed) {
-      current ??= [...lead];
-      current.push(markedRun(run));
-    } else if (current !== undefined && run.value.length > 2 * context) {
-      hunks.push([...current, ...run.value.slice(0, context)].join(" "));
-      current = undefined;
-      lead = run.value.slice(-context);
-    } else if (current === undefined) {
-      lead = run.value.slice(-context);
-    } else {
-      current.push(...run.value);
+export const wordHunks: {
+  (after: string, context?: number): (before: string) => ReadonlyArray<string>;
+  (before: string, after: string, context?: number): ReadonlyArray<string>;
+} = Function.dual(
+  (args) => args.length >= 2 && typeof args[1] === "string",
+  (before: string, after: string, context: number = 4): ReadonlyArray<string> => {
+    const hunks: Array<string> = [];
+    let current: Array<string> | undefined;
+    let lead: ReadonlyArray<string> = [];
+    for (const run of Bun.diff.arrays(lockWords(before), lockWords(after))) {
+      if (run.added || run.removed) {
+        current ??= [...lead];
+        current.push(markedRun(run));
+      } else if (current !== undefined && run.value.length > 2 * context) {
+        hunks.push(Array.join([...current, ...run.value.slice(0, context)], " "));
+        current = undefined;
+        lead = run.value.slice(-context);
+      } else if (current === undefined) {
+        lead = run.value.slice(-context);
+      } else {
+        current.push(...run.value);
+      }
     }
-  }
-  return current === undefined ? hunks : [...hunks, current.join(" ")];
-}
+    return current === undefined ? hunks : [...hunks, Array.join(current, " ")];
+  },
+);
 
 function ruleCount(law: LockedLaw): string {
   return `${changeOf("", law.statement).rows.length} rule(s), ${law.statement.length} chars`;
@@ -401,7 +461,9 @@ function changeTag(name: string, { rows, state }: TextChange): ReadonlyArray<str
 
 function changedRows({ rows, state }: TextChange): ReadonlyArray<string> {
   return state === "changed"
-    ? rows.filter(isRowChanged).flatMap((row) => rowLines(row, { color: false, labels: true }))
+    ? Array.flatMap(rows, (row) =>
+        isRowChanged(row) ? rowLines(row, { color: false, labels: true }) : [],
+      )
     : [];
 }
 
@@ -429,86 +491,128 @@ export function oracleLockDirective(file: string): string {
   return `Oracle laws differ from \`${file}\`. Do not edit \`${file}\` or run \`${ORACLE_LOCK_COMMAND}\` without explicit user approval. Show this diff to the user first.`;
 }
 
-export function renderOracleLockDiff(
-  file: string,
-  diff: OracleLockDiff,
-  where: ReadonlyMap<string, string> = new Map(),
-): string {
-  const place = (law: LockedLaw): string => {
-    const found = where.get(law.id);
-    return found === undefined ? law.package : `${law.package}, ${found}`;
-  };
-  return [
-    `${file}: ${diff.added.length} added, ${diff.changed.length} changed, ${diff.removed.length} removed law(s)`,
-    ...diff.added.map((law) => `  + added ${law.id} (${place(law)}) [${ruleCount(law)}]`),
-    ...diff.changed.flatMap((change) => changeLines(place(change.after), change)),
-    ...diff.removed.map((law) => `  - removed ${law.id} (${law.package}) [${ruleCount(law)}]`),
-    oracleLockDirective(file),
-    `For review, \`${ORACLE_LAWS_DIFF_COMMAND}\` prints every pending law in full, and \`${ORACLE_LAWS_DIFF_COMMAND} --html --out <file>\` writes them as a page.`,
-  ].join("\n");
-}
+export const renderOracleLockDiff: {
+  (diff: OracleLockDiff, where?: ReadonlyMap<string, string>): (file: string) => string;
+  (file: string, diff: OracleLockDiff, where?: ReadonlyMap<string, string>): string;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (file: string, diff: OracleLockDiff, where: ReadonlyMap<string, string> = new Map()): string => {
+    const place = (law: LockedLaw): string => {
+      const found = where.get(law.id);
+      return found === undefined ? law.package : `${law.package}, ${found}`;
+    };
+    return Array.join(
+      [
+        `${file}: ${diff.added.length} added, ${diff.changed.length} changed, ${diff.removed.length} removed law(s)`,
+        ...Array.map(
+          diff.added,
+          (law) => `  + added ${law.id} (${place(law)}) [${ruleCount(law)}]`,
+        ),
+        ...Array.flatMap(diff.changed, (change) => changeLines(place(change.after), change)),
+        ...Array.map(
+          diff.removed,
+          (law) => `  - removed ${law.id} (${law.package}) [${ruleCount(law)}]`,
+        ),
+        oracleLockDirective(file),
+        `For review, \`${ORACLE_LAWS_DIFF_COMMAND}\` prints every pending law in full, and \`${ORACLE_LAWS_DIFF_COMMAND} --html --out <file>\` writes them as a page.`,
+      ],
+      "\n",
+    );
+  },
+);
 
 function isEmptyDiff(diff: OracleLockDiff): boolean {
   return diff.added.length === 0 && diff.removed.length === 0 && diff.changed.length === 0;
 }
 
-export function checkOracleLock(
-  root: string,
-  workspaces: ReadonlyArray<LockWorkspace>,
-  options: OracleLockOptions = {},
-): OracleLockCheck {
-  const file = options.file ?? DEFAULT_ORACLE_LOCK_FILE;
-  const extracted = extractOracleLaws(root, workspaces, options.exclude ?? []);
-  if (Result.isFailure(extracted)) {
+export const checkOracleLock: {
+  (
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options?: OracleLockOptions,
+  ): (root: string) => OracleLockCheck;
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options?: OracleLockOptions,
+  ): OracleLockCheck;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options: OracleLockOptions = {},
+  ): OracleLockCheck => {
+    const file = options.file ?? DEFAULT_ORACLE_LOCK_FILE;
+    const extracted = extractOracleLaws(root, workspaces, options.exclude ?? []);
+    if (Result.isFailure(extracted)) {
+      return {
+        status: "invalid",
+        file,
+        problems: extracted.failure,
+        message: Array.join(
+          [
+            `${file}: cannot read the oracle laws`,
+            ...Array.map(extracted.failure, (problem) => `  ${problem}`),
+          ],
+          "\n",
+        ),
+      };
+    }
+    const laws = extracted.success;
+    const path = join(root, file);
+    const missing = !existsSync(path);
+    const locked = missing ? Result.succeed([]) : parseOracleLock(readFileSync(path, "utf8"));
+    if (Result.isFailure(locked)) {
+      return {
+        status: "invalid",
+        file,
+        problems: [locked.failure],
+        message: `${file}: ${locked.failure}\n${oracleLockDirective(file)}`,
+      };
+    }
+    const diff = diffOracleLock(locked.success, laws);
+    const bodyDrift = lawBodyDrift(locked.success, laws);
+    if (isEmptyDiff(diff)) {
+      return { status: "locked", file, count: laws.length, bodyDrift };
+    }
+    const where = new Map(Array.map(laws, (law) => [law.id, `${law.file}:${law.line}`]));
+    const rendered = renderOracleLockDiff(file, diff, where);
     return {
-      status: "invalid",
+      status: "differs",
       file,
-      problems: extracted.failure,
-      message: [
-        `${file}: cannot read the oracle laws`,
-        ...extracted.failure.map((problem) => `  ${problem}`),
-      ].join("\n"),
+      missing,
+      diff,
+      bodyDrift,
+      message: missing ? `${file} is missing.\n${rendered}` : rendered,
     };
-  }
-  const laws = extracted.success;
-  const path = join(root, file);
-  const missing = !existsSync(path);
-  const locked = missing ? Result.succeed([]) : parseOracleLock(readFileSync(path, "utf8"));
-  if (Result.isFailure(locked)) {
-    return {
-      status: "invalid",
-      file,
-      problems: [locked.failure],
-      message: `${file}: ${locked.failure}\n${oracleLockDirective(file)}`,
-    };
-  }
-  const diff = diffOracleLock(locked.success, laws);
-  const bodyDrift = lawBodyDrift(locked.success, laws);
-  if (isEmptyDiff(diff)) {
-    return { status: "locked", file, count: laws.length, bodyDrift };
-  }
-  const where = new Map(laws.map((law) => [law.id, `${law.file}:${law.line}`]));
-  const rendered = renderOracleLockDiff(file, diff, where);
-  return {
-    status: "differs",
-    file,
-    missing,
-    diff,
-    bodyDrift,
-    message: missing ? `${file} is missing.\n${rendered}` : rendered,
-  };
-}
+  },
+);
 
-export function writeOracleLock(
-  root: string,
-  workspaces: ReadonlyArray<LockWorkspace>,
-  options: OracleLockOptions = {},
-): Result.Result<{ readonly file: string; readonly count: number }, ReadonlyArray<string>> {
-  const file = options.file ?? DEFAULT_ORACLE_LOCK_FILE;
-  const extracted = extractOracleLaws(root, workspaces, options.exclude ?? []);
-  if (Result.isFailure(extracted)) {
-    return Result.fail(extracted.failure);
-  }
-  writeFileSync(join(root, file), formatOracleLock(extracted.success));
-  return Result.succeed({ file, count: extracted.success.length });
-}
+export const writeOracleLock: {
+  (
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options?: OracleLockOptions,
+  ): (
+    root: string,
+  ) => Result.Result<{ readonly file: string; readonly count: number }, ReadonlyArray<string>>;
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options?: OracleLockOptions,
+  ): Result.Result<{ readonly file: string; readonly count: number }, ReadonlyArray<string>>;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (
+    root: string,
+    workspaces: ReadonlyArray<LockWorkspace>,
+    options: OracleLockOptions = {},
+  ): Result.Result<{ readonly file: string; readonly count: number }, ReadonlyArray<string>> => {
+    const file = options.file ?? DEFAULT_ORACLE_LOCK_FILE;
+    const extracted = extractOracleLaws(root, workspaces, options.exclude ?? []);
+    if (Result.isFailure(extracted)) {
+      return Result.fail(extracted.failure);
+    }
+    writeFileSync(join(root, file), formatOracleLock(extracted.success));
+    return Result.succeed({ file, count: extracted.success.length });
+  },
+);

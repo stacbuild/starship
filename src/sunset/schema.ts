@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Record, Schema } from "effect";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 
@@ -178,7 +178,7 @@ export type Sunset = typeof SunsetEntry.Type;
 
 export function sunsetsJsonSchema() {
   const doc = Schema.toJsonSchemaDocument(SunsetsFile, { onExcessProperty: "error" });
-  const hasDefs = Object.keys(doc.definitions).length > 0;
+  const hasDefs = Record.keys(doc.definitions).length > 0;
   return hasDefs
     ? {
         $schema: "https://json-schema.org/draft/2020-12/schema",

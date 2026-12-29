@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Result } from "effect";
+import { Array, Function, Predicate, Result, Schema, String } from "effect";
 import type { CompiledPolicy, NextFinding, StarshipConfig } from "../core/index.ts";
 import { compilePolicy, NEXT_RULES } from "../core/index.ts";
 import type { LintReport } from "../lint/index.ts";
@@ -59,9 +59,14 @@ export const STATIC_TOOL_STEPS: ReadonlyArray<CheckStep> = [
 
 const NOT_RUN: ReadonlySet<string> = new Set([NEXT_RULES.lintRun, NEXT_RULES.typecheckRun]);
 
-export function treeOf(root: string, config: StarshipConfig): Tree {
-  return { root, config, policy: compilePolicy(config, lockWorkspaces(root)) };
-}
+export const treeOf: {
+  (config: StarshipConfig): (root: string) => Tree;
+  (root: string, config: StarshipConfig): Tree;
+} = Function.dual(2, (root: string, config: StarshipConfig): Tree => ({
+  root,
+  config,
+  policy: compilePolicy(config, lockWorkspaces(root)),
+}));
 
 function lockChanges(lock: OracleLockCheck | undefined): ReadonlyArray<SinceFinding> {
   if (lock?.status !== "differs") {
@@ -69,14 +74,20 @@ function lockChanges(lock: OracleLockCheck | undefined): ReadonlyArray<SinceFind
   }
   const { added, changed, removed } = lock.diff;
   const laws = [
-    ...added.map((law) => ({ change: "added", law })),
-    ...changed.map(({ after }) => ({ change: "changed", law: after })),
-    ...removed.map((law) => ({ change: "removed", law })),
+    ...Array.map(added, (law) => ({ change: "added", law })),
+    ...Array.map(changed, ({ after }) => ({ change: "changed", law: after })),
+    ...Array.map(removed, (law) => ({ change: "removed", law })),
   ];
-  return laws.map(({ change, law }) => ({
+  return Array.map(laws, ({ change, law }) => ({
     step: "lock",
     rule: undefined,
-    group: JSON.stringify([law.package, law.statement, law.limits ?? ""]),
+    group: Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([
+        law.package,
+        law.statement,
+        law.limits ?? "",
+      ]),
+    ),
     file: undefined,
     line: undefined,
     message: `${change} law ${law.id} (${law.package}) differs from ${lock.file}`,
@@ -85,7 +96,7 @@ function lockChanges(lock: OracleLockCheck | undefined): ReadonlyArray<SinceFind
 }
 
 export function setupFindings(findings: ReadonlyArray<SetupFinding>): ReadonlyArray<SinceFinding> {
-  return findings.map((finding) => ({
+  return Array.map(findings, (finding) => ({
     step: "setup",
     rule: finding.rule,
     group: finding.file,
@@ -95,23 +106,26 @@ export function setupFindings(findings: ReadonlyArray<SetupFinding>): ReadonlyAr
   }));
 }
 
-export function syncResults({ setup, steps }: SyncEvaluation, policy: CompiledPolicy): Results {
+export const syncResults: {
+  (policy: CompiledPolicy): (arg0: SyncEvaluation) => Results;
+  (arg0: SyncEvaluation, policy: CompiledPolicy): Results;
+} = Function.dual(2, ({ setup, steps }: SyncEvaluation, policy: CompiledPolicy): Results => {
   const found = [
     ...setupFindings(setup.findings),
-    ...stepFindings(steps, policy).map((finding) => fromNext(finding.step, finding)),
-    ...lockFindings(steps.lock).map((finding) => fromNext("lock", finding)),
+    ...Array.map(stepFindings(steps, policy), (finding) => fromNext(finding.step, finding)),
+    ...Array.map(lockFindings(steps.lock), (finding) => fromNext("lock", finding)),
     ...lockChanges(steps.lock),
   ];
   return new Map(
-    SYNC_CHECK_STEPS.map((step) => {
-      const findings = found.filter((finding) => finding.step === step);
+    Array.map(SYNC_CHECK_STEPS, (step) => {
+      const findings = Array.filter(found, (finding) => finding.step === step);
       return [
         step,
         { exitCode: findings.length === 0 ? 0 : 1, findings, warnings: [], incomplete: false },
       ];
     }),
   );
-}
+});
 
 function toolResult(
   step: CheckStep,
@@ -120,9 +134,9 @@ function toolResult(
 ): StepResult {
   return {
     exitCode,
-    findings: findings.map((finding) => fromNext(step, finding)),
+    findings: Array.map(findings, (finding) => fromNext(step, finding)),
     warnings: [],
-    incomplete: exitCode > 1 || findings.some(({ rule }) => NOT_RUN.has(rule)),
+    incomplete: exitCode > 1 || Array.some(findings, ({ rule }) => NOT_RUN.has(rule)),
   };
 }
 
@@ -136,29 +150,47 @@ function unreadable(step: CheckStep, exitCode: number, message: string): StepRes
 }
 
 function isError({ severity }: LintReport["diagnostics"][number]): boolean {
-  return severity.toLowerCase() === "error";
+  return String.toLowerCase(severity) === "error";
 }
 
-export function lintDiagnostics(
-  { diagnostics }: LintReport,
-  root: string,
-  policy: WorkspaceKinds,
-  cwd: string = root,
-): Pick<StepResult, "findings" | "warnings"> {
-  const found = (severe: boolean): ReadonlyArray<SinceFinding> =>
-    lintFindings(
-      {
-        diagnostics: diagnostics.flatMap((item) =>
-          isError(item) === severe
-            ? [{ ...item, severity: "error", filename: resolve(cwd, item.filename) }]
-            : [],
-        ),
-      },
-      root,
-      policy,
-    ).findings.map((finding) => fromNext("lint", finding));
-  return { findings: found(true), warnings: found(false) };
-}
+export const lintDiagnostics: {
+  (
+    root: string,
+    policy: WorkspaceKinds,
+    cwd?: string,
+  ): (report: LintReport) => Pick<StepResult, "findings" | "warnings">;
+  (
+    report: LintReport,
+    root: string,
+    policy: WorkspaceKinds,
+    cwd?: string,
+  ): Pick<StepResult, "findings" | "warnings">;
+} = Function.dual(
+  (args) => !Predicate.isString(args[0]),
+  (
+    { diagnostics }: LintReport,
+    root: string,
+    policy: WorkspaceKinds,
+    cwd: string = root,
+  ): Pick<StepResult, "findings" | "warnings"> => {
+    const found = (severe: boolean): ReadonlyArray<SinceFinding> =>
+      Array.map(
+        lintFindings(
+          {
+            diagnostics: Array.flatMap(diagnostics, (item) =>
+              isError(item) === severe
+                ? [{ ...item, severity: "error", filename: resolve(cwd, item.filename) }]
+                : [],
+            ),
+          },
+          root,
+          policy,
+        ).findings,
+        (finding) => fromNext("lint", finding),
+      );
+    return { findings: found(true), warnings: found(false) };
+  },
+);
 
 function lintResult({ exitCode, report }: ToolRun, { root, policy }: Tree): StepResult {
   const decoded = decodeLint(report);
@@ -171,7 +203,10 @@ function lintResult({ exitCode, report }: ToolRun, { root, policy }: Tree): Step
     : { exitCode, findings, warnings, incomplete: exitCode > 1 };
 }
 
-export async function runTool(step: CheckStep, tree: Tree, tools: StepTools): Promise<StepResult> {
+export const runTool: {
+  (tree: Tree, tools: StepTools): (step: CheckStep) => Promise<StepResult>;
+  (step: CheckStep, tree: Tree, tools: StepTools): Promise<StepResult>;
+} = Function.dual(3, async (step: CheckStep, tree: Tree, tools: StepTools): Promise<StepResult> => {
   const { root, config, policy } = tree;
   if (step === "typecheck") {
     const run = await tools.checkTypes(root, config);
@@ -191,14 +226,17 @@ export async function runTool(step: CheckStep, tree: Tree, tools: StepTools): Pr
   return Result.isFailure(report)
     ? unreadable(step, run.exitCode, report.failure)
     : toolResult(step, run.exitCode, oracleFindings(report.success, root, policy));
-}
+});
 
-export async function runTools(
-  steps: ReadonlyArray<CheckStep>,
-  tree: Tree,
-  tools: StepTools,
-): Promise<Results> {
-  return new Map(
-    await Promise.all(steps.map(async (step) => [step, await runTool(step, tree, tools)] as const)),
-  );
-}
+export const runTools: {
+  (tree: Tree, tools: StepTools): (steps: ReadonlyArray<CheckStep>) => Promise<Results>;
+  (steps: ReadonlyArray<CheckStep>, tree: Tree, tools: StepTools): Promise<Results>;
+} = Function.dual(
+  3,
+  async (steps: ReadonlyArray<CheckStep>, tree: Tree, tools: StepTools): Promise<Results> =>
+    new Map(
+      await Promise.all(
+        Array.map(steps, async (step) => [step, await runTool(step, tree, tools)] as const),
+      ),
+    ),
+);

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { createRequire } from "node:module";
 import { relative } from "node:path";
@@ -13,11 +14,17 @@ let runningTest: Ledger | undefined;
 const hooks: Ledger = { waits: [], open: true };
 
 function armedAt(): string {
-  const files = (new Error().stack ?? "")
-    .split("\n")
-    .map((line) => /(\/[^\s()]+:\d+):\d+\)?$/.exec(line.trim())?.[1])
-    .filter((file): file is string => file !== undefined && !file.startsWith(import.meta.path));
-  const file = files.find((path) => !path.includes("/node_modules/")) ?? files[0];
+  const files = Array.filter(
+    Array.map(
+      String.split(new Error().stack ?? "", "\n"),
+      (line) => /(\/[^\s()]+:\d+):\d+\)?$/.exec(String.trim(line))?.[1],
+    ),
+    (file): file is string => file !== undefined && !String.startsWith(import.meta.path)(file),
+  );
+  const file =
+    Option.getOrUndefined(
+      Array.findFirst(files, (path) => !String.includes("/node_modules/")(path)),
+    ) ?? files[0];
   return file === undefined ? "a place the stack does not show" : relative(process.cwd(), file);
 }
 
@@ -99,7 +106,7 @@ const guardedPromisedInterval = async function* <T = void>(
     while (true) {
       const ticked = arm(Math.max(1, delayOf(ms)));
       const tick = await ticks.next();
-      if (tick.done) {
+      if (tick.done === true) {
         return;
       }
       ticked(options?.ref !== false);
@@ -205,7 +212,7 @@ AbortSignal.timeout = (ms: number) => {
 
 function check(ledger: Ledger, who: string) {
   const waits = ledger.waits.splice(0);
-  const total = waits.reduce((sum, wait) => sum + wait.ms, 0);
+  const total = Array.reduce(waits, 0, (sum, wait) => sum + wait.ms);
   if (total <= LIMIT_MS) {
     return;
   }
@@ -213,16 +220,19 @@ function check(ledger: Ledger, who: string) {
   for (const { ms, where } of waits) {
     byPlace.set(where, (byPlace.get(where) ?? 0) + ms);
   }
-  const places = [...byPlace]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([where, ms]) => `  ${ms} ms armed at ${where}`);
+  const places = Array.map(
+    [...byPlace].sort((a, b) => b[1] - a[1]).slice(0, 5),
+    ([where, ms]) => `  ${ms} ms armed at ${where}`,
+  );
   throw new Error(
-    [
-      `${who} waited ${total} ms for real time; the limit is ${LIMIT_MS} ms. Timers that fired:`,
-      ...places,
-      "Tests never wait for real time: move the clock instead (TestClock with it.effect from @stacbuild/starship/testing).",
-    ].join("\n"),
+    Array.join(
+      [
+        `${who} waited ${total} ms for real time; the limit is ${LIMIT_MS} ms. Timers that fired:`,
+        ...places,
+        "Tests never wait for real time: move the clock instead (TestClock with it.effect from @stacbuild/starship/testing).",
+      ],
+      "\n",
+    ),
   );
 }
 
@@ -231,7 +241,7 @@ const HOOKS = "Hooks outside a test (beforeAll, afterAll, afterEach, describe)";
 let testsOverlapped = false;
 
 beforeEach(() => {
-  if (runningTest?.open) {
+  if (runningTest?.open === true) {
     testsOverlapped = true;
   }
   if (testsOverlapped) {
@@ -249,7 +259,7 @@ afterEach(() => {
   }
   const ledger = runningTest;
   runningTest = undefined;
-  if (!ledger) {
+  if (ledger === undefined) {
     return;
   }
   ledger.open = false;

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { noRawCrypto } from "./crypto.ts";
 import { noHttpApiBelowShell } from "./http-api-boundary.ts";
 import type { EffectNames } from "./http-api-errors.ts";
@@ -111,7 +112,7 @@ const AMBIENT_READS: ReadonlyMap<string, AmbientRead> = new Map<string, AmbientR
   ["crypto.randomUUID", "crypto-random"],
   ["crypto.getRandomValues", "crypto-random"],
   ["crypto.subtle.generateKey", "crypto-random"],
-  ...[...NODE_CRYPTO_RANDOM].map((name): [string, AmbientRead] => [
+  ...Array.map([...NODE_CRYPTO_RANDOM], (name): [string, AmbientRead] => [
     `node:crypto.${name}`,
     "crypto-random",
   ]),
@@ -159,17 +160,25 @@ function taggedSuper(
 }
 
 function fieldTag(superClass: AstNode | null | undefined): AstNode | undefined {
-  const fields = (superClass?.arguments ?? []).find((arg) => arg?.type === "ObjectExpression");
+  const fields = Option.getOrUndefined(
+    Array.findFirst(superClass?.arguments ?? [], (arg) => arg?.type === "ObjectExpression"),
+  );
   return (
-    (fields?.properties ?? []).find(
-      (prop) => prop?.type === "Property" && propertyName(prop.key) === "_tag",
+    Option.getOrUndefined(
+      Array.findFirst(
+        fields?.properties ?? [],
+        (prop) => prop?.type === "Property" && propertyName(prop.key) === "_tag",
+      ),
     ) ?? undefined
   );
 }
 
 function memberTag(node: AstNode): AstNode | undefined {
-  return classMembers(node).find(
-    (member) => member.type === "PropertyDefinition" && propertyName(member.key) === "_tag",
+  return Option.getOrUndefined(
+    Array.findFirst(
+      classMembers(node),
+      (member) => member.type === "PropertyDefinition" && propertyName(member.key) === "_tag",
+    ),
   );
 }
 
@@ -550,10 +559,10 @@ function transportModule(source: string): string | undefined {
   if (HTTP_TRANSPORT_MODULES.has(source)) {
     return source;
   }
-  const slash = source.lastIndexOf("/");
-  const name = source.slice(slash + 1);
+  const slash = Option.getOrElse(String.lastIndexOf("/")(source), () => -1);
+  const name = String.slice(slash + 1)(source);
   return slash !== -1 &&
-    HTTP_TRANSPORT_MODULES.has(source.slice(0, slash)) &&
+    HTTP_TRANSPORT_MODULES.has(String.slice(0, slash)(source)) &&
     HTTP_TRANSPORTS.has(name)
     ? name
     : undefined;
@@ -730,15 +739,16 @@ const noAmbientTimeOrRandom: RuleDefinition = {
     };
     const canonical = (path: ReadonlyArray<string>): string => {
       const [root = "", ...rest] = path;
-      const dotted = (GLOBAL_OBJECTS.has(root) ? rest : [aliases.get(root) ?? root, ...rest]).join(
+      const dotted = Array.join(
+        GLOBAL_OBJECTS.has(root) ? rest : [aliases.get(root) ?? root, ...rest],
         ".",
       );
-      const [module, member, ...tail] = dotted.split(".");
+      const [module, member, ...tail] = String.split(dotted, ".");
       const alias =
         module === "node:crypto" && member !== undefined
           ? NODE_CRYPTO_ALIASES.get(member)
           : undefined;
-      return alias === undefined ? dotted : [alias, ...tail].join(".");
+      return alias === undefined ? dotted : Array.join([alias, ...tail], ".");
     };
     const checkSpecifiers = (node: AstNode, exported: boolean): void => {
       const source = propertyName(node.source);
@@ -787,7 +797,7 @@ const noAmbientTimeOrRandom: RuleDefinition = {
         const path = memberPath(node);
         const read = path === undefined ? undefined : AMBIENT_READS.get(canonical(path));
         if (path !== undefined && read !== undefined) {
-          report(node, read, `\`${path.join(".")}\``);
+          report(node, read, `\`${Array.join(path, ".")}\``);
         }
       },
       NewExpression(node) {

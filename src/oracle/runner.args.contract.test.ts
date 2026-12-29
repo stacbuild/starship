@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import { isOracleFile } from "./files.ts";
 import { inPackage, oracleEnv, parseOracleArgs } from "./runner.ts";
@@ -78,7 +79,7 @@ describe("starship oracle arguments", () => {
     for (const args of [["--only=src/a.ts:M1"], ["--source", "src/a.ts"], ["--allow-gaps"]]) {
       expect(parseOracleArgs(["--ownership-only", ...args])).toEqual({
         kind: "invalid",
-        error: `--ownership-only runs no mutant, so it takes no ${args[0]?.split("=")[0]}`,
+        error: `--ownership-only runs no mutant, so it takes no ${String.split(args[0] ?? "", "=")[0]}`,
       });
     }
   });
@@ -133,7 +134,7 @@ describe("oracle file names", () => {
   ];
 
   test("isOracleFile takes only <name>.oracle.test.<ext>", () => {
-    expect(names.filter(isOracleFile)).toEqual([
+    expect(Array.filter(names, isOracleFile)).toEqual([
       "src/a.oracle.test.ts",
       "src/a.oracle.test.cts",
       "src/a.oracle.test.cjs",

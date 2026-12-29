@@ -6,16 +6,16 @@ import {
   RuntimeTarget,
   StarshipKind,
 } from "../../core/index.ts";
-import { Option, Predicate, Schema } from "effect";
+import { Array, Function, Option, Predicate, Schema, String } from "effect";
 
 const ScopedWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
-  uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   uiLibrary: Schema.optionalKey(Schema.Boolean),
-  targets: Schema.optionalKey(Schema.Array(RuntimeTarget)),
+  targets: RuntimeTarget.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type ScopedWorkspace = typeof ScopedWorkspace.Type;
@@ -64,45 +64,67 @@ export function isLintedFile(filename: string): boolean {
   return filename.length > 0 && filename !== "<input>";
 }
 
-export function repoRelative(root: string, path: string): string | undefined {
-  const rel = relative(canonicalDir(resolve(root)), canonicalFile(path)).replaceAll("\\", "/");
-  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
-}
+export const repoRelative: {
+  (path: string): (root: string) => string | undefined;
+  (root: string, path: string): string | undefined;
+} = Function.dual(2, (root: string, path: string): string | undefined => {
+  const rel = String.replaceAll(
+    "\\",
+    "/",
+  )(relative(canonicalDir(resolve(root)), canonicalFile(path)));
+  return rel === ".." || String.startsWith("../")(rel) || isAbsolute(rel) ? undefined : rel;
+});
 
 function depth(dir: string): number {
   return dir === "." ? 0 : dir.length;
 }
 
-export function owningWorkspace<W extends { readonly dir: string }>(
-  workspaces: ReadonlyArray<W>,
-  rel: string,
-): W | undefined {
-  let best: W | undefined;
-  for (const workspace of workspaces) {
-    const dir = workspace.dir.replaceAll("\\", "/");
-    const inside = dir === "." || rel === dir || rel.startsWith(`${dir}/`);
-    if (inside && (best === undefined || depth(dir) > depth(best.dir))) {
-      best = workspace;
+export const owningWorkspace: {
+  (
+    rel: string,
+  ): <W extends { readonly dir: string }>(workspaces: ReadonlyArray<W>) => W | undefined;
+  <W extends { readonly dir: string }>(workspaces: ReadonlyArray<W>, rel: string): W | undefined;
+} = Function.dual(
+  2,
+  <W extends { readonly dir: string }>(
+    workspaces: ReadonlyArray<W>,
+    rel: string,
+  ): W | undefined => {
+    let best: W | undefined;
+    for (const workspace of workspaces) {
+      const dir = String.replaceAll("\\", "/")(workspace.dir);
+      const inside = dir === "." || rel === dir || String.startsWith(`${dir}/`)(rel);
+      if (inside && (best === undefined || depth(dir) > depth(best.dir))) {
+        best = workspace;
+      }
     }
-  }
-  return best;
-}
+    return best;
+  },
+);
 
-export function packageRelative(workspace: { readonly dir: string }, rel: string): string {
+export const packageRelative: {
+  (rel: string): (workspace: { readonly dir: string }) => string;
+  (workspace: { readonly dir: string }, rel: string): string;
+} = Function.dual(2, (workspace: { readonly dir: string }, rel: string): string => {
   if (workspace.dir === ".") {
     return rel;
   }
-  return rel === workspace.dir ? "" : rel.slice(workspace.dir.length + 1);
-}
+  return rel === workspace.dir ? "" : String.slice(workspace.dir.length + 1)(rel);
+});
 
-export function selects(
-  selector: RuleSelector,
-  workspace: { readonly name: string; readonly kind: string },
-): boolean {
-  return Predicate.isString(selector)
-    ? selector === workspace.name
-    : selector.kind.some((kind) => kind === workspace.kind);
-}
+export const selects: {
+  (workspace: {
+    readonly name: string;
+    readonly kind: string;
+  }): (selector: RuleSelector) => boolean;
+  (selector: RuleSelector, workspace: { readonly name: string; readonly kind: string }): boolean;
+} = Function.dual(
+  2,
+  (selector: RuleSelector, workspace: { readonly name: string; readonly kind: string }): boolean =>
+    Predicate.isString(selector)
+      ? selector === workspace.name
+      : Array.some(selector.kind, (kind) => kind === workspace.kind),
+);
 
 export function describeWorkspace(workspace: {
   readonly name: string;

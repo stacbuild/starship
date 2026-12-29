@@ -1,3 +1,4 @@
+import { Array, Function, Record } from "effect";
 export type AstNode = {
   readonly type: string;
   readonly start?: number;
@@ -82,9 +83,18 @@ export function list(
   return isNodeList(value) ? value : [];
 }
 
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function nodeEntries(node: AstNode): ReadonlyArray<readonly [string, unknown]> {
+  const value: unknown = node;
+  return isRecord(value) ? Record.toEntries(value) : [];
+}
+
 export function childNodes(node: AstNode): ReadonlyArray<AstNode> {
   const children: Array<AstNode> = [];
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of nodeEntries(node)) {
     if (key === "parent") {
       continue;
     }
@@ -92,20 +102,23 @@ export function childNodes(node: AstNode): ReadonlyArray<AstNode> {
       children.push(value);
     } else if (Array.isArray(value)) {
       const items: ReadonlyArray<unknown> = value;
-      children.push(...items.filter(isAstNode));
+      children.push(...Array.filter(items, isAstNode));
     }
   }
   return children;
 }
 
-export function walk(node: AstNode, visit: (node: AstNode) => boolean): void {
+export const walk: {
+  (visit: (node: AstNode) => boolean): (node: AstNode) => void;
+  (node: AstNode, visit: (node: AstNode) => boolean): void;
+} = Function.dual(2, (node: AstNode, visit: (node: AstNode) => boolean): void => {
   if (!visit(node)) {
     return;
   }
   for (const child of childNodes(node)) {
     walk(child, visit);
   }
-}
+});
 
 export function bare(node: AstNode | null | undefined): AstNode | undefined {
   let current = node ?? undefined;

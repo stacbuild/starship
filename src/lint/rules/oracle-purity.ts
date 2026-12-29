@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
@@ -23,9 +23,9 @@ import {
 
 const PurityOptions = Schema.Struct({
   ...ScopeFields,
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
-  contractBoundaries: Schema.optionalKey(Schema.Array(Schema.String)),
-  allowEmbeddedSqlite: Schema.optionalKey(Schema.Array(Schema.String)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
+  contractBoundaries: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  allowEmbeddedSqlite: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type PurityOptions = typeof PurityOptions.Type;
@@ -56,7 +56,7 @@ function engineImpurity(
 }
 
 function moduleImpurity(oracle: Oracle, from: string, use: ModuleUse): string | undefined {
-  const isBoundary = (oracle.options.contractBoundaries ?? []).some((pattern) =>
+  const isBoundary = Array.some(oracle.options.contractBoundaries ?? [], (pattern) =>
     matchModulePattern(pattern, use.specifier),
   );
   if (isBoundary) {
@@ -99,7 +99,7 @@ function reachedFrom(oracle: Oracle, use: ModuleUse): Reached | undefined {
   }
   const { root } = oracle.options;
   const cameFrom = new Map<string, string | undefined>(
-    repositoryTargets(oracle.options, oracle.file, use.specifier).map((target) => [
+    Array.map(repositoryTargets(oracle.options, oracle.file, use.specifier), (target) => [
       target,
       undefined,
     ]),
@@ -113,10 +113,10 @@ function reachedFrom(oracle: Oracle, use: ModuleUse): Reached | undefined {
     if (what !== undefined) {
       return {
         what,
-        through: pathTo(cameFrom, file).map((step) => repoRelative(root, step) ?? step),
+        through: Array.map(pathTo(cameFrom, file), (step) => repoRelative(root, step) ?? step),
       };
     }
-    for (const next of scan.modules.filter(({ typeOnly }) => !typeOnly)) {
+    for (const next of Array.filter(scan.modules, ({ typeOnly }) => !typeOnly)) {
       for (const target of repositoryTargets(oracle.options, file, next.specifier)) {
         if (!cameFrom.has(target)) {
           cameFrom.set(target, file);
@@ -144,7 +144,7 @@ function ownedAdapters(property: AstNode): ReadonlyArray<string> {
   if (!isOwns || !isAstNode(value) || value.type !== "ArrayExpression") {
     return [];
   }
-  return (value.elements ?? []).flatMap((element) => {
+  return Array.flatMap(value.elements ?? [], (element) => {
     const entry = stringLiteralValue(element);
     return entry === undefined || adapterOf(entry) === undefined ? [] : [entry];
   });
@@ -202,7 +202,7 @@ export const oraclePurity: RuleDefinition = {
         return;
       }
       reported.add(what);
-      const path = through.length === 0 ? "" : ` through ${through.join(" -> ")}`;
+      const path = through.length === 0 ? "" : ` through ${Array.join(through, " -> ")}`;
       report(node, `${rel} reaches ${what}${path}.`);
     };
     return {

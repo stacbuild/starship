@@ -1,21 +1,24 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Result, Schema } from "effect";
 import { findDeadCode } from "./graph.ts";
 import type { GraphEntry, GraphModule } from "./graph.ts";
 
 const LAW = {
-  statement: [
-    "The dead list holds exactly the reportable files that no chain of edges reaches from an entry.",
-    "- Imports, re-exports, dynamic imports, and path references are edges.",
-    "The unused list holds each export without a use, in a reportable, non-public module that an entry reaches.",
-    "- A reached module uses the exports it imports by name or default.",
-    "- A namespace or dynamic import uses every export of its target.",
-    "- A named or star re-export passes on a use only when its own export has one or is public.",
-    "- Re-export cycles follow the same rules.",
-    "- Every export of a public entry has a use.",
-    "- Type exports appear only when the options ask for types.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The dead list holds exactly the reportable files that no chain of edges reaches from an entry.",
+      "- Imports, re-exports, dynamic imports, and path references are edges.",
+      "The unused list holds each export without a use, in a reportable, non-public module that an entry reaches.",
+      "- A reached module uses the exports it imports by name or default.",
+      "- A namespace or dynamic import uses every export of its target.",
+      "- A named or star re-export passes on a use only when its own export has one or is public.",
+      "- Re-export cycles follow the same rules.",
+      "- Every export of a public entry has a use.",
+      "- Type exports appear only when the options ask for types.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship M2 blueprint, sections 1.7 (the dead-code graph step, its entries, and the dead-file and unused-export findings) and 1.9 (the dead-code-graph law).",
   limits:
@@ -109,8 +112,8 @@ const linkedFiles = (plan: ModulePlan | undefined): ReadonlyArray<number> =>
   plan === undefined
     ? []
     : [
-        ...plan.edges.flatMap((edge) => edge.files),
-        ...plan.exports.flatMap((entry) => entry.from?.files ?? []),
+        ...Array.flatMap(plan.edges, (edge) => edge.files),
+        ...Array.flatMap(plan.exports, (entry) => entry.from?.files ?? []),
         ...plan.stars.flat(),
       ];
 
@@ -126,7 +129,7 @@ const reachedFrom = (history: GraphHistory, seeds: ReadonlyArray<number>): Reado
 const reachedFiles = (history: GraphHistory): ReadonlySet<number> =>
   reachedFrom(
     history,
-    history.entries.map((entry) => entry.file),
+    Array.map(history.entries, (entry) => entry.file),
   );
 
 const useKey = (use: Use): string =>
@@ -142,18 +145,24 @@ const usesAfter = (history: GraphHistory, use: Use): ReadonlyArray<Use> => {
   }
   if (use.kind !== "name") {
     return [
-      ...(plan?.exports ?? [])
-        .filter((entry) => use.kind === "all" || entry.name !== "default")
-        .map((entry) => name(use.file, entry.name)),
-      ...stars.map((file): Use => ({ kind: "named", file })),
+      ...Array.map(
+        Array.filter(
+          plan?.exports ?? [],
+          (entry) => use.kind === "all" || entry.name !== "default",
+        ),
+        (entry) => name(use.file, entry.name),
+      ),
+      ...Array.map(stars, (file): Use => ({ kind: "named", file })),
     ];
   }
-  const declared = plan?.exports.find((entry) => entry.name === use.name);
+  const declared = Array.findFirst(plan?.exports ?? [], (entry) => entry.name === use.name).pipe(
+    Option.getOrUndefined,
+  );
   const from = declared?.from;
   return from !== undefined && from !== null
-    ? from.files.map((file) => name(file, from.name))
+    ? Array.map(from.files, (file) => name(file, from.name))
     : declared === undefined && use.name !== "default"
-      ? stars.map((file) => name(file, use.name))
+      ? Array.map(stars, (file) => name(file, use.name))
       : [];
 };
 
@@ -161,13 +170,15 @@ const usesOf = (history: GraphHistory, reached: ReadonlySet<number>): ReadonlySe
   new Set(
     closure(
       [
-        ...history.entries.flatMap((entry): ReadonlyArray<Use> =>
+        ...Array.flatMap(history.entries, (entry): ReadonlyArray<Use> =>
           entry.public ? [{ kind: "all", file: entry.file }] : [],
         ),
-        ...history.modules.flatMap((plan, index) =>
+        ...Array.flatMap(history.modules, (plan, index) =>
           reached.has(index)
-            ? plan.edges.flatMap((edge) =>
-                edge.files.flatMap((file) => edge.names.map((load) => name(file, load))),
+            ? Array.flatMap(plan.edges, (edge) =>
+                Array.flatMap(edge.files, (file) =>
+                  Array.map(edge.names, (load) => name(file, load)),
+                ),
               )
             : [],
         ),
@@ -178,23 +189,25 @@ const usesOf = (history: GraphHistory, reached: ReadonlySet<number>): ReadonlySe
   );
 
 const isPublic = (history: GraphHistory, index: number): boolean =>
-  history.entries.some((entry) => entry.public && entry.file === index);
+  Array.some(history.entries, (entry) => entry.public && entry.file === index);
 
 const expectedOf = (history: GraphHistory): Expected => {
   const reached = reachedFiles(history);
   const uses = usesOf(history, reached);
   return {
-    dead: history.modules.flatMap((plan, index) =>
+    dead: Array.flatMap(history.modules, (plan, index) =>
       plan.reportable && !reached.has(index) ? [fileName(index)] : [],
     ),
-    unused: history.modules.flatMap((plan, index) =>
+    unused: Array.flatMap(history.modules, (plan, index) =>
       plan.reportable && reached.has(index) && !isPublic(history, index)
-        ? plan.exports
-            .filter(
+        ? Array.map(
+            Array.filter(
+              plan.exports,
               (entry) =>
                 (history.types || !entry.type) && !uses.has(useKey(name(index, entry.name))),
-            )
-            .map((entry) => ({ file: fileName(index), name: entry.name, type: entry.type }))
+            ),
+            (entry) => ({ file: fileName(index), name: entry.name, type: entry.type }),
+          )
         : [],
     ),
   };
@@ -276,139 +289,163 @@ const statesOf = (history: GraphHistory): ReadonlyArray<string> => {
   const uses = usesOf(history, reached);
   const expected = expectedOf(history);
   const live = (index: number): boolean => reached.has(index);
-  const modules = history.modules.map((plan, index) => ({ plan, index }));
-  const unreachedUses = usesOf(history, new Set(history.modules.map((_plan, index) => index)));
-  return [
-    expected.dead.length > 0 ? S_DEAD : "",
-    expected.unused.some((entry) => !entry.type) ? S_UNUSED : "",
-    expected.unused.some((entry) => entry.type) ? S_TYPE_LISTED : "",
-    !history.types &&
-    modules.some(
-      ({ plan, index }) =>
-        plan.reportable &&
-        live(index) &&
-        !isPublic(history, index) &&
-        plan.exports.some((entry) => entry.type && !uses.has(useKey(name(index, entry.name)))),
-    )
-      ? S_TYPE_HIDDEN
-      : "",
-    modules.some(({ plan, index }) =>
-      plan.exports.some(
-        (entry) =>
-          entry.from !== null &&
-          entry.from.name !== entry.name &&
-          uses.has(useKey(name(index, entry.name))),
-      ),
-    )
-      ? S_RENAMED
-      : "",
-    modules.some(({ plan, index }) =>
-      NAMES.some(
-        (load) =>
-          load !== "default" &&
-          plan.stars.length > 0 &&
-          !plan.exports.some((entry) => entry.name === load) &&
-          uses.has(useKey(name(index, load))),
-      ),
-    )
-      ? S_STAR
-      : "",
-    modules.some(
-      ({ plan, index }) =>
-        live(index) &&
-        plan.edges.some(
-          (edge) =>
-            edge.names.includes("*") &&
-            edge.files.some((file) => {
-              const target = moduleAt(history, file);
-              return target !== undefined && target.exports.length + target.stars.length > 0;
-            }),
-        ),
-    )
-      ? S_NAMESPACE
-      : "",
-    modules.some(
-      ({ plan, index }) =>
-        uses.has(`named:${index}`) &&
-        plan.exports.some((entry) => entry.name === "default") &&
-        !uses.has(useKey(name(index, "default"))),
-    )
-      ? S_STAR_DEFAULT
-      : "",
-    history.entries.some(
-      (entry) => entry.public && (moduleAt(history, entry.file)?.exports.length ?? 0) > 0,
-    )
-      ? S_PUBLIC
-      : "",
-    modules.some(({ plan, index }) =>
-      plan.edges.some((edge) => edge.files.some((file) => reachedFrom(history, [file]).has(index))),
-    )
-      ? S_EDGE_CYCLE
-      : "",
-    modules.some(({ plan, index }) =>
-      plan.stars.some((files) =>
-        files.some((file) =>
-          (moduleAt(history, file)?.stars ?? []).some((back) => back.includes(index)),
-        ),
-      ),
-    )
-      ? S_STAR_CYCLE
-      : "",
-    expected.unused.some((entry) => {
-      const index = FILE_NAMES.indexOf(entry.file);
-      return unreachedUses.has(useKey(name(index, entry.name)));
-    })
-      ? S_UNREACHED_IMPORTER
-      : "",
-    modules.some(
-      ({ plan, index }) =>
-        live(index) &&
-        linkedFiles(plan).some((file) => file >= history.modules.length && file < FILES.length),
-    )
-      ? S_NON_MODULE
-      : "",
-    modules.some(
-      ({ plan, index }) =>
-        live(index) &&
-        plan.edges.some(
-          (edge) =>
-            edge.names.length === 0 &&
-            edge.files.some((file) =>
-              expected.unused.some((entry) => entry.file === fileName(file)),
-            ),
-        ),
-    )
-      ? S_LOAD_ONLY
-      : "",
-    modules.some(
-      ({ plan, index }) =>
-        uses.has(`named:${index}`) &&
-        plan.stars
-          .flat()
-          .some((file) =>
-            (moduleAt(history, file)?.exports ?? []).some((entry) => entry.name !== "default"),
+  const modules = Array.map(history.modules, (plan, index) => ({ plan, index }));
+  const unreachedUses = usesOf(
+    history,
+    new Set(Array.map(history.modules, (_plan, index) => index)),
+  );
+  return Array.filter(
+    [
+      expected.dead.length > 0 ? S_DEAD : "",
+      Array.some(expected.unused, (entry) => !entry.type) ? S_UNUSED : "",
+      Array.some(expected.unused, (entry) => entry.type) ? S_TYPE_LISTED : "",
+      !history.types &&
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          plan.reportable &&
+          live(index) &&
+          !isPublic(history, index) &&
+          Array.some(
+            plan.exports,
+            (entry) => entry.type && !uses.has(useKey(name(index, entry.name))),
           ),
-    )
-      ? S_NESTED_STAR
-      : "",
-    modules.some(({ plan, index }) =>
-      plan.exports.some(
-        (entry) =>
-          entry.from === null &&
-          uses.has(useKey(name(index, entry.name))) &&
-          plan.stars
-            .flat()
-            .some(
+      )
+        ? S_TYPE_HIDDEN
+        : "",
+      Array.some(modules, ({ plan, index }) =>
+        Array.some(
+          plan.exports,
+          (entry) =>
+            entry.from !== null &&
+            entry.from.name !== entry.name &&
+            uses.has(useKey(name(index, entry.name))),
+        ),
+      )
+        ? S_RENAMED
+        : "",
+      Array.some(modules, ({ plan, index }) =>
+        Array.some(
+          NAMES,
+          (load) =>
+            load !== "default" &&
+            plan.stars.length > 0 &&
+            !Array.some(plan.exports, (entry) => entry.name === load) &&
+            uses.has(useKey(name(index, load))),
+        ),
+      )
+        ? S_STAR
+        : "",
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          live(index) &&
+          Array.some(
+            plan.edges,
+            (edge) =>
+              edge.names.includes("*") &&
+              Array.some(edge.files, (file) => {
+                const target = moduleAt(history, file);
+                return target !== undefined && target.exports.length + target.stars.length > 0;
+              }),
+          ),
+      )
+        ? S_NAMESPACE
+        : "",
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          uses.has(`named:${index}`) &&
+          Array.some(plan.exports, (entry) => entry.name === "default") &&
+          !uses.has(useKey(name(index, "default"))),
+      )
+        ? S_STAR_DEFAULT
+        : "",
+      Array.some(
+        history.entries,
+        (entry) => entry.public && (moduleAt(history, entry.file)?.exports.length ?? 0) > 0,
+      )
+        ? S_PUBLIC
+        : "",
+      Array.some(modules, ({ plan, index }) =>
+        Array.some(plan.edges, (edge) =>
+          Array.some(edge.files, (file) => reachedFrom(history, [file]).has(index)),
+        ),
+      )
+        ? S_EDGE_CYCLE
+        : "",
+      Array.some(modules, ({ plan, index }) =>
+        Array.some(plan.stars, (files) =>
+          Array.some(files, (file) =>
+            Array.some(moduleAt(history, file)?.stars ?? [], (back) => back.includes(index)),
+          ),
+        ),
+      )
+        ? S_STAR_CYCLE
+        : "",
+      Array.some(expected.unused, (entry) => {
+        const index = FILE_NAMES.indexOf(entry.file);
+        return unreachedUses.has(useKey(name(index, entry.name)));
+      })
+        ? S_UNREACHED_IMPORTER
+        : "",
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          live(index) &&
+          Array.some(
+            linkedFiles(plan),
+            (file) => file >= history.modules.length && file < FILES.length,
+          ),
+      )
+        ? S_NON_MODULE
+        : "",
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          live(index) &&
+          Array.some(
+            plan.edges,
+            (edge) =>
+              edge.names.length === 0 &&
+              Array.some(edge.files, (file) =>
+                Array.some(expected.unused, (entry) => entry.file === fileName(file)),
+              ),
+          ),
+      )
+        ? S_LOAD_ONLY
+        : "",
+      Array.some(
+        modules,
+        ({ plan, index }) =>
+          uses.has(`named:${index}`) &&
+          Array.some(plan.stars.flat(), (file) =>
+            Array.some(moduleAt(history, file)?.exports ?? [], (entry) => entry.name !== "default"),
+          ),
+      )
+        ? S_NESTED_STAR
+        : "",
+      Array.some(modules, ({ plan, index }) =>
+        Array.some(
+          plan.exports,
+          (entry) =>
+            entry.from === null &&
+            uses.has(useKey(name(index, entry.name))) &&
+            Array.some(
+              plan.stars.flat(),
               (file) =>
-                (moduleAt(history, file)?.exports ?? []).some(
+                Array.some(
+                  moduleAt(history, file)?.exports ?? [],
                   (other) => other.name === entry.name,
                 ) && !uses.has(useKey(name(file, entry.name))),
             ),
-      ),
-    )
-      ? S_LOCAL_STOPS_STAR
-      : "",
-  ].filter((state) => state !== "");
+        ),
+      )
+        ? S_LOCAL_STOPS_STAR
+        : "",
+    ],
+    (state) => state !== "",
+  );
 };
 
 const ObservedGraph = Schema.Struct({
@@ -421,30 +458,35 @@ const ObservedGraph = Schema.Struct({
 const observedGraph = (
   observations: ReadonlyArray<Observation>,
 ): typeof ObservedGraph.Type | "malformed" => {
-  const value = observations.find((observation) => observation.checkpoint === "graph")?.value;
+  const value = Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === "graph"),
+  )?.value;
   const decoded = Schema.decodeUnknownResult(ObservedGraph)(value);
   return Result.isSuccess(decoded) ? decoded.success : "malformed";
 };
 
 const modulesOf = (history: GraphHistory): ReadonlyArray<GraphModule> =>
-  history.modules.map((plan, index) => ({
+  Array.map(history.modules, (plan, index) => ({
     file: fileName(index),
     reportable: plan.reportable,
-    exports: plan.exports.map((entry) =>
+    exports: Array.map(plan.exports, (entry) =>
       entry.from === null
         ? { name: entry.name, type: entry.type }
         : {
             name: entry.name,
             type: entry.type,
-            from: { files: entry.from.files.map(fileName), name: entry.from.name },
+            from: { files: Array.map(entry.from.files, fileName), name: entry.from.name },
           },
     ),
-    stars: plan.stars.map((files) => files.map(fileName)),
-    edges: plan.edges.map((edge) => ({ files: edge.files.map(fileName), names: edge.names })),
+    stars: Array.map(plan.stars, (files) => Array.map(files, fileName)),
+    edges: Array.map(plan.edges, (edge) => ({
+      files: Array.map(edge.files, fileName),
+      names: edge.names,
+    })),
   }));
 
 const entriesOf = (history: GraphHistory): ReadonlyArray<GraphEntry> =>
-  history.entries.map((entry) => ({ file: fileName(entry.file), public: entry.public }));
+  Array.map(history.entries, (entry) => ({ file: fileName(entry.file), public: entry.public }));
 
 const attempt = <A>(run: () => A): A | "threw" => {
   try {
@@ -457,7 +499,7 @@ const attempt = <A>(run: () => A): A | "threw" => {
 const withGraph =
   (change: (graph: typeof ObservedGraph.Type) => typeof ObservedGraph.Type) =>
   (observations: ReadonlyArray<Observation>): ReadonlyArray<Observation> =>
-    observations.map((observation) => {
+    Array.map(observations, (observation) => {
       const decoded = Schema.decodeUnknownResult(ObservedGraph)(observation.value);
       return observation.checkpoint === "graph" && Result.isSuccess(decoded)
         ? { ...observation, value: change(decoded.success) }
@@ -615,7 +657,7 @@ oracleProperty({
       history: { constructed: HIDDEN_DEFAULT },
       corrupt: withGraph((graph) => ({
         ...graph,
-        unused: graph.unused.filter((entry) => entry.name !== "default"),
+        unused: Array.filter(graph.unused, (entry) => entry.name !== "default"),
       })),
     },
     {
@@ -624,7 +666,7 @@ oracleProperty({
       history: { constructed: CYCLES },
       corrupt: withGraph((graph) => ({
         ...graph,
-        unused: graph.unused.filter((entry) => entry.file !== "m2.ts"),
+        unused: Array.filter(graph.unused, (entry) => entry.file !== "m2.ts"),
       })),
     },
     {

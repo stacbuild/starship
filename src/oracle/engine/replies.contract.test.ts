@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 const LARGER_THAN_A_PIPE = 4_000_000;
 
 const program = `
-import { createReplies } from ${JSON.stringify(join(import.meta.dir, "replies.ts"))};
+import { createReplies } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(join(import.meta.dir, "replies.ts")))};
 const replies = createReplies();
 replies.send({ check: 0, stdout: "x".repeat(${LARGER_THAN_A_PIPE}) });
 replies.send({ check: 1, stdout: "é" });
@@ -24,8 +25,8 @@ describe("the engine's replies", () => {
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    const replies = stdout.trimEnd().split("\n");
-    expect({ code, stderr, lengths: replies.map((reply) => reply.length) }).toEqual({
+    const replies = String.split(String.trimEnd(stdout), "\n");
+    expect({ code, stderr, lengths: Array.map(replies, (reply) => reply.length) }).toEqual({
       code: 0,
       stderr: "",
       lengths: [

@@ -1,3 +1,5 @@
+import { Function, Predicate } from "effect";
+
 export type EffectFixSafety = "safe" | "care" | "person";
 
 export type EffectFixWay = {
@@ -32,7 +34,7 @@ export const AMBIENT_WAYS = {
 
 export const SCHEMA_ERROR_TAG_WAY: EffectFixWay = {
   safety: "safe",
-  text: 'Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the _tag field.',
+  text: 'Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X, { readonly brand: unique symbol }>()("X", fields, annotations) {}`, and drop the _tag field.',
 };
 
 export const EFFECT_RULE_META = {
@@ -46,7 +48,8 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding: 'class Missing extends Error { readonly _tag = "Missing" }',
-      fixed: 'class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}',
+      fixed:
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {}',
     },
   },
   "starship-effect/no-manual-tag-comparison": {
@@ -74,7 +77,7 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding: 'Effect.fail({ _tag: "Missing" } as const)',
-      fixed: "Effect.fail(new Missing())",
+      fixed: "Effect.fail(Missing.make())",
     },
   },
   "starship-effect/no-service-constructor-imports": {
@@ -107,7 +110,7 @@ export const EFFECT_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Declare `class X extends Schema.Opaque<X>()(Schema.Struct({ ... })) {}` with the same fields.",
+        text: "Declare `class X extends Schema.Opaque<X, { readonly brand: unique symbol }>()(Schema.Struct({ ... })) {}` with the same fields.",
       },
       {
         safety: "care",
@@ -115,8 +118,9 @@ export const EFFECT_RULE_META = {
       },
     ],
     example: {
-      finding: 'class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Number }) {}',
-      fixed: "class Pulse extends Schema.Opaque<Pulse>()(Schema.Struct({ at: Schema.Number })) {}",
+      finding: 'class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}',
+      fixed:
+        "class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}",
     },
   },
   "starship-effect/no-effect-run": {
@@ -191,9 +195,9 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Invoices extends Context.Service<Invoices, { total: ... }>()("acme/Invoices") { static readonly layer = Layer.effect(Invoices, make) }',
+        'class Invoices extends Context.Service<Invoices, { total: ... }>()("@acme/billing/Invoices") { static readonly layer = Layer.effect(Invoices, make) }',
       fixed:
-        'class Invoices extends Context.Service<Invoices>()("acme/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }',
+        'class Invoices extends Context.Service<Invoices>()("@acme/billing/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }',
     },
   },
   "starship-effect/one-http-api-group": {
@@ -230,9 +234,9 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {}',
       fixed:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
     },
   },
   "starship-effect/no-raw-crypto": {
@@ -309,23 +313,29 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders',
       fixed:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
     },
   },
 } satisfies { readonly [id: string]: EffectRuleMeta };
 
 export type EffectRuleId = keyof typeof EFFECT_RULE_META;
 
-export function formatEffectMessage(
-  detail: string,
-  meta: EffectRuleMeta,
-  way: EffectFixWay = meta.ways[0],
-): string {
-  return `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`;
-}
+export const formatEffectMessage: {
+  (meta: EffectRuleMeta, way?: EffectFixWay): (detail: string) => string;
+  (detail: string, meta: EffectRuleMeta, way?: EffectFixWay): string;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (detail: string, meta: EffectRuleMeta, way: EffectFixWay = meta.ways[0]): string =>
+    `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`,
+);
 
-export function effectMessage(detail: string, id: EffectRuleId, way?: EffectFixWay): string {
-  return formatEffectMessage(detail, EFFECT_RULE_META[id], way);
-}
+export const effectMessage: {
+  (id: EffectRuleId, way?: EffectFixWay): (detail: string) => string;
+  (detail: string, id: EffectRuleId, way?: EffectFixWay): string;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (detail: string, id: EffectRuleId, way?: EffectFixWay): string =>
+    formatEffectMessage(detail, EFFECT_RULE_META[id], way),
+);

@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,12 +22,12 @@ function makeRepo(
 ): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-dag-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
   }
-  for (const [rel, target] of Object.entries(links)) {
+  for (const [rel, target] of Record.toEntries(links)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     symlinkSync(target, full);
@@ -43,17 +44,21 @@ type PackageOptions = {
 };
 
 function pkg(name: string, options: PackageOptions = {}): string {
-  return JSON.stringify({ name, ...options });
+  return Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name, ...options }),
+  );
 }
 
 const ws = (...names: ReadonlyArray<string>): Readonly<Record<string, string>> =>
-  Object.fromEntries(names.map((name) => [name, "workspace:*"]));
+  Record.fromEntries(Array.map(names, (name) => [name, "workspace:*"]));
 
-const ROOT = JSON.stringify({
-  name: "root",
-  private: true,
-  workspaces: ["packages/*", "apps/*"],
-});
+const ROOT = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    name: "root",
+    private: true,
+    workspaces: ["packages/*", "apps/*"],
+  }),
+);
 
 const EMPTY: StarshipConfig = Starship.define({
   workspaces: { packages: {} },
@@ -95,19 +100,22 @@ const sharedComponents = (edges: Readonly<Record<string, ReadonlyArray<string>>>
   makeRepo({
     "package.json": ROOT,
     "apps/web/src/server.ts": "export {};\n",
-    ...Object.fromEntries(
-      [
-        ["@x/web", "apps/web"],
-        ["@x/admin", "apps/admin"],
-        ["@x/api", "apps/api"],
-        ["@x/forms", "packages/forms"],
-        ["@x/buttons", "packages/buttons"],
-        ["@x/orders", "packages/orders"],
-        ["@x/model", "packages/model"],
-      ].map(([name = "", dir = ""]) => [
-        `${dir}/package.json`,
-        pkg(name, { dependencies: ws(...(edges[name] ?? [])) }),
-      ]),
+    ...Record.fromEntries(
+      Array.map(
+        [
+          ["@x/web", "apps/web"],
+          ["@x/admin", "apps/admin"],
+          ["@x/api", "apps/api"],
+          ["@x/forms", "packages/forms"],
+          ["@x/buttons", "packages/buttons"],
+          ["@x/orders", "packages/orders"],
+          ["@x/model", "packages/model"],
+        ],
+        ([name = "", dir = ""]) => [
+          `${dir}/package.json`,
+          pkg(name, { dependencies: ws(...(edges[name] ?? [])) }),
+        ],
+      ),
     ),
   });
 
@@ -120,39 +128,47 @@ const zoned = (
   });
 
 function rulesOf(findings: ReadonlyArray<DagFinding>): ReadonlyArray<string> {
-  return findings.map((finding) => `${finding.rule} ${finding.file}`);
+  return Array.map(findings, (finding) => `${finding.rule} ${finding.file}`);
 }
 
 describe("checkDag workspace discovery", () => {
   test("discovers globbed, nested, direct, and object-form workspaces, skipping excluded, package-less, and node_modules directories", () => {
     const repo = makeRepo({
-      "package.json": JSON.stringify({
-        name: "root",
-        workspaces: {
-          packages: [
-            "./apps/*",
-            "tooling/*/packages/*/",
-            "infra",
-            "packages/*",
-            "!packages/ignored",
-            "libs/**",
-          ],
-        },
-      }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          workspaces: {
+            packages: [
+              "./apps/*",
+              "tooling/*/packages/*/",
+              "infra",
+              "packages/*",
+              "!packages/ignored",
+              "libs/**",
+            ],
+          },
+        }),
+      ),
       "apps/api/package.json": pkg("@x/api"),
       "tooling/starship/packages/cli/package.json": pkg("@x/cli"),
       "tooling/starship/README.md": "# not a workspace\n",
       "infra/package.json": pkg("@x/infra", { dependencies: ws("@x/api") }),
       "packages/model/package.json": pkg("@x/model"),
-      "packages/ignored/package.json": JSON.stringify({ name: "@x/ignored" }),
+      "packages/ignored/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/ignored" }),
+      ),
       "packages/empty/README.md": "# no package.json\n",
       "libs/deep/util/package.json": pkg("@x/util"),
-      "libs/deep/util/node_modules/dep/package.json": JSON.stringify({ name: "dep" }),
+      "libs/deep/util/node_modules/dep/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "dep" }),
+      ),
     });
 
     const report = checkDag(repo, EVERYTHING);
     expect(report.findings).toEqual([]);
-    expect(report.workspaces.map((workspace) => `${workspace.name} ${workspace.dir}`)).toEqual([
+    expect(
+      Array.map(report.workspaces, (workspace) => `${workspace.name} ${workspace.dir}`),
+    ).toEqual([
       "@x/api apps/api",
       "@x/cli tooling/starship/packages/cli",
       "@x/infra infra",
@@ -168,13 +184,19 @@ describe("checkDag workspace discovery", () => {
     });
     const repo = makeRepo(
       {
-        "package.json": JSON.stringify({
-          name: "root",
-          workspaces: ["packages/**", "!packages/ignored", "apps/*"],
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "root",
+            workspaces: ["packages/**", "!packages/ignored", "apps/*"],
+          }),
+        ),
         "packages/model/package.json": pkg("@x/model"),
-        "packages/ignored/package.json": JSON.stringify({ name: "@x/ignored" }),
-        "packages/ignored/nested/package.json": JSON.stringify({ name: "@x/nested" }),
+        "packages/ignored/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/ignored" }),
+        ),
+        "packages/ignored/nested/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@x/nested" }),
+        ),
         "apps/api/package.json": pkg("@x/api", { dependencies: ws("@x/linked", "@x/model") }),
       },
       {
@@ -185,21 +207,26 @@ describe("checkDag workspace discovery", () => {
 
     const report = checkDag(repo, EVERYTHING);
     expect(report.findings).toEqual([]);
-    expect(report.workspaces.map((workspace) => `${workspace.name} ${workspace.dir}`)).toEqual([
-      "@x/api apps/api",
-      "@x/linked packages/linked",
-      "@x/model packages/model",
-    ]);
+    expect(
+      Array.map(report.workspaces, (workspace) => `${workspace.name} ${workspace.dir}`),
+    ).toEqual(["@x/api apps/api", "@x/linked packages/linked", "@x/model packages/model"]);
 
     const everything = checkDag(
       makeRepo({
-        "package.json": JSON.stringify({ name: "root", workspaces: ["**"] }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "root",
+            workspaces: ["**"],
+          }),
+        ),
         "packages/model/package.json": pkg("@x/model"),
       }),
       EVERYTHING,
     );
     expect(everything.findings).toEqual([]);
-    expect(everything.workspaces.map((workspace) => workspace.dir)).toEqual(["packages/model"]);
+    expect(Array.map(everything.workspaces, (workspace) => workspace.dir)).toEqual([
+      "packages/model",
+    ]);
   });
 
   test("returns an empty graph for a repository without a root package.json or a root name", () => {
@@ -208,7 +235,14 @@ describe("checkDag workspace discovery", () => {
     expect(empty.edges).toEqual([]);
     expect(empty.findings).toEqual([]);
     expect(
-      checkDag(makeRepo({ "package.json": JSON.stringify({ private: true }) }), EMPTY).findings,
+      checkDag(
+        makeRepo({
+          "package.json": Result.getOrThrow(
+            Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ private: true }),
+          ),
+        }),
+        EMPTY,
+      ).findings,
     ).toEqual([]);
   });
 
@@ -224,13 +258,20 @@ describe("checkDag workspace discovery", () => {
         packs: [Starship.core()],
       }),
     );
-    expect(declared.workspaces.map(({ name, dir }) => ({ name, dir }))).toEqual([
+    expect(Array.map(declared.workspaces, ({ name, dir }) => ({ name, dir }))).toEqual([
       { name: "solo", dir: "." },
     ]);
     expect(declared.edges).toEqual([]);
     expect(declared.findings).toEqual([]);
     const blocked = checkDag(
-      makeRepo({ "package.json": JSON.stringify({ name: "solo", starship: { kind: "tooling" } }) }),
+      makeRepo({
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "solo",
+            starship: { kind: "tooling" },
+          }),
+        ),
+      }),
       EMPTY,
     );
     expect(rulesOf(blocked.findings)).toEqual([
@@ -243,7 +284,13 @@ describe("checkDag workspace discovery", () => {
     const badRoot = checkDag(makeRepo({ "package.json": "{ nope" }), EMPTY);
     expect(rulesOf(badRoot.findings)).toEqual(["starship/workspace-manifest package.json"]);
     const badPatterns = checkDag(
-      makeRepo({ "package.json": JSON.stringify({ workspaces: "packages/*" }) }),
+      makeRepo({
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            workspaces: "packages/*",
+          }),
+        ),
+      }),
       EMPTY,
     );
     expect(badPatterns.findings[0]?.detail).toContain('"workspaces" must be an array');
@@ -251,11 +298,15 @@ describe("checkDag workspace discovery", () => {
     const repo = makeRepo({
       "package.json": ROOT,
       "packages/broken/package.json": "{ nope",
-      "packages/nameless/package.json": JSON.stringify({ private: true }),
-      "packages/numbers/package.json": JSON.stringify({
-        name: "@x/numbers",
-        dependencies: { effect: 4 },
-      }),
+      "packages/nameless/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ private: true }),
+      ),
+      "packages/numbers/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@x/numbers",
+          dependencies: { effect: 4 },
+        }),
+      ),
       "packages/one/package.json": pkg("@x/same"),
       "packages/two/package.json": pkg("@x/same"),
       "apps/api/package.json": pkg("@x/api", {
@@ -281,14 +332,17 @@ describe("checkDag over starship.config.ts", () => {
     const declared = makeRepo({
       "package.json": ROOT,
       "packages/model/package.json": pkg("@x/model"),
-      "starship.config.ts": [
-        'import type { StarshipConfigInput } from "@stacbuild/starship/core";',
-        "export default {",
-        '  workspaces: { packages: { "@x/model": { kind: "shared" } } },',
-        '  packs: [{ pack: "core" }],',
-        "} satisfies StarshipConfigInput;",
-        "",
-      ].join("\n"),
+      "starship.config.ts": Array.join(
+        [
+          'import type { StarshipConfigInput } from "@stacbuild/starship/core";',
+          "export default {",
+          '  workspaces: { packages: { "@x/model": { kind: "shared" } } },',
+          '  packs: [{ pack: "core" }],',
+          "} satisfies StarshipConfigInput;",
+          "",
+        ],
+        "\n",
+      ),
     });
     const report = checkDag(declared);
     expect(report.findings).toEqual([]);
@@ -314,10 +368,12 @@ describe("checkDag over starship.config.ts", () => {
   test("reports a leftover package.json starship block, undeclared and stale workspaces, and unused globs", () => {
     const repo = makeRepo({
       "package.json": ROOT,
-      "packages/model/package.json": JSON.stringify({
-        name: "@x/model",
-        starship: { kind: "shared" },
-      }),
+      "packages/model/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@x/model",
+          starship: { kind: "shared" },
+        }),
+      ),
       "packages/orphan/package.json": pkg("@x/orphan"),
     });
     const config = Starship.define({
@@ -381,7 +437,7 @@ describe("checkDag over starship.config.ts", () => {
 
     const report = checkDag(repo, config);
     expect(
-      report.findings.map((finding) => [finding.rule, finding.file, finding.edge?.to ?? ""]),
+      Array.map(report.findings, (finding) => [finding.rule, finding.file, finding.edge?.to ?? ""]),
     ).toEqual([
       ["starship/kind-matrix", "packages/model/package.json", "@x/stripe"],
       ["starship/domain-vendor-isolation", "packages/orders/package.json", "@x/stripe"],
@@ -442,11 +498,13 @@ describe("checkDag over starship.config.ts", () => {
       { from: "@x/worker", to: "@x/billing", field: "dependencies" },
       { from: "@x/worker", to: "@x/web", field: "dependencies" },
     ]);
-    expect(report.findings.map((finding) => [finding.rule, finding.edge?.to ?? ""])).toEqual([
-      ["starship/kind-matrix", "@x/web"],
-      ["starship/unknown-dependency", ""],
-      ["starship/kind-matrix", "@x/api"],
-    ]);
+    expect(Array.map(report.findings, (finding) => [finding.rule, finding.edge?.to ?? ""])).toEqual(
+      [
+        ["starship/kind-matrix", "@x/web"],
+        ["starship/unknown-dependency", ""],
+        ["starship/kind-matrix", "@x/api"],
+      ],
+    );
     expect(report.findings[1]?.detail).toContain('"@x/gone"');
   });
 
@@ -508,7 +566,11 @@ describe("checkDag with ui libraries", () => {
       SHARED_COMPONENTS,
     );
     expect(
-      report.findings.map((finding) => [finding.rule, finding.edge?.from ?? "", finding.edge?.to]),
+      Array.map(report.findings, (finding) => [
+        finding.rule,
+        finding.edge?.from ?? "",
+        finding.edge?.to,
+      ]),
     ).toEqual([
       ["starship/kind-matrix", "@x/api", "@x/buttons"],
       ["starship/kind-matrix", "@x/web", "@x/admin"],
@@ -592,7 +654,7 @@ describe("checkDag cycles, ui.serverPaths, and db slices", () => {
       "packages/b/package.json": pkg("@x/b", { dependencies: ws("@x/c") }),
       "packages/c/package.json": pkg("@x/c", { dependencies: ws("@x/a") }),
     });
-    expect(checkDag(repo, EVERYTHING).findings.map((finding) => finding.detail)).toEqual([
+    expect(Array.map(checkDag(repo, EVERYTHING).findings, (finding) => finding.detail)).toEqual([
       "production dependency cycle: @x/a -> @x/b -> @x/c -> @x/a",
       "production dependency cycle: @x/a -> @x/c -> @x/a",
     ]);
@@ -643,7 +705,7 @@ describe("checkDag cycles, ui.serverPaths, and db slices", () => {
     });
 
     const report = checkDag(repo, Starship.define(input));
-    expect(report.findings.map((finding) => finding.rule)).toEqual([
+    expect(Array.map(report.findings, (finding) => finding.rule)).toEqual([
       "starship/db-unique-owner",
       "starship/db-missing-export",
       "starship/db-missing-export",

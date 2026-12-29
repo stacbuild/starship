@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Array, Function, Option, Result, String } from "effect";
 import { parseSync } from "oxc-parser";
 import type { AstNode } from "./ast.ts";
 import {
@@ -33,16 +33,19 @@ type LawOwns = {
   readonly node: AstNode;
 };
 
-export function lineOf(text: string, node: AstNode): number {
+export const lineOf: {
+  (node: AstNode): (text: string) => number;
+  (text: string, node: AstNode): number;
+} = Function.dual(2, (text: string, node: AstNode): number => {
   const offset = node.start ?? 0;
   let line = 1;
   for (let index = 0; index < offset && index < text.length; index++) {
-    if (text.charCodeAt(index) === 10) {
+    if (Option.getOrElse(String.charCodeAt(index)(text), () => Number.NaN) === 10) {
       line++;
     }
   }
   return line;
-}
+});
 
 export function topLevelConsts(program: AstNode): ReadonlyMap<string, AstNode> {
   const consts = new Map<string, AstNode>();
@@ -139,10 +142,13 @@ function lawIdOf(options: AstNode | null | undefined, lookup: StaticLookup): str
   return idProperty.kind === "found" ? staticText(idProperty.value, lookup) : undefined;
 }
 
-export function lawOwnsOf(call: AstNode, lookup: StaticLookup): ReadonlyArray<string> {
+export const lawOwnsOf: {
+  (lookup: StaticLookup): (call: AstNode) => ReadonlyArray<string>;
+  (call: AstNode, lookup: StaticLookup): ReadonlyArray<string>;
+} = Function.dual(2, (call: AstNode, lookup: StaticLookup): ReadonlyArray<string> => {
   const owns = findStaticProperty(call.arguments?.[0], "owns", lookup);
   return owns.kind === "found" ? (staticStrings(owns.value, lookup) ?? []) : [];
-}
+});
 
 type StaticLawStatement =
   | { readonly kind: "ok"; readonly node: AstNode; readonly text: string }
@@ -165,7 +171,10 @@ function lawStatementOf(
   return found?.kind === "found" && text !== undefined ? { node: found.value, text } : undefined;
 }
 
-export function resolveLawStatement(call: AstNode, lookup: StaticLookup): StaticLawStatement {
+export const resolveLawStatement: {
+  (lookup: StaticLookup): (call: AstNode) => StaticLawStatement;
+  (call: AstNode, lookup: StaticLookup): StaticLawStatement;
+} = Function.dual(2, (call: AstNode, lookup: StaticLookup): StaticLawStatement => {
   const options = call.arguments?.[0];
   const id = lawIdOf(options, lookup);
   const subject = id === undefined ? "oracleProperty" : `oracleProperty "${id}"`;
@@ -213,9 +222,12 @@ export function resolveLawStatement(call: AstNode, lookup: StaticLookup): Static
     }
   }
   return { kind: "ok", node: statementProperty.value, text: statement };
-}
+});
 
-export function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> {
+export const lawFields: {
+  (lookup: StaticLookup): (call: AstNode) => Result.Result<LawFields, string>;
+  (call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string>;
+} = Function.dual(2, (call: AstNode, lookup: StaticLookup): Result.Result<LawFields, string> => {
   const options = call.arguments?.[0];
   const id = lawIdOf(options, lookup);
   if (id === undefined) {
@@ -240,11 +252,11 @@ export function lawFields(call: AstNode, lookup: StaticLookup): Result.Result<La
   return limits === undefined
     ? Result.fail(`oracleProperty "${id}" has a \`law.limits\` that is not statically resolvable`)
     : Result.succeed({ id, statement, limits });
-}
+});
 
 export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
   const lookup = constLookupOf(program);
-  return oraclePropertyCalls(program).flatMap((node) => {
+  return Array.flatMap(oraclePropertyCalls(program), (node) => {
     const id = lawIdOf(node.arguments?.[0], lookup);
     const driver = findStaticProperty(node.arguments?.[0], "driver", lookup);
     return id === undefined
@@ -261,7 +273,10 @@ export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
   });
 }
 
-export function parseProgram(file: string, text: string): AstNode | undefined {
+export const parseProgram: {
+  (text: string): (file: string) => AstNode | undefined;
+  (file: string, text: string): AstNode | undefined;
+} = Function.dual(2, (file: string, text: string): AstNode | undefined => {
   try {
     const parsed = parseSync(file, text);
     const program: unknown = parsed.program;
@@ -269,4 +284,4 @@ export function parseProgram(file: string, text: string): AstNode | undefined {
   } catch {
     return undefined;
   }
-}
+});

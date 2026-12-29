@@ -1,3 +1,4 @@
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -32,7 +33,11 @@ const BASE_COMPILER_OPTIONS = {
   types: [],
 };
 
-const BASE_CONFIG = JSON.stringify({ compilerOptions: BASE_COMPILER_OPTIONS });
+const BASE_CONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: BASE_COMPILER_OPTIONS,
+  }),
+);
 
 const READS_FILES = lines(
   'import { existsSync, readFileSync } from "node:fs";',
@@ -43,7 +48,12 @@ const READS_FILES = lines(
 );
 
 const FILES = {
-  "tsconfig.json": JSON.stringify({ extends: "./config/base.json", include: ["src"] }),
+  "tsconfig.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      extends: "./config/base.json",
+      include: ["src"],
+    }),
+  ),
   "config/base.json": BASE_CONFIG,
   "data/limit.txt": "18",
   "src/adult.ts": ADULT,
@@ -57,13 +67,18 @@ const packageOf = (files: Readonly<Record<string, string>> = {}): string =>
 type RunSettings = Omit<Parameters<typeof run>[1], "cwd">;
 
 const bunLock = (packages: Readonly<Record<string, ReadonlyArray<unknown>>>): string =>
-  JSON.stringify({ lockfileVersion: 2, packages });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      lockfileVersion: 2,
+      packages,
+    }),
+  );
 
 const worktreeOf = (root: string, parentDir?: string): string => {
   const other = parentDir === undefined ? scratch.make() : join(parentDir, "nested", "worktree");
   mkdirSync(other, { recursive: true });
   mkdirSync(join(other, "tmp"), { recursive: true });
-  for (const name of Object.keys(FILES).map((file) => file.split("/")[0] ?? "")) {
+  for (const name of Array.map(Record.keys(FILES), (file) => String.split(file, "/")[0] ?? "")) {
     cpSync(join(root, name), join(other, name), { recursive: true });
   }
   cpSync(join(root, "package.json"), join(other, "package.json"));
@@ -86,7 +101,10 @@ const reusesWithStderr = async (
 };
 
 const checked = (packages: Awaited<ReturnType<typeof run>>["packages"]) =>
-  packages.filter(({ status }) => status !== "skipped").map(({ name, reused }) => [name, reused]);
+  Array.map(
+    Array.filter(packages, ({ status }) => status !== "skipped"),
+    ({ name, reused }) => [name, reused],
+  );
 
 const readyKey = async (root: string) => {
   const looked = await inputsOf({
@@ -110,7 +128,9 @@ const depPackage = (
       ? { name, version, types: "index.d.ts", main: "index.js" }
       : { name, version, types: "index.d.ts", main: "index.js", dependencies };
   return {
-    [`node_modules/${name}/package.json`]: JSON.stringify(manifest),
+    [`node_modules/${name}/package.json`]: Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(manifest),
+    ),
     [`node_modules/${name}/index.d.ts`]: `export type Marker = "${name}@${version}";\n`,
     [`node_modules/${name}/index.js`]: `export const marker = "${name}@${version}";\n`,
   };
@@ -121,11 +141,13 @@ const workspaceOf = (): string => {
   mkdirSync(join(root, "node_modules", "@stacbuild"), { recursive: true });
   symlinkSync(STARSHIP_PACKAGE, join(root, "node_modules", "@stacbuild", "starship"), "dir");
   writeFiles(root, {
-    "package.json": JSON.stringify({
-      name: "@fixture/monorepo",
-      private: true,
-      workspaces: ["packages/*", "apps/*"],
-    }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/monorepo",
+        private: true,
+        workspaces: ["packages/*", "apps/*"],
+      }),
+    ),
     "bun.lock": bunLock({
       fees: ["fees@1.0.0", "", { dependencies: { tax: "1.0.0" } }, "sha512-fees-1"],
       tax: ["tax@1.0.0", "", {}, "sha512-tax-1"],
@@ -133,34 +155,44 @@ const workspaceOf = (): string => {
     }),
     ...depPackage("fees", "1.0.0", { tax: "1.0.0" }),
     ...depPackage("tax", "1.0.0"),
-    "packages/a/package.json": JSON.stringify({
-      name: "@fixture/a",
-      private: true,
-      type: "module",
-      dependencies: { fees: "1.0.0" },
-    }),
-    "packages/a/tsconfig.json": JSON.stringify({
-      compilerOptions: BASE_COMPILER_OPTIONS,
-      include: ["src"],
-    }),
+    "packages/a/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/a",
+        private: true,
+        type: "module",
+        dependencies: { fees: "1.0.0" },
+      }),
+    ),
+    "packages/a/tsconfig.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: BASE_COMPILER_OPTIONS,
+        include: ["src"],
+      }),
+    ),
     "packages/a/src/adult.ts": `import type { Marker } from "fees";\nexport type Used = Marker;\n${ADULT}`,
     "packages/a/src/adult.oracle.test.ts": adultOracle(),
-    "packages/b/package.json": JSON.stringify({
-      name: "@fixture/b",
-      private: true,
-      type: "module",
-    }),
-    "packages/b/tsconfig.json": JSON.stringify({
-      compilerOptions: BASE_COMPILER_OPTIONS,
-      include: ["src"],
-    }),
+    "packages/b/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/b",
+        private: true,
+        type: "module",
+      }),
+    ),
+    "packages/b/tsconfig.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: BASE_COMPILER_OPTIONS,
+        include: ["src"],
+      }),
+    ),
     "packages/b/src/adult.ts": ADULT,
     "packages/b/src/adult.oracle.test.ts": adultOracle({ id: "b-adult-at-eighteen" }),
-    "apps/web/package.json": JSON.stringify({
-      name: "@fixture/web",
-      private: true,
-      dependencies: { tailwindcss: "4.0.0" },
-    }),
+    "apps/web/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "@fixture/web",
+        private: true,
+        dependencies: { tailwindcss: "4.0.0" },
+      }),
+    ),
   });
   return root;
 };
@@ -178,15 +210,21 @@ describe("a result kept between runs", () => {
       const secondCapture = capture();
       const second = await run(root, { io: secondCapture.io, cwd: root });
 
-      expect(first.packages.map(({ status, reused, killed }) => [status, reused, killed])).toEqual([
-        ["passed", false, 2],
-      ]);
+      expect(
+        Array.map(first.packages, ({ status, reused, killed }) => [status, reused, killed]),
+      ).toEqual([["passed", false, 2]]);
       expect(firstCapture.stderr()).toContain(
         "starship oracle: cache miss for @fixture/kept: no prior cached result",
       );
-      expect(second.packages).toEqual(first.packages.map((each) => ({ ...each, reused: true })));
+      expect(second.packages).toEqual(
+        Array.map(first.packages, (each) => ({ ...each, reused: true })),
+      );
       expect(readFileSync(report, "utf8")).toBe(summary);
-      expect(secondCapture.stdout().match(/unchanged since an earlier run/g)).toHaveLength(1);
+      expect(
+        String.match(/unchanged since an earlier run/g)(secondCapture.stdout()).pipe(
+          Option.getOrNull,
+        ),
+      ).toHaveLength(1);
       expect(secondCapture.stderr()).not.toContain("cache miss");
     },
     E2E_TIMEOUT_MS,
@@ -237,8 +275,10 @@ describe("a result kept between runs", () => {
         expect(first.stderr).toContain(`cache miss for @fixture/kept: ${expectedReason}`);
       }
 
-      expect(new Set(Object.values(answers).map(String))).toEqual(new Set(["false,true"]));
-      expect(Object.keys(reasons)).toHaveLength(9);
+      expect(new Set(Array.map(Record.values(answers), globalThis.String))).toEqual(
+        new Set(["false,true"]),
+      );
+      expect(Record.keys(reasons)).toHaveLength(9);
     },
     E2E_TIMEOUT_MS,
   );
@@ -259,14 +299,16 @@ describe("a result kept between runs", () => {
           react: ["react@19.0.0", "", {}, "sha512-react-1"],
         }),
         "patches/react.patch": "unrelated patch",
-        "package.json": JSON.stringify({
-          name: "@fixture/kept",
-          private: true,
-          type: "module",
-          scripts: { dev: "bun run dev" },
-          devDependencies: { "@stacbuild/starship": "workspace:*", react: "19.0.0" },
-          patchedDependencies: { "react@19.0.0": "patches/react.patch" },
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/kept",
+            private: true,
+            type: "module",
+            scripts: { dev: "bun run dev" },
+            devDependencies: { "@stacbuild/starship": "workspace:*", react: "19.0.0" },
+            patchedDependencies: { "react@19.0.0": "patches/react.patch" },
+          }),
+        ),
       });
 
       expect(await reuses(root, { env: { TERM: "dumb" }, contexts: 3 })).toBe(true);
@@ -292,19 +334,23 @@ describe("a result kept between runs", () => {
           tailwindcss: ["tailwindcss@4.2.0", "", {}, "sha512-tw-2"],
           "lucide-react": ["lucide-react@1.0.0", "", {}, "sha512-lucide-1"],
         }),
-        "package.json": JSON.stringify({
-          name: "@fixture/monorepo",
-          private: true,
-          workspaces: ["packages/*", "apps/*"],
-          scripts: { web: "bun run --cwd apps/web dev" },
-          patchedDependencies: { "lucide-react@1.0.0": "patches/lucide.patch" },
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/monorepo",
+            private: true,
+            workspaces: ["packages/*", "apps/*"],
+            scripts: { web: "bun run --cwd apps/web dev" },
+            patchedDependencies: { "lucide-react@1.0.0": "patches/lucide.patch" },
+          }),
+        ),
         "patches/lucide.patch": "web-only patch",
-        "apps/web/package.json": JSON.stringify({
-          name: "@fixture/web",
-          private: true,
-          dependencies: { tailwindcss: "4.2.0", "lucide-react": "1.0.0" },
-        }),
+        "apps/web/package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/web",
+            private: true,
+            dependencies: { tailwindcss: "4.2.0", "lucide-react": "1.0.0" },
+          }),
+        ),
       });
       expect(basename(dirname(await enginePath(root, cacheIn(root))))).toBe(engineKeyBefore);
       const afterWebEdit = await run(root, { io: capture().io, cwd: root });
@@ -352,12 +398,14 @@ describe("a result kept between runs", () => {
       expect(transitiveCapture.stderr()).not.toContain("cache miss for @fixture/b");
 
       writeFiles(root, {
-        "package.json": JSON.stringify({
-          name: "@fixture/monorepo",
-          private: true,
-          workspaces: ["packages/*", "apps/*"],
-          patchedDependencies: { "tax@1.0.1": "patches/tax.patch" },
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "@fixture/monorepo",
+            private: true,
+            workspaces: ["packages/*", "apps/*"],
+            patchedDependencies: { "tax@1.0.1": "patches/tax.patch" },
+          }),
+        ),
         "patches/tax.patch": "patch tax v1",
       });
       const patchCapture = capture();
@@ -462,26 +510,34 @@ describe("a result kept between runs", () => {
   test(
     "is not kept for a failing package, or when the engine cannot tell what it read",
     async () => {
-      const weak = READS_FILES.replace("build: () => 18", "build: () => 19").replace(
+      const weak = String.replace(
         "min: 0, max: 120",
         "min: 30, max: 120",
-      );
+      )(String.replace("build: () => 18", "build: () => 19")(READS_FILES));
       const scans = `void [...new Bun.Glob("*").scanSync("data")];\n${READS_FILES}`;
-      const unlisted = JSON.stringify({ extends: "./config/base.json", files: ["src/age.ts"] });
-      const answers = await Promise.all(
-        [
-          { "src/adult.oracle.test.ts": weak },
-          { "src/adult.oracle.test.ts": scans },
-          { "tsconfig.json": unlisted },
-        ].map(async (files) => {
-          const root = packageOf(files);
-          const firstCapture = capture();
-          const { packages } = await run(root, { io: firstCapture.io, cwd: root });
-          return [packages[0]?.status, await reuses(root), firstCapture.stderr()];
+      const unlisted = Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          extends: "./config/base.json",
+          files: ["src/age.ts"],
         }),
       );
+      const answers = await Promise.all(
+        Array.map(
+          [
+            { "src/adult.oracle.test.ts": weak },
+            { "src/adult.oracle.test.ts": scans },
+            { "tsconfig.json": unlisted },
+          ],
+          async (files) => {
+            const root = packageOf(files);
+            const firstCapture = capture();
+            const { packages } = await run(root, { io: firstCapture.io, cwd: root });
+            return [packages[0]?.status, await reuses(root), firstCapture.stderr()];
+          },
+        ),
+      );
 
-      expect(answers.map(([status, reused]) => [status, reused])).toEqual([
+      expect(Array.map(answers, ([status, reused]) => [status, reused])).toEqual([
         ["failed", false],
         ["passed", false],
         ["passed", false],
@@ -629,57 +685,79 @@ describe("the reason for a miss on a machine with an empty cache", () => {
 describe("package inputs", () => {
   test("tracks untyped runtime imports, their transitive deps, and installed tsconfig bases, while ignoring platform optional bindings and unused optional peers", async () => {
     const root = packageOf({
-      "tsconfig.json": JSON.stringify({ extends: "@acme/tsconfig/base.json", include: ["src"] }),
-      "node_modules/@acme/tsconfig/package.json": JSON.stringify({
-        name: "@acme/tsconfig",
-        version: "1.0.0",
-      }),
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          extends: "@acme/tsconfig/base.json",
+          include: ["src"],
+        }),
+      ),
+      "node_modules/@acme/tsconfig/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@acme/tsconfig",
+          version: "1.0.0",
+        }),
+      ),
       "node_modules/@acme/tsconfig/base.json": BASE_CONFIG,
-      "node_modules/untyped-calc/package.json": JSON.stringify({
-        name: "untyped-calc",
-        version: "1.0.0",
-        main: "index.js",
-        dependencies: { "untyped-sub": "1.0.0" },
-        optionalDependencies: { "native-binding": "1.0.0" },
-        peerDependencies: { react: "^19.0.0" },
-        peerDependenciesMeta: { react: { optional: true } },
-      }),
+      "node_modules/untyped-calc/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "untyped-calc",
+          version: "1.0.0",
+          main: "index.js",
+          dependencies: { "untyped-sub": "1.0.0" },
+          optionalDependencies: { "native-binding": "1.0.0" },
+          peerDependencies: { react: "^19.0.0" },
+          peerDependenciesMeta: { react: { optional: true } },
+        }),
+      ),
       "node_modules/untyped-calc/index.js":
         'import { delta } from "untyped-sub";\nexport const n = 1 + delta;\n',
-      "node_modules/untyped-sub/package.json": JSON.stringify({
-        name: "untyped-sub",
-        version: "1.0.0",
-        main: "index.js",
-      }),
+      "node_modules/untyped-sub/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "untyped-sub",
+          version: "1.0.0",
+          main: "index.js",
+        }),
+      ),
       "node_modules/untyped-sub/index.js": "export const delta = 0;\n",
-      "node_modules/native-binding/package.json": JSON.stringify({
-        name: "native-binding",
-        version: "1.0.0",
-        os: ["darwin"],
-        cpu: ["arm64"],
-      }),
+      "node_modules/native-binding/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "native-binding",
+          version: "1.0.0",
+          os: ["darwin"],
+          cpu: ["arm64"],
+        }),
+      ),
       "src/ambient.d.ts": 'declare module "untyped-calc" { export const n: number; }\n',
       "src/adult.ts": `import { n } from "untyped-calc";\nvoid n;\n${ADULT}`,
     });
 
     const baseline = await readyKey(root);
     writeFiles(root, {
-      "node_modules/native-binding/package.json": JSON.stringify({
-        name: "native-binding",
-        version: "2.0.0",
-        os: ["linux"],
-        cpu: ["x64"],
-      }),
-      "node_modules/react/package.json": JSON.stringify({ name: "react", version: "19.0.0" }),
+      "node_modules/native-binding/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "native-binding",
+          version: "2.0.0",
+          os: ["linux"],
+          cpu: ["x64"],
+        }),
+      ),
+      "node_modules/react/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "react",
+          version: "19.0.0",
+        }),
+      ),
     });
     expect((await readyKey(root))?.key).toBe(baseline?.key);
 
     writeFiles(root, {
-      "node_modules/untyped-sub/package.json": JSON.stringify({
-        name: "untyped-sub",
-        version: "1.0.1",
-        main: "index.js",
-      }),
+      "node_modules/untyped-sub/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "untyped-sub",
+          version: "1.0.1",
+          main: "index.js",
+        }),
+      ),
     });
     const afterTransitive = await readyKey(root);
     expect(afterTransitive?.key).not.toBe(baseline?.key);
@@ -687,10 +765,12 @@ describe("package inputs", () => {
     expect(afterTransitive?.parts.sources).toBe(baseline?.parts.sources);
 
     writeFiles(root, {
-      "node_modules/@acme/tsconfig/package.json": JSON.stringify({
-        name: "@acme/tsconfig",
-        version: "1.0.1",
-      }),
+      "node_modules/@acme/tsconfig/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@acme/tsconfig",
+          version: "1.0.1",
+        }),
+      ),
     });
     const afterTsconfigPkg = await readyKey(root);
     expect(afterTsconfigPkg?.key).not.toBe(afterTransitive?.key);

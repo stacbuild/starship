@@ -1,6 +1,7 @@
 import { differs, fc, oracleProperty, pass, violation } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw, Verdict } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Record, Result, Schema, String } from "effect";
+import type { Order } from "effect";
 import { evaluateSunsets, sunsetWaivers } from "./evaluate.ts";
 import type { CommandRun, SunsetFinding, SunsetWaivers } from "./evaluate.ts";
 import type { Sunset } from "./schema.ts";
@@ -17,11 +18,13 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
-const API_MANIFEST_BACKSLASHED = String.raw`apps\api\package.json`;
+const API_MANIFEST_BACKSLASHED = globalThis.String.raw`apps\api\package.json`;
 
-const LIB_BACKSLASHED = String.raw`lib\b.ts`;
+const LIB_BACKSLASHED = globalThis.String.raw`lib\b.ts`;
 
 const TRACKED = ["apps/web/package.json", "apps/web/src/a.ts", "apps/api/package.json", "lib/b.ts"];
 
@@ -270,7 +273,7 @@ const waiverFields = (plan: EntryPlan): WaiverFields => {
     fields.waiveLint = plan.lint;
   }
   if (plan.ownership.length > 0) {
-    fields.waiveOwnership = plan.ownership.map((path) => ({ path }));
+    fields.waiveOwnership = Array.map(plan.ownership, (path) => ({ path }));
   }
   return fields;
 };
@@ -308,18 +311,18 @@ const resolvingGlob =
   (pattern: string) =>
   (path: string): boolean => {
     const segments: Array<string> = [];
-    for (const segment of pattern.split("/")) {
+    for (const segment of String.split(pattern, "/")) {
       if (segment === "..") {
         segments.pop();
       } else if (segment !== "." && segment !== "") {
         segments.push(segment);
       }
     }
-    const resolved = segments.join("/");
+    const resolved = Array.join(segments, "/");
     return resolved === "**"
       ? true
-      : resolved.endsWith("/**")
-        ? path.startsWith(resolved.slice(0, -2))
+      : String.endsWith("/**")(resolved)
+        ? String.startsWith(String.slice(0, -2)(resolved))(path)
         : resolved === path;
   };
 
@@ -361,9 +364,9 @@ const summarizeWaivers = (waivers: SunsetWaivers): WaiverSummary => ({
   quarantinedPaths: waivers.quarantinedPaths,
   imports: waivers.imports,
   dagEdges: waivers.dagEdges,
-  lintOverrides: waivers.lintOverrides.map((override) => ({
+  lintOverrides: Array.map(waivers.lintOverrides, (override) => ({
     files: override.files,
-    rules: Object.entries(override.rules),
+    rules: Record.toEntries(override.rules),
   })),
   ownershipPaths: waivers.ownershipPaths,
 });
@@ -385,13 +388,13 @@ const normalOf = (table: ReadonlyMap<string, string | null>, text: string): stri
   table.get(text) ?? null;
 
 const holds = (normal: string, file: string): boolean =>
-  file === normal || file.startsWith(`${normal}/`);
+  file === normal || String.startsWith(`${normal}/`)(file);
 
 const tracks = (history: SunsetHistory, normal: string | null): boolean =>
-  normal !== null && history.tracked.some((file) => holds(normal, file));
+  normal !== null && Array.some(history.tracked, (file) => holds(normal, file));
 
 const covers = (plan: EntryPlan, file: string): boolean =>
-  plan.paths.some((path) => {
+  Array.some(plan.paths, (path) => {
     const normal = normalOf(ENTRY_PATHS, path);
     return normal !== null && holds(normal, file);
   });
@@ -404,41 +407,41 @@ const NO_WAIVERS: WaiverSummary = {
   ownershipPaths: [],
 };
 
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
 const declaredOf = (plans: ReadonlyArray<EntryPlan>): WaiverSummary => {
   const lint = new Map<string, Set<string>>();
-  for (const waiver of plans.flatMap((plan) => plan.lint)) {
+  for (const waiver of Array.flatMap(plans, (plan) => plan.lint)) {
     const normal = normalOf(LINT_PATHS, waiver.path);
     if (normal !== null) {
       lint.set(normal, new Set([...(lint.get(normal) ?? []), waiver.rule]));
     }
   }
   return {
-    quarantinedPaths: plans.flatMap((plan) => (plan.quarantine === true ? plan.paths : [])),
-    imports: plans.flatMap((plan) =>
-      plan.imports.map((waiver) => ({
+    quarantinedPaths: Array.flatMap(plans, (plan) => (plan.quarantine === true ? plan.paths : [])),
+    imports: Array.flatMap(plans, (plan) =>
+      Array.map(plan.imports, (waiver) => ({
         sunset: plan.id,
         manifest: MANIFESTS.get(waiver.manifest) ?? waiver.manifest,
         specifier: waiver.specifier,
       })),
     ),
-    dagEdges: plans.flatMap((plan) =>
-      plan.dagEdges.map((waiver) => ({
+    dagEdges: Array.flatMap(plans, (plan) =>
+      Array.map(plan.dagEdges, (waiver) => ({
         sunset: plan.id,
         manifest: MANIFESTS.get(waiver.manifest) ?? waiver.manifest,
         dependency: waiver.dependency,
         field: waiver.field,
       })),
     ),
-    lintOverrides: [...lint].map(([normal, rules]) => ({
+    lintOverrides: Array.map([...lint], ([normal, rules]) => ({
       files: [normal, `${normal}/**`],
-      rules: [...rules]
-        .toSorted((a, b) => a.localeCompare(b))
-        .map((rule) => [rule, "off"] as const),
+      rules: Array.map(Array.sort([...rules], localeOrder), (rule) => [rule, "off"] as const),
     })),
     ownershipPaths: [
       ...new Set(
-        plans.flatMap((plan) =>
-          plan.ownership.flatMap((path) => {
+        Array.flatMap(plans, (plan) =>
+          Array.flatMap(plan.ownership, (path) => {
             const normal = normalOf(LINT_PATHS, path);
             return normal === null ? [] : [normal];
           }),
@@ -515,10 +518,13 @@ const semverVerdicts = (
       ),
     ];
   }
-  if (!versions.every((version) => history.satisfying.includes(version))) {
+  if (!Array.every(versions, (version) => history.satisfying.includes(version))) {
     return [];
   }
-  const listed = versions.map((version) => `${trigger.package}@${version}`).join(", ");
+  const listed = Array.join(
+    Array.map(versions, (version) => `${trigger.package}@${version}`),
+    ", ",
+  );
   const verb = versions.length > 1 ? "all satisfy" : "satisfies";
   return [
     dueFinding(
@@ -587,11 +593,11 @@ const entryVerdicts = (
   const expires = plan.trigger.expires;
   const expiresValid = expires === null || EXPIRIES.get(expires) === true;
   const manifests = [
-    ...new Set([...plan.dagEdges, ...plan.imports].map((waiver) => waiver.manifest)),
+    ...new Set(Array.map([...plan.dagEdges, ...plan.imports], (waiver) => waiver.manifest)),
   ];
   return [
     ...(expiresValid ? [] : [bareFailure(plan, `invalid expires date: ${expires}`)]),
-    ...manifests.flatMap((manifest) =>
+    ...Array.flatMap(manifests, (manifest) =>
       covers(plan, MANIFESTS.get(manifest) ?? manifest)
         ? []
         : [
@@ -603,7 +609,7 @@ const entryVerdicts = (
             ),
           ],
     ),
-    ...plan.lint.flatMap((waiver) =>
+    ...Array.flatMap(plan.lint, (waiver) =>
       pathWaiverVerdicts(
         history,
         plan,
@@ -612,10 +618,10 @@ const entryVerdicts = (
         waiver.path,
       ),
     ),
-    ...plan.ownership.flatMap((path) =>
+    ...Array.flatMap(plan.ownership, (path) =>
       pathWaiverVerdicts(history, plan, index, `ownership waiver at ${path}`, path),
     ),
-    ...plan.paths.flatMap((path) =>
+    ...Array.flatMap(plan.paths, (path) =>
       tracks(history, normalOf(ENTRY_PATHS, path))
         ? []
         : [
@@ -656,28 +662,37 @@ const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
     };
   }
   const due = history.warnDue ? "warn" : "fail";
-  const findings = history.entries.flatMap((plan, index) =>
-    history.entries.findIndex((other) => other.id === plan.id) < index
+  const findings = Array.flatMap(history.entries, (plan, index) =>
+    Option.getOrElse(
+      Array.findFirstIndex(history.entries, (other) => other.id === plan.id),
+      () => -1,
+    ) < index
       ? [bareFailure(plan, "duplicate sunset id")]
       : entryVerdicts(history, plan, index, due),
   );
   const failing = new Set(
-    findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+    Array.map(
+      Array.filter(findings, (finding) => finding.level === "fail"),
+      (finding) => finding.id,
+    ),
   );
-  const active = history.entries.filter((plan) => !failing.has(plan.id));
+  const active = Array.filter(history.entries, (plan) => !failing.has(plan.id));
   const ran = history.runCommands
-    ? history.entries.flatMap((plan, index) =>
+    ? Array.flatMap(history.entries, (plan, index) =>
         plan.trigger.kind === "command" &&
-        history.entries.findIndex((other) => other.id === plan.id) === index
+        Option.getOrElse(
+          Array.findFirstIndex(history.entries, (other) => other.id === plan.id),
+          () => -1,
+        ) === index
           ? [plan.trigger.run]
           : [],
       )
     : [];
   return {
     count: history.entries.length,
-    ids: history.entries.map((plan) => plan.id),
+    ids: Array.map(history.entries, (plan) => plan.id),
     findings,
-    active: active.map((plan) => plan.id),
+    active: Array.map(active, (plan) => plan.id),
     waivers: declaredOf(active),
     declared,
     ran,
@@ -686,7 +701,7 @@ const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
 
 const drive = (history: SunsetHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const ran: Array<string> = [];
-  const entries = history.entries.map(sunsetOf);
+  const entries = Array.map(history.entries, sunsetOf);
   observe(
     "evaluation",
     attempt((): Outcome => {
@@ -696,7 +711,9 @@ const drive = (history: SunsetHistory, observe: (checkpoint: string, value: unkn
         trackedFiles: history.tracked,
         glob: resolvingGlob,
         versions: (name) => {
-          const known = PACKAGES.find((candidate) => candidate === name);
+          const known = Option.getOrUndefined(
+            Array.findFirst(PACKAGES, (candidate) => candidate === name),
+          );
           return known === undefined ? [] : history.installed[known];
         },
         satisfies: (version) => history.satisfying.includes(version),
@@ -709,9 +726,9 @@ const drive = (history: SunsetHistory, observe: (checkpoint: string, value: unkn
       });
       return {
         count: evaluation.count,
-        ids: evaluation.entries.map((entry) => entry.id),
-        findings: evaluation.findings.map(summarizeFinding),
-        active: evaluation.active.map((entry) => entry.id),
+        ids: Array.map(evaluation.entries, (entry) => entry.id),
+        findings: Array.map(evaluation.findings, summarizeFinding),
+        active: Array.map(evaluation.active, (entry) => entry.id),
         waivers: summarizeWaivers(evaluation.waivers),
         declared: summarizeWaivers(sunsetWaivers(entries)),
       };
@@ -775,25 +792,28 @@ const evaluationOf = (observations: ReadonlyArray<Observation>): Observation | u
 const withOutcome =
   (change: (outcome: ObservedOutcome) => ObservedOutcome) =>
   (observations: ReadonlyArray<Observation>): ReadonlyArray<Observation> =>
-    observations.map((observation) => {
+    Array.map(observations, (observation) => {
       const outcome =
         observation.checkpoint === "evaluation" ? outcomeOf(observation.value) : undefined;
       return outcome === undefined ? observation : { ...observation, value: change(outcome) };
     });
 
 const VERDICTS_LAW = {
-  statement: [
-    "The check first confirms that today is a real date.",
-    "It then judges each entry in order and reports:",
-    "- Duplicate ids, invalid expiry dates, and passed ones.",
-    "- Waivers outside the entry's paths or outside the repository.",
-    "- Orphaned paths. An empty, escaping, or absolute path never matches.",
-    "- Version triggers with bad syntax, a bad version, or a satisfied range.",
-    "- Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.",
-    "- Any other exit, with its code or signal and its error output.",
-    "A finding names the owner and handoff. A due finding adds the reason and what to remove.",
-    "When due entries only warn, due findings become warnings. All other failures still fail.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The check first confirms that today is a real date.",
+      "It then judges each entry in order and reports:",
+      "- Duplicate ids, invalid expiry dates, and passed ones.",
+      "- Waivers outside the entry's paths or outside the repository.",
+      "- Orphaned paths. An empty, escaping, or absolute path never matches.",
+      "- Version triggers with bad syntax, a bad version, or a satisfied range.",
+      "- Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.",
+      "- Any other exit, with its code or signal and its error output.",
+      "A finding names the owner and handoff. A due finding adds the reason and what to remove.",
+      "When due entries only warn, due findings become warnings. All other failures still fail.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests, lint paths, and ownership paths must be covered by paths).",
   limits:
@@ -801,17 +821,20 @@ const VERDICTS_LAW = {
 } satisfies OracleLaw;
 
 const REVOCATION_LAW = {
-  statement: [
-    "An entry stays active exactly when no failing finding carries its id.",
-    "- A schema error, an orphan, or a broken command revokes every waiver of that id.",
-    "- A due trigger or expiry revokes them too, unless due entries only warn.",
-    "Active waivers keep entry order:",
-    "- Manifests come in normal form.",
-    "- Each path inside the repository gets sorted lint rules, for itself and everything below it.",
-    "- Each owned path inside the repository appears once, in normal form.",
-    "The waiver list applies these rules across all entries.",
-    "It never widens a waiver beyond the clean entries.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "An entry stays active exactly when no failing finding carries its id.",
+      "- A schema error, an orphan, or a broken command revokes every waiver of that id.",
+      "- A due trigger or expiry revokes them too, unless due entries only warn.",
+      "Active waivers keep entry order:",
+      "- Manifests come in normal form.",
+      "- Each path inside the repository gets sorted lint rules, for itself and everything below it.",
+      "- Each owned path inside the repository appears once, in normal form.",
+      "The waiver list applies these rules across all entries.",
+      "It never widens a waiver beyond the clean entries.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active).",
   limits:
@@ -848,7 +871,10 @@ const S_WARN_DUE = "warn-due-downgrades-due";
 const S_WARN_DUE_FAILS = "warn-due-keeps-failures";
 
 const isFirst = (history: SunsetHistory, plan: EntryPlan, index: number): boolean =>
-  history.entries.findIndex((other) => other.id === plan.id) === index;
+  Option.getOrElse(
+    Array.findFirstIndex(history.entries, (other) => other.id === plan.id),
+    () => -1,
+  ) === index;
 
 const expiryState = (history: SunsetHistory, expires: string | null): ReadonlyArray<string> => {
   if (expires === null) {
@@ -869,7 +895,7 @@ const expiryState = (history: SunsetHistory, expires: string | null): ReadonlyAr
 const triggerState = (history: SunsetHistory, trigger: TriggerPlan): ReadonlyArray<string> => {
   if (trigger.kind === "semver") {
     const versions = history.installed[trigger.package];
-    const satisfied = versions.filter((version) => history.satisfying.includes(version));
+    const satisfied = Array.filter(versions, (version) => history.satisfying.includes(version));
     if (RANGES.get(trigger.condition) !== true) {
       return [S_SEMVER_INVALID];
     }
@@ -900,14 +926,14 @@ const triggerState = (history: SunsetHistory, trigger: TriggerPlan): ReadonlyArr
 };
 
 const waiverStates = (history: SunsetHistory, plan: EntryPlan): ReadonlyArray<string> => [
-  ...plan.paths.flatMap((path) => {
+  ...Array.flatMap(plan.paths, (path) => {
     const normal = normalOf(ENTRY_PATHS, path);
     return normal === null ? [S_ESCAPING_PATH] : tracks(history, normal) ? [] : [S_ORPHAN];
   }),
-  ...[...plan.dagEdges, ...plan.imports].flatMap((waiver) =>
+  ...Array.flatMap([...plan.dagEdges, ...plan.imports], (waiver) =>
     covers(plan, MANIFESTS.get(waiver.manifest) ?? waiver.manifest) ? [] : [S_UNCOVERED_MANIFEST],
   ),
-  ...plan.lint.flatMap((waiver) => {
+  ...Array.flatMap(plan.lint, (waiver) => {
     const normal = normalOf(LINT_PATHS, waiver.path);
     if (normal === null) {
       return [S_LINT_ESCAPING];
@@ -917,7 +943,7 @@ const waiverStates = (history: SunsetHistory, plan: EntryPlan): ReadonlyArray<st
       ...(covers(plan, normal) ? [] : [S_LINT_UNCOVERED]),
     ];
   }),
-  ...plan.ownership.flatMap((path) => {
+  ...Array.flatMap(plan.ownership, (path) => {
     const normal = normalOf(LINT_PATHS, path);
     if (normal === null) {
       return [S_OWNERSHIP_ESCAPING];
@@ -933,7 +959,7 @@ const verdictStates = (history: SunsetHistory, expected: SunsetExpectation): Arr
   if (TODAYS.get(history.today) !== true) {
     return [S_INVALID_TODAY];
   }
-  const hit = history.entries.flatMap((plan, index) =>
+  const hit = Array.flatMap(history.entries, (plan, index) =>
     isFirst(history, plan, index)
       ? [
           ...expiryState(history, plan.trigger.expires),
@@ -942,10 +968,10 @@ const verdictStates = (history: SunsetHistory, expected: SunsetExpectation): Arr
         ]
       : [S_DUPLICATE],
   );
-  if (history.warnDue && expected.findings.some((finding) => finding.level === "warn")) {
+  if (history.warnDue && Array.some(expected.findings, (finding) => finding.level === "warn")) {
     hit.push(S_WARN_DUE);
   }
-  if (history.warnDue && expected.findings.some((finding) => finding.level === "fail")) {
+  if (history.warnDue && Array.some(expected.findings, (finding) => finding.level === "fail")) {
     hit.push(S_WARN_DUE_FAILS);
   }
   return hit;
@@ -1197,7 +1223,7 @@ oracleProperty({
       history: { constructed: "expiry before, on, and after today" },
       corrupt: withOutcome((outcome) => ({
         ...outcome,
-        findings: outcome.findings.filter((finding) => finding.id !== "s1"),
+        findings: Array.filter(outcome.findings, (finding) => finding.id !== "s1"),
       })),
     },
     {
@@ -1206,7 +1232,7 @@ oracleProperty({
       history: { constructed: "warn-due over a due entry and an orphan" },
       corrupt: withOutcome((outcome) => ({
         ...outcome,
-        findings: outcome.findings.map((finding) => ({ ...finding, level: "warn" })),
+        findings: Array.map(outcome.findings, (finding) => ({ ...finding, level: "warn" })),
       })),
     },
     {
@@ -1214,7 +1240,7 @@ oracleProperty({
       law: "command runs",
       history: { constructed: "a ready command with commands skipped" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "commands"
             ? { ...observation, value: ["ready"] }
             : observation,
@@ -1243,57 +1269,69 @@ const declares = (plan: EntryPlan): boolean =>
 
 const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
   const failing = new Set(
-    expected.findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+    Array.map(
+      Array.filter(expected.findings, (finding) => finding.level === "fail"),
+      (finding) => finding.id,
+    ),
   );
-  const hit = history.entries.flatMap((entry, index) => {
-    const own = expected.findings.filter((finding) => finding.id === entry.id);
+  const hit = Array.flatMap(history.entries, (entry, index) => {
+    const own = Array.filter(expected.findings, (finding) => finding.id === entry.id);
     const revoked = failing.has(entry.id) || TODAYS.get(history.today) !== true;
-    return [
-      ...(declares(entry)
-        ? revoked
-          ? [
-              R_REVOKED,
-              ...(!history.warnDue && own.some((finding) => finding.kind === "expired")
-                ? [R_EXPIRED_REVOKED]
-                : []),
-              ...(isFirst(history, entry, index) &&
-              own.some((finding) => finding.detail === "duplicate sunset id")
-                ? [R_DUPLICATE_REVOKES]
-                : []),
-            ]
-          : [
-              R_ACTIVE,
-              ...(own.some((finding) => finding.level === "warn") ? [R_WARN_DUE_KEEPS] : []),
-            ]
-        : []),
-      ...(entry.quarantine === true ? [revoked ? R_QUARANTINE_REVOKED : R_QUARANTINE_ACTIVE] : []),
-      ...(!revoked &&
-      ([...entry.dagEdges, ...entry.imports].some(
-        (waiver) => MANIFESTS.get(waiver.manifest) !== waiver.manifest,
-      ) ||
-        [...entry.lint.map((waiver) => waiver.path), ...entry.ownership].some(
-          (path) => normalOf(LINT_PATHS, path) !== path,
-        ))
-        ? [R_NORMALIZED]
-        : []),
-      ...(entry.lint.some((waiver) => normalOf(LINT_PATHS, waiver.path) === null)
-        ? [R_ESCAPING_DROPPED]
-        : []),
-      ...(entry.ownership.length > 0 ? [revoked ? R_OWNERSHIP_REVOKED : ""] : []),
-      ...(entry.ownership.some((path) => normalOf(LINT_PATHS, path) === null)
-        ? [R_OWNERSHIP_ESCAPING_DROPPED]
-        : []),
-    ].filter((state) => state !== "");
+    return Array.filter(
+      [
+        ...(declares(entry)
+          ? revoked
+            ? [
+                R_REVOKED,
+                ...(!history.warnDue && Array.some(own, (finding) => finding.kind === "expired")
+                  ? [R_EXPIRED_REVOKED]
+                  : []),
+                ...(isFirst(history, entry, index) &&
+                Array.some(own, (finding) => finding.detail === "duplicate sunset id")
+                  ? [R_DUPLICATE_REVOKES]
+                  : []),
+              ]
+            : [
+                R_ACTIVE,
+                ...(Array.some(own, (finding) => finding.level === "warn")
+                  ? [R_WARN_DUE_KEEPS]
+                  : []),
+              ]
+          : []),
+        ...(entry.quarantine === true
+          ? [revoked ? R_QUARANTINE_REVOKED : R_QUARANTINE_ACTIVE]
+          : []),
+        ...(!revoked &&
+        (Array.some(
+          [...entry.dagEdges, ...entry.imports],
+          (waiver) => MANIFESTS.get(waiver.manifest) !== waiver.manifest,
+        ) ||
+          Array.some(
+            [...Array.map(entry.lint, (waiver) => waiver.path), ...entry.ownership],
+            (path) => normalOf(LINT_PATHS, path) !== path,
+          ))
+          ? [R_NORMALIZED]
+          : []),
+        ...(Array.some(entry.lint, (waiver) => normalOf(LINT_PATHS, waiver.path) === null)
+          ? [R_ESCAPING_DROPPED]
+          : []),
+        ...(entry.ownership.length > 0 ? [revoked ? R_OWNERSHIP_REVOKED : ""] : []),
+        ...(Array.some(entry.ownership, (path) => normalOf(LINT_PATHS, path) === null)
+          ? [R_OWNERSHIP_ESCAPING_DROPPED]
+          : []),
+      ],
+      (state) => state !== "",
+    );
   });
   if (
     expected.waivers.ownershipPaths.length <
-    history.entries
-      .filter((entry) => expected.active.includes(entry.id))
-      .flatMap((entry) => entry.ownership).length
+    Array.flatMap(history.entries, (entry) =>
+      expected.active.includes(entry.id) ? entry.ownership : [],
+    ).length
   ) {
     hit.push(R_OWNERSHIP_ACTIVE);
   }
-  if (expected.waivers.lintOverrides.some((override) => override.rules.length > 1)) {
+  if (Array.some(expected.waivers.lintOverrides, (override) => override.rules.length > 1)) {
     hit.push(R_LINT_MERGED);
   }
   return hit;
@@ -1306,10 +1344,12 @@ const declaredBy = (
   const waivers = outcome.waivers;
   for (const waiver of waivers.imports) {
     if (
-      !clean.some(
+      !Array.some(
+        clean,
         (entry) =>
           entry.id === waiver.sunset &&
-          entry.imports.some(
+          Array.some(
+            entry.imports,
             (declared) =>
               MANIFESTS.get(declared.manifest) === waiver.manifest &&
               declared.specifier === waiver.specifier,
@@ -1321,10 +1361,12 @@ const declaredBy = (
   }
   for (const waiver of waivers.dagEdges) {
     if (
-      !clean.some(
+      !Array.some(
+        clean,
         (entry) =>
           entry.id === waiver.sunset &&
-          entry.dagEdges.some(
+          Array.some(
+            entry.dagEdges,
             (declared) =>
               MANIFESTS.get(declared.manifest) === waiver.manifest &&
               declared.dependency === waiver.dependency &&
@@ -1338,8 +1380,9 @@ const declaredBy = (
   for (const override of waivers.lintOverrides) {
     for (const [rule] of override.rules) {
       if (
-        !clean.some((entry) =>
-          entry.lint.some(
+        !Array.some(clean, (entry) =>
+          Array.some(
+            entry.lint,
             (declared) =>
               declared.rule === rule && normalOf(LINT_PATHS, declared.path) === override.files[0],
           ),
@@ -1349,27 +1392,36 @@ const declaredBy = (
       }
     }
   }
-  const ownership = waivers.ownershipPaths.find(
-    (path) =>
-      !clean.some((entry) =>
-        entry.ownership.some((declared) => normalOf(LINT_PATHS, declared) === path),
-      ),
+  const ownership = Option.getOrUndefined(
+    Array.findFirst(
+      waivers.ownershipPaths,
+      (path) =>
+        !Array.some(clean, (entry) =>
+          Array.some(entry.ownership, (declared) => normalOf(LINT_PATHS, declared) === path),
+        ),
+    ),
   );
   if (ownership !== undefined) {
     return `ownership waiver at ${ownership}`;
   }
-  return waivers.quarantinedPaths
-    .filter(
-      (path) => !clean.some((entry) => entry.quarantine === true && entry.paths.includes(path)),
-    )
-    .map((path) => `quarantine of ${path}`)[0];
+  return Array.map(
+    Array.filter(
+      waivers.quarantinedPaths,
+      (path) =>
+        !Array.some(clean, (entry) => entry.quarantine === true && entry.paths.includes(path)),
+    ),
+    (path) => `quarantine of ${path}`,
+  )[0];
 };
 
 const revocation = (history: SunsetHistory, outcome: ObservedOutcome): Verdict | undefined => {
   const failing = new Set(
-    outcome.findings.filter((finding) => finding.level === "fail").map((finding) => finding.id),
+    Array.map(
+      Array.filter(outcome.findings, (finding) => finding.level === "fail"),
+      (finding) => finding.id,
+    ),
   );
-  const clean = history.entries.filter((entry) => !failing.has(entry.id));
+  const clean = Array.filter(history.entries, (entry) => !failing.has(entry.id));
   const widened = declaredBy(clean, outcome);
   return widened === undefined
     ? undefined
@@ -1550,9 +1602,9 @@ oracleProperty({
         ...outcome,
         waivers: {
           ...outcome.waivers,
-          lintOverrides: outcome.waivers.lintOverrides.map((override) => ({
+          lintOverrides: Array.map(outcome.waivers.lintOverrides, (override) => ({
             ...override,
-            rules: override.rules.toReversed(),
+            rules: Array.reverse(override.rules),
           })),
         },
       })),

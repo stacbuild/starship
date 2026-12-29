@@ -19,17 +19,17 @@ export const DatabasePack = Schema.Struct({
   package: PackageName,
   schemaPrefix: Schema.optionalKey(SubpathPrefix),
   runtimeSubpath: Schema.optionalKey(Subpath),
-  allowedSubpaths: Schema.optionalKey(Schema.Array(Subpath)),
-  banOrmInShells: Schema.optionalKey(Schema.Array(PackageName)),
+  allowedSubpaths: Subpath.pipe(Schema.Array, Schema.optionalKey),
+  banOrmInShells: PackageName.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type DatabasePack = typeof DatabasePack.Type;
 
 export const EffectPack = Schema.Struct({
   pack: Schema.Literal("effect"),
-  hosts: Schema.optionalKey(Schema.Array(PackageName)),
+  hosts: PackageName.pipe(Schema.Array, Schema.optionalKey),
   banVendorTransport: Schema.optionalKey(Schema.Boolean),
-  deterministicKinds: Schema.optionalKey(Schema.Array(StarshipKind)),
+  deterministicKinds: StarshipKind.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type EffectPack = typeof EffectPack.Type;
@@ -41,17 +41,17 @@ export const EnvModule = Schema.Struct({
 
 export const AmbientEnvPack = Schema.Struct({
   pack: Schema.Literal("ambientEnv"),
-  envModules: Schema.optionalKey(Schema.Array(EnvModule)),
-  allow: Schema.optionalKey(Schema.Array(RuleSelector)),
-  allowPaths: Schema.optionalKey(Schema.Array(RelativePath)),
+  envModules: EnvModule.pipe(Schema.Array, Schema.optionalKey),
+  allow: RuleSelector.pipe(Schema.Array, Schema.optionalKey),
+  allowPaths: RelativePath.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type AmbientEnvPack = typeof AmbientEnvPack.Type;
 
 export const OracleStrictRule = Schema.Struct({
-  kind: Schema.optionalKey(Schema.NonEmptyArray(StarshipKind)),
-  packages: Schema.optionalKey(Schema.NonEmptyArray(PackageName)),
-  exclude: Schema.optionalKey(Schema.NonEmptyArray(RelativePath)),
+  kind: StarshipKind.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+  packages: PackageName.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+  exclude: RelativePath.pipe(Schema.NonEmptyArray, Schema.optionalKey),
 });
 
 export type OracleStrictRule = typeof OracleStrictRule.Type;
@@ -60,7 +60,7 @@ const LineLimit = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const OracleLock = Schema.Struct({
   file: Schema.optionalKey(RelativePath),
-  exclude: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
+  exclude: Schema.NonEmptyString.pipe(Schema.NonEmptyArray, Schema.optionalKey),
 });
 
 export type OracleLock = typeof OracleLock.Type;
@@ -69,15 +69,15 @@ export const DEFAULT_MAX_STATEMENT_CHARS = 750;
 
 export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),
-  testHarnesses: Schema.optionalKey(Schema.Array(PackageName)),
-  contractBoundaries: Schema.optionalKey(Schema.Array(ModulePattern)),
-  allowEmbeddedSqlite: Schema.optionalKey(Schema.Array(PackageName)),
-  strict: Schema.optionalKey(Schema.Array(OracleStrictRule)),
+  testHarnesses: PackageName.pipe(Schema.Array, Schema.optionalKey),
+  contractBoundaries: ModulePattern.pipe(Schema.Array, Schema.optionalKey),
+  allowEmbeddedSqlite: PackageName.pipe(Schema.Array, Schema.optionalKey),
+  strict: OracleStrictRule.pipe(Schema.Array, Schema.optionalKey),
   lock: Schema.optionalKey(Schema.Union([Schema.Literal(false), OracleLock])),
   maxStatementChars: Schema.optionalKey(Schema.Union([Schema.Literal(false), LineLimit])),
   banFakeAttribution: Schema.optionalKey(Schema.Boolean),
   maxWords: Schema.optionalKey(LineLimit),
-  allowTerms: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  allowTerms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type OraclePack = typeof OraclePack.Type;
@@ -91,7 +91,7 @@ export type AdapterBudget = typeof AdapterBudget.Type;
 
 export const IoWallsPack = Schema.Struct({
   pack: Schema.Literal("ioWalls"),
-  httpPackages: Schema.optionalKey(Schema.Array(PackagePattern)),
+  httpPackages: PackagePattern.pipe(Schema.Array, Schema.optionalKey),
   adapters: Schema.optionalKey(AdapterBudget),
 });
 
@@ -109,10 +109,11 @@ export const E2eCoverageConfig = Schema.Struct({
   routes: Schema.optionalKey(
     Schema.Struct({ package: PackageName, dir: Schema.optionalKey(RelativePath) }),
   ),
-  unions: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ package: PackageName, export: Schema.NonEmptyString })),
+  unions: Schema.Struct({ package: PackageName, export: Schema.NonEmptyString }).pipe(
+    Schema.Array,
+    Schema.optionalKey,
   ),
-  exempt: Schema.optionalKey(Schema.Array(E2eCoverageExemption)),
+  exempt: E2eCoverageExemption.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type E2eCoverageConfig = typeof E2eCoverageConfig.Type;
@@ -120,7 +121,7 @@ export type E2eCoverageConfig = typeof E2eCoverageConfig.Type;
 export const E2eEnabledPack = Schema.Struct({
   pack: Schema.Literal("e2e"),
   workspaces: Schema.NonEmptyArray(PackageName),
-  allowImports: Schema.optionalKey(Schema.Array(ModulePattern)),
+  allowImports: ModulePattern.pipe(Schema.Array, Schema.optionalKey),
   coverage: Schema.optionalKey(Schema.Union([Schema.Literal(false), E2eCoverageConfig])),
 });
 
@@ -170,7 +171,7 @@ export type FileBudget = typeof FileBudget.Type;
 
 export const FileSizePack = Schema.Struct({
   pack: Schema.Literal("fileSize"),
-  budgets: Schema.optionalKey(Schema.NonEmptyArray(FileBudget)),
+  budgets: FileBudget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
 });
 
 export type FileSizePack = typeof FileSizePack.Type;
@@ -189,9 +190,9 @@ export const ThinShellPack = Schema.Struct({
   maxDepth: Schema.optionalKey(LineLimit),
   maxLinesPerFunction: Schema.optionalKey(LineLimit),
   maxLinesPerJsxFunction: Schema.optionalKey(LineLimit),
-  budgets: Schema.optionalKey(Schema.NonEmptyArray(ThinShellBudget)),
+  budgets: ThinShellBudget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
   checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
-  browserPackages: Schema.optionalKey(Schema.Array(PackagePattern)),
+  browserPackages: PackagePattern.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type ThinShellPack = typeof ThinShellPack.Type;
@@ -206,7 +207,7 @@ export type CustomRulesPack = typeof CustomRulesPack.Type;
 export const OxlintOverrideConfig = Schema.Struct({
   files: Schema.Array(RelativePath),
   rules: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-  plugins: Schema.optionalKey(Schema.Array(Schema.String)),
+  plugins: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 });
 
@@ -214,9 +215,9 @@ export type OxlintOverrideConfig = typeof OxlintOverrideConfig.Type;
 
 export const OxlintPack = Schema.Struct({
   pack: Schema.Literal("oxlint"),
-  ignorePatterns: Schema.optionalKey(Schema.Array(RelativePath)),
+  ignorePatterns: RelativePath.pipe(Schema.Array, Schema.optionalKey),
   rules: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-  overrides: Schema.optionalKey(Schema.Array(OxlintOverrideConfig)),
+  overrides: OxlintOverrideConfig.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type OxlintPack = typeof OxlintPack.Type;
@@ -241,7 +242,7 @@ export type FrameworkException = typeof FrameworkException.Type;
 export const ExternalImportsPack = Schema.Struct({
   pack: Schema.Literal("externalImports"),
   bans: Schema.Array(ExternalImportBanConfig),
-  allowFrameworks: Schema.optionalKey(Schema.NonEmptyArray(FrameworkException)),
+  allowFrameworks: FrameworkException.pipe(Schema.NonEmptyArray, Schema.optionalKey),
 });
 
 export type ExternalImportsPack = typeof ExternalImportsPack.Type;
@@ -263,8 +264,8 @@ export type BoundariesPack = typeof BoundariesPack.Type;
 
 export const TsconfigPack = Schema.Struct({
   pack: Schema.Literal("tsconfig"),
-  relax: Schema.optionalKey(Schema.Array(RelaxableFlag)),
-  exclude: Schema.optionalKey(Schema.Array(RelativePath)),
+  relax: RelaxableFlag.pipe(Schema.Array, Schema.optionalKey),
+  exclude: RelativePath.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type TsconfigPack = typeof TsconfigPack.Type;
@@ -282,8 +283,8 @@ export type LintStylePack = typeof LintStylePack.Type;
 
 export const DeadCodePack = Schema.Struct({
   pack: Schema.Literal("deadCode"),
-  entry: Schema.optionalKey(Schema.Array(RelativePath)),
-  ignore: Schema.optionalKey(Schema.Array(RelativePath)),
+  entry: RelativePath.pipe(Schema.Array, Schema.optionalKey),
+  ignore: RelativePath.pipe(Schema.Array, Schema.optionalKey),
   exports: Schema.optionalKey(Schema.Boolean),
   types: Schema.optionalKey(Schema.Boolean),
   packageExports: Schema.optionalKey(Schema.Literals(["public", "internal"])),
@@ -293,14 +294,14 @@ export type DeadCodePack = typeof DeadCodePack.Type;
 
 export const TestingPack = Schema.Struct({
   pack: Schema.Literal("testing"),
-  testBlocks: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  testBlocks: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type TestingPack = typeof TestingPack.Type;
 
 export const ProsePack = Schema.Struct({
   pack: Schema.Literal("prose"),
-  exclude: Schema.optionalKey(Schema.Array(RelativePath)),
+  exclude: RelativePath.pipe(Schema.Array, Schema.optionalKey),
   comments: Schema.optionalKey(Schema.Boolean),
 });
 

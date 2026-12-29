@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import { installAesGcm } from "./aes-gcm.ts";
 
@@ -105,7 +106,7 @@ describe("AES-GCM in one call", () => {
     const [parameters = { name: "AES-GCM", iv: bytes(12) }] = PARAMETERS;
     const usual = await importOf(own, 32);
     const order: Array<string> = [];
-    const answers = [bytes(3), bytes(4)].map(async (data) => {
+    const answers = Array.map([bytes(3), bytes(4)], async (data) => {
       const sealed = await outcomeOf(fast.encrypt(parameters, key, data));
       order.push(`${data.length} bytes`);
       expect(sealed).toBe(await outcomeOf(own.encrypt(parameters, usual, data)));

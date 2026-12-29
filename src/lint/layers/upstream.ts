@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 import cloudflarePreset from "@cloudflare/oxlint-config";
 import type { JsPlugin, OxlintConfig, OxlintOverride } from "../oxlint-types.ts";
 import type { RuleTable } from "./layer.ts";
@@ -212,7 +213,7 @@ export const TYPE_AWARE_BUG_RULES: ReadonlySet<string> = new Set([
 ]);
 
 export const UNTYPED_BUG_RULES: ReadonlySet<string> = new Set(
-  [...BUG_RULES].filter((name) => !TYPE_AWARE_BUG_RULES.has(name)),
+  Array.filter([...BUG_RULES], (name) => !TYPE_AWARE_BUG_RULES.has(name)),
 );
 
 export const STYLE_RULES: ReadonlySet<string> = new Set([
@@ -304,7 +305,8 @@ function isTestRelaxationOverride(override: OxlintOverride): boolean {
   );
 }
 
-export const UPSTREAM_OVERRIDES: ReadonlyArray<OxlintOverride> = (UPSTREAM.overrides ?? []).filter(
+export const UPSTREAM_OVERRIDES: ReadonlyArray<OxlintOverride> = Array.filter(
+  UPSTREAM.overrides ?? [],
   (override) => !isTestRelaxationOverride(override),
 );
 
@@ -312,12 +314,15 @@ export const UPSTREAM_ENV: Readonly<Record<string, boolean>> = UPSTREAM.env ?? {
 
 export const UPSTREAM_IGNORE_PATTERNS: ReadonlyArray<string> = UPSTREAM.ignorePatterns ?? [];
 
-export const UPSTREAM_JS_PLUGINS: ReadonlyArray<JsPlugin> = (UPSTREAM.jsPlugins ?? []).flatMap(
+export const UPSTREAM_JS_PLUGINS: ReadonlyArray<JsPlugin> = Array.flatMap(
+  UPSTREAM.jsPlugins ?? [],
   (plugin) => (typeof plugin === "string" ? [] : [plugin]),
 );
 
 function pickTable(table: RuleTable | undefined, names: ReadonlySet<string>): RuleTable {
-  return Object.fromEntries(Object.entries(table ?? {}).filter(([name]) => names.has(name)));
+  return Record.fromEntries(
+    Array.filter(Record.toEntries(table ?? {}), ([name]) => names.has(name)),
+  );
 }
 
 export function pickRules(names: ReadonlySet<string>): RuleTable {
@@ -325,19 +330,19 @@ export function pickRules(names: ReadonlySet<string>): RuleTable {
 }
 
 export function pickOverrides(names: ReadonlySet<string>): ReadonlyArray<OxlintOverride> {
-  return UPSTREAM_OVERRIDES.flatMap((override) => {
+  return Array.flatMap(UPSTREAM_OVERRIDES, (override) => {
     const rules = pickTable(override.rules, names);
-    return Object.keys(rules).length === 0 ? [] : [{ ...override, rules }];
+    return Record.keys(rules).length === 0 ? [] : [{ ...override, rules }];
   });
 }
 
 export function pickAnywhere(names: ReadonlySet<string>): RuleTable {
-  return Object.fromEntries([
-    ...Object.entries(pickRules(names)),
-    ...pickOverrides(names).flatMap((override) => Object.entries(override.rules ?? {})),
+  return Record.fromEntries([
+    ...Record.toEntries(pickRules(names)),
+    ...Array.flatMap(pickOverrides(names), (override) => Record.toEntries(override.rules ?? {})),
   ]);
 }
 
 export function pickJsPlugins(names: ReadonlyArray<string>): ReadonlyArray<JsPlugin> {
-  return UPSTREAM_JS_PLUGINS.filter((plugin) => names.includes(plugin.name));
+  return Array.filter(UPSTREAM_JS_PLUGINS, (plugin) => names.includes(plugin.name));
 }

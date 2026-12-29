@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { Result } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { Starship } from "../core/index.ts";
 import { GENERATED_LINT_DIR, toOxlintConfig } from "../lint/index.ts";
 import { generateLintConfig, runLint } from "./index.ts";
@@ -36,7 +36,7 @@ function fixture(files: Readonly<Record<string, string>>): string {
   dirs.push(dir);
   mkdirSync(join(dir, "node_modules/@stacbuild"), { recursive: true });
   symlinkSync(PACKAGE_ROOT, join(dir, "node_modules/@stacbuild/starship"), "dir");
-  for (const [name, text] of Object.entries(files)) {
+  for (const [name, text] of Record.toEntries(files)) {
     const target = join(dir, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
@@ -46,15 +46,25 @@ function fixture(files: Readonly<Record<string, string>>): string {
 
 function floatingRepo(packs: string): string {
   return fixture({
-    "package.json": JSON.stringify({ name: "acme", private: true }),
-    "tsconfig.json": JSON.stringify({
-      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
-    }),
-    "starship.config.ts": [
-      'import { Starship } from "@stacbuild/starship";',
-      `export default Starship.define({ workspaces: { packages: { acme: { kind: "tooling" } } }, packs: [${packs}] });`,
-      "",
-    ].join("\n"),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "acme",
+        private: true,
+      }),
+    ),
+    "tsconfig.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+      }),
+    ),
+    "starship.config.ts": Array.join(
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        `export default Starship.define({ workspaces: { packages: { acme: { kind: "tooling" } } }, packs: [${packs}] });`,
+        "",
+      ],
+      "\n",
+    ),
     "src/floating.ts":
       "declare function later(): Promise<number>;\nexport function run(): void {\n  later();\n}\n",
   });
@@ -64,18 +74,31 @@ const BAD_SOURCE = "export const bad = 1;\ndebugger;\n";
 const BAD_TYPES = "interface Env { readonly KEY: any }\n";
 
 function webRepo(packs: string, files: Readonly<Record<string, string>>): string {
-  const tsconfig = JSON.stringify({
-    compilerOptions: { strict: true, target: "es2024", module: "preserve", allowJs: true },
-  });
+  const tsconfig = Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      compilerOptions: { strict: true, target: "es2024", module: "preserve", allowJs: true },
+    }),
+  );
   return fixture({
-    "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["apps/*"] }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "acme",
+        private: true,
+        workspaces: ["apps/*"],
+      }),
+    ),
     "tsconfig.json": tsconfig,
-    "starship.config.ts": [
-      'import { Starship } from "@stacbuild/starship";',
-      `export default Starship.define({ workspaces: { packages: { "@acme/web": { kind: "ui" } } }, packs: [${packs}] });`,
-      "",
-    ].join("\n"),
-    "apps/web/package.json": JSON.stringify({ name: "@acme/web" }),
+    "starship.config.ts": Array.join(
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        `export default Starship.define({ workspaces: { packages: { "@acme/web": { kind: "ui" } } }, packs: [${packs}] });`,
+        "",
+      ],
+      "\n",
+    ),
+    "apps/web/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/web" }),
+    ),
     "apps/web/tsconfig.json": tsconfig,
     "apps/web/src/ok.ts": "export const ok = 1;\n",
     ...files,
@@ -89,77 +112,95 @@ function lintedFiles(dir: string): ReadonlyArray<string> {
   );
   expect({ exitCode, errors: stderr.toString() }).toEqual({ exitCode: 0, errors: "" });
   const root = realpathSync(dir);
-  return stdout
-    .toString()
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => relative(root, line))
-    .toSorted();
+  return Array.sort(
+    Array.map(
+      Array.filter(String.split(stdout.toString(), "\n"), (line) => line.length > 0),
+      (line) => relative(root, line),
+    ),
+    Order.String,
+  );
 }
 
 const FRAMEWORK_BAN = { from: [{ kind: ["domain", "vendor", "platform", "shared"] }] };
 
 const lintSunset = (id: string, path: string, rule: string): string =>
-  [
-    `- id: ${id}`,
-    `  paths: [${path}]`,
-    "  reason: The consumers move into src/repo first.",
-    "  trigger: { kind: state, check: Removed }",
-    '  expires: "2099-01-01"',
-    "  remove: Import drizzle-orm in src/repo.",
-    "  owner: alice",
-    "  waiveLint:",
-    `    - { path: ${path}, rule: ${rule} }`,
-    "",
-  ].join("\n");
+  Array.join(
+    [
+      `- id: ${id}`,
+      `  paths: [${path}]`,
+      "  reason: The consumers move into src/repo first.",
+      "  trigger: { kind: state, check: Removed }",
+      '  expires: "2099-01-01"',
+      "  remove: Import drizzle-orm in src/repo.",
+      "  owner: alice",
+      "  waiveLint:",
+      `    - { path: ${path}, rule: ${rule} }`,
+      "",
+    ],
+    "\n",
+  );
 
 describe("generated Oxlint config from starship.config.ts", () => {
   test("applies overrides, wildcard ignores, sunset waivers, UI hooks, and externalImports from root and nested workspaces", async () => {
-    const tsconfig = JSON.stringify({
-      compilerOptions: { strict: true, target: "es2024", module: "preserve", jsx: "react-jsx" },
-    });
-    const dir = fixture({
-      "package.json": JSON.stringify({
-        name: "acme",
-        private: true,
-        workspaces: ["apps/*", "packages/*"],
+    const tsconfig = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { strict: true, target: "es2024", module: "preserve", jsx: "react-jsx" },
       }),
+    );
+    const dir = fixture({
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "acme",
+          private: true,
+          workspaces: ["apps/*", "packages/*"],
+        }),
+      ),
       "tsconfig.json": tsconfig,
-      "starship.config.ts": [
-        'import { Starship } from "@stacbuild/starship";',
-        "export default Starship.define({",
-        "  workspaces: {",
-        "    packages: {",
-        '      "@acme/api": { kind: "service" },',
-        '      "@acme/web": { kind: "ui", ui: { serverPaths: ["src/server"], allowServer: [] } },',
-        '      "@acme/model": { kind: "shared" },',
-        "    },",
-        "  },",
-        "  packs: [",
-        "    Starship.core(),",
-        "    Starship.sunsets(),",
-        '    Starship.oxlint({ ignorePatterns: ["**/routeTree.gen.ts", "apps/*/gen/**", "*.gen.ts", "apps/web/legacy"], overrides: [{ files: ["apps/api/src/index.ts"], rules: { "typescript/consistent-type-definitions": "off" } }] }),',
-        '    Starship.externalImports([{ packages: ["react"], from: { kind: ["shared"] }, why: "shared stays framework-free" }]),',
-        "  ],",
-        "});",
-        "",
-      ].join("\n"),
-      "sunsets.yaml": [
-        "- id: legacy-console",
-        "  paths: [apps/web/src/legacy.ts]",
-        "  reason: Temporary migration logging.",
-        "  trigger: { kind: state, check: Removed }",
-        '  expires: "2099-01-01"',
-        "  remove: Drop legacy logging.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: apps/web/src/legacy.ts, rule: no-console }",
-        "",
-      ].join("\n"),
-      "apps/api/package.json": JSON.stringify({ name: "@acme/api" }),
+      "starship.config.ts": Array.join(
+        [
+          'import { Starship } from "@stacbuild/starship";',
+          "export default Starship.define({",
+          "  workspaces: {",
+          "    packages: {",
+          '      "@acme/api": { kind: "service" },',
+          '      "@acme/web": { kind: "ui", ui: { serverPaths: ["src/server"], allowServer: [] } },',
+          '      "@acme/model": { kind: "shared" },',
+          "    },",
+          "  },",
+          "  packs: [",
+          "    Starship.core(),",
+          "    Starship.sunsets(),",
+          '    Starship.oxlint({ ignorePatterns: ["**/routeTree.gen.ts", "apps/*/gen/**", "*.gen.ts", "apps/web/legacy"], overrides: [{ files: ["apps/api/src/index.ts"], rules: { "typescript/consistent-type-definitions": "off" } }] }),',
+          '    Starship.externalImports([{ packages: ["react"], from: { kind: ["shared"] }, why: "shared stays framework-free" }]),',
+          "  ],",
+          "});",
+          "",
+        ],
+        "\n",
+      ),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: legacy-console",
+          "  paths: [apps/web/src/legacy.ts]",
+          "  reason: Temporary migration logging.",
+          "  trigger: { kind: state, check: Removed }",
+          '  expires: "2099-01-01"',
+          "  remove: Drop legacy logging.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: apps/web/src/legacy.ts, rule: no-console }",
+          "",
+        ],
+        "\n",
+      ),
+      "apps/api/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/api" }),
+      ),
       "apps/api/tsconfig.json": tsconfig,
       "apps/api/src/index.ts": "export interface GlobalAugment { readonly ok: boolean; }\n",
-      "apps/web/package.json": JSON.stringify({ name: "@acme/web" }),
+      "apps/web/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/web" }),
+      ),
       "apps/web/tsconfig.json": tsconfig,
       "apps/web/src/server/ok.ts": "export const ok = 1;\n",
       "apps/web/src/legacy.ts": "console.log('waived');\n",
@@ -167,7 +208,9 @@ describe("generated Oxlint config from starship.config.ts", () => {
       "apps/web/src/a.gen.ts": "export const bad = 1;\ndebugger;\n",
       "apps/web/gen/skip.ts": "export const bad = 1;\ndebugger;\n",
       "apps/web/legacy/deep/skip.ts": "export const bad = 1;\ndebugger;\n",
-      "packages/model/package.json": JSON.stringify({ name: "@acme/model" }),
+      "packages/model/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/model" }),
+      ),
       "packages/model/tsconfig.json": tsconfig,
       "packages/model/src/index.ts": "export const value = 1;\n",
     });
@@ -240,8 +283,10 @@ describe("generated Oxlint config from starship.config.ts", () => {
     };
     const always = ["apps/web/src/ok.ts", "starship.config.ts"];
     const linted = lintedFiles(webRepo("Starship.core()", files));
-    expect(linted).toEqual([...always, ...Object.keys(files)].toSorted());
-    const ignorePatterns = JSON.stringify(Object.keys(files));
+    expect(linted).toEqual(Array.sort([...always, ...Record.keys(files)], Order.String));
+    const ignorePatterns = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(Record.keys(files)),
+    );
     const packs = `Starship.core(), Starship.oxlint({ ignorePatterns: ${ignorePatterns} })`;
     expect(lintedFiles(webRepo(packs, files))).toEqual(always);
   });
@@ -274,13 +319,21 @@ describe("generated Oxlint config from starship.config.ts", () => {
       packs: [Starship.core()],
     });
     const result = generateLintConfig(dir, config);
-    expect(Result.isFailure(result)).toBe(true);
+    expect(result.pipe(Result.isFailure)).toBe(true);
   });
 
   test("severity-only overrides in Starship.oxlint preserve pack rule options", () => {
     const dir = fixture({
-      "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["packages/*"] }),
-      "packages/model/package.json": JSON.stringify({ name: "@acme/model" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "acme",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
+      "packages/model/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/model" }),
+      ),
     });
     const config = Starship.define({
       workspaces: { packages: { "@acme/model": { kind: "shared" } } },
@@ -321,7 +374,9 @@ describe("generated Oxlint config from starship.config.ts", () => {
       { envModules: [{ source: "cloudflare:workers", imports: ["env"] }] },
     ]);
     expect(built.rules?.["starship/consistent-type-definitions"]).toBe("warn");
-    const userOverride = built.overrides?.find((item) => item.files.includes("packages/model/**"));
+    const userOverride = Option.getOrUndefined(
+      Array.findFirst(built.overrides ?? [], (item) => item.files.includes("packages/model/**")),
+    );
     expect(userOverride?.rules?.["starship/external-imports"]).toMatchObject([
       "warn",
       { bans: [{ packages: ["react"], why: "shared stays pure" }, FRAMEWORK_BAN] },
@@ -330,13 +385,20 @@ describe("generated Oxlint config from starship.config.ts", () => {
   });
 
   test("fallback lint config without starship.config.ts ignores node_modules and cleans up ephemeral caches", async () => {
-    const tsconfig = JSON.stringify({
-      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
-    });
+    const tsconfig = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+      }),
+    );
     const withModules = mkdtempSync(join(tmpdir(), "starship-fallback-nm-"));
     dirs.push(withModules);
     mkdirSync(join(withModules, "node_modules/fake-dep"), { recursive: true });
-    writeFileSync(join(withModules, "package.json"), JSON.stringify({ name: "plain" }));
+    writeFileSync(
+      join(withModules, "package.json"),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "plain" }),
+      ),
+    );
     writeFileSync(join(withModules, "tsconfig.json"), tsconfig);
     writeFileSync(join(withModules, "ok.ts"), "export const ok = 1;\n");
     writeFileSync(
@@ -373,7 +435,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
       packs: [Starship.core()],
     });
     const generated = generateLintConfig(dir, config);
-    expect(Result.isSuccess(generated)).toBe(true);
+    expect(generated.pipe(Result.isSuccess)).toBe(true);
     const remaining = readdirSync(cacheDir);
     expect(remaining).not.toContain("oxlint-0000000000000000.json");
     expect(remaining).not.toContain(".oxlint-1-deadbeef.tmp");
@@ -383,34 +445,51 @@ describe("generated Oxlint config from starship.config.ts", () => {
   test("a sunset waiver on starship/no-db-reexport keeps the re-exporting package in the database set of starship/io-imports", async () => {
     const neon = lintSunset("neon-reexport", "libs/neon/src/index.ts", "starship/no-db-reexport");
     const dir = fixture({
-      "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["libs/*"] }),
-      "tsconfig.json": JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          target: "es2024",
-          module: "preserve",
-          paths: { "@libs/neon": ["./libs/neon/src/index.ts"], "drizzle-orm": ["./orm.d.ts"] },
-        },
-      }),
-      "starship.config.ts": [
-        'import { Starship } from "@stacbuild/starship";',
-        "export default Starship.define({",
-        "  workspaces: {",
-        '    packages: { "@libs/neon": { kind: "platform" }, "@domain/orders": { kind: "domain" } },',
-        "  },",
-        "  packs: [Starship.core(), Starship.sunsets()],",
-        "});",
-        "",
-      ].join("\n"),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "acme",
+          private: true,
+          workspaces: ["libs/*"],
+        }),
+      ),
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: {
+            strict: true,
+            target: "es2024",
+            module: "preserve",
+            paths: { "@libs/neon": ["./libs/neon/src/index.ts"], "drizzle-orm": ["./orm.d.ts"] },
+          },
+        }),
+      ),
+      "starship.config.ts": Array.join(
+        [
+          'import { Starship } from "@stacbuild/starship";',
+          "export default Starship.define({",
+          "  workspaces: {",
+          '    packages: { "@libs/neon": { kind: "platform" }, "@domain/orders": { kind: "domain" } },',
+          "  },",
+          "  packs: [Starship.core(), Starship.sunsets()],",
+          "});",
+          "",
+        ],
+        "\n",
+      ),
       "sunsets.yaml": "[]\n",
       "orm.d.ts": "export declare const eq: (left: string, right: string) => boolean;\n",
-      "libs/neon/package.json": JSON.stringify({
-        name: "@libs/neon",
-        exports: { ".": "./src/index.ts" },
-        dependencies: { "drizzle-orm": "1.0.0" },
-      }),
+      "libs/neon/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@libs/neon",
+          exports: { ".": "./src/index.ts" },
+          dependencies: { "drizzle-orm": "1.0.0" },
+        }),
+      ),
       "libs/neon/src/index.ts": 'export * from "drizzle-orm";\n',
-      "libs/orders/package.json": JSON.stringify({ name: "@domain/orders" }),
+      "libs/orders/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@domain/orders",
+        }),
+      ),
       "libs/orders/src/orders.ts":
         'import { eq } from "@libs/neon";\nexport const same = (id: string) => eq(id, id);\n',
     });
@@ -429,42 +508,55 @@ describe("generated Oxlint config from starship.config.ts", () => {
   });
 
   test("sunset waiveLint for dead-code rules does not crash starship lint, and retired starship/no-em-dash fails generateLintConfig clearly", async () => {
-    const tsconfig = JSON.stringify({
-      compilerOptions: { strict: true, target: "es2024", module: "preserve" },
-    });
+    const tsconfig = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+      }),
+    );
     const dir = fixture({
-      "package.json": JSON.stringify({ name: "acme", private: true }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "acme",
+          private: true,
+        }),
+      ),
       "tsconfig.json": tsconfig,
-      "starship.config.ts": [
-        'import { Starship } from "@stacbuild/starship";',
-        "export default Starship.define({",
-        '  workspaces: { packages: { acme: { kind: "tooling" } } },',
-        "  packs: [Starship.boundaries(), Starship.deadCode(), Starship.sunsets()],",
-        "});",
-        "",
-      ].join("\n"),
-      "sunsets.yaml": [
-        "- id: legacy-file",
-        "  paths: [src/legacy.ts]",
-        "  reason: Kept during migration.",
-        "  trigger: { kind: state, check: Callers moved }",
-        '  expires: "2099-01-01"',
-        "  remove: Delete src/legacy.ts.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: src/legacy.ts, rule: starship/dead-file }",
-        "    - { path: src/legacy.ts, rule: starship/unused-export }",
-        "- id: legacy-oxlint",
-        "  paths: [.oxlintrc.json]",
-        "  reason: Kept during migration.",
-        "  trigger: { kind: state, check: Lint moved }",
-        '  expires: "2099-01-01"',
-        "  remove: Delete .oxlintrc.json.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: .oxlintrc.json, rule: starship/stale-oxlint-config }",
-        "",
-      ].join("\n"),
+      "starship.config.ts": Array.join(
+        [
+          'import { Starship } from "@stacbuild/starship";',
+          "export default Starship.define({",
+          '  workspaces: { packages: { acme: { kind: "tooling" } } },',
+          "  packs: [Starship.boundaries(), Starship.deadCode(), Starship.sunsets()],",
+          "});",
+          "",
+        ],
+        "\n",
+      ),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: legacy-file",
+          "  paths: [src/legacy.ts]",
+          "  reason: Kept during migration.",
+          "  trigger: { kind: state, check: Callers moved }",
+          '  expires: "2099-01-01"',
+          "  remove: Delete src/legacy.ts.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: src/legacy.ts, rule: starship/dead-file }",
+          "    - { path: src/legacy.ts, rule: starship/unused-export }",
+          "- id: legacy-oxlint",
+          "  paths: [.oxlintrc.json]",
+          "  reason: Kept during migration.",
+          "  trigger: { kind: state, check: Lint moved }",
+          '  expires: "2099-01-01"',
+          "  remove: Delete .oxlintrc.json.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: .oxlintrc.json, rule: starship/stale-oxlint-config }",
+          "",
+        ],
+        "\n",
+      ),
       ".oxlintrc.json": "{}\n",
       "src/legacy.ts": "export const legacy = 1;\n",
     });
@@ -479,7 +571,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
       ],
     });
     const retired = generateLintConfig(dir, retiredConfig);
-    expect(Result.isFailure(retired)).toBe(true);
+    expect(retired.pipe(Result.isFailure)).toBe(true);
     expect(Result.isFailure(retired) ? retired.failure : "").toContain(
       "retired lint rule starship/no-em-dash",
     );

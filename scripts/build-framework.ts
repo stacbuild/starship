@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FRAMEWORK_READERS } from "../src/oracle/engine/typescript-subset.ts";
@@ -14,22 +15,30 @@ const rewrite = (path: string, change: (text: string) => string): void => {
 };
 
 const importsShipped = (text: string): string =>
-  text
-    .replaceAll(`"${FRAMEWORK}/route"`, `"./tanstack-oracles/${MODULES}/route.js"`)
-    .replaceAll(`"${FRAMEWORK}"`, `"./tanstack-oracles/${MODULES}/index.js"`);
+  String.replaceAll(
+    `"${FRAMEWORK}"`,
+    `"./tanstack-oracles/${MODULES}/index.js"`,
+  )(String.replaceAll(`"${FRAMEWORK}/route"`, `"./tanstack-oracles/${MODULES}/route.js"`)(text));
 
-export const buildFramework = (root: string, dist: string): ReadonlyArray<string> => {
+export const buildFramework: {
+  (dist: string): (root: string) => ReadonlyArray<string>;
+  (root: string, dist: string): ReadonlyArray<string>;
+} = Function.dual(2, (root: string, dist: string): ReadonlyArray<string> => {
   const installed = dirname(Bun.resolveSync(`${FRAMEWORK}/package.json`, root));
   const shipped = join(dist, DIRECTORY);
   for (const path of COPIED) {
     cpSync(join(installed, path), join(shipped, path), { recursive: true });
   }
-  for (const name of readdirSync(join(installed, MODULES)).filter((file) => SHIPPED.test(file))) {
+  for (const name of Array.filter(readdirSync(join(installed, MODULES)), (file) =>
+    SHIPPED.test(file),
+  )) {
     cpSync(join(installed, MODULES, name), join(shipped, MODULES, name));
-    rewrite(join(shipped, MODULES, name), (text) => text.replace(/\n\/\/# sourceMappingURL.*/, ""));
+    rewrite(join(shipped, MODULES, name), (text) =>
+      String.replace(/\n\/\/# sourceMappingURL.*/, "")(text),
+    );
   }
   for (const name of IMPORTERS) {
     rewrite(join(dist, "oracle", name), importsShipped);
   }
   return [DIRECTORY];
-};
+});

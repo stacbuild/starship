@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -56,7 +57,7 @@ describe("starship oracle reconciles the baseline with the discovered oracle fil
       const result = await run(root, { cwd: pkg, io: capture().io });
       expect(result.exitCode).toBe(2);
       expect(result.packages[0]?.status).toBe("refused");
-      expect(result.packages[0]?.problems.join("\n")).toContain("src/missing.ts");
+      expect(Array.join(result.packages[0]?.problems ?? [], "\n")).toContain("src/missing.ts");
     },
     E2E_TIMEOUT_MS,
   );
@@ -69,7 +70,7 @@ describe("starship oracle reconciles the baseline with the discovered oracle fil
       const result = await run(root, { cwd: pkg, io: capture().io, only: "adult.ts:M99" });
       expect(result.exitCode).toBe(2);
       expect(result.packages[0]?.status).toBe("refused");
-      expect(result.packages[0]?.problems.join("\n")).toContain("matched no mutant");
+      expect(Array.join(result.packages[0]?.problems ?? [], "\n")).toContain("matched no mutant");
     },
     E2E_TIMEOUT_MS,
   );
@@ -79,7 +80,16 @@ describe("starship oracle judges the report the engine writes", () => {
   test("fails on an empty baseline, which ran none of the oracle files", async () => {
     const root = scratch.make();
     const pkg = adultPackage(root);
-    const result = await fakeRun(root, pkg, JSON.stringify({ baseline: [], results: [] }));
+    const result = await fakeRun(
+      root,
+      pkg,
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          baseline: [],
+          results: [],
+        }),
+      ),
+    );
     expect(result.exitCode).toBe(1);
     expect(result.packages[0]?.failures).toMatchObject([
       { file: "src/adult.oracle.test.ts", kind: "missing" },
@@ -92,28 +102,34 @@ describe("starship oracle judges the report the engine writes", () => {
     const result = await fakeRun(
       root,
       pkg,
-      JSON.stringify({
-        provisional: true,
-        baseline: [{ file: "src/adult.oracle.test.ts", passed: 3, failed: 0, skipped: 0 }],
-        results: [{ id: "adult.ts:M1", outcome: "killed" }],
-      }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          provisional: true,
+          baseline: [{ file: "src/adult.oracle.test.ts", passed: 3, failed: 0, skipped: 0 }],
+          results: [{ id: "adult.ts:M1", outcome: "killed" }],
+        }),
+      ),
     );
     expect(result.exitCode).toBe(1);
-    expect(result.packages[0]?.problems.join("\n")).toContain("provisional");
+    expect(Array.join(result.packages[0]?.problems ?? [], "\n")).toContain("provisional");
   });
 
   test("never reads a stale results.json from an earlier run in the same --out", async () => {
     const root = scratch.make();
     const pkg = adultPackage(root);
-    const passing = JSON.stringify({
-      baseline: [{ file: "src/adult.oracle.test.ts", passed: 3, failed: 0, skipped: 0 }],
-      results: [{ id: "adult.ts:M1", outcome: "killed" }],
-    });
+    const passing = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        baseline: [{ file: "src/adult.oracle.test.ts", passed: 3, failed: 0, skipped: 0 }],
+        results: [{ id: "adult.ts:M1", outcome: "killed" }],
+      }),
+    );
     expect((await fakeRun(root, pkg, passing)).exitCode).toBe(0);
     const silent = await fakeRun(root, pkg);
     expect(silent.exitCode).toBe(3);
     expect(silent.packages[0]?.status).toBe("error");
-    expect(silent.packages[0]?.problems.join("\n")).toContain("results.json is unreadable");
+    expect(Array.join(silent.packages[0]?.problems ?? [], "\n")).toContain(
+      "results.json is unreadable",
+    );
   });
 
   test("reports a results.json that is not a gap report as a package error", async () => {
@@ -121,6 +137,6 @@ describe("starship oracle judges the report the engine writes", () => {
     const pkg = adultPackage(root);
     const result = await fakeRun(root, pkg, "{ not json");
     expect(result.exitCode).toBe(3);
-    expect(result.packages[0]?.problems.join("\n")).toContain("is not a gap report");
+    expect(Array.join(result.packages[0]?.problems ?? [], "\n")).toContain("is not a gap report");
   });
 });

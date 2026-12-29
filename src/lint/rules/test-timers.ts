@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
 import { childNodes, FUNCTION_TYPES, walkAst } from "./branches.ts";
@@ -153,7 +154,7 @@ function isNamedTest({ root }: Called, call: AstNode, { libraries }: Bindings): 
   return (
     !libraries.has(root ?? "") &&
     (title?.type === "TemplateLiteral" || stringLiteralValue(title) !== undefined) &&
-    rest.some((argument) => FUNCTION_TYPES.has(argument?.type ?? ""))
+    Array.some(rest, (argument) => FUNCTION_TYPES.has(argument?.type ?? ""))
   );
 }
 
@@ -169,14 +170,16 @@ function testKind(node: AstNode, bindings: Bindings): TestKind | undefined {
   if (called.members.includes("live")) {
     return "live";
   }
-  if (called.members.some((name) => VIRTUAL_CALLS.has(name))) {
+  if (Array.some(called.members, (name) => VIRTUAL_CALLS.has(name))) {
     return "virtual";
   }
   return known ? "plain" : undefined;
 }
 
-const takesServices = (node: AstNode | undefined): boolean =>
-  (node?.type === "MemberExpression" ? memberName(node) : node?.name)?.endsWith("With") === true;
+const takesServices = (node: AstNode | undefined): boolean => {
+  const name = node?.type === "MemberExpression" ? memberName(node) : node?.name;
+  return name !== undefined && String.endsWith("With")(name);
+};
 
 function isRunner(operand: AstNode | null | undefined, runners: ReadonlySet<string>): boolean {
   const node = unwrapTypeWrappers(operand);
@@ -193,7 +196,7 @@ function isRunner(operand: AstNode | null | undefined, runners: ReadonlySet<stri
 function isRunCall(node: AstNode, { runners }: Bindings): boolean {
   return (
     node.type === "CallExpression" &&
-    [node.callee, ...(node.arguments ?? [])].some((operand) => {
+    Array.some([node.callee, ...(node.arguments ?? [])], (operand) => {
       const outer = unwrapTypeWrappers(operand);
       const callee =
         outer?.type === "CallExpression" ? unwrapTypeWrappers(outer.callee) : undefined;
@@ -229,7 +232,10 @@ function waitsLive(
   bindings: Bindings,
   allowsLooseWaits: () => boolean,
 ): boolean {
-  const testAt = chain.findLastIndex((node) => testKind(node, bindings) !== undefined);
+  const testAt = Option.getOrElse(
+    Array.findLastIndex(chain, (node) => testKind(node, bindings) !== undefined),
+    () => -1,
+  );
   const testCall = chain[testAt];
   const kind = testCall === undefined ? undefined : testKind(testCall, bindings);
   if (kind === "live") {
@@ -238,16 +244,24 @@ function waitsLive(
   if (kind === "plain" && testCall !== undefined) {
     return !referencesClock(testCall, bindings);
   }
-  const runAt = chain.findLastIndex((node) => isRunCall(node, bindings));
+  const runAt = Option.getOrElse(
+    Array.findLastIndex(chain, (node) => isRunCall(node, bindings)),
+    () => -1,
+  );
   const runCall = chain[runAt];
   if (runCall !== undefined && runAt > testAt) {
-    const owner = chain.slice(testAt + 1, runAt).findLast(({ type }) => FUNCTION_TYPES.has(type));
+    const owner = Option.getOrUndefined(
+      Array.findLast(chain.slice(testAt + 1, runAt), ({ type }) => FUNCTION_TYPES.has(type)),
+    );
     return !referencesClock(owner ?? runCall, bindings);
   }
   return kind === undefined && !allowsLooseWaits();
 }
 
-export function liveClockWaits(program: AstNode, allowLoose: boolean): ReadonlyArray<LiveWait> {
+export const liveClockWaits: {
+  (allowLoose: boolean): (program: AstNode) => ReadonlyArray<LiveWait>;
+  (program: AstNode, allowLoose: boolean): ReadonlyArray<LiveWait>;
+} = Function.dual(2, (program: AstNode, allowLoose: boolean): ReadonlyArray<LiveWait> => {
   const bindings = bindingsOf(program);
   const names = scopeNames();
   const candidates: Array<Candidate> = [];
@@ -263,8 +277,8 @@ export function liveClockWaits(program: AstNode, allowLoose: boolean): ReadonlyA
     loose ??= allowLoose || referencesClock(program, bindings) || hasVirtualTest(program, bindings);
     return loose;
   };
-  return candidates.flatMap(({ node, name, chain }) => {
+  return Array.flatMap(candidates, ({ node, name, chain }) => {
     const shadowed = node.type === "Identifier" && names.shadows(node.name ?? "", chain.slice(1));
     return !shadowed && waitsLive(chain, bindings, allowsLooseWaits) ? [{ node, name }] : [];
   });
-}
+});

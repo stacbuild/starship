@@ -1,10 +1,11 @@
+import { Array, Function, Order, String } from "effect";
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 
 function inSkippedDir(file: string): boolean {
-  return file.split("/").some((segment) => SKIPPED_DIRS.has(segment));
+  return Array.some(String.split(file, "/"), (segment) => SKIPPED_DIRS.has(segment));
 }
 
 function gitFiles(root: string): ReadonlyArray<string> | undefined {
@@ -16,13 +17,13 @@ function gitFiles(root: string): ReadonlyArray<string> | undefined {
     { cwd: root, stdout: "pipe", stderr: "ignore" },
   );
   return git.exitCode === 0
-    ? git.stdout
-        .toString("utf8")
-        .split("\0")
-        .filter(
+    ? Array.map(
+        Array.filter(
+          String.split(git.stdout.toString("utf8"), "\0"),
           (entry) => entry.length > 0 && !inSkippedDir(entry) && existsSync(join(root, entry)),
-        )
-        .map((entry) => entry.replaceAll("\\", "/"))
+        ),
+        (entry) => String.replaceAll("\\", "/")(entry),
+      )
     : undefined;
 }
 
@@ -34,7 +35,7 @@ function walkedFiles(root: string): ReadonlyArray<string> {
       if (entry.isDirectory() && !SKIPPED_DIRS.has(entry.name)) {
         walk(full);
       } else if (entry.isFile()) {
-        out.push(relative(root, full).replaceAll("\\", "/"));
+        out.push(String.replaceAll("\\", "/")(relative(root, full)));
       }
     }
   };
@@ -43,18 +44,26 @@ function walkedFiles(root: string): ReadonlyArray<string> {
 }
 
 export function listRepoFiles(root: string): ReadonlyArray<string> {
-  return (gitFiles(root) ?? walkedFiles(root)).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return Array.sort(gitFiles(root) ?? walkedFiles(root), Order.String);
 }
 
-export function holds(dir: string, file: string): boolean {
-  return dir === "." || file === dir || file.startsWith(`${dir}/`);
-}
+export const holds: {
+  (file: string): (dir: string) => boolean;
+  (dir: string, file: string): boolean;
+} = Function.dual(
+  2,
+  (dir: string, file: string): boolean =>
+    dir === "." || file === dir || String.startsWith(`${dir}/`)(file),
+);
 
 function depth(dir: string): number {
   return dir === "." ? 0 : dir.length + 1;
 }
 
-export function ownerDir(dirs: ReadonlyArray<string>, file: string): string | undefined {
+export const ownerDir: {
+  (file: string): (dirs: ReadonlyArray<string>) => string | undefined;
+  (dirs: ReadonlyArray<string>, file: string): string | undefined;
+} = Function.dual(2, (dirs: ReadonlyArray<string>, file: string): string | undefined => {
   let best: string | undefined;
   for (const dir of dirs) {
     if (holds(dir, file) && (best === undefined || depth(dir) > depth(best))) {
@@ -62,4 +71,4 @@ export function ownerDir(dirs: ReadonlyArray<string>, file: string): string | un
     }
   }
   return best;
-}
+});

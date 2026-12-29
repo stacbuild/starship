@@ -1,3 +1,4 @@
+import { Array, Order, Record } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { StarshipConfigInput } from "../core/index.ts";
 import type { LintProject } from "./project.testkit.ts";
@@ -54,8 +55,8 @@ const project = (files: Readonly<Record<string, string>>): LintProject => ({
   files: {
     "package.json": ROOT("packages/*", "apps/*"),
     "tsconfig.json": TSCONFIG,
-    ...Object.fromEntries(
-      Object.entries(DIRS).map(([name, dir]) => [`${dir}/package.json`, pkg(name)]),
+    ...Record.fromEntries(
+      Array.map(Record.toEntries(DIRS), ([name, dir]) => [`${dir}/package.json`, pkg(name)]),
     ),
     ...files,
   },
@@ -65,7 +66,9 @@ const within = (
   dir: string,
   files: Readonly<Record<string, string>>,
 ): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`${dir}/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`${dir}/src/${name}`, text]),
+  );
 
 const value = (expression: string): string => `export const value = ${expression};\n`;
 
@@ -225,7 +228,7 @@ const FRAMEWORKS = {
 };
 
 const named = (dir: string, files: Readonly<Record<string, string>>): Record<string, number> =>
-  Object.fromEntries(Object.keys(files).map((name) => [`${dir}/src/${name}`, 1]));
+  Record.fromEntries(Array.map(Record.keys(files), (name) => [`${dir}/src/${name}`, 1]));
 
 describe("native modules and browser state", () => {
   test(
@@ -247,7 +250,7 @@ describe("native modules and browser state", () => {
           ...named("packages/anywhere", NATIVE),
           ...named("packages/model", NATIVE),
         });
-        expect(Object.keys(hitsFrom(diags, EXTERNAL)).toSorted()).toEqual([
+        expect(Array.sort(Record.keys(hitsFrom(diags, EXTERNAL)), Order.String)).toEqual([
           "packages/anywhere/src/atoms.ts",
           "packages/anywhere/src/native.ts",
           "packages/anywhere/src/router.ts",

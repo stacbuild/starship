@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Result } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { LINT_FLAGS } from "../lint/index.ts";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { createOracleJsPlugin, oracleRules } from "../oracle/lint.ts";
@@ -37,7 +37,7 @@ afterEach(() => {
 function scratchProject(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-cli-oracle-"));
   dirs.push(dir);
-  for (const [name, content] of Object.entries(files)) {
+  for (const [name, content] of Record.toEntries(files)) {
     const target = join(dir, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
@@ -46,7 +46,7 @@ function scratchProject(files: Readonly<Record<string, string>>): string {
 }
 
 function textField(entries: ReadonlyArray<readonly [string, unknown]>, field: string): string {
-  const value = entries.find(([key]) => key === field)?.[1];
+  const value = Option.getOrUndefined(Array.findFirst(entries, ([key]) => key === field))?.[1];
   return typeof value === "string" ? value : "";
 }
 
@@ -68,20 +68,24 @@ function lintJson(dir: string): ReadonlyArray<Diagnostic> {
       stderr: "pipe",
     },
   );
-  const parsed: unknown = JSON.parse(proc.stdout.toString());
+  const parsed: unknown = Result.getOrThrow(
+    Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(proc.stdout.toString()),
+  );
   if (typeof parsed !== "object" || parsed === null) {
     return [];
   }
-  const diagnostics: unknown = Object.entries(parsed).find(([key]) => key === "diagnostics")?.[1];
+  const diagnostics: unknown = Option.getOrUndefined(
+    Array.findFirst(Record.toEntries(parsed), ([key]) => key === "diagnostics"),
+  )?.[1];
   if (!Array.isArray(diagnostics)) {
     return [];
   }
   const items: ReadonlyArray<unknown> = diagnostics;
-  return items.flatMap((item) => {
+  return Array.flatMap(items, (item) => {
     if (typeof item !== "object" || item === null) {
       return [];
     }
-    const entries = Object.entries(item);
+    const entries = Record.toEntries(item);
     return [
       {
         code: textField(entries, "code"),
@@ -93,7 +97,7 @@ function lintJson(dir: string): ReadonlyArray<Diagnostic> {
 }
 
 function codesOf(diagnostics: ReadonlyArray<Diagnostic>, filename: string): ReadonlyArray<string> {
-  return diagnostics.flatMap((diagnostic) =>
+  return Array.flatMap(diagnostics, (diagnostic) =>
     diagnostic.filename === filename ? [`${diagnostic.code}: ${diagnostic.message}`] : [],
   );
 }
@@ -102,39 +106,42 @@ function oracleCodes(
   diagnostics: ReadonlyArray<Diagnostic>,
   filename: string,
 ): ReadonlySet<string> {
+  const matching = Array.filter(diagnostics, (diagnostic) => diagnostic.filename === filename);
   return new Set(
-    diagnostics
-      .filter((diagnostic) => diagnostic.filename === filename)
-      .flatMap((diagnostic) => (diagnostic.code.startsWith("oracle(") ? [diagnostic.code] : [])),
+    Array.flatMap(matching, (diagnostic) =>
+      String.startsWith("oracle(")(diagnostic.code) ? [diagnostic.code] : [],
+    ),
   );
 }
 
-const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 function oxlintConfig(root: string): string {
   return lines(
-    `import { createStarshipOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
+    `import { createStarshipOxlintConfig } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(CONFIG_MODULE))};`,
     "export default createStarshipOxlintConfig({",
-    `  jsPlugins: [${JSON.stringify(createOracleJsPlugin())}],`,
-    `  rules: ${JSON.stringify(
-      oracleRules({
-        requireOracleTests: {
-          root,
-          workspaces: [
-            { name: "@example/orders", dir: "packages/orders", kind: "domain" },
-            {
-              name: "@example/web",
-              dir: "packages/web",
-              kind: "ui",
-              uiServerPaths: ["src/server"],
-            },
-            { name: "@example/db", dir: "packages/db", kind: "platform" },
-            { name: "@example/tools", dir: "packages/tools", kind: "tooling" },
-            { name: "@example/e2e", dir: "packages/e2e", kind: "tooling" },
-          ],
-          e2e: ["@example/e2e"],
-        },
-      }),
+    `  jsPlugins: [${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(createOracleJsPlugin()))}],`,
+    `  rules: ${Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+        oracleRules({
+          requireOracleTests: {
+            root,
+            workspaces: [
+              { name: "@example/orders", dir: "packages/orders", kind: "domain" },
+              {
+                name: "@example/web",
+                dir: "packages/web",
+                kind: "ui",
+                uiServerPaths: ["src/server"],
+              },
+              { name: "@example/db", dir: "packages/db", kind: "platform" },
+              { name: "@example/tools", dir: "packages/tools", kind: "tooling" },
+              { name: "@example/e2e", dir: "packages/e2e", kind: "tooling" },
+            ],
+            e2e: ["@example/e2e"],
+          },
+        }),
+      ),
     )},`,
     "});",
   );
@@ -232,18 +239,30 @@ const TESTKIT_HELPER = lines(
 describe("starship lint with @stacbuild/starship/oracle", () => {
   test("runs every oracle rule through bun lint, places each test kind by workspace kind, and leaves well-formed oracle files, probes, testkits, and placed tests free of every diagnostic", () => {
     const root = scratchProject({
-      "tsconfig.json": JSON.stringify({
-        compilerOptions: {
-          target: "es2024",
-          lib: ["es2024", "dom"],
-          module: "preserve",
-          strict: true,
-          types: ["bun"],
-        },
-      }),
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: {
+            target: "es2024",
+            lib: ["es2024", "dom"],
+            module: "preserve",
+            strict: true,
+            types: ["bun"],
+          },
+        }),
+      ),
       "sunsets.yaml": "[]\n",
-      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
-      "packages/orders/package.json": JSON.stringify({ name: "@example/orders" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
+      "packages/orders/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@example/orders",
+        }),
+      ),
       "packages/orders/src/orders.oracle.test.ts": BAD_ORACLE,
       "packages/orders/src/adult.oracle.test.ts": GOOD_ORACLE,
       "packages/orders/src/queue.ts": BAD_PROBE,
@@ -259,18 +278,28 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
       "packages/orders/src/even.testkit.ts": TESTKIT_HELPER,
       "packages/orders/src/sneaky.ts": HIDDEN_TEST,
       "packages/orders/src/spy.ts": TYPE_HELPER,
-      "packages/web/package.json": JSON.stringify({ name: "@example/web" }),
+      "packages/web/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@example/web" }),
+      ),
       "packages/web/src/web.spec.ts": PLAIN_TEST,
       "packages/web/src/page.contract.test.ts": PLAIN_TEST,
       "packages/web/src/server/api.contract.test.ts": PLAIN_TEST,
       "packages/web/src/sneaky.ts": HIDDEN_TEST,
-      "packages/db/package.json": JSON.stringify({ name: "@example/db" }),
+      "packages/db/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@example/db" }),
+      ),
       "packages/db/src/db.contract.test.ts": PLAIN_TEST,
-      "packages/tools/package.json": JSON.stringify({ name: "@example/tools" }),
+      "packages/tools/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@example/tools",
+        }),
+      ),
       "packages/tools/src/tools.test.ts": PLAIN_TEST,
       "packages/tools/src/tools.contract.test.ts": PLAIN_TEST,
       "packages/tools/src/sneaky.ts": HIDDEN_TEST,
-      "packages/e2e/package.json": JSON.stringify({ name: "@example/e2e" }),
+      "packages/e2e/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@example/e2e" }),
+      ),
       "packages/e2e/src/checkout.e2e.test.ts": PLAIN_TEST,
       "packages/e2e/src/checkout.contract.test.ts": PLAIN_TEST,
       "packages/e2e/src/session.testkit.ts": TESTKIT_HELPER,
@@ -280,7 +309,10 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
 
     const diagnostics = lintJson(root);
     expect(
-      [...oracleCodes(diagnostics, "packages/orders/src/orders.oracle.test.ts")].toSorted(),
+      Array.sort(
+        [...oracleCodes(diagnostics, "packages/orders/src/orders.oracle.test.ts")],
+        Order.String,
+      ),
     ).toEqual([
       "oracle(law-readability)",
       "oracle(no-direct-tanstack)",
@@ -331,7 +363,9 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
       expect(codesOf(diagnostics, spotless), spotless).toEqual([]);
     }
     const message = (filename: string): string =>
-      diagnostics.find((diagnostic) => diagnostic.filename === filename)?.message ?? "";
+      Option.getOrUndefined(
+        Array.findFirst(diagnostics, (diagnostic) => diagnostic.filename === filename),
+      )?.message ?? "";
     expect(message("packages/orders/src/orders.contract.test.ts")).toContain(
       "outside src/repo, src/http",
     );
@@ -357,16 +391,18 @@ describe("starship lint with the oracle law rules", () => {
     );
     const configured = (options: Parameters<typeof oracleRules>[0]): string =>
       lines(
-        `import { createStarshipOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
+        `import { createStarshipOxlintConfig } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(CONFIG_MODULE))};`,
         "export default createStarshipOxlintConfig({",
-        `  jsPlugins: [${JSON.stringify(createOracleJsPlugin())}],`,
-        `  rules: ${JSON.stringify(oracleRules(options))},`,
+        `  jsPlugins: [${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(createOracleJsPlugin()))}],`,
+        `  rules: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(oracleRules(options)))},`,
         "});",
       );
     const files = {
-      "tsconfig.json": JSON.stringify({
-        compilerOptions: { target: "es2024", lib: ["es2024"], module: "preserve", strict: true },
-      }),
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: { target: "es2024", lib: ["es2024"], module: "preserve", strict: true },
+        }),
+      ),
       "src/refund.oracle.test.ts": law,
     };
     const off = scratchProject({
@@ -387,17 +423,17 @@ describe("starship lint with the oracle law rules", () => {
       "oxlint.config.ts": configured({ maxStatementChars: 40 }),
     });
     linkModules(on);
-    const diagnostics = lintJson(on).filter(
+    const diagnostics = Array.filter(
+      lintJson(on),
       (diagnostic) => diagnostic.filename === "src/refund.oracle.test.ts",
     );
-    expect([...oracleCodes(diagnostics, "src/refund.oracle.test.ts")].toSorted()).toEqual([
-      "oracle(law-concise)",
-      "oracle(no-fake-attribution)",
-    ]);
     expect(
-      diagnostics.some((diagnostic) =>
-        diagnostic.message.includes(
-          "This law.statement has 64 characters, over the 40-character limit.",
+      Array.sort([...oracleCodes(diagnostics, "src/refund.oracle.test.ts")], Order.String),
+    ).toEqual(["oracle(law-concise)", "oracle(no-fake-attribution)"]);
+    expect(
+      Array.some(diagnostics, (diagnostic) =>
+        String.includes("This law.statement has 64 characters, over the 40-character limit.")(
+          diagnostic.message,
         ),
       ),
     ).toBe(true);
@@ -405,14 +441,16 @@ describe("starship lint with the oracle law rules", () => {
 
   test("fails closed once per call when an oracle file imports law from a testkit", () => {
     const project = scratchProject({
-      "tsconfig.json": JSON.stringify({
-        compilerOptions: { target: "es2024", lib: ["es2024"], module: "preserve", strict: true },
-      }),
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: { target: "es2024", lib: ["es2024"], module: "preserve", strict: true },
+        }),
+      ),
       "oxlint.config.ts": lines(
-        `import { createStarshipOxlintConfig } from ${JSON.stringify(CONFIG_MODULE)};`,
+        `import { createStarshipOxlintConfig } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(CONFIG_MODULE))};`,
         "export default createStarshipOxlintConfig({",
-        `  jsPlugins: [${JSON.stringify(createOracleJsPlugin())}],`,
-        `  rules: ${JSON.stringify(oracleRules({ maxStatementChars: 40, banFakeAttribution: true }))},`,
+        `  jsPlugins: [${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(createOracleJsPlugin()))}],`,
+        `  rules: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(oracleRules({ maxStatementChars: 40, banFakeAttribution: true })))},`,
         "});",
       ),
       "src/refund.testkit.ts": lines(
@@ -428,10 +466,13 @@ describe("starship lint with the oracle law rules", () => {
       ),
     });
     linkModules(project);
-    const diagnostics = lintJson(project).filter(
+    const diagnostics = Array.filter(
+      lintJson(project),
       (diagnostic) => diagnostic.filename === "src/refund.oracle.test.ts",
     );
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["oracle(law-readability)"]);
+    expect(Array.map(diagnostics, (diagnostic) => diagnostic.code)).toEqual([
+      "oracle(law-readability)",
+    ]);
     expect(diagnostics[0]?.message).toContain(
       'oracleProperty "refund" has no statically resolvable `law`.',
     );
@@ -458,7 +499,7 @@ describe("starship oracle", () => {
   test("prints the reference docs directory the oracle skills cite", async () => {
     const docs: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand(["--docs"], tmpdir(), io(docs))).toBe(0);
-    const dir = docs.stdout.join("").trim();
+    const dir = String.trim(Array.join(docs.stdout, ""));
     expect(existsSync(join(dir, "glossary.md"))).toBe(true);
     expect(existsSync(join(dir, "oracle-checklist.md"))).toBe(true);
   });
@@ -466,25 +507,34 @@ describe("starship oracle", () => {
   test("prints its usage for --help and rejects unknown options", async () => {
     const help: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand(["--help"], tmpdir(), io(help))).toBe(0);
-    expect(help.stdout.join("")).toContain("Usage: starship oracle");
+    expect(Array.join(help.stdout, "")).toContain("Usage: starship oracle");
 
     const bad: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand(["--waive-gaps"], tmpdir(), io(bad))).toBe(1);
-    expect(bad.stderr.join("")).toContain("Unknown option: --waive-gaps");
+    expect(Array.join(bad.stderr, "")).toContain("Unknown option: --waive-gaps");
   });
 
   test("exits 0 with a clear message, and in JSON, when the package has no oracle files", async () => {
     const root = scratchProject({
-      "package.json": JSON.stringify({ name: "@example/plain", private: true }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@example/plain",
+          private: true,
+        }),
+      ),
       "src/plain.test.ts": PLAIN_TEST,
     });
     const text: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand([], root, io(text))).toBe(0);
-    expect(text.stdout.join("")).toContain("no *.oracle.test.ts files");
+    expect(Array.join(text.stdout, "")).toContain("no *.oracle.test.ts files");
 
     const json: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand(["--json"], root, io(json))).toBe(0);
-    expect(JSON.parse(json.stdout.join(""))).toMatchObject({
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(Array.join(json.stdout, "")).pipe(
+        Result.getOrThrow,
+      ),
+    ).toMatchObject({
       exitCode: 0,
       packages: [{ name: "@example/plain", status: "skipped" }],
     });
@@ -524,14 +574,24 @@ function strictRepo(
 ): string {
   return scratchProject({
     ...files,
-    "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
-    ...Object.fromEntries(
-      STRICT_WORKSPACES.map((name) => [
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+    ),
+    ...Record.fromEntries(
+      Array.map(STRICT_WORKSPACES, (name) => [
         `packages/${name}/package.json`,
-        JSON.stringify({ name: `@example/${name}` }),
+        Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: `@example/${name}`,
+          }),
+        ),
       ]),
     ),
-    "starship.config.ts": `export default ${JSON.stringify(config, null, 2)};\n`,
+    "starship.config.ts": `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(config))};\n`,
   });
 }
 
@@ -594,16 +654,22 @@ const waivingOwnership = (...paths: ReadonlyArray<string>): string =>
     "  remove: Write the oracles.",
     "  owner: alice",
     "  waiveOwnership:",
-    ...paths.map((path) => `    - { path: ${path} }`),
+    ...Array.map(paths, (path) => `    - { path: ${path} }`),
   );
 
 const unstrict = (root: string) =>
-  checkSetup(root, { checkSkills: false }).findings.map(({ rule, detail }) => [rule, detail]);
+  Array.map(checkSetup(root, { checkSkills: false }).findings, ({ rule, detail }) => [
+    rule,
+    detail,
+  ]);
 
 function strictEntries(root: string): ReadonlyArray<readonly [string, unknown]> {
   const resolved = oracleStrictPackages(root);
   return Result.isSuccess(resolved)
-    ? [...resolved.success].toSorted(([a], [b]) => a.localeCompare(b))
+    ? Array.sort(
+        [...resolved.success],
+        Order.make<readonly [string, unknown]>(([a], [b]) => String.localeCompare(b)(a)),
+      )
     : [["failure", Result.isFailure(resolved) ? resolved.failure : ""]];
 }
 
@@ -624,8 +690,10 @@ const checkFast = async (root: string) => {
     runOracleStep: passes("oracle"),
   });
   expect(calls).toEqual(["typecheck", "format", "lint"]);
-  const text = captured.stdout.join("");
-  return text.slice(text.indexOf("$ starship oracle --ownership-only"));
+  const text = Array.join(captured.stdout, "");
+  return String.slice(
+    Option.getOrElse(String.indexOf("$ starship oracle --ownership-only")(text), () => -1),
+  )(text);
 };
 
 describe("strict ownership from starship.config.ts", () => {
@@ -658,7 +726,10 @@ describe("strict ownership from starship.config.ts", () => {
     ]);
 
     const noIoWalls = strictRepo(
-      { ...STRICT_CONFIG, packs: STRICT_CONFIG.packs.filter((pack) => pack.pack !== "ioWalls") },
+      {
+        ...STRICT_CONFIG,
+        packs: Array.filter(STRICT_CONFIG.packs, (pack) => pack.pack !== "ioWalls"),
+      },
       {
         "packages/orders/src/repo/fat.ts": FAT_ADAPTER,
         "packages/stripe/src/http/client.ts": HTTP_ADAPTER,
@@ -680,7 +751,10 @@ describe("strict ownership from starship.config.ts", () => {
 
   test("leaves out a repo adapter whose only database import is a workspace package that re-exports drizzle-orm, as starship/adapter-io does", () => {
     const root = strictRepo(
-      { ...STRICT_CONFIG, packs: STRICT_CONFIG.packs.filter((pack) => pack.pack !== "database") },
+      {
+        ...STRICT_CONFIG,
+        packs: Array.filter(STRICT_CONFIG.packs, (pack) => pack.pack !== "database"),
+      },
       {
         "packages/orders/src/repo/orders.ts": DB_ADAPTER,
         "packages/orders/src/repo/http.ts": HTTP_ADAPTER,
@@ -693,7 +767,12 @@ describe("strict ownership from starship.config.ts", () => {
     ]);
     writeFileSync(
       join(root, "packages/db/package.json"),
-      JSON.stringify({ name: "@example/db", dependencies: { "drizzle-orm": "1.0.0" } }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@example/db",
+          dependencies: { "drizzle-orm": "1.0.0" },
+        }),
+      ),
     );
     expect(strictEntries(root)).toContainEqual([
       "@example/orders",
@@ -839,7 +918,9 @@ describe("strict ownership from starship.config.ts", () => {
     );
     const captured: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand([], root, io(captured))).toBe(2);
-    expect(captured.stderr.join("")).toContain("starship oracle: starship.config.ts is invalid");
+    expect(Array.join(captured.stderr, "")).toContain(
+      "starship oracle: starship.config.ts is invalid",
+    );
 
     const ledger = strictRepo(STRICT_CONFIG, { "sunsets.yaml": "- id: [\n" });
     expect(strictEntries(ledger)[0]?.[1]).toEqual(
@@ -847,7 +928,7 @@ describe("strict ownership from starship.config.ts", () => {
     );
     const failed: Captured = { stdout: [], stderr: [] };
     expect(await runOracleCommand([], ledger, io(failed))).toBe(2);
-    expect(failed.stderr.join("")).toContain("starship oracle: sunsets.yaml is invalid");
+    expect(Array.join(failed.stderr, "")).toContain("starship oracle: sunsets.yaml is invalid");
   });
 
   test("fails a domain package on a function no oracle owns, outside the adapters it leaves out", async () => {
@@ -865,7 +946,11 @@ describe("strict ownership from starship.config.ts", () => {
       testEnv(root),
     );
     expect(code).toBe(1);
-    expect(JSON.parse(captured.stdout.join(""))).toMatchObject({
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+        Array.join(captured.stdout, ""),
+      ).pipe(Result.getOrThrow),
+    ).toMatchObject({
       exitCode: 1,
       packages: [
         {

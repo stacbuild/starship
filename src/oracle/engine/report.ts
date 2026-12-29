@@ -1,3 +1,4 @@
+import { Array, Function, Order, Record, Result, Schema, String } from "effect";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GapOptions } from "@tanstack/oracles/oracle-gaps/args.mjs";
@@ -37,32 +38,41 @@ const UNDECIDING: ReadonlySet<string> = new Set([
 
 const runId = ({ options, sources, testFiles, relative }: FinishedRun): string => {
   const hash = new Bun.CryptoHasher("sha1");
-  const judged = sources.map((source) => join(options.pkg, source));
-  for (const file of [...judged, ...testFiles].toSorted()) {
+  const judged = Array.map(sources, (source) => join(options.pkg, source));
+  for (const file of Array.sort([...judged, ...testFiles], Order.String)) {
     hash.update(`${relative(file)}\0${readFileSync(file, "utf8")}\0`);
   }
-  const decisive = Object.entries({ ...options, only: [...(options.only ?? [])] }).filter(
+  const decisive = Array.filter(
+    Record.toEntries({ ...options, only: [...(options.only ?? [])] }),
     ([name]) => !UNDECIDING.has(name),
   );
-  hash.update(JSON.stringify(["bun", ...decisive]));
-  return hash.digest("hex").slice(0, RUN_ID_LENGTH);
+  hash.update(
+    Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(["bun", ...decisive]),
+    ),
+  );
+  return String.slice(0, RUN_ID_LENGTH)(hash.digest("hex"));
 };
 
 const inputsOf = (run: FinishedRun): string => {
   const { options, sources, testFiles, oracleFiles, authoredCount } = run;
   const isPartial = options.only !== undefined || options.sample !== undefined;
-  return [
-    `${sources.length} source files`,
-    `${oracleFiles.size} oracle files`,
-    `${testFiles.length - oracleFiles.size} ordinary test files`,
-    `${authoredCount} authored mutants`,
-    `seed ${options.seed ?? "(none)"}`,
-    `pool ${options.pool}${isPartial ? "; a partial run (--only, --sample, or --diff-base)" : ""}`,
-  ].join(", ");
+  return Array.join(
+    [
+      `${sources.length} source files`,
+      `${oracleFiles.size} oracle files`,
+      `${testFiles.length - oracleFiles.size} ordinary test files`,
+      `${authoredCount} authored mutants`,
+      `seed ${options.seed ?? "(none)"}`,
+      `pool ${options.pool}${isPartial ? "; a partial run (--only, --sample, or --diff-base)" : ""}`,
+    ],
+    ", ",
+  );
 };
 
 const countTests = ({ tests, ...file }: BaselineFile) => {
-  const inState = (state: string): number => tests.filter((test) => test.state === state).length;
+  const inState = (state: string): number =>
+    Array.filter(tests, (test) => test.state === state).length;
   return {
     ...file,
     passed: inState("passed"),
@@ -74,25 +84,26 @@ const countTests = ({ tests, ...file }: BaselineFile) => {
 const resultsJson = (run: FinishedRun, id: string, inputs: string): string => {
   const { options, sources, evidence, typecheck, tally, results, mutantSeconds } = run;
   const { found, config, checked, uncovered, skipped, diagnostics } = typecheck;
-  return JSON.stringify(
-    {
+  return Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 1 }))({
       run: { id, inputs },
       options: { ...options, sources, only: options.only && [...options.only] },
       provisional: evidence.first.failed.size > 0,
-      baseline: run.baseline.map(countTests),
+      baseline: Array.map(run.baseline, countTests),
       excluded: [],
       nondeterministic: [...evidence.baseline.nondeterministic],
       typecheck: found ? { config, checked, uncovered, skipped, diagnostics } : undefined,
       mutantSeconds,
       evidence: tally.counts(),
       results,
-    },
-    null,
-    1,
+    }),
   );
 };
 
-export const writeReport = (run: FinishedRun, stream: Stream): string => {
+export const writeReport: {
+  (stream: Stream): (run: FinishedRun) => string;
+  (run: FinishedRun, stream: Stream): string;
+} = Function.dual(2, (run: FinishedRun, stream: Stream): string => {
   const { options, baseline, typecheck, results, tally, mutantSeconds } = run;
   const { out, pkg } = options;
   const id = runId(run);
@@ -102,7 +113,17 @@ export const writeReport = (run: FinishedRun, stream: Stream): string => {
     writeFileSync(join(out, name), text);
   };
   write("results.json", resultsJson(run, id, inputs));
-  write("results.jsonl", results.map((result) => `${JSON.stringify(result)}\n`).join(""));
+  write(
+    "results.jsonl",
+    Array.join(
+      Array.map(
+        results,
+        (result) =>
+          `${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(result))}\n`,
+      ),
+      "",
+    ),
+  );
   write("summary.md", renderReport(report));
   write("test-output.log", tally.output());
   const summary = renderStdout({
@@ -113,7 +134,7 @@ export const writeReport = (run: FinishedRun, stream: Stream): string => {
   const seconds = mutantSeconds.toFixed(1);
   stream.log(streamLine("progress", `mutant phase: ${results.length} mutants in ${seconds}s`));
   stream.log(streamLine("note", `test output in ${escapeControls(join(out, "test-output.log"))}`));
-  stream.log(summary.split("\n").at(-1) ?? "");
+  stream.log(String.split(summary, "\n").at(-1) ?? "");
   write("stream.log", stream.text());
   return summary;
-};
+});

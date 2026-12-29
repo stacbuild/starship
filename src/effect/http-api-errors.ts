@@ -1,3 +1,4 @@
+import { Array, Function, Option, Predicate } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, memberAccess, propertyName, unwrapTypes } from "./rule.ts";
@@ -13,11 +14,22 @@ export type EffectNames = {
   readonly members: Map<string, string>;
 };
 
-export function effectNames(module: string, namespaces: ReadonlyArray<string> = []): EffectNames {
-  return { module, namespaces: new Set(namespaces), members: new Map() };
-}
+export const effectNames: {
+  (namespaces?: ReadonlyArray<string>): (module: string) => EffectNames;
+  (module: string, namespaces?: ReadonlyArray<string>): EffectNames;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (module: string, namespaces: ReadonlyArray<string> = []): EffectNames => ({
+    module,
+    namespaces: new Set(namespaces),
+    members: new Map(),
+  }),
+);
 
-export function collectImports(node: AstNode, names: EffectNames): void {
+export const collectImports: {
+  (names: EffectNames): (node: AstNode) => void;
+  (node: AstNode, names: EffectNames): void;
+} = Function.dual(2, (node: AstNode, names: EffectNames): void => {
   const { module } = names;
   const source = propertyName(node.source);
   const subpath = `effect/${module}`;
@@ -40,16 +52,19 @@ export function collectImports(node: AstNode, names: EffectNames): void {
       names.members.set(local, imported);
     }
   }
-}
+});
 
-export function memberOf(node: AstNode | null | undefined, names: EffectNames): string | undefined {
+export const memberOf: {
+  (names: EffectNames): (node: AstNode | null | undefined) => string | undefined;
+  (node: AstNode | null | undefined, names: EffectNames): string | undefined;
+} = Function.dual(2, (node: AstNode | null | undefined, names: EffectNames): string | undefined => {
   const inner = unwrapTypes(node);
   if (inner?.type === "Identifier") {
     return names.members.get(inner.name ?? "");
   }
   const access = memberAccess(inner);
   return access !== undefined && names.namespaces.has(access.obj) ? access.prop : undefined;
-}
+});
 
 function numericValue(
   node: AstNode | null | undefined,
@@ -82,25 +97,31 @@ const ANNOTATIONS_ARGUMENT: ReadonlyMap<string, number> = new Map([
   ["Error", 1],
 ]);
 
-export function httpStatusProperty(
-  superClass: AstNode | null | undefined,
-  schema: EffectNames,
-): AstNode | undefined {
-  const declared = unwrapTypes(superClass);
-  const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
-  const constructor =
-    factory?.type === "CallExpression" ? memberOf(factory.callee, schema) : undefined;
-  const index = ANNOTATIONS_ARGUMENT.get(constructor ?? "");
-  const object = index === undefined ? undefined : unwrapTypes(declared?.arguments?.[index]);
-  return object?.type === "ObjectExpression"
-    ? ((object.properties ?? []).find(
-        (entry) =>
-          entry?.type === "Property" &&
-          entry.computed !== true &&
-          propertyName(entry.key) === STATUS_KEY,
-      ) ?? undefined)
-    : undefined;
-}
+export const httpStatusProperty: {
+  (schema: EffectNames): (superClass: AstNode | null | undefined) => AstNode | undefined;
+  (superClass: AstNode | null | undefined, schema: EffectNames): AstNode | undefined;
+} = Function.dual(
+  2,
+  (superClass: AstNode | null | undefined, schema: EffectNames): AstNode | undefined => {
+    const declared = unwrapTypes(superClass);
+    const factory = declared?.type === "CallExpression" ? unwrapTypes(declared.callee) : undefined;
+    const constructor =
+      factory?.type === "CallExpression" ? memberOf(factory.callee, schema) : undefined;
+    const index = ANNOTATIONS_ARGUMENT.get(constructor ?? "");
+    const object = index === undefined ? undefined : unwrapTypes(declared?.arguments?.[index]);
+    return object?.type === "ObjectExpression"
+      ? (Option.getOrUndefined(
+          Array.findFirst(
+            object.properties ?? [],
+            (entry) =>
+              entry?.type === "Property" &&
+              entry.computed !== true &&
+              propertyName(entry.key) === STATUS_KEY,
+          ),
+        ) ?? undefined)
+      : undefined;
+  },
+);
 
 function statusRequirement(
   superClass: AstNode | null | undefined,
@@ -120,7 +141,7 @@ function statusRequirement(
 }
 
 function ignoresReporter(node: AstNode, reporter: EffectNames): boolean {
-  return classMembers(node).some((member) => {
+  return Array.some(classMembers(node), (member) => {
     const value = typeof member.value === "object" ? unwrapTypes(member.value) : undefined;
     return (
       member.type === "PropertyDefinition" &&

@@ -1,6 +1,7 @@
 import { differs, fc, oracleProperty, pass, violation } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw, Verdict } from "@stacbuild/starship/oracle";
-import { Result, Schema } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
+import type { Order } from "effect";
 import { findCycles, MAX_REPORTED_CYCLES } from "./cycles.ts";
 import { resolveDependency } from "./resolve.ts";
 import type { DependencyTarget } from "./resolve.ts";
@@ -17,21 +18,28 @@ const observed = (
   observations: ReadonlyArray<Observation>,
   checkpoint: string,
 ): Observation | undefined =>
-  observations.find((observation) => observation.checkpoint === checkpoint);
+  Option.getOrUndefined(
+    Array.findFirst(observations, (observation) => observation.checkpoint === checkpoint),
+  );
 
-const byName = (a: string, b: string): number => a.localeCompare(b);
+const byName = (a: string, b: string): number => String.localeCompare(b)(a);
+
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
 
 const CYCLES_LAW = {
-  statement: [
-    "The search lists the elementary cycles over all keys and edge targets of a graph.",
-    "- Repeated edges count once.",
-    "- Each cycle starts at its alphabetically first vertex and repeats no vertex inside.",
-    "- No two cycles are rotations of each other.",
-    "- Cycles come in alphabetical depth-first order, up to the limit, which defaults to 100.",
-    "- The result reports truncation exactly when more cycles exist than the limit.",
-    "- An acyclic graph gives no cycles and no truncation.",
-    "- Blocking, single-vertex skips, and early stops never cost more work than the baseline search.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "The search lists the elementary cycles over all keys and edge targets of a graph.",
+      "- Repeated edges count once.",
+      "- Each cycle starts at its alphabetically first vertex and repeats no vertex inside.",
+      "- No two cycles are rotations of each other.",
+      "- Cycles come in alphabetical depth-first order, up to the limit, which defaults to 100.",
+      "- The result reports truncation exactly when more cycles exist than the limit.",
+      "- An acyclic graph gives no cycles and no truncation.",
+      "- Blocking, single-vertex skips, and early stops never cost more work than the baseline search.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): @stacbuild/starship/dag's findCycles is Johnson's elementary-cycle search, sound, complete up to the limit, and acyclic graphs yield no cycles; `starship dag` prints its order, so the order is part of the contract.",
   limits:
@@ -65,14 +73,15 @@ const successorTable = (history: CycleHistory): ReadonlyMap<string, ReadonlyArra
   for (const entry of history.entries) {
     table.set(entry.from, new Set([...(table.get(entry.from) ?? []), ...entry.to]));
   }
-  return new Map([...table].map(([from, to]) => [from, [...to].toSorted(byName)]));
+  return new Map(Array.map([...table], ([from, to]) => [from, Array.sort([...to], localeOrder)]));
 };
 
 const elementaryCycles = (history: CycleHistory): ReadonlyArray<ReadonlyArray<string>> => {
   const successors = successorTable(history);
-  const vertices = [
-    ...new Set(history.entries.flatMap((entry) => [entry.from, ...entry.to])),
-  ].toSorted(byName);
+  const vertices = Array.sort(
+    [...new Set(Array.flatMap(history.entries, (entry) => [entry.from, ...entry.to]))],
+    localeOrder,
+  );
   const found: Array<ReadonlyArray<string>> = [];
   for (const start of vertices) {
     const extend = (path: ReadonlyArray<string>): void => {
@@ -91,24 +100,27 @@ const elementaryCycles = (history: CycleHistory): ReadonlyArray<ReadonlyArray<st
 };
 
 const graphOf = (history: CycleHistory): ReadonlyMap<string, ReadonlyArray<string>> =>
-  new Map(history.entries.map((entry) => [entry.from, entry.to]));
+  new Map(Array.map(history.entries, (entry) => [entry.from, entry.to]));
 
 const merged = (
   base: ReadonlyArray<GraphEntry>,
   extra: ReadonlyArray<GraphEntry>,
 ): ReadonlyArray<GraphEntry> => {
-  const table = new Map(base.map((entry) => [entry.from, [...entry.to]]));
+  const table = new Map(Array.map(base, (entry) => [entry.from, [...entry.to]]));
   for (const entry of extra) {
     table.set(entry.from, [...entry.to, ...(table.get(entry.from) ?? [])].slice(0, MAX_TARGETS));
   }
-  return [...table].map(([from, to]) => ({ from, to }));
+  return Array.map([...table], ([from, to]) => ({ from, to }));
 };
 
 const complete = (vertices: ReadonlyArray<string>): ReadonlyArray<GraphEntry> =>
-  vertices.map((from) => ({ from, to: vertices.filter((to) => to !== from).toReversed() }));
+  Array.map(vertices, (from) => ({
+    from,
+    to: Array.reverse(Array.filter(vertices, (to) => to !== from)),
+  }));
 
 const ObservedSearch = Schema.Struct({
-  cycles: Schema.Array(Schema.Array(Schema.String)),
+  cycles: Schema.String.pipe(Schema.Array, Schema.Array),
   truncated: Schema.Boolean,
 });
 
@@ -119,20 +131,27 @@ const cycleProblem = (
 ): string | undefined => {
   const successors = successorTable(history);
   const ring = cycle.slice(0, -1);
-  const least = ring.toSorted(byName)[0];
+  const least = Array.sort(ring, localeOrder)[0];
   if (cycle.length < 2 || cycle[0] !== cycle.at(-1)) {
-    return `${cycle.join(" -> ")} does not return to its first vertex`;
+    return `${Array.join(cycle, " -> ")} does not return to its first vertex`;
   }
   if (new Set(ring).size !== ring.length) {
-    return `${cycle.join(" -> ")} repeats an interior vertex`;
+    return `${Array.join(cycle, " -> ")} repeats an interior vertex`;
   }
   if (cycle[0] !== least) {
-    return `${cycle.join(" -> ")} does not start at its least vertex`;
+    return `${Array.join(cycle, " -> ")} does not start at its least vertex`;
   }
-  if (ring.some((from, index) => !(successors.get(from) ?? []).includes(cycle[index + 1] ?? ""))) {
-    return `${cycle.join(" -> ")} follows an edge the graph does not have`;
+  if (
+    Array.some(
+      ring,
+      (from, index) => !(successors.get(from) ?? []).includes(cycle[index + 1] ?? ""),
+    )
+  ) {
+    return `${Array.join(cycle, " -> ")} follows an edge the graph does not have`;
   }
-  return seen.has(cycle.join("\0")) ? `${cycle.join(" -> ")} is listed twice` : undefined;
+  return seen.has(Array.join(cycle, "\0"))
+    ? `${Array.join(cycle, " -> ")} is listed twice`
+    : undefined;
 };
 
 const soundness = (history: CycleHistory, value: unknown): Verdict | undefined => {
@@ -146,7 +165,7 @@ const soundness = (history: CycleHistory, value: unknown): Verdict | undefined =
     if (problem !== undefined) {
       return violation("search", problem, "soundness");
     }
-    seen.add(cycle.join("\0"));
+    seen.add(Array.join(cycle, "\0"));
   }
   return undefined;
 };
@@ -167,10 +186,12 @@ const cycleHistory = (entries: ReadonlyArray<GraphEntry>, limit: number | null):
 });
 
 const isSorted = (names: ReadonlyArray<string>): boolean =>
-  names.every((name, index) => index === 0 || byName(names[index - 1] ?? "", name) < 0);
+  Array.every(names, (name, index) => index === 0 || byName(names[index - 1] ?? "", name) < 0);
 
 const onCycle = (cycles: ReadonlyArray<ReadonlyArray<string>>, from: string, to: string): boolean =>
-  cycles.some((cycle) => cycle.some((vertex, index) => vertex === from && cycle[index + 1] === to));
+  Array.some(cycles, (cycle) =>
+    Array.some(cycle, (vertex, index) => vertex === from && cycle[index + 1] === to),
+  );
 
 type SearchShape = typeof ObservedSearch.Type;
 
@@ -186,7 +207,7 @@ const rotateFirst = (search: SearchShape): SearchShape => {
 const withSearch =
   (change: (search: SearchShape) => SearchShape) =>
   (observations: ReadonlyArray<Observation>): ReadonlyArray<Observation> =>
-    observations.map((observation) => {
+    Array.map(observations, (observation) => {
       const search =
         observation.checkpoint === "search" ? searchField(observation.value) : undefined;
       return search === undefined ? observation : { ...observation, value: change(search) };
@@ -227,9 +248,9 @@ oracleProperty({
         build: (generated) =>
           cycleHistory(
             merged(
-              generated.entries.map((entry) => ({
+              Array.map(generated.entries, (entry) => ({
                 from: entry.from,
-                to: entry.to.filter((to) => byName(entry.from, to) < 0),
+                to: Array.filter(entry.to, (to) => byName(entry.from, to) < 0),
               })),
               [{ from: "a", to: ["b"] }],
             ),
@@ -341,9 +362,11 @@ oracleProperty({
     const graph = graphOf(history);
     observe(
       "search",
-      attempt(() =>
-        history.limit === null ? findCycles(graph) : findCycles(graph, history.limit),
-      ),
+      attempt(() => {
+        const result =
+          history.limit === null ? findCycles(graph) : findCycles(graph, history.limit);
+        return typeof result === "function" ? "function" : result;
+      }),
     );
     observe("default-limit", MAX_REPORTED_CYCLES);
   },
@@ -371,12 +394,12 @@ oracleProperty({
   },
   reached: (history, _observations, expected) => {
     const hit: Array<string> = [];
-    const starts = new Set(expected.cycles.map((cycle) => cycle[0]));
-    const edges = history.entries.some((entry) => entry.to.length > 0);
+    const starts = new Set(Array.map(expected.cycles, (cycle) => cycle[0]));
+    const edges = Array.some(history.entries, (entry) => entry.to.length > 0);
     if (expected.all.length === 0 && edges) {
       hit.push(STATE_ACYCLIC);
     }
-    if (expected.cycles.some((cycle) => cycle.length === 2)) {
+    if (Array.some(expected.cycles, (cycle) => cycle.length === 2)) {
       hit.push(STATE_SELF_LOOP);
     }
     if (starts.size > 1) {
@@ -384,17 +407,19 @@ oracleProperty({
     }
     if (
       expected.cycles.length > 1 &&
-      history.entries.some(
+      Array.some(
+        history.entries,
         (entry) =>
           !isSorted([...new Set(entry.to)]) &&
-          entry.to.filter((to) => onCycle(expected.cycles, entry.from, to)).length > 1,
+          Array.filter(entry.to, (to) => onCycle(expected.cycles, entry.from, to)).length > 1,
       )
     ) {
       hit.push(STATE_UNSORTED);
     }
     if (
-      history.entries.some((entry) =>
-        entry.to.some(
+      Array.some(history.entries, (entry) =>
+        Array.some(
+          entry.to,
           (to, index) => entry.to.indexOf(to) !== index && onCycle(expected.cycles, entry.from, to),
         ),
       )
@@ -449,16 +474,19 @@ oracleProperty({
 });
 
 const RESOLVE_LAW = {
-  statement: [
-    "A dependency resolves by the form of its spec:",
-    "- A valid workspace alias resolves by the alias, and is missing when no workspace has that name.",
-    "- A file, link, relative, or absolute path resolves by its canonical directory, without its protocol.",
-    "- A path outside every workspace is external.",
-    "- An npm spec is external.",
-    "- Any other spec resolves by the dependency name.",
-    "- An unknown name is missing under the workspace protocol and external otherwise.",
-    "The resolver canonicalizes each path once, and never canonicalizes another spec.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A dependency resolves by the form of its spec:",
+      "- A valid workspace alias resolves by the alias, and is missing when no workspace has that name.",
+      "- A file, link, relative, or absolute path resolves by its canonical directory, without its protocol.",
+      "- A path outside every workspace is external.",
+      "- An npm spec is external.",
+      "- Any other spec resolves by the dependency name.",
+      "- An unknown name is missing under the workspace protocol and external otherwise.",
+      "The resolver canonicalizes each path once, and never canonicalizes another spec.",
+    ],
+    "\n",
+  ),
   authority:
     "Starship v2 blueprint, section 1.4 (SV3 self-oracles): @stacbuild/starship/dag's workspace spec resolution for workspace:, file:, link:, npm:, relative paths, and bare names, which Bun's workspace protocol and package aliases define.",
   limits:
@@ -467,7 +495,7 @@ const RESOLVE_LAW = {
 
 const NAMES = ["a", "@s/b", "c", "x"];
 
-const dirOf = (name: string): string => `/repo/${name.replace("@s/", "s-")}`;
+const dirOf = (name: string): string => `/repo/${String.replace("@s/", "s-")(name)}`;
 
 const CANONICAL: ReadonlyMap<string, string> = new Map([
   ["../a", "/repo/a"],
@@ -548,8 +576,11 @@ const expectedTarget = (history: ResolveHistory): ResolveExpectation => {
     case "workspace-range":
       return { target: named(workspaces, history.dependency, missing), canonicalized: [] };
     case "path": {
-      const owner = NAMES.find(
-        (name) => workspaces.has(name) && dirOf(name) === CANONICAL.get(plan.path),
+      const owner = Option.getOrUndefined(
+        Array.findFirst(
+          NAMES,
+          (name) => workspaces.has(name) && dirOf(name) === CANONICAL.get(plan.path),
+        ),
       );
       return {
         target: owner === undefined ? { kind: "external" } : { kind: "workspace", name: owner },
@@ -621,7 +652,7 @@ const resolveStates = (history: ResolveHistory, expected: ResolveExpectation): A
       return workspace
         ? [
             plan.protocol === "" ? STATE_BARE_PATH : STATE_PATH_WORKSPACE,
-            ...(plan.protocol.endsWith("//") ? [STATE_DOUBLE_SLASH] : []),
+            ...(String.endsWith("//")(plan.protocol) ? [STATE_DOUBLE_SLASH] : []),
           ]
         : [STATE_PATH_EXTERNAL];
     case "npm":
@@ -641,7 +672,8 @@ const withWorkspaces = (
   absent: ReadonlyArray<string>,
   plan: SpecPlan,
 ): ResolveHistory => ({
-  workspaces: [...new Set([...generated.workspaces, ...present])].filter(
+  workspaces: Array.filter(
+    [...new Set([...generated.workspaces, ...present])],
     (name) => !absent.includes(name),
   ),
   dependency,
@@ -787,7 +819,7 @@ oracleProperty({
           { name: history.dependency, spec: rendered(history.plan) },
           {
             names: new Set(history.workspaces),
-            byCanonicalDir: new Map(history.workspaces.map((name) => [dirOf(name), name])),
+            byCanonicalDir: new Map(Array.map(history.workspaces, (name) => [dirOf(name), name])),
             canonicalize: (path) => {
               canonicalized.push(path);
               return CANONICAL.get(path);
@@ -814,7 +846,7 @@ oracleProperty({
       law: "resolution",
       history: { constructed: "an npm alias between workspace names" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "target"
             ? { ...observation, value: { kind: "workspace", name: "a" } }
             : observation,
@@ -825,7 +857,7 @@ oracleProperty({
       law: "canonicalization",
       history: { constructed: "a file:// path to a workspace" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "canonicalized"
             ? { ...observation, value: ["///repo/c"] }
             : observation,

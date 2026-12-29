@@ -1,3 +1,4 @@
+import { Function, String } from "effect";
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -54,13 +55,15 @@ const say = (message: string): void => {
 function commandOf(pid: number): string {
   if (process.platform === "linux") {
     try {
-      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+      return String.replaceAll("\0", " ")(readFileSync(`/proc/${pid}/cmdline`, "utf8"));
     } catch {
       return "";
     }
   }
-  const ps = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
-  return `${(ps.stdout ?? "").trim()} `;
+  const ps = spawnSync("ps", ["-ww", "-o", "command=", "-p", globalThis.String(pid)], {
+    encoding: "utf8",
+  });
+  return `${String.trim(ps.stdout ?? "")} `;
 }
 
 function pidFileOf(folder: string): PidFile {
@@ -71,11 +74,11 @@ function pidFileOf(folder: string): PidFile {
   } catch {
     return "none";
   }
-  const pid = Number(text.split("\n")[0]);
+  const pid = Number(String.split(text, "\n")[0]);
   if (!Number.isInteger(pid) || pid <= 0) {
     return "unreadable";
   }
-  return commandOf(pid).includes(` -D ${data} `) ? "server" : "stale";
+  return String.includes(` -D ${data} `)(commandOf(pid)) ? "server" : "stale";
 }
 
 async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
@@ -94,16 +97,19 @@ const pgCtl = (folder: string, ...args: ReadonlyArray<string>): Array<string> =>
   dataOf(folder),
   "-w",
   "-t",
-  String(START_SECONDS),
+  globalThis.String(START_SECONDS),
   ...args,
 ];
 
-export function stopServer(folder: string, bin: string): void {
+export const stopServer: {
+  (bin: string): (folder: string) => void;
+  (folder: string, bin: string): void;
+} = Function.dual(2, (folder: string, bin: string): void => {
   const stopped = runTool(bin, "pg_ctl", pgCtl(folder, "-m", "fast", "stop"));
   if (!stopped.ok) {
     throw new Error(`Stopping the test PostgreSQL in ${folder} failed: ${stopped.output}`);
   }
-}
+});
 
 function launch({ bin, folder, detached }: Server): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
@@ -113,10 +119,10 @@ function launch({ bin, folder, detached }: Server): Promise<{ ok: boolean; outpu
       { env: toolEnv(), detached, stdio: ["ignore", "pipe", "pipe"] },
     );
     let output = "";
-    child.stdout.on("data", (chunk: Buffer) => (output += String(chunk)));
-    child.stderr.on("data", (chunk: Buffer) => (output += String(chunk)));
+    child.stdout.on("data", (chunk: Buffer) => (output += globalThis.String(chunk)));
+    child.stderr.on("data", (chunk: Buffer) => (output += globalThis.String(chunk)));
     child.on("error", (error) => resolve({ ok: false, output: error.message }));
-    child.on("close", (status) => resolve({ ok: status === 0, output: output.trim() }));
+    child.on("close", (status) => resolve({ ok: status === 0, output: String.trim(output) }));
   });
 }
 

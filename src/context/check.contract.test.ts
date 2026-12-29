@@ -1,3 +1,4 @@
+import { Array, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ const policy = (...workspaces: ReadonlyArray<CompiledWorkspace>) => ({ workspace
 function makeRepo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-context-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -31,11 +32,14 @@ function makeRepo(files: Record<string, string>): string {
 describe("@stacbuild/starship/context", () => {
   test("passes with nested workspace directories, exact domain names, and encoded/angle links", () => {
     const repo = makeRepo({
-      "AGENTS.md": [
-        "# Repo",
-        "Read [CONTEXT-MAP.md](CONTEXT-MAP.md), [GLOSSARY.md](GLOSSARY.md#core), and [Spec](docs/My%20Spec.md).",
-        "Angle link: [Root](</GLOSSARY.md>), inline sample `[fake](missing.md)`.",
-      ].join("\n"),
+      "AGENTS.md": Array.join(
+        [
+          "# Repo",
+          "Read [CONTEXT-MAP.md](CONTEXT-MAP.md), [GLOSSARY.md](GLOSSARY.md#core), and [Spec](docs/My%20Spec.md).",
+          "Angle link: [Root](</GLOSSARY.md>), inline sample `[fake](missing.md)`.",
+        ],
+        "\n",
+      ),
       "CONTEXT-MAP.md": "# Map\n- `packages/core/billing`\n- [AGENTS.md](AGENTS.md)\n",
       "GLOSSARY.md": "# Glossary\n- **Account**: Tenant.\n",
       "docs/My Spec.md": "# Spec\n",
@@ -68,7 +72,7 @@ describe("@stacbuild/starship/context", () => {
       "GLOSSARY.md": "# Glossary\n",
     });
     const solo = policy({ name: "@acme/solo", dir: ".", kind: "domain" });
-    expect(checkContext(repo, solo).findings.map((finding) => finding.file)).toEqual([
+    expect(Array.map(checkContext(repo, solo).findings, (finding) => finding.file)).toEqual([
       "CONTEXT.md",
     ]);
     writeFileSync(join(repo, "CONTEXT.md"), "# Solo\n");
@@ -84,12 +88,15 @@ describe("@stacbuild/starship/context", () => {
 
   test("fails when required files are missing or exceed line caps", () => {
     const repo = makeRepo({
-      "AGENTS.md": Array.from({ length: 155 }, (_, i) => `line ${i + 1}`).join("\n"),
+      "AGENTS.md": Array.join(
+        globalThis.Array.from({ length: 155 }, (_, i) => `line ${i + 1}`),
+        "\n",
+      ),
       "CONTEXT-MAP.md": "# Map\n",
     });
 
     const report = checkContext(repo, NONE);
-    expect(report.findings.map((finding) => [finding.file, finding.level])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.file, finding.level])).toEqual([
       ["AGENTS.md", "fail"],
       ["GLOSSARY.md", "fail"],
     ]);
@@ -105,7 +112,7 @@ describe("@stacbuild/starship/context", () => {
     });
     const library = policy({ name: "@acme/library", dir: "packages/library", kind: "domain" });
     const at = (lines: number, domainContextMaxLines?: number) => {
-      writeFileSync(join(repo, "packages/library/CONTEXT.md"), "- A rule.\n".repeat(lines));
+      writeFileSync(join(repo, "packages/library/CONTEXT.md"), String.repeat(lines)("- A rule.\n"));
       return checkContext(repo, library, { domainContextMaxLines }).findings;
     };
 
@@ -124,26 +131,29 @@ describe("@stacbuild/starship/context", () => {
 
   test("fails on broken inline, reference, and repo-escaping links while ignoring code blocks", () => {
     const repo = makeRepo({
-      "AGENTS.md": [
-        "# Repo",
-        "External: [Example](https://example.com/not-local)",
-        "~~~md",
-        "[fake](does-not-exist-in-tilde-fence.md)",
-        "```",
-        "[also-fake](still-inside-tilde-fence.md)",
-        "~~~",
-        "Broken inline: [Missing](docs/missing.md)",
-        "Broken ref: [Ref][bad]",
-        "Escapes root: [Out](../../outside.md)",
-        "",
-        "[bad]: docs/nope.md",
-      ].join("\n"),
+      "AGENTS.md": Array.join(
+        [
+          "# Repo",
+          "External: [Example](https://example.com/not-local)",
+          "~~~md",
+          "[fake](does-not-exist-in-tilde-fence.md)",
+          "```",
+          "[also-fake](still-inside-tilde-fence.md)",
+          "~~~",
+          "Broken inline: [Missing](docs/missing.md)",
+          "Broken ref: [Ref][bad]",
+          "Escapes root: [Out](../../outside.md)",
+          "",
+          "[bad]: docs/nope.md",
+        ],
+        "\n",
+      ),
       "CONTEXT-MAP.md": "# Map\n",
       "GLOSSARY.md": "# Glossary\n",
     });
 
     const report = checkContext(repo, NONE);
-    expect(report.findings.map((finding) => finding.detail)).toEqual([
+    expect(Array.map(report.findings, (finding) => finding.detail)).toEqual([
       "broken relative link: docs/missing.md",
       "relative link escapes repository root: ../../outside.md",
       "broken relative link: docs/nope.md",
@@ -175,13 +185,13 @@ describe("@stacbuild/starship/context", () => {
       "docs/reference/api.md",
       "docs/reference/empty.md",
     ]);
-    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.file, finding.detail])).toEqual([
       ["README.md", "broken relative link: docs/setup.md"],
       ["docs/reference/api.md", "broken relative link: ../../src/index.ts"],
     ]);
 
     writeFileSync(join(repo, "docs/guide.md"), "# Guide\nSee [outside](../../outside.md).\n");
-    expect(checkContext(repo, NONE).findings.map((finding) => finding.detail)).toContain(
+    expect(Array.map(checkContext(repo, NONE).findings, (finding) => finding.detail)).toContain(
       "relative link escapes repository root: ../../outside.md",
     );
   });
@@ -198,7 +208,7 @@ describe("@stacbuild/starship/context", () => {
       repo,
       policy({ name: "@acme/billing", dir: "packages/billing", kind: "domain", db: "billing" }),
     );
-    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.file, finding.detail])).toEqual([
       ["CONTEXT-MAP.md", "domain workspace `packages/billing` is missing from CONTEXT-MAP.md"],
     ]);
   });
@@ -217,7 +227,7 @@ describe("@stacbuild/starship/context", () => {
         { name: "@acme/payments", dir: "packages/payments", kind: "vendor" },
       ),
     );
-    expect(report.findings.map((finding) => [finding.file, finding.detail])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.file, finding.detail])).toEqual([
       ["packages/ledger/CONTEXT.md", "missing required context-plane file"],
       ["CONTEXT-MAP.md", "vendor workspace `packages/ledger` is missing from CONTEXT-MAP.md"],
     ]);

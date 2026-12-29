@@ -1,3 +1,4 @@
+import { Array, Option, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -32,8 +33,8 @@ function cacheService() {
 }
 
 function stateIn(file: string): Readonly<Record<string, string>> {
-  return Object.fromEntries(
-    [...readFileSync(file, "utf8").matchAll(STATE)].map(({ groups = {} }) => [
+  return Record.fromEntries(
+    Array.map([...String.matchAll(STATE)(readFileSync(file, "utf8"))], ({ groups = {} }) => [
       `STATE_${groups["name"]}`,
       groups["value"] ?? "",
     ]),
@@ -100,14 +101,18 @@ describe("the oracle-cache action", () => {
     const second = job("2", service.url);
     expect(await second.main()).toMatch(/Cache restored from key: oracle-engine-.*-1-1/);
     expect(second.has(`${ENGINES}/a/oracle`)).toBe(true);
-    expect((await second.post()).match(/Nothing new to save/g)).toHaveLength(2);
+    expect(
+      String.match(/Nothing new to save/g)(await second.post()).pipe(Option.getOrNull),
+    ).toHaveLength(2);
     expect(service.keys()).toHaveLength(1);
 
     const third = job("3", service.url);
     third.write("bun.lock", "a lockfile with unrelated web deps");
     expect(await third.main()).toMatch(/Cache restored from key: oracle-engine-.*-1-1/);
     expect(third.has(`${ENGINES}/a/oracle`)).toBe(true);
-    expect((await third.post()).match(/Nothing new to save/g)).toHaveLength(2);
+    expect(
+      String.match(/Nothing new to save/g)(await third.post()).pipe(Option.getOrNull),
+    ).toHaveLength(2);
     expect(service.keys()).toHaveLength(1);
   });
 
@@ -131,12 +136,15 @@ describe("the oracle-cache action", () => {
     expect(log).toMatch(/Cache restored from key: oracle-engine-.*-2-1/);
     expect(log).toContain("Cache restored from key: oracle-results-billing-2-1");
     expect(
-      [
-        `${ENGINES}/a/oracle`,
-        `${ENGINES}/b/oracle`,
-        `${RESULTS}/a/1.json.zst`,
-        `${RESULTS}/b/2.json.zst`,
-      ].map(third.has),
+      Array.map(
+        [
+          `${ENGINES}/a/oracle`,
+          `${ENGINES}/b/oracle`,
+          `${RESULTS}/a/1.json.zst`,
+          `${RESULTS}/b/2.json.zst`,
+        ],
+        third.has,
+      ),
     ).toEqual([false, true, true, true]);
   });
 

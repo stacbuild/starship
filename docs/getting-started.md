@@ -173,7 +173,8 @@ Run `bunx starship lint --print-config <file>` to inspect the compiled Oxlint co
 
 Replace the starter `<...>` placeholders in `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`.
 Give each workspace that holds TypeScript a `tsconfig.json` that extends
-`@stacbuild/starship/tsconfig.json` (or `@stacbuild/starship/effect/tsconfig.json`) and lists its
+`@stacbuild/starship/tsconfig.json` (or `@stacbuild/starship/effect/tsconfig.json` with Effect,
+and `@stacbuild/starship/effect/tsconfig.hybrid.json` for `ui` and `tooling` workspaces) and lists its
 runtime `types` (for example `"types": ["bun"]`), then run:
 
 ```sh

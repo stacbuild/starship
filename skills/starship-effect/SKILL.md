@@ -18,7 +18,7 @@ A **concrete service** builds its own implementation. Let Effect infer the
 shape from `make`, and build the layer from `make`:
 
 ```ts
-export class Invoices extends Context.Service<Invoices>()("acme/Invoices", {
+export class Invoices extends Context.Service<Invoices>()("@acme/billing/Invoices", {
   make: Effect.gen(function* () {
     const ledger = yield* Ledger;
     const total = Effect.fn("Invoices.total")(function* (id: string) {
@@ -45,7 +45,7 @@ implements. Write the shape, and put no layer in its class:
 export class Ledger extends Context.Service<
   Ledger,
   { readonly total: (id: string) => Effect.Effect<number, InvoiceMissing> }
->()("acme/Ledger") {}
+>()("@acme/billing/Ledger") {}
 ```
 
 In a `domain` or `vendor` package, a service that `src/repo/` or `src/http/`
@@ -144,8 +144,15 @@ package without it.
   (`starship-effect/no-manual-effect-error-tag`). Their arguments differ:
 
   ```ts
-  class Invalid extends Schema.TaggedError<Invalid>()("Invalid", fields, annotations) {}
-  class Fault extends Schema.Error<Fault>("Fault")(fields, annotations) {}
+  class Invalid extends Schema.TaggedError<Invalid, { readonly brand: unique symbol }>()(
+    "Invalid",
+    fields,
+    annotations,
+  ) {}
+  class Fault extends Schema.Error<Fault, { readonly brand: unique symbol }>("Fault")(
+    fields,
+    annotations,
+  ) {}
   ```
 
 - Give every `Schema.TaggedError` or `Schema.Error` with an `httpApiStatus`

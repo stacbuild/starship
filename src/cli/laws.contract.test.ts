@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Result } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { parseLawsArgs, runCheck, runCli } from "./index.ts";
 
@@ -33,52 +33,73 @@ const CONFIG: StarshipConfigInput = {
 
 function lawCall(id: string, owns: ReadonlyArray<string>, statement: string, limits?: string) {
   const law = limits === undefined ? { statement } : { statement, limits };
-  return `oracleProperty({ id: ${JSON.stringify(id)}, owns: ${JSON.stringify(owns)}, law: ${JSON.stringify(law)} });`;
+  return `oracleProperty({ id: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(id))}, owns: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(owns))}, law: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(law))} });`;
 }
 
 function repo(config: StarshipConfigInput = CONFIG, lock?: string): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-laws-"));
   dirs.push(dir);
   const files = {
-    "package.json": JSON.stringify({ name: "acme", workspaces: ["packages/*", "apps/*"] }),
-    "starship.config.ts": `export default ${JSON.stringify(config)};\n`,
-    "packages/orders/package.json": JSON.stringify({ name: "@acme/orders" }),
-    "packages/stripe/package.json": JSON.stringify({ name: "@acme/stripe" }),
-    "packages/kit/package.json": JSON.stringify({ name: "@acme/kit" }),
-    "apps/api/package.json": JSON.stringify({ name: "@acme/api" }),
-    "packages/orders/src/refunds.oracle.test.ts": [
-      IMPORT,
-      lawCall(
-        "orders-refund-cap",
-        ["src/refunds.ts#refund", "src/refunds.ts#cap"],
-        LONG,
-        "Partial refunds are outside the law.",
-      ),
-      lawCall("orders-ship-once", ["src/ship.ts"], "For every paid order, it ships once."),
-      "",
-    ].join("\n"),
-    "packages/stripe/src/http/client.oracle.test.ts": [
-      IMPORT,
-      lawCall(
-        "stripe-retry",
-        ["src/http/client.ts#retry"],
-        "For every failed call, the client retries twice.",
-        "Network faults only.",
-      ),
-      "",
-    ].join("\n"),
-    "apps/api/src/routes.oracle.test.ts": [
-      IMPORT,
-      lawCall("api-routes", ["src/routes.ts#route"], "For every path, one route answers."),
-      "",
-    ].join("\n"),
-    "packages/kit/src/kit.oracle.test.ts": [
-      IMPORT,
-      lawCall("kit-builds", [], "For every kit, it builds."),
-      "",
-    ].join("\n"),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "acme",
+        workspaces: ["packages/*", "apps/*"],
+      }),
+    ),
+    "starship.config.ts": `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(config))};\n`,
+    "packages/orders/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/orders" }),
+    ),
+    "packages/stripe/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/stripe" }),
+    ),
+    "packages/kit/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/kit" }),
+    ),
+    "apps/api/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/api" }),
+    ),
+    "packages/orders/src/refunds.oracle.test.ts": Array.join(
+      [
+        IMPORT,
+        lawCall(
+          "orders-refund-cap",
+          ["src/refunds.ts#refund", "src/refunds.ts#cap"],
+          LONG,
+          "Partial refunds are outside the law.",
+        ),
+        lawCall("orders-ship-once", ["src/ship.ts"], "For every paid order, it ships once."),
+        "",
+      ],
+      "\n",
+    ),
+    "packages/stripe/src/http/client.oracle.test.ts": Array.join(
+      [
+        IMPORT,
+        lawCall(
+          "stripe-retry",
+          ["src/http/client.ts#retry"],
+          "For every failed call, the client retries twice.",
+          "Network faults only.",
+        ),
+        "",
+      ],
+      "\n",
+    ),
+    "apps/api/src/routes.oracle.test.ts": Array.join(
+      [
+        IMPORT,
+        lawCall("api-routes", ["src/routes.ts#route"], "For every path, one route answers."),
+        "",
+      ],
+      "\n",
+    ),
+    "packages/kit/src/kit.oracle.test.ts": Array.join(
+      [IMPORT, lawCall("kit-builds", [], "For every kit, it builds."), ""],
+      "\n",
+    ),
   };
-  for (const [file, content] of Object.entries(files)) {
+  for (const [file, content] of Record.toEntries(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), content);
   }
@@ -88,25 +109,28 @@ function repo(config: StarshipConfigInput = CONFIG, lock?: string): string {
   return dir;
 }
 
-const LOCK = [
-  "orders-refund-cap:",
-  '  package: "@acme/orders"',
-  `  statement: ${LONG.replace("at least", "at most")}`,
-  "  limits: Partial refunds are outside the law.",
-  "orders-old-rule:",
-  '  package: "@acme/orders"',
-  "  statement: For every order, the old rule held.",
-  "stripe-retry:",
-  '  package: "@acme/stripe"',
-  "  statement: For every failed call, the client retries twice.",
-  "api-routes:",
-  '  package: "@acme/api"',
-  "  statement: For every path, one route answers.",
-  "kit-builds:",
-  '  package: "@acme/kit"',
-  "  statement: For every kit, it builds.",
-  "",
-].join("\n");
+const LOCK = Array.join(
+  [
+    "orders-refund-cap:",
+    '  package: "@acme/orders"',
+    `  statement: ${String.replace("at least", "at most")(LONG)}`,
+    "  limits: Partial refunds are outside the law.",
+    "orders-old-rule:",
+    '  package: "@acme/orders"',
+    "  statement: For every order, the old rule held.",
+    "stripe-retry:",
+    '  package: "@acme/stripe"',
+    "  statement: For every failed call, the client retries twice.",
+    "api-routes:",
+    '  package: "@acme/api"',
+    "  statement: For every path, one route answers.",
+    "kit-builds:",
+    '  package: "@acme/kit"',
+    "  statement: For every kit, it builds.",
+    "",
+  ],
+  "\n",
+);
 
 function laws(dir: string, ...args: ReadonlyArray<string>) {
   return runCli(["laws", ...args], dir);
@@ -118,77 +142,91 @@ describe("starship laws", () => {
     expect(out.exitCode).toBe(0);
     expect(out.stderr).toBe("");
     const text = out.stdout;
-    const lines = text.split("\n");
+    const lines = String.split(text, "\n");
     expect(lines[0]).toBe(
       "STARSHIP LAWS  acme  (2 locked, 4 pending: 1 new, 2 changed, 1 removed)",
     );
-    const order = [
-      "DOMAIN",
-      "  @acme/orders",
-      "VENDOR",
-      "  @acme/stripe",
-      "SERVICE",
-      "TOOLING",
-    ].map((heading) => lines.indexOf(heading));
+    const order = Array.map(
+      ["DOMAIN", "  @acme/orders", "VENDOR", "  @acme/stripe", "SERVICE", "TOOLING"],
+      (heading) => lines.indexOf(heading),
+    );
     expect(
-      order.every((at, index) => at > 0 && (index === 0 || at > (order[index - 1] ?? 0))),
+      Array.every(order, (at, index) => at > 0 && (index === 0 || at > (order[index - 1] ?? 0))),
     ).toBe(true);
     expect(text).toContain(
-      [
-        "    refunds",
-        "      orders-refund-cap  [CHANGED]  259/750 chars (+1)",
-        "      rules: 1 edited",
-        "       1 edit  - For every paid order, a refund returns the paid amount at most once and never",
-        `${" ".repeat(75)}^^^^`,
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "    refunds",
+          "      orders-refund-cap  [CHANGED]  259/750 chars (+1)",
+          "      rules: 1 edited",
+          "       1 edit  - For every paid order, a refund returns the paid amount at most once and never",
+          `${String.repeat(75)(" ")}^^^^`,
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "      limits     unchanged (pass --full to print)",
-        "      owns       src/refunds.ts#refund",
-        "                 src/refunds.ts#cap",
-        "      at         packages/orders/src/refunds.oracle.test.ts:2",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "      limits     unchanged (pass --full to print)",
+          "      owns       src/refunds.ts#refund",
+          "                 src/refunds.ts#cap",
+          "      at         packages/orders/src/refunds.oracle.test.ts:2",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "      orders-ship-once  [NEW]  36/750 chars",
-        "       1       + For every paid order, it ships once.",
-        "      limits     none",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "      orders-ship-once  [NEW]  36/750 chars",
+          "       1       + For every paid order, it ships once.",
+          "      limits     none",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "    (no longer in an oracle file)",
-        "      orders-old-rule  [REMOVED]  35 chars",
-        "               - For every order, the old rule held.",
-        "      limits     none",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "    (no longer in an oracle file)",
+          "      orders-old-rule  [REMOVED]  35 chars",
+          "               - For every order, the old rule held.",
+          "      limits     none",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "      stripe-retry  [CHANGED]  48/750 chars",
-        "      rules      unchanged (pass --full to print)",
-        "      limits     1 new",
-        "       1 new   + Network faults only.",
-        "      owns       src/http/client.ts#retry",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "      stripe-retry  [CHANGED]  48/750 chars",
+          "      rules      unchanged (pass --full to print)",
+          "      limits     1 new",
+          "       1 new   + Network faults only.",
+          "      owns       src/http/client.ts#retry",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain("      • routes  [1 owns]\n");
     expect(text).toContain("      • builds  [0 owns]\n");
-    expect(text.replaceAll(/\n {17}(?=\w)/g, " ").replaceAll(/\n +\^+/g, "")).toContain(
-      `               + ${LONG}`.slice(0, 90),
-    );
     expect(
-      lines.filter((line) => line.startsWith("      ")).every((line) => line.length <= 96),
+      String.replaceAll(/\n +\^+/g, "")(String.replaceAll(/\n {17}(?=\w)/g, " ")(text)),
+    ).toContain(String.slice(0, 90)(`               + ${LONG}`));
+    expect(
+      Array.every(
+        Array.filter(lines, (line) => String.startsWith("      ")(line)),
+        (line) => line.length <= 96,
+      ),
     ).toBe(true);
     expect(text).not.toContain("...");
-    expect(text.trimEnd().split("\n").at(-1)).toBe(
+    expect(String.split(String.trimEnd(text), "\n").at(-1)).toBe(
       "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
     );
   });
@@ -196,13 +234,13 @@ describe("starship laws", () => {
   test("keeps the line breaks of a statement and wraps each bullet under its own text, in full and in a diff", () => {
     const dir = repo(
       CONFIG,
-      LOCK.replace(
+      String.replace(
         "For every order, the old rule held.",
-        `|-\n    The old rule:\n\n    - ${"held for every order and ".repeat(5)}stopped.`,
-      ),
+        `|-\n    The old rule:\n\n    - ${String.repeat(5)("held for every order and ")}stopped.`,
+      )(LOCK),
     );
     const file = join(dir, "packages/stripe/src/http/client.oracle.test.ts");
-    const bullet = `${"the client waits and ".repeat(5)}retries.`;
+    const bullet = `${String.repeat(5)("the client waits and ")}retries.`;
     writeFileSync(
       file,
       `${IMPORT}\n${lawCall("stripe-retry", ["src/http/client.ts#retry"], `A failed call:\n- ${bullet}\n- fails.`)}\n`,
@@ -212,33 +250,48 @@ describe("starship laws", () => {
 
     const text = laws(dir, "--diff").stdout;
     expect(text).toContain(
-      [
-        "               - The old rule:",
-        "               - • held for every order and held for every order and held for every order and",
-        "                   held for every order and held for every order and stopped.",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "               - The old rule:",
+          "               - • held for every order and held for every order and held for every order and",
+          "                   held for every order and held for every order and stopped.",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "      stripe-calls  [NEW]  130/750 chars",
-        "       1       + Calls:",
-        "       2       + • the client waits and the client waits and the client waits and the client",
-        "                   waits and the client waits and retries.",
-        "       3       + • end.",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "      stripe-calls  [NEW]  130/750 chars",
+          "       1       + Calls:",
+          "       2       + • the client waits and the client waits and the client waits and the client",
+          "                   waits and the client waits and retries.",
+          "       3       + • end.",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(text).toContain(
-      [
-        "      rules: 3 new, 1 gone",
-        "         gone  - For every failed call, the client retries twice.",
-        "       1 new   + A failed call:",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "      rules: 3 new, 1 gone",
+          "         gone  - For every failed call, the client retries twice.",
+          "       1 new   + A failed call:",
+          "",
+        ],
+        "\n",
+      ),
     );
-    expect(text.split("\n").every((line) => line === line.trimEnd())).toBe(true);
-    expect(JSON.parse(laws(dir, "--json", "--package", "stripe").stdout)).toMatchObject({
+    expect(Array.every(String.split(text, "\n"), (line) => line === String.trimEnd(line))).toBe(
+      true,
+    );
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+        laws(dir, "--json", "--package", "stripe").stdout,
+      ).pipe(Result.getOrThrow),
+    ).toMatchObject({
       laws: [{ statement: `Calls:\n\n- ${bullet}\n- end.` }, {}],
     });
   });
@@ -246,25 +299,28 @@ describe("starship laws", () => {
   test("--diff --brief prints only pending laws, one line each, and --diff reports a clean lock in one line", () => {
     const dir = repo(CONFIG, LOCK);
     expect(laws(dir, "--diff", "--brief").stdout).toBe(
-      [
-        "STARSHIP LAWS  acme  (2 locked, 4 pending: 1 new, 2 changed, 1 removed)",
-        "",
-        "DOMAIN",
-        "  @acme/orders",
-        "    refunds",
-        "      • refund-cap  [2 owns]  [CHANGED]",
-        "      • ship-once  [1 owns]  [NEW]",
-        "    (no longer in an oracle file)",
-        "      • old-rule  [REMOVED]",
-        "",
-        "VENDOR",
-        "  @acme/stripe",
-        "    client",
-        "      • retry  [1 owns]  [CHANGED]",
-        "",
-        "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "STARSHIP LAWS  acme  (2 locked, 4 pending: 1 new, 2 changed, 1 removed)",
+          "",
+          "DOMAIN",
+          "  @acme/orders",
+          "    refunds",
+          "      • refund-cap  [2 owns]  [CHANGED]",
+          "      • ship-once  [1 owns]  [NEW]",
+          "    (no longer in an oracle file)",
+          "      • old-rule  [REMOVED]",
+          "",
+          "VENDOR",
+          "  @acme/stripe",
+          "    client",
+          "      • retry  [1 owns]  [CHANGED]",
+          "",
+          "Oracle laws differ from `oracles.lock`. Do not edit `oracles.lock` or run `bunx starship oracle lock` without explicit user approval. Show this diff to the user first.",
+          "",
+        ],
+        "\n",
+      ),
     );
     expect(laws(dir, "--diff", "--package", "api,kit")).toEqual({
       exitCode: 0,
@@ -298,7 +354,9 @@ describe("starship laws", () => {
 
   test("--json prints the summary and every law's fields, keeping the before text of changed laws", () => {
     const out = laws(repo(CONFIG, LOCK), "--json", "--diff");
-    const parsed: unknown = JSON.parse(out.stdout);
+    const parsed: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(out.stdout),
+    );
     expect(parsed).toMatchObject({
       repo: "acme",
       lockFile: "oracles.lock",
@@ -315,7 +373,7 @@ describe("starship laws", () => {
           line: 2,
           status: "changed",
           statement: LONG,
-          beforeStatement: LONG.replace("at least", "at most"),
+          beforeStatement: String.replace("at least", "at most")(LONG),
           limits: "Partial refunds are outside the law.",
           owns: ["src/refunds.ts#refund", "src/refunds.ts#cap"],
         },
@@ -341,14 +399,15 @@ describe("starship laws", () => {
     expect(color).toContain("\u001B[1;31mmost\u001B[0m");
     expect(color).toContain("\u001B[1;32mleast\u001B[0m");
     expect(color).toContain("\u001B[1morders-refund-cap\u001B[0m  \u001B[33;1m[CHANGED]\u001B[0m");
-    const withoutMarks = plain
-      .split("\n")
-      .filter((line) => !/^ +[\^~][\^~ ]*$|^\^ marks/.test(line));
-    expect(
-      Bun.stripANSI(color)
-        .split("\n")
-        .map((line) => line.trimEnd()),
-    ).toEqual(withoutMarks);
+    const withoutMarks = Array.filter(
+      String.split(plain, "\n"),
+      (line) => !/^ +[\^~][\^~ ]*$|^\^ marks/.test(line),
+    );
+    const stripped: ReadonlyArray<string> = Array.map(
+      String.split(Bun.stripANSI(color), "\n"),
+      (line) => String.trimEnd(line),
+    );
+    expect(stripped).toEqual(withoutMarks);
 
     const terminal = { color: true };
     expect(runCli(["laws", "--diff"], dir, terminal).stdout).toBe(color);
@@ -418,16 +477,19 @@ describe("starship laws", () => {
     const dir = repo(config);
     const out = laws(dir, "--brief", "--package", "orders");
     expect(out.stdout).toBe(
-      [
-        "STARSHIP LAWS  acme  (2 law(s), no lock file)",
-        "",
-        "DOMAIN",
-        "  @acme/orders",
-        "    refunds",
-        "      • refund-cap  [2 owns]",
-        "      • ship-once  [1 owns]",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "STARSHIP LAWS  acme  (2 law(s), no lock file)",
+          "",
+          "DOMAIN",
+          "  @acme/orders",
+          "    refunds",
+          "      • refund-cap  [2 owns]",
+          "      • ship-once  [1 owns]",
+          "",
+        ],
+        "\n",
+      ),
     );
     const refused = laws(dir, "--diff");
     expect(refused.exitCode).toBe(1);
@@ -435,11 +497,11 @@ describe("starship laws", () => {
   });
 
   test("rejects unknown arguments, conflicting views, a missing package name, and a package no workspace matches", () => {
-    expect(Result.isFailure(parseLawsArgs(["--brief", "--full"]))).toBe(true);
-    expect(Result.isFailure(parseLawsArgs(["--json", "--full"]))).toBe(true);
-    expect(Result.isFailure(parseLawsArgs(["--package"]))).toBe(true);
-    expect(Result.isFailure(parseLawsArgs(["--package", "--diff"]))).toBe(true);
-    expect(Result.isFailure(parseLawsArgs(["--wat"]))).toBe(true);
+    expect(parseLawsArgs(["--brief", "--full"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseLawsArgs(["--json", "--full"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseLawsArgs(["--package"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseLawsArgs(["--package", "--diff"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseLawsArgs(["--wat"]).pipe(Result.isFailure)).toBe(true);
     expect(parseLawsArgs(["--diff", "--html", "--full"])).toEqual(
       Result.fail("--html shows every field; drop --brief, --full, and --json"),
     );
@@ -481,12 +543,15 @@ describe("oracle body drift", () => {
   const FILE = "packages/kit/src/kit.oracle.test.ts";
   const ID = "kit-builds";
   const oracle = (back: number, statement = "For every kit, it builds."): string =>
-    [
-      IMPORT,
-      `const EXAMPLES = [{ paid: 10, back: ${back} }];`,
-      `oracleProperty({ id: "${ID}", law: { statement: ${JSON.stringify(statement)} }, examples: EXAMPLES });`,
-      "",
-    ].join("\n");
+    Array.join(
+      [
+        IMPORT,
+        `const EXAMPLES = [{ paid: 10, back: ${back} }];`,
+        `oracleProperty({ id: "${ID}", law: { statement: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(statement))} }, examples: EXAMPLES });`,
+        "",
+      ],
+      "\n",
+    );
   const CHANGED = "changed since the lock, without a law-text diff";
 
   function locked(): string {
@@ -522,7 +587,9 @@ describe("oracle body drift", () => {
     );
 
     const json = laws(dir, "--diff", "--json").stdout;
-    expect(JSON.parse(json)).toMatchObject({
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json).pipe(Result.getOrThrow),
+    ).toMatchObject({
       laws: [],
       bodyDrift: [{ id: ID, package: "@acme/kit", file: FILE, line: 3 }],
     });
@@ -548,7 +615,7 @@ describe("oracle body drift", () => {
     };
     writeFileSync(
       join(dir, FILE),
-      oracle(10).replace("[{ paid: 10,", "[\n  // why\n  { paid: 10,"),
+      String.replace("[{ paid: 10,", "[\n  // why\n  { paid: 10,")(oracle(10)),
     );
     silent();
 
@@ -557,7 +624,7 @@ describe("oracle body drift", () => {
     expect(checkLock(dir).exitCode).toBe(1);
 
     writeFileSync(join(dir, FILE), oracle(12));
-    writeFileSync(join(dir, "oracles.lock"), lock.replaceAll(/ {2}bodyHash: .*\n/g, ""));
+    writeFileSync(join(dir, "oracles.lock"), String.replaceAll(/ {2}bodyHash: .*\n/g, "")(lock));
     silent();
     expect(checkLock(dir).exitCode).toBe(0);
   });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Result } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import {
   checkOracleLock,
   extractOracleLaws,
@@ -48,15 +48,17 @@ const KIT = lines(
 type Edit = readonly [from: string, to: string];
 
 const edited = (text: string, edits: ReadonlyArray<Edit>): string =>
-  edits.reduce((current, [from, to]) => {
+  Array.reduce(edits, text, (current, [from, to]) => {
     expect(current).toContain(from);
-    return current.replace(from, to);
-  }, text);
+    return String.replace(from, to)(current);
+  });
 
 function repo(file: string = FILE, kit: string = KIT): string {
   const root = scratch.make();
   writeFiles(root, {
-    "packages/orders/package.json": JSON.stringify({ name: ORDERS.name }),
+    "packages/orders/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: ORDERS.name }),
+    ),
     "packages/orders/src/refund.ts": "export const refund = (a: number, b: number) => a - b;\n",
     [ORACLE]: file,
     [TESTKIT]: kit,
@@ -66,7 +68,7 @@ function repo(file: string = FILE, kit: string = KIT): string {
 
 function hashes(root: string): Readonly<Record<string, string>> {
   const laws = Result.getOrThrow(extractOracleLaws(root, [ORDERS]));
-  return Object.fromEntries(laws.map((law) => [law.id, law.bodyHash]));
+  return Record.fromEntries(Array.map(laws, (law) => [law.id, law.bodyHash]));
 }
 
 const BEFORE = (): Readonly<Record<string, string>> => hashes(repo());
@@ -77,7 +79,7 @@ const block = (cap: number, sibling: string) =>
     "for (const cap of [1]) {",
     `  const limit = cap + ${cap};`,
     '  oracleProperty({ id: "a", law: { statement: "A." }, check: () => limit });',
-    `  oracleProperty({ id: "b", law: { statement: ${JSON.stringify(sibling)} } });`,
+    `  oracleProperty({ id: "b", law: { statement: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(sibling))} } });`,
     "}",
   );
 
@@ -87,7 +89,7 @@ const drift = (root: string) => {
   const checked = checkOracleLock(root, [ORDERS]);
   return checked.status === "invalid"
     ? checked.message
-    : { status: checked.status, laws: checked.bodyDrift.map((law) => law.id) };
+    : { status: checked.status, laws: Array.map(checked.bodyDrift, (law) => law.id) };
 };
 
 describe("the body hash of a law", () => {
@@ -159,26 +161,29 @@ describe("the body hash of a law", () => {
   });
 
   test("tells apart literals, regular expressions, and optional calls", () => {
-    const bodies = [
-      'back: "10"',
-      "back: 10n",
-      "back: null",
-      "back: undefined",
-      "back: /10/",
-      "back: /10/g",
-      "back: `10`",
-      "back: a.b()",
-      "back: a?.b()",
-      "back: a.c()",
-      "back: a[b]()",
-      "back: () => {}",
-      "back: async () => {}",
-      "back: function* () {}",
-      "back: -x",
-      "back: +x",
-      "back: [, x]",
-      "back: [x]",
-    ].map((to) => hashes(repo(edited(FILE, [["back: 10", to]])))["refund-cap"]);
+    const bodies = Array.map(
+      [
+        'back: "10"',
+        "back: 10n",
+        "back: null",
+        "back: undefined",
+        "back: /10/",
+        "back: /10/g",
+        "back: `10`",
+        "back: a.b()",
+        "back: a?.b()",
+        "back: a.c()",
+        "back: a[b]()",
+        "back: () => {}",
+        "back: async () => {}",
+        "back: function* () {}",
+        "back: -x",
+        "back: +x",
+        "back: [, x]",
+        "back: [x]",
+      ],
+      (to) => hashes(repo(edited(FILE, [["back: 10", to]])))["refund-cap"],
+    );
     expect(new Set(bodies).size).toBe(bodies.length);
   });
 
@@ -205,7 +210,7 @@ describe("body drift in the lock", () => {
     expect(text).toMatch(
       /refund-cap:\n(?: {2}.*\n(?: {4}.*\n)*)*? {2}bodyHash: "v1-[0-9a-f]{16}"\n/,
     );
-    expect(formatOracleLock(Result.getOrThrow(parseOracleLock(text)))).toBe(text);
+    expect(parseOracleLock(text).pipe(Result.getOrThrow, formatOracleLock)).toBe(text);
     expect(drift(root)).toEqual({ status: "locked", laws: [] });
   });
 
@@ -215,7 +220,7 @@ describe("body drift in the lock", () => {
     const laws = Result.getOrThrow(extractOracleLaws(root, [ORDERS]));
     const lockOf = (bodyHash?: string) =>
       formatOracleLock(
-        laws.map(({ id, package: pkg, statement, limits = "" }) =>
+        Array.map(laws, ({ id, package: pkg, statement, limits = "" }) =>
           bodyHash === undefined
             ? { id, package: pkg, statement, limits }
             : { id, package: pkg, statement, limits, bodyHash },

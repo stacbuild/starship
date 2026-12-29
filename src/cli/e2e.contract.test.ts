@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,12 +19,12 @@ afterEach(() => {
   }
 });
 
-const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 function scratchRepo(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-cli-e2e-"));
   dirs.push(dir);
-  for (const [name, content] of Object.entries(files)) {
+  for (const [name, content] of Record.toEntries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), content);
   }
@@ -31,7 +32,9 @@ function scratchRepo(files: Readonly<Record<string, string>>): string {
 }
 
 const manifest = (name: string, scripts: Readonly<Record<string, string>> = {}): string =>
-  JSON.stringify({ name, scripts });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name, scripts }),
+  );
 
 const WORKSPACES: StarshipConfigInput["workspaces"] = {
   packages: {
@@ -42,7 +45,13 @@ const WORKSPACES: StarshipConfigInput["workspaces"] = {
 };
 
 const BASE_FILES = {
-  "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+  "package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "root",
+      private: true,
+      workspaces: ["packages/*"],
+    }),
+  ),
   "packages/wire/package.json": manifest("@x/wire"),
   "packages/web/package.json": manifest("@x/web"),
 };
@@ -78,7 +87,7 @@ const JOBS = lines(
 const route = (path: string): string =>
   lines(
     'import { createFileRoute } from "@tanstack/react-router";',
-    `export const Route = createFileRoute(${JSON.stringify(path)})({});`,
+    `export const Route = createFileRoute(${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path))})({});`,
   );
 
 const E2E_TEST = lines(
@@ -126,16 +135,22 @@ function checked(
   const config = Starship.define({ workspaces: WORKSPACES, packs: [Starship.core()] });
   const policy = compilePolicy(
     config,
-    discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir })),
+    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
   );
   return checkE2e(root, { pack: "e2e", ...pack }, policy, listRepoFiles(root));
 }
 
 const findingsOf = (report: ReturnType<typeof checkE2e>): ReadonlyArray<string> =>
-  report.findings.map((finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`);
+  Array.map(
+    report.findings,
+    (finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`,
+  );
 
 const targetIds = (...source: ReadonlyArray<string>): ReadonlyArray<string> =>
-  apiTargets([{ file: "api.ts", source: lines(...source) }]).map(({ id, path }) => `${id} ${path}`);
+  Array.map(
+    apiTargets([{ file: "api.ts", source: lines(...source) }]),
+    ({ id, path }) => `${id} ${path}`,
+  );
 
 const JOURNEYS = { e2e: "bun src/run.ts", typecheck: "bun check" };
 
@@ -144,20 +159,25 @@ const ciWarnings = (
   rootScripts: Readonly<Record<string, string>> = {},
   scripts: Readonly<Record<string, string>> = JOURNEYS,
 ): ReadonlyArray<string> =>
-  checked(
-    {
-      ...BASE_FILES,
-      "package.json": JSON.stringify({
-        name: "root",
-        private: true,
-        workspaces: ["packages/*"],
-        scripts: rootScripts,
-      }),
-      "packages/e2e/package.json": manifest("@x/e2e", scripts),
-      ...files,
-    },
-    { workspaces: ["@x/e2e"], coverage: false },
-  ).warnings.map((finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`);
+  Array.map(
+    checked(
+      {
+        ...BASE_FILES,
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            name: "root",
+            private: true,
+            workspaces: ["packages/*"],
+            scripts: rootScripts,
+          }),
+        ),
+        "packages/e2e/package.json": manifest("@x/e2e", scripts),
+        ...files,
+      },
+      { workspaces: ["@x/e2e"], coverage: false },
+    ).warnings,
+    (finding) => `${finding.rule} ${finding.file ?? ""}: ${finding.detail}`,
+  );
 
 const github = (...run: ReadonlyArray<string>) => ({
   ".github/workflows/ci.yml": lines("jobs:", "  verify:", "    steps:", ...run),
@@ -347,7 +367,7 @@ describe("starship check e2e", () => {
       ),
       bare: 'export const Api = HttpApiGroup.make("api").add(HttpApiEndpoint.get("list", "/list"), HttpApiEndpoint.post("send", "/send"));',
     };
-    for (const [file, source] of Object.entries(sources)) {
+    for (const [file, source] of Record.toEntries(sources)) {
       expect({ file, targets: apiTargets([{ file, source }]) }).toEqual({
         file,
         targets: [
@@ -396,7 +416,7 @@ describe("starship check e2e", () => {
       'import * as Fx from "effect";': "Fx.Schema.TaggedStruct",
       "": "Schema.TaggedStruct",
     };
-    for (const [header, call] of Object.entries(calls)) {
+    for (const [header, call] of Record.toEntries(calls)) {
       const source = lines(
         header,
         `const Run = ${call}("run", {});`,
@@ -593,7 +613,7 @@ describe("starship check e2e", () => {
     const dir = scratchRepo({
       ...BASE_FILES,
       "packages/e2e/package.json": manifest("@x/e2e", { test: "bun test --retry 2" }),
-      "starship.config.ts": `export default ${JSON.stringify(config, null, 2)};\n`,
+      "starship.config.ts": `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(config))};\n`,
     });
     syncStarshipSkills(dir, true);
     const result = runCli(["check", "--only=e2e"], dir);

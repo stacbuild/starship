@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import { resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
 import type { PackageGraph } from "./callee-graph.ts";
@@ -31,13 +32,16 @@ export function clearPackageLawCaches(): void {
   lineCache.clear();
 }
 
-export function lawsInProgram(path: string, program: AstNode): ReadonlyArray<LocalLaw> {
-  return lawOwnsInProgram(program).map(({ statement, ...law }) => ({
+export const lawsInProgram: {
+  (program: AstNode): (path: string) => ReadonlyArray<LocalLaw>;
+  (path: string, program: AstNode): ReadonlyArray<LocalLaw>;
+} = Function.dual(2, (path: string, program: AstNode): ReadonlyArray<LocalLaw> =>
+  Array.map(lawOwnsInProgram(program), ({ statement, ...law }) => ({
     ...law,
     path,
     statementLength: statement === undefined ? undefined : normalizeLawText(statement).length,
-  }));
-}
+  })),
+);
 
 function lawsOfFile(path: string): ReadonlyArray<OwnedLaw> {
   const cached = lawsCache.get(path);
@@ -49,7 +53,7 @@ function lawsOfFile(path: string): ReadonlyArray<OwnedLaw> {
   const laws =
     program === undefined
       ? []
-      : lawsInProgram(path, program).map(({ id, owns, statementLength }) => ({
+      : Array.map(lawsInProgram(path, program), ({ id, owns, statementLength }) => ({
           id,
           path,
           owns,
@@ -59,12 +63,18 @@ function lawsOfFile(path: string): ReadonlyArray<OwnedLaw> {
   return laws;
 }
 
-export function siblingLaws(packageDir: string, current: string): ReadonlyArray<OwnedLaw> {
-  return discoverOracleFiles(packageDir)
-    .map((file) => resolve(packageDir, file))
-    .filter((path) => path !== current)
-    .flatMap(lawsOfFile);
-}
+export const siblingLaws: {
+  (current: string): (packageDir: string) => ReadonlyArray<OwnedLaw>;
+  (packageDir: string, current: string): ReadonlyArray<OwnedLaw>;
+} = Function.dual(2, (packageDir: string, current: string): ReadonlyArray<OwnedLaw> =>
+  Array.flatMap(
+    Array.filter(
+      Array.map(discoverOracleFiles(packageDir), (file) => resolve(packageDir, file)),
+      (path) => path !== current,
+    ),
+    lawsOfFile,
+  ),
+);
 
 export function graphOfPackage(packageDir: string): PackageGraph {
   const cached = graphCache.get(packageDir);
@@ -78,11 +88,12 @@ export function graphOfPackage(packageDir: string): PackageGraph {
 
 export function nonBlankLines(path: string): number | undefined {
   if (!lineCache.has(path)) {
+    const text = readText(path);
     lineCache.set(
       path,
-      readText(path)
-        ?.split("\n")
-        .filter((line) => line.trim().length > 0).length,
+      text === undefined
+        ? undefined
+        : Array.filter(String.split(text, "\n"), (line) => String.trim(line).length > 0).length,
     );
   }
   return lineCache.get(path);

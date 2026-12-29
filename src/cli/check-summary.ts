@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { StarshipConfig } from "../core/index.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import type { FastCheckResult } from "./check.ts";
@@ -22,8 +23,8 @@ function syncResultsOf(root: string, fast: FastCheckResult): Results {
   const { config, evaluated, blocked } = fast;
   if (config !== undefined && evaluated !== undefined) {
     const results = syncResults(evaluated, treeOf(root, config).policy);
-    const ran = new Set(evaluated.sections.map(({ step }) => step));
-    return new Map([...results].filter(([step]) => ran.has(step)));
+    const ran = new Set(Array.map(evaluated.sections, ({ step }) => step));
+    return new Map(Array.filter([...results], ([step]) => ran.has(step)));
   }
   const findings = setupFindings(blocked?.setup.findings ?? []);
   return new Map([["setup", { exitCode: 2, findings, warnings: [], incomplete: true }]]);
@@ -38,7 +39,12 @@ export async function runCheckSummary(check: SummaryCheck): Promise<number> {
   let maxExit = fast.exitCode;
 
   const print = (lines: ReadonlyArray<string>): void => {
-    io.stdout(lines.map((line) => `${line}\n`).join(""));
+    io.stdout(
+      Array.join(
+        Array.map(lines, (line) => `${line}\n`),
+        "",
+      ),
+    );
   };
   const report = (step: CheckStep, result: StepResult): void => {
     const labeled = { fresh: result.findings, inherited: [] };
@@ -69,7 +75,9 @@ export async function runCheckSummary(check: SummaryCheck): Promise<number> {
   }
   if (config !== undefined && evaluated !== undefined) {
     const tree = treeOf(root, config);
-    for (const step of STATIC_TOOL_STEPS.filter((candidate) => check.runs(candidate, config))) {
+    for (const step of Array.filter(STATIC_TOOL_STEPS, (candidate) =>
+      check.runs(candidate, config),
+    )) {
       if (fast.blocksLint && (step === "lint" || step === "ownership")) {
         print([`- skipped ${step} (setup failed)`]);
       } else {
@@ -79,14 +87,14 @@ export async function runCheckSummary(check: SummaryCheck): Promise<number> {
     if (check.runs("oracle", config)) {
       if (failed.size > 0 && !keepGoing) {
         print([
-          `- skipped oracle (${[...failed].join(", ")} failed; pass --keep-going to run it anyway)`,
+          `- skipped oracle (${Array.join([...failed], ", ")} failed; pass --keep-going to run it anyway)`,
         ]);
       } else {
         report("oracle", await runTool("oracle", tree, tools));
       }
     }
   }
-  const total = reported.reduce((sum, { fresh }) => sum + fresh.length, 0);
+  const total = Array.reduce(reported, 0, (sum, { fresh }) => sum + fresh.length);
   if (total > 0) {
     print(["", ...workspaceSummary(reported, lockWorkspaces(root), false), "", DETAILS_HINT]);
   }

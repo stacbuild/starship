@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { Option, Predicate, Schema } from "effect";
+import { Array, Option, Order, Predicate, Record, Schema, String } from "effect";
 import type { RuleOptionValue } from "./oxlint-types.ts";
 import { definedFields } from "./rule-entries.ts";
 import type { TsconfigPaths } from "./tsconfig-paths.ts";
@@ -20,7 +20,7 @@ const PackageJson = Schema.Struct({
   workspaces: Schema.optionalKey(
     Schema.Union([
       Schema.Array(Schema.String),
-      Schema.Struct({ packages: Schema.optionalKey(Schema.Array(Schema.String)) }),
+      Schema.Struct({ packages: Schema.String.pipe(Schema.Array, Schema.optionalKey) }),
     ]),
   ),
   exports: Schema.optionalKey(Schema.Unknown),
@@ -47,12 +47,15 @@ function readPackageJson(path: string): PackageJson | undefined {
 
 export function dependencyNames(dir: string): ReadonlyArray<string> {
   const manifest = readPackageJson(join(dir, "package.json"));
-  return [
-    manifest?.dependencies,
-    manifest?.devDependencies,
-    manifest?.optionalDependencies,
-    manifest?.peerDependencies,
-  ].flatMap((table) => (Predicate.isObject(table) ? Object.keys(table) : []));
+  return Array.flatMap(
+    [
+      manifest?.dependencies,
+      manifest?.devDependencies,
+      manifest?.optionalDependencies,
+      manifest?.peerDependencies,
+    ],
+    (table) => (Predicate.isObject(table) ? Record.keys(table) : []),
+  );
 }
 
 function targetsOf(value: unknown): ReadonlyArray<string> {
@@ -61,9 +64,9 @@ function targetsOf(value: unknown): ReadonlyArray<string> {
   }
   if (Array.isArray(value)) {
     const items: ReadonlyArray<unknown> = value;
-    return items.flatMap(targetsOf);
+    return Array.flatMap(items, targetsOf);
   }
-  return Predicate.isObject(value) ? Object.values(value).flatMap(targetsOf) : [];
+  return Predicate.isObject(value) ? Array.flatMap(Record.values(value), targetsOf) : [];
 }
 
 function exportsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>> {
@@ -71,29 +74,29 @@ function exportsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>
     return {};
   }
   const subpaths = Predicate.isObject(raw)
-    ? Object.entries(raw).filter(([key]) => key.startsWith("."))
+    ? Array.filter(Record.toEntries(raw), ([key]) => String.startsWith(".")(key))
     : [];
   return subpaths.length > 0
-    ? Object.fromEntries(subpaths.map(([key, value]) => [key, targetsOf(value)]))
+    ? Record.fromEntries(Array.map(subpaths, ([key, value]) => [key, targetsOf(value)]))
     : { ".": targetsOf(raw) };
 }
 
 function importsOf(raw: unknown): Readonly<Record<string, ReadonlyArray<string>>> | undefined {
   const entries = Predicate.isObject(raw)
-    ? Object.entries(raw).filter(([key]) => key.startsWith("#"))
+    ? Array.filter(Record.toEntries(raw), ([key]) => String.startsWith("#")(key))
     : [];
   return entries.length === 0
     ? undefined
-    : Object.fromEntries(entries.map(([key, value]) => [key, targetsOf(value)]));
+    : Record.fromEntries(Array.map(entries, ([key, value]) => [key, targetsOf(value)]));
 }
 
 const targetTable = (
   table: Readonly<Record<string, ReadonlyArray<string>>>,
 ): Record<string, Array<string>> =>
-  Object.fromEntries(Object.entries(table).map(([key, targets]) => [key, [...targets]]));
+  Record.fromEntries(Array.map(Record.toEntries(table), ([key, targets]) => [key, [...targets]]));
 
 function normalizePattern(pattern: string): string {
-  return pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  return String.replace(/\/+$/, "")(String.replace(/^\.\//, "")(String.trim(pattern)));
 }
 
 function canonicalPath(path: string): string | undefined {
@@ -122,8 +125,8 @@ function workspaceDirs(root: string): ReadonlyArray<string> {
   const excludes: Array<Bun.Glob> = [];
   for (const raw of patternsOf(readPackageJson(join(root, "package.json"))?.workspaces)) {
     const pattern = normalizePattern(raw);
-    if (pattern.startsWith("!")) {
-      const negated = normalizePattern(pattern.slice(1));
+    if (String.startsWith("!")(pattern)) {
+      const negated = normalizePattern(String.slice(1)(pattern));
       if (negated.length > 0) {
         excludes.push(new Bun.Glob(negated), new Bun.Glob(`${negated}/**`));
       }
@@ -136,33 +139,42 @@ function workspaceDirs(root: string): ReadonlyArray<string> {
   for (const pattern of includes) {
     const glob = new Bun.Glob(`${pattern}/package.json`);
     for (const file of glob.scanSync({ cwd: root, onlyFiles: true, followSymlinks: true })) {
-      const dir = dirname(file.replaceAll("\\", "/"));
+      const dir = dirname(String.replaceAll("\\", "/")(file));
       if (
         dir !== "." &&
-        !dir.split("/").includes("node_modules") &&
-        !excludes.some((exclude) => exclude.match(dir))
+        !String.split(dir, "/").includes("node_modules") &&
+        !Array.some(excludes, (exclude) => exclude.match(dir))
       ) {
         candidates.add(dir);
       }
     }
   }
-  const located = [...candidates].flatMap((dir) => {
+  const located = Array.flatMap([...candidates], (dir) => {
     const canonical = canonicalPath(join(root, dir));
     if (canonical === undefined || canonical === rootCanonical) {
       return [];
     }
-    const direct = relative(rootCanonical, canonical).replaceAll("\\", "/") === dir;
+    const direct = String.replaceAll("\\", "/")(relative(rootCanonical, canonical)) === dir;
     return [{ dir, canonical, direct }];
   });
+  type LocatedWorkspace = {
+    readonly dir: string;
+    readonly canonical: string;
+    readonly direct: boolean;
+  };
   const byCanonical = new Map<string, string>();
-  for (const candidate of located.toSorted(
-    (a, b) => Number(b.direct) - Number(a.direct) || a.dir.localeCompare(b.dir),
-  )) {
+  const locatedOrder = Order.make<LocatedWorkspace>((a, b) =>
+    a.direct !== b.direct ? (a.direct ? -1 : 1) : String.localeCompare(b.dir)(a.dir),
+  );
+  for (const candidate of Array.sort(located, locatedOrder)) {
     if (!byCanonical.has(candidate.canonical)) {
       byCanonical.set(candidate.canonical, candidate.dir);
     }
   }
-  return [...byCanonical.values()].toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    [...byCanonical.values()],
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 function rootPackageDirs(root: string): ReadonlyArray<string> | undefined {
@@ -173,7 +185,7 @@ function rootPackageDirs(root: string): ReadonlyArray<string> | undefined {
 export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspace> {
   const seen = new Set<string>();
   const pathsOf = tsconfigPathsReader(canonicalPath(root) ?? root);
-  return (rootPackageDirs(root) ?? workspaceDirs(root)).flatMap((dir) => {
+  return Array.flatMap(rootPackageDirs(root) ?? workspaceDirs(root), (dir) => {
     const manifest = readPackageJson(join(root, dir, "package.json"));
     const name = manifest?.name;
     if (manifest === undefined || name === undefined || name.length === 0 || seen.has(name)) {
@@ -193,7 +205,7 @@ export function discoverLintWorkspaces(root: string): ReadonlyArray<LintWorkspac
 export function resolvablePackageOptions(
   discovered: ReadonlyArray<LintWorkspace>,
 ): Array<RuleOptionValue> {
-  return discovered.map(({ name, dir, exports, main, imports, paths }) =>
+  return Array.map(discovered, ({ name, dir, exports, main, imports, paths }) =>
     definedFields({
       name,
       dir,

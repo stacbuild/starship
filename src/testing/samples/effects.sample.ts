@@ -6,7 +6,7 @@ class Refused extends Schema.TaggedError<Refused, { readonly brand: unique symbo
   reason: Schema.String,
 }) {}
 
-it.effect("fails with its typed error", () => Effect.fail(new Refused({ reason: "no pulse" })));
+it.effect("fails with its typed error", () => Effect.fail(Refused.make({ reason: "no pulse" })));
 
 it.effect("fails on an expect inside the effect", () =>
   Effect.sync(() => expect({ beats: 1 }).toEqual({ beats: 2 })),

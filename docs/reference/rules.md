@@ -409,17 +409,17 @@ fixed:   the override is gone, so the flag resolves to true from @stacbuild/star
 
 ### `starship/tsconfig-effect-plugin`
 
-With Starship.effect(), the Effect language service fails tsc on its suggestions in every tsconfig, so Effect diagnostics gate the build.
+With Starship.effect(), every tsconfig runs @effect/language-service with all required rules at error severity and exit-code flags enabled, so Effect diagnostics gate the build.
 
 Fixes:
 
-- `[safe]` Extend @stacbuild/starship/effect/tsconfig.json, which sets the plugin.
-- `[care]` Add the @effect/language-service plugin with ignoreEffectSuggestionsInTscExitCode false.
+- `[safe]` Extend @stacbuild/starship/effect/tsconfig.json (or @stacbuild/starship/effect/tsconfig.hybrid.json for ui and tooling packages).
+- `[care]` Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error.
 
 Example:
 
 ```text
-finding: apps/api/tsconfig.json: no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false
+finding: apps/api/tsconfig.json: plugins is unset: @effect/language-service no @effect/language-service plugin is configured
 fixed:   apps/api/tsconfig.json extends "@stacbuild/starship/effect/tsconfig.json"
 ```
 
@@ -1248,14 +1248,14 @@ Schema.TaggedError and Data.TaggedError own the \_tag, so a hand-written one can
 Fixes:
 
 - `[safe]` Delete the \_tag field and let the tagged base class define it.
-- `[safe]` Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the \_tag field.
+- `[safe]` Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X, { readonly brand: unique symbol }>()("X", fields, annotations) {}`, and drop the \_tag field.
 - `[care]` Turn the `extends Error` class into a Schema.TaggedError.
 
 Example:
 
 ```text
 finding: class Missing extends Error { readonly _tag = "Missing" }
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {}
 ```
 
 ### `starship-effect/no-manual-tag-comparison`
@@ -1285,7 +1285,7 @@ Example:
 
 ```text
 finding: Effect.fail({ _tag: "Missing" } as const)
-fixed:   Effect.fail(new Missing())
+fixed:   Effect.fail(Missing.make())
 ```
 
 ### `starship-effect/no-service-constructor-imports`
@@ -1325,14 +1325,14 @@ Schema.Class and Schema.TaggedClass decode into class instances that spread, com
 
 Fixes:
 
-- `[safe]` Declare `class X extends Schema.Opaque<X>()(Schema.Struct({ ... })) {}` with the same fields.
+- `[safe]` Declare `class X extends Schema.Opaque<X, { readonly brand: unique symbol }>()(Schema.Struct({ ... })) {}` with the same fields.
 - `[care]` Wrap a Schema.TaggedStruct in Schema.Opaque for a tagged value, and build values with `X.make(...)` instead of `new X(...)`.
 
 Example:
 
 ```text
-finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Number }) {}
-fixed:   class Pulse extends Schema.Opaque<Pulse>()(Schema.Struct({ at: Schema.Number })) {}
+finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}
+fixed:   class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}
 ```
 
 ### `starship-effect/no-effect-run`
@@ -1399,8 +1399,8 @@ Fixes:
 Example:
 
 ```text
-finding: class Invoices extends Context.Service<Invoices, { total: ... }>()("acme/Invoices") { static readonly layer = Layer.effect(Invoices, make) }
-fixed:   class Invoices extends Context.Service<Invoices>()("acme/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }
+finding: class Invoices extends Context.Service<Invoices, { total: ... }>()("@acme/billing/Invoices") { static readonly layer = Layer.effect(Invoices, make) }
+fixed:   class Invoices extends Context.Service<Invoices>()("@acme/billing/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }
 ```
 
 ### `starship-effect/one-http-api-group`
@@ -1431,8 +1431,8 @@ Fixes:
 Example:
 
 ```text
-finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
+finding: class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {}
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
 ```
 
 ### `starship-effect/no-raw-crypto`
@@ -1496,8 +1496,8 @@ Fixes:
 Example:
 
 ```text
-finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
+finding: class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
 ```
 
 ## `@stacbuild/starship/oracle`

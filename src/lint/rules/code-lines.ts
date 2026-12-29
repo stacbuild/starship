@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { AstComment } from "./ast.ts";
 
 const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/;
@@ -9,17 +10,17 @@ function blankComment(lines: Array<string>, comment: AstComment): void {
     const from = line === start.line ? start.column : 0;
     const to = line === end.line ? end.column : text.length;
     lines[line - 1] =
-      `${text.slice(0, from)}${" ".repeat(Math.max(0, to - from))}${text.slice(to)}`;
+      `${String.slice(0, from)(text)}${String.repeat(Math.max(0, to - from))(" ")}${String.slice(to)(text)}`;
   }
 }
 
-export function codeLineNumbers(
-  text: string,
-  comments: ReadonlyArray<AstComment>,
-): ReadonlyArray<number> {
-  const lines = text.split(LINE_BREAK);
+export const codeLineNumbers: {
+  (comments: ReadonlyArray<AstComment>): (text: string) => ReadonlyArray<number>;
+  (text: string, comments: ReadonlyArray<AstComment>): ReadonlyArray<number>;
+} = Function.dual(2, (text: string, comments: ReadonlyArray<AstComment>): ReadonlyArray<number> => {
+  const lines = String.split(text, LINE_BREAK);
   for (const comment of comments) {
     blankComment(lines, comment);
   }
-  return lines.flatMap((line, index) => (line.trim() === "" ? [] : [index + 1]));
-}
+  return Array.flatMap(lines, (line, index) => (String.trim(line) === "" ? [] : [index + 1]));
+});

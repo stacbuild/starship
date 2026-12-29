@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Array, Option, Order, Result, String } from "effect";
 import { parseCheckArgs } from "./check-args.ts";
 import type { Files } from "./check-repo.testkit.ts";
 import {
@@ -21,15 +21,18 @@ afterEach(removeRepos);
 
 const KIT_ANY = "export const grow = (value: any): number => value;\n";
 
-const APP_ERRORS = [
-  'import { size } from "@acme/kit";',
-  "",
-  "export const wide: string = size;",
-  "export const loose = (value: any): number => value;",
-  "export const looser = (value: any): number => value;",
-  "debugger;",
-  "",
-].join("\n");
+const APP_ERRORS = Array.join(
+  [
+    'import { size } from "@acme/kit";',
+    "",
+    "export const wide: string = size;",
+    "export const loose = (value: any): number => value;",
+    "export const looser = (value: any): number => value;",
+    "debugger;",
+    "",
+  ],
+  "\n",
+);
 
 const BROKEN = {
   "packages/kit/src/index.ts": 'export { grow } from "./grow.ts";\nexport const size = 1;\n',
@@ -58,29 +61,36 @@ async function lint(cwd: string, ...args: ReadonlyArray<string>): Promise<Run> {
 }
 
 function counts(stdout: string, header: RegExp): ReadonlyMap<string, number> {
-  const lines = stdout.split("\n");
-  const start = lines.findIndex((line) => header.test(line));
+  const lines = String.split(stdout, "\n");
+  const start = Option.getOrElse(
+    Array.findFirstIndex(lines, (line) => header.test(line)),
+    () => -1,
+  );
   expect(start).toBeGreaterThanOrEqual(0);
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => !line.startsWith("  "));
+  const end = Option.getOrElse(
+    Array.findFirstIndex(rest, (line) => !String.startsWith("  ")(line)),
+    () => -1,
+  );
   return new Map(
-    rest.slice(0, end === -1 ? rest.length : end).map((line) => {
-      const [count = "", name = ""] = line.trim().split(/\s+/);
+    Array.map(rest.slice(0, end === -1 ? rest.length : end), (line) => {
+      const [count = "", name = ""] = String.split(String.trim(line), /\s+/);
       return [name, Number(count)];
     }),
   );
 }
 
 const sum = (values: ReadonlyMap<string, number>): number =>
-  [...values.values()].reduce((total, value) => total + value, 0);
+  Array.reduce([...values.values()], 0, (total, value) => total + value);
 
 const errorLines = (stdout: string): number =>
-  stdout.split("\n").filter((line) => /^\S+:\d+:\d+: error /.test(line)).length;
+  Array.filter(String.split(stdout, "\n"), (line) => /^\S+:\d+:\d+: error /.test(line)).length;
 
-const verdict = (text: string): string | undefined => text.trimEnd().split("\n").at(-1);
+const verdict = (text: string): string | undefined =>
+  String.split(String.trimEnd(text), "\n").at(-1);
 
 const headers = (text: string): ReadonlyArray<string> =>
-  text.split("\n").filter((line) => /^[✗-] \w+: \d+ new, \d+ inherited$/.test(line));
+  Array.filter(String.split(text, "\n"), (line) => /^[✗-] \w+: \d+ new, \d+ inherited$/.test(line));
 
 describe("starship check --summary", () => {
   test("counts each rule and workspace with sample places, and keeps the exit code of a plain check", async () => {
@@ -132,16 +142,19 @@ describe("starship check --summary", () => {
     const passed = await check(root, "--summary", "--only=setup,dag,typecheck,format,lint");
     expect(passed).toEqual({
       exitCode: 0,
-      stdout: [
-        "✓ setup: valid",
-        "✓ dag: 2 workspace(s), 1 production edge(s), acyclic",
-        "✓ typecheck: no findings",
-        "✓ format: no findings",
-        "✓ lint: no findings",
-        "",
-        "✓ check: passed",
-        "",
-      ].join("\n"),
+      stdout: Array.join(
+        [
+          "✓ setup: valid",
+          "✓ dag: 2 workspace(s), 1 production edge(s), acyclic",
+          "✓ typecheck: no findings",
+          "✓ format: no findings",
+          "✓ lint: no findings",
+          "",
+          "✓ check: passed",
+          "",
+        ],
+        "\n",
+      ),
       stderr: "",
     });
   }, 60_000);
@@ -185,7 +198,7 @@ describe("starship check --summary", () => {
     expect(refused.exitCode).toBe(1);
     expect(refused.stderr).toContain("runCli cannot run --summary; call runCheckCommand");
     expect(Result.getOrThrow(parseCheckArgs([])).summary).toBe(false);
-    expect(Result.getOrThrow(parseCheckArgs(["--fast", "--summary"]))).toMatchObject({
+    expect(parseCheckArgs(["--fast", "--summary"]).pipe(Result.getOrThrow)).toMatchObject({
       fast: true,
       summary: true,
     });
@@ -221,7 +234,7 @@ describe("starship check --summary --since", () => {
     expect(stdout).toContain(" 1 new, 1 inherited  outside every workspace\n");
     expect(stdout).not.toContain("[new]");
     expect(stdout).not.toContain("[inherited]");
-    expect(git(root, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(String.split(git(root, "worktree", "list"), "\n")).toHaveLength(1);
   }, 60_000);
 
   test("exits 0 when every finding is inherited, and passes without a table when there is none", async () => {
@@ -259,7 +272,12 @@ describe("starship lint --summary", () => {
     );
     const rules = counts(summary.stdout, /^✗ starship lint: /);
     expect(sum(rules)).toBe(total);
-    expect([...rules.values()]).toEqual([...rules.values()].toSorted((a, b) => b - a));
+    expect([...rules.values()]).toEqual(
+      Array.sort(
+        [...rules.values()],
+        Order.make<number>((a, b) => (a === b ? 0 : a > b ? -1 : 1)),
+      ),
+    );
     expect(sum(counts(summary.stdout, /^Workspaces with findings: 2 of 2$/))).toBe(total);
     expect(summary.stdout).not.toContain("Unexpected");
 
@@ -306,12 +324,12 @@ describe("starship lint --summary", () => {
 
 describe("the workspace table", () => {
   test("shows the 20 workspaces with the most findings and adds up the rest", () => {
-    const workspaces = Array.from({ length: 30 }, (_, at) => ({
+    const workspaces = globalThis.Array.from({ length: 30 }, (_, at) => ({
       name: `@acme/p${at}`,
       dir: `packages/p${at}`,
     }));
-    const findings = workspaces.slice(0, 25).flatMap(({ dir }, at) =>
-      Array.from({ length: at + 1 }, (_, line): SinceFinding => ({
+    const findings = Array.flatMap(workspaces.slice(0, 25), ({ dir }, at) =>
+      globalThis.Array.from({ length: at + 1 }, (_, line): SinceFinding => ({
         step: "lint",
         rule: ANY_RULE,
         group: dir,

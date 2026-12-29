@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 import type { RuleEntry } from "../oxlint-types.ts";
 import type { LintLayer } from "./layer.ts";
 import {
@@ -32,17 +33,22 @@ export function bugsLayer(options: BugsLayerOptions): LintLayer {
   return {
     rules: {
       ...upstream,
-      ...Object.fromEntries(
-        own.filter(([name]) => options.typeAware || !TYPE_AWARE_BUG_RULES.has(name)),
+      ...Record.fromEntries(
+        Array.filter(own, ([name]) => options.typeAware || !TYPE_AWARE_BUG_RULES.has(name)),
       ),
-      ...Object.fromEntries(REACT_HOOK_RULES.map((name): [string, RuleEntry] => [name, "off"])),
+      ...Record.fromEntries(
+        Array.map(REACT_HOOK_RULES, (name): [string, RuleEntry] => [name, "off"]),
+      ),
     },
     overrides: [
       ...pickOverrides(names),
       {
         files: [...new Set([...DEFAULT_REACT_HOOK_FILES, ...options.reactHookFiles])],
-        rules: Object.fromEntries(
-          REACT_HOOK_RULES.map((name): [string, RuleEntry] => [name, upstream[name] ?? "error"]),
+        rules: Record.fromEntries(
+          Array.map(REACT_HOOK_RULES, (name): [string, RuleEntry] => [
+            name,
+            upstream[name] ?? "error",
+          ]),
         ),
       },
     ],

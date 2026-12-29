@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { StarshipConfigInput } from "../core/index.ts";
 import {
@@ -30,7 +31,11 @@ const BASE_TSCONFIG = lines(
 );
 
 const withPaths = (paths: Readonly<Record<string, ReadonlyArray<string>>>): string =>
-  JSON.stringify({ compilerOptions: { paths } });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      compilerOptions: { paths },
+    }),
+  );
 
 const reexport = (specifier: string): string => `export * from "${specifier}";\n`;
 
@@ -87,7 +92,11 @@ const aliasProject = (
     "packages/db/package.json": pkg("@example/db", { exports: { ".": "./src/index.ts" } }),
     "packages/db/src/index.ts": "export const db = 1;\n",
     "apps/api/package.json": pkg("@example/api"),
-    "apps/api/tsconfig.json": JSON.stringify({ extends: "../../tsconfig.base" }),
+    "apps/api/tsconfig.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        extends: "../../tsconfig.base",
+      }),
+    ),
     ...files,
   },
 });
@@ -95,8 +104,8 @@ const aliasProject = (
 const pathsIn = (
   files: Readonly<Record<string, string>>,
 ): Readonly<Record<string, ReturnType<typeof discoverLintWorkspaces>[number]["paths"]>> =>
-  Object.fromEntries(
-    discoverLintWorkspaces(scratchProject(files)).map(({ name, paths }) => [name, paths]),
+  Record.fromEntries(
+    Array.map(discoverLintWorkspaces(scratchProject(files)), ({ name, paths }) => [name, paths]),
   );
 
 describe("tsconfig paths of a workspace", () => {
@@ -105,24 +114,40 @@ describe("tsconfig paths of a workspace", () => {
       pathsIn({
         "package.json": ROOT("libs/*"),
         "base/tsconfig.json": withPaths({ "@base/*": ["../shared/*"] }),
-        "base/root.json": JSON.stringify({ compilerOptions: { baseUrl: ".." } }),
+        "base/root.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            compilerOptions: { baseUrl: ".." },
+          }),
+        ),
         "node_modules/@example/presets/package.json": pkg("@example/presets"),
         "node_modules/@example/presets/app.json": withPaths({ "@/*": ["${configDir}/src/*"] }),
         "libs/own/package.json": pkg("own"),
         "libs/own/tsconfig.json": `{ /* own */ "compilerOptions": { "paths": { "@/*": ["./src/*",], }, }, }`,
         "libs/inherited/package.json": pkg("inherited"),
-        "libs/inherited/tsconfig.json": JSON.stringify({ extends: "../../base/tsconfig" }),
+        "libs/inherited/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            extends: "../../base/tsconfig",
+          }),
+        ),
         "libs/based/package.json": pkg("based"),
-        "libs/based/tsconfig.json": JSON.stringify({
-          extends: ["../../base/tsconfig.json", "../../base/root.json"],
-        }),
+        "libs/based/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            extends: ["../../base/tsconfig.json", "../../base/root.json"],
+          }),
+        ),
         "libs/override/package.json": pkg("override"),
-        "libs/override/tsconfig.json": JSON.stringify({
-          extends: "../../base/tsconfig.json",
-          compilerOptions: { baseUrl: "./src", paths: { "~/*": ["*"] } },
-        }),
+        "libs/override/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            extends: "../../base/tsconfig.json",
+            compilerOptions: { baseUrl: "./src", paths: { "~/*": ["*"] } },
+          }),
+        ),
         "libs/preset/package.json": pkg("preset"),
-        "libs/preset/tsconfig.json": JSON.stringify({ extends: "@example/presets/app" }),
+        "libs/preset/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            extends: "@example/presets/app",
+          }),
+        ),
       }),
     ).toEqual({
       own: { base: "libs/own", mappings: { "@/*": ["./src/*"] } },
@@ -143,22 +168,24 @@ describe("tsconfig paths of a workspace", () => {
       "libs/broken/package.json": pkg("broken"),
       "libs/broken/tsconfig.json": "{ nope",
       "libs/cycle/package.json": pkg("cycle"),
-      "libs/cycle/tsconfig.json": JSON.stringify({
-        extends: ["./tsconfig.json", "./gone.json", "not-installed/tsconfig.json"],
-        compilerOptions: { paths: { "@/*": ["./*"] } },
-      }),
+      "libs/cycle/tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          extends: ["./tsconfig.json", "./gone.json", "not-installed/tsconfig.json"],
+          compilerOptions: { paths: { "@/*": ["./*"] } },
+        }),
+      ),
       "libs/none/package.json": pkg("none"),
       "libs/none/tsconfig.json": TSCONFIG,
       "libs/reset/package.json": pkg("reset"),
-      "libs/reset/tsconfig.json": JSON.stringify({
-        extends: "../cycle/tsconfig.json",
-        compilerOptions: { paths: {} },
-      }),
+      "libs/reset/tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          extends: "../cycle/tsconfig.json",
+          compilerOptions: { paths: {} },
+        }),
+      ),
     });
     const discovered = discoverLintWorkspaces(root);
-    expect(
-      discovered.flatMap((workspace) => (Object.hasOwn(workspace, "paths") ? [workspace] : [])),
-    ).toEqual([
+    expect(Array.filter(discovered, (workspace) => workspace.paths !== undefined)).toEqual([
       {
         name: "cycle",
         dir: "libs/cycle",

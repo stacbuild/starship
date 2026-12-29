@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,20 +68,23 @@ test("rejects a timer without a function at once, as Bun does, and not in a late
   const sample = join(dir, "invalid-callback.sample.js");
   writeFileSync(
     sample,
-    [
-      'import { expect, test } from "bun:test";',
-      'test("refuses setTimeout without a function", () => {',
-      '  expect(() => setTimeout("not a function", 1)).toThrow("setTimeout expects a function");',
-      "});",
-      'test("refuses setInterval without a function", () => {',
-      '  expect(() => setInterval(42, 1)).toThrow("setInterval expects a function");',
-      "});",
-      'test("runs after them untouched", async () => {',
-      "  await Bun.sleep(5);",
-      "  expect(true).toBe(true);",
-      "});",
-      "",
-    ].join("\n"),
+    Array.join(
+      [
+        'import { expect, test } from "bun:test";',
+        'test("refuses setTimeout without a function", () => {',
+        '  expect(() => setTimeout("not a function", 1)).toThrow("setTimeout expects a function");',
+        "});",
+        'test("refuses setInterval without a function", () => {',
+        '  expect(() => setInterval(42, 1)).toThrow("setInterval expects a function");',
+        "});",
+        'test("runs after them untouched", async () => {',
+        "  await Bun.sleep(5);",
+        "  expect(true).toBe(true);",
+        "});",
+        "",
+      ],
+      "\n",
+    ),
   );
   const run = await runSample(sample);
   expect(run.failed).toEqual([]);

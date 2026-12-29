@@ -26,7 +26,7 @@ import type { OracleIo, StrictOwnership } from "../oracle/runner.ts";
 import { ORACLE_USAGE, oracleDocsDir, parseOracleArgs, runOracle } from "../oracle/runner.ts";
 import { DEFAULT_PAPERCUTS_FILE, papercutsJsonSchema } from "../papercut/index.ts";
 import { DEFAULT_SUNSETS_FILE, sunsetsJsonSchema } from "../sunset/index.ts";
-import { Result } from "effect";
+import { Array, Function, Option, Record, Result, Schema, String } from "effect";
 import { resolveCommit } from "./baseline.ts";
 import type { CheckStep } from "./check.ts";
 import {
@@ -90,7 +90,7 @@ const ROOT_MARKERS: ReadonlyArray<string> = [
 export function findRepoRoot(startDir: string): string {
   let current = resolve(startDir);
   while (true) {
-    if (ROOT_MARKERS.some((marker) => existsSync(join(current, marker)))) {
+    if (Array.some(ROOT_MARKERS, (marker) => existsSync(join(current, marker)))) {
       return current;
     }
     const parent = dirname(current);
@@ -120,7 +120,7 @@ export function runOracleLock(root: string): CliResult {
     return {
       exitCode: 1,
       stdout: "",
-      stderr: `${["✗ starship oracle lock: cannot read the oracle laws", ...written.failure.map((problem) => `  ${problem}`)].join("\n")}\n`,
+      stderr: `${Array.join(["✗ starship oracle lock: cannot read the oracle laws", ...Array.map(written.failure, (problem) => `  ${problem}`)], "\n")}\n`,
     };
   }
   return {
@@ -136,66 +136,74 @@ export type RuleSource = {
 };
 
 function customRules(config: StarshipConfig | undefined): ReadonlyArray<CustomRule> {
-  return (config?.packs ?? []).flatMap((pack) => (pack.pack === "rules" ? pack.rules : []));
+  return Array.flatMap(config?.packs ?? [], (pack) => (pack.pack === "rules" ? pack.rules : []));
 }
 
 export function ruleSources(config: StarshipConfig | undefined): ReadonlyArray<RuleSource> {
   return [
-    { title: "@stacbuild/starship/core", rules: Object.values(CORE_RULE_META) },
-    { title: "@stacbuild/starship/dag", rules: Object.values(DAG_RULE_META) },
-    { title: "@stacbuild/starship/context", rules: Object.values(PROSE_RULE_META) },
-    { title: "@stacbuild/starship/deadcode", rules: Object.values(DEADCODE_RULE_META) },
-    { title: "@stacbuild/starship/lint", rules: Object.values(LINT_RULE_META) },
-    { title: "@stacbuild/starship/effect", rules: Object.values(EFFECT_RULE_META) },
-    { title: "@stacbuild/starship/oracle", rules: Object.values(ORACLE_RULE_META) },
+    { title: "@stacbuild/starship/core", rules: Record.values(CORE_RULE_META) },
+    { title: "@stacbuild/starship/dag", rules: Record.values(DAG_RULE_META) },
+    { title: "@stacbuild/starship/context", rules: Record.values(PROSE_RULE_META) },
+    { title: "@stacbuild/starship/deadcode", rules: Record.values(DEADCODE_RULE_META) },
+    { title: "@stacbuild/starship/lint", rules: Record.values(LINT_RULE_META) },
+    { title: "@stacbuild/starship/effect", rules: Record.values(EFFECT_RULE_META) },
+    { title: "@stacbuild/starship/oracle", rules: Record.values(ORACLE_RULE_META) },
     {
       title: "@stacbuild/starship/cli",
       rules: [
-        ...Object.values(SETUP_RULE_META),
-        ...Object.values(E2E_RULE_META),
-        ...Object.values(TYPECHECK_RULE_META),
-        ...Object.values(FORMAT_RULE_META),
+        ...Record.values(SETUP_RULE_META),
+        ...Record.values(E2E_RULE_META),
+        ...Record.values(TYPECHECK_RULE_META),
+        ...Record.values(FORMAT_RULE_META),
       ],
     },
-    { title: "starship.config.ts", rules: customRules(config).map(customRuleMeta) },
+    { title: "starship.config.ts", rules: Array.map(customRules(config), customRuleMeta) },
   ];
 }
 
-export function runExplain(root: string, ruleId?: string): CliResult {
-  const config = loadStarshipConfig(root);
-  const sources = ruleSources(Result.getOrUndefined(config));
-  const warning = Result.isFailure(config)
-    ? `! ${config.failure} Custom rules are not listed.\n`
-    : "";
-  if (ruleId === undefined) {
-    const lines = sources.flatMap((source) =>
-      source.rules.length === 0
-        ? []
-        : [`${source.title}:`, ...source.rules.map((meta) => `  ${meta.id}`)],
+export const runExplain: {
+  (root: string, ruleId?: string): CliResult;
+  (ruleId?: string): (root: string) => CliResult;
+} = Function.dual(
+  (args) => args.length >= 1,
+  (root: string, ruleId?: string): CliResult => {
+    const config = loadStarshipConfig(root);
+    const sources = config.pipe(Result.getOrUndefined, ruleSources);
+    const warning = Result.isFailure(config)
+      ? `! ${config.failure} Custom rules are not listed.\n`
+      : "";
+    if (ruleId === undefined) {
+      const lines = Array.flatMap(sources, (source) =>
+        source.rules.length === 0
+          ? []
+          : [`${source.title}:`, ...Array.map(source.rules, (meta) => `  ${meta.id}`)],
+      );
+      return {
+        exitCode: 0,
+        stdout: `${Array.join(lines, "\n")}\n\nRun \`starship explain <rule-id>\` for why a rule exists and how to fix a finding.\n`,
+        stderr: warning,
+      };
+    }
+    const rules = Array.flatMap(sources, (source) => source.rules);
+    const meta = Option.getOrUndefined(
+      Array.findFirst(rules, (candidate) => candidate.id === ruleId),
     );
-    return {
-      exitCode: 0,
-      stdout: `${lines.join("\n")}\n\nRun \`starship explain <rule-id>\` for why a rule exists and how to fix a finding.\n`,
-      stderr: warning,
-    };
-  }
-  const rules = sources.flatMap((source) => source.rules);
-  const meta = rules.find((candidate) => candidate.id === ruleId);
-  return meta === undefined
-    ? {
-        exitCode: 1,
-        stdout: "",
-        stderr: `${warning}Unknown rule: ${ruleId}.${didYouMean(ruleId, rules)} Run \`starship explain\` to list every rule.\n`,
-      }
-    : { exitCode: 0, stdout: `${formatRuleExplanation(meta)}\n`, stderr: warning };
-}
+    return meta === undefined
+      ? {
+          exitCode: 1,
+          stdout: "",
+          stderr: `${warning}Unknown rule: ${ruleId}.${didYouMean(ruleId, rules)} Run \`starship explain\` to list every rule.\n`,
+        }
+      : { exitCode: 0, stdout: `${formatRuleExplanation(meta)}\n`, stderr: warning };
+  },
+);
 
 export function runSchemas(options: { readonly check?: boolean } = {}): CliResult {
   const lines: Array<string> = [];
   let drift = 0;
 
   for (const target of SCHEMA_TARGETS) {
-    const rendered = `${JSON.stringify(target.build(), null, 2)}\n`;
+    const rendered = `${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(target.build()))}\n`;
     if (options.check === true) {
       const existing = existsSync(target.path) ? readFileSync(target.path, "utf8") : undefined;
       if (existing === rendered) {
@@ -213,12 +221,15 @@ export function runSchemas(options: { readonly check?: boolean } = {}): CliResul
 
   return {
     exitCode: drift === 0 ? 0 : 1,
-    stdout: `${lines.join("\n")}\n`,
+    stdout: `${Array.join(lines, "\n")}\n`,
     stderr: "",
   };
 }
 
-export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<number> {
+export const runLint: {
+  (cwd: string): (args: ReadonlyArray<string>) => Promise<number>;
+  (args: ReadonlyArray<string>, cwd: string): Promise<number>;
+} = Function.dual(2, (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   if (wantsHelp(args)) {
     process.stdout.write(`${COMMAND_USAGE.lint}\n`);
     return Promise.resolve(0);
@@ -252,7 +263,7 @@ export function runLint(args: ReadonlyArray<string>, cwd: string): Promise<numbe
     return Promise.resolve(2);
   }
   return runStarshipLint(args, cwd, process.execPath, generated.success);
-}
+});
 
 type OracleSettings = {
   readonly strictPackages: ReadonlyMap<string, StrictOwnership>;
@@ -270,7 +281,7 @@ function oracleSettings(root: string): Result.Result<OracleSettings, string> {
   const config = loaded.success;
   const policy = compilePolicy(
     config,
-    discoverWorkspaces(root).workspaces.map(({ name, dir }) => ({ name, dir })),
+    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
   );
   return Result.map(strictPackagesOf(root, config, policy), (strictPackages) => ({
     strictPackages,
@@ -293,40 +304,55 @@ export const processIo: OracleIo = {
   },
 };
 
-export async function runOracleCommand(
-  args: ReadonlyArray<string>,
-  cwd: string,
-  io: OracleIo = processIo,
-  env: Readonly<Record<string, string | undefined>> = {},
-): Promise<number> {
-  const parsed = parseOracleArgs(args);
-  if (parsed.kind === "help") {
-    io.stdout(`${ORACLE_USAGE}\n`);
-    return 0;
-  }
-  if (parsed.kind === "docs") {
-    io.stdout(`${oracleDocsDir()}\n`);
-    return 0;
-  }
-  if (parsed.kind === "invalid") {
-    io.stderr(`${parsed.error}\n\n${ORACLE_USAGE}\n`);
-    return 1;
-  }
-  const root = findRepoRoot(cwd);
-  const settings = oracleSettings(root);
-  if (Result.isFailure(settings)) {
-    io.stderr(`starship oracle: ${settings.failure}\n`);
-    return 2;
-  }
-  const result = await runOracle({
-    ...parsed.options,
-    cwd,
-    io,
-    env,
-    ...settings.success,
-  });
-  return result.exitCode;
-}
+export const runOracleCommand: {
+  (
+    cwd: string,
+    io?: OracleIo,
+    env?: Readonly<Record<string, string | undefined>>,
+  ): (args: ReadonlyArray<string>) => Promise<number>;
+  (
+    args: ReadonlyArray<string>,
+    cwd: string,
+    io?: OracleIo,
+    env?: Readonly<Record<string, string | undefined>>,
+  ): Promise<number>;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  async (
+    args: ReadonlyArray<string>,
+    cwd: string,
+    io: OracleIo = processIo,
+    env: Readonly<Record<string, string | undefined>> = {},
+  ): Promise<number> => {
+    const parsed = parseOracleArgs(args);
+    if (parsed.kind === "help") {
+      io.stdout(`${ORACLE_USAGE}\n`);
+      return 0;
+    }
+    if (parsed.kind === "docs") {
+      io.stdout(`${oracleDocsDir()}\n`);
+      return 0;
+    }
+    if (parsed.kind === "invalid") {
+      io.stderr(`${parsed.error}\n\n${ORACLE_USAGE}\n`);
+      return 1;
+    }
+    const root = findRepoRoot(cwd);
+    const settings = oracleSettings(root);
+    if (Result.isFailure(settings)) {
+      io.stderr(`starship oracle: ${settings.failure}\n`);
+      return 2;
+    }
+    const result = await runOracle({
+      ...parsed.options,
+      cwd,
+      io,
+      env,
+      ...settings.success,
+    });
+    return result.exitCode;
+  },
+);
 
 export type CheckCommandDeps = {
   readonly io?: OracleIo;
@@ -340,156 +366,170 @@ export type CheckCommandDeps = {
   readonly today?: string;
 };
 
-export async function runCheckCommand(
-  args: ReadonlyArray<string>,
-  cwd: string,
-  deps: CheckCommandDeps = {},
-): Promise<number> {
-  const io = deps.io ?? processIo;
-  const parsed = parseCheckArgs(args);
-  if (Result.isFailure(parsed)) {
-    io.stderr(`${parsed.failure}\n\n${COMMAND_USAGE.check}\n`);
-    return 1;
-  }
-  if (parsed.success.help) {
-    io.stdout(`${COMMAND_USAGE.check}\n`);
-    return 0;
-  }
-  const { fast, only, skipCommands, keepGoing, since, summary, warnDue: warnFlag } = parsed.success;
-  const warnDue = shouldWarnDue(warnFlag);
-  const root = findRepoRoot(cwd);
-  const commit = since === undefined ? undefined : resolveCommit(root, since);
-  if (commit !== undefined && Result.isFailure(commit)) {
-    io.stderr(`starship check: ${commit.failure}\n`);
-    return 2;
-  }
-
-  const selected: ReadonlyArray<CheckStep> =
-    only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
-  const explicitSetup = only !== undefined && only.includes("setup");
-  const wantsBunTools = ["typecheck", "format", "lint"].some((step) =>
-    selected.some((candidate) => candidate === step),
-  );
-
-  const options = {
-    today: deps.today ?? todayIsoDate(),
-    runCommands: !skipCommands,
-    warnDue,
-    steps: selected,
-    explicitOnly: only,
-    allowAsyncSteps: true,
-    checkLint: wantsBunTools || explicitSetup,
-    checkSkills: deps.checkSkills,
-    bunVersion: deps.bunVersion,
-  };
-  const fastResult = runFastCheck(root, options);
-  const { config, evaluated } = fastResult;
-  const tools: StepTools = {
-    checkTypes,
-    checkFormat,
-    runLintReport: (dir) => lintReportOf(runLint, dir),
-    runOwnershipReport: (dir) =>
-      oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
-    runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
-  };
-  if (commit !== undefined && config !== undefined && evaluated !== undefined) {
-    const enabled = enabledCheckSteps(config);
-    const rules = new Set(
-      ruleSources(config).flatMap((source) => source.rules.map(({ id }) => id)),
-    );
-    return runCheckSince({
-      root,
-      commit: commit.success,
-      config,
-      evaluated,
-      blocksLint: fastResult.blocksLint,
-      runs: (step) => selected.includes(step) && enabled.has(step),
+export const runCheckCommand: {
+  (cwd: string, deps?: CheckCommandDeps): (args: ReadonlyArray<string>) => Promise<number>;
+  (args: ReadonlyArray<string>, cwd: string, deps?: CheckCommandDeps): Promise<number>;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  async (
+    args: ReadonlyArray<string>,
+    cwd: string,
+    deps: CheckCommandDeps = {},
+  ): Promise<number> => {
+    const io = deps.io ?? processIo;
+    const parsed = parseCheckArgs(args);
+    if (Result.isFailure(parsed)) {
+      io.stderr(`${parsed.failure}\n\n${COMMAND_USAGE.check}\n`);
+      return 1;
+    }
+    if (parsed.success.help) {
+      io.stdout(`${COMMAND_USAGE.check}\n`);
+      return 0;
+    }
+    const {
+      fast,
+      only,
+      skipCommands,
       keepGoing,
-      options,
-      tools,
+      since,
       summary,
-      explains: (rule) => rules.has(rule),
-      io,
-    });
-  }
-  if (summary && fastResult.stderr.length === 0) {
-    return runCheckSummary({
-      root,
-      fast: fastResult,
-      runs: (step, declared) => selected.includes(step) && enabledCheckSteps(declared).has(step),
-      keepGoing,
-      tools,
-      io,
-    });
-  }
-  if (fastResult.stdout.length > 0) {
-    io.stdout(fastResult.stdout);
-  }
-  if (fastResult.stderr.length > 0) {
-    io.stderr(fastResult.stderr);
-  }
-  if (fastResult.blocksAll || fastResult.config === undefined || fastResult.stderr.length > 0) {
-    return fastResult.exitCode;
-  }
-
-  const enabled = enabledCheckSteps(fastResult.config);
-  const runs = (step: CheckStep): boolean => selected.includes(step) && enabled.has(step);
-  const runTypecheckStep = deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io));
-  const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io));
-  const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
-  const runOwnershipStep =
-    deps.runOwnershipStep ?? ((dir) => runOracleCommand(["--ownership-only"], dir, io));
-  const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
-
-  let maxExit = fastResult.exitCode;
-  let streamed = false;
-  const failedSteps = new Set<CheckStep>(fastResult.failedSteps);
-  const record = (step: CheckStep, exitCode: number): void => {
-    streamed = true;
-    maxExit = Math.max(maxExit, exitCode);
-    if (exitCode !== 0) {
-      failedSteps.add(step);
+      warnDue: warnFlag,
+    } = parsed.success;
+    const warnDue = shouldWarnDue(warnFlag);
+    const root = findRepoRoot(cwd);
+    const commit = since === undefined ? undefined : resolveCommit(root, since);
+    if (commit !== undefined && Result.isFailure(commit)) {
+      io.stderr(`starship check: ${commit.failure}\n`);
+      return 2;
     }
-  };
 
-  if (runs("typecheck")) {
-    record("typecheck", await runTypecheckStep(root));
-  }
-  if (runs("format")) {
-    record("format", await runFormatStep(root));
-  }
-  if (runs("lint")) {
-    if (fastResult.blocksLint) {
-      io.stdout("- skipped lint (setup failed)\n");
-    } else {
-      io.stdout("\n$ starship lint\n");
-      record("lint", await runLintStep(root));
-    }
-  }
-  if (runs("ownership")) {
-    if (fastResult.blocksLint) {
-      io.stdout("- skipped ownership (setup failed)\n");
-    } else {
-      io.stdout("\n$ starship oracle --ownership-only\n");
-      record("ownership", await runOwnershipStep(root));
-    }
-  }
-  if (runs("oracle")) {
-    if (failedSteps.size > 0 && !keepGoing) {
-      streamed = true;
-      io.stdout(
-        `- skipped oracle (${[...failedSteps].join(", ")} failed; pass --keep-going to run it anyway)\n`,
+    const selected: ReadonlyArray<CheckStep> =
+      only !== undefined ? only : fast ? FAST_CHECK_STEPS : CHECK_STEPS;
+    const explicitSetup = only !== undefined && only.includes("setup");
+    const wantsBunTools = Array.some(["typecheck", "format", "lint"], (step) =>
+      Array.some(selected, (candidate) => candidate === step),
+    );
+
+    const options = {
+      today: deps.today ?? todayIsoDate(),
+      runCommands: !skipCommands,
+      warnDue,
+      steps: selected,
+      explicitOnly: only,
+      allowAsyncSteps: true,
+      checkLint: wantsBunTools || explicitSetup,
+      checkSkills: deps.checkSkills,
+      bunVersion: deps.bunVersion,
+    };
+    const fastResult = runFastCheck(root, options);
+    const { config, evaluated } = fastResult;
+    const tools: StepTools = {
+      checkTypes,
+      checkFormat,
+      runLintReport: (dir) => lintReportOf(runLint, dir),
+      runOwnershipReport: (dir) =>
+        oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
+      runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
+    };
+    if (commit !== undefined && config !== undefined && evaluated !== undefined) {
+      const enabled = enabledCheckSteps(config);
+      const rules = new Set(
+        Array.flatMap(ruleSources(config), (source) => Array.map(source.rules, ({ id }) => id)),
       );
-    } else {
-      io.stdout("\n$ starship oracle\n");
-      record("oracle", await runOracleStep(root));
+      return runCheckSince({
+        root,
+        commit: commit.success,
+        config,
+        evaluated,
+        blocksLint: fastResult.blocksLint,
+        runs: (step) => selected.includes(step) && enabled.has(step),
+        keepGoing,
+        options,
+        tools,
+        summary,
+        explains: (rule) => rules.has(rule),
+        io,
+      });
     }
-  }
-  if (streamed) {
-    io.stdout(maxExit === 0 ? "\n✓ check: passed\n" : `\n✗ check: failed (exit ${maxExit})\n`);
-  }
-  return maxExit;
-}
+    if (summary && fastResult.stderr.length === 0) {
+      return runCheckSummary({
+        root,
+        fast: fastResult,
+        runs: (step, declared) => selected.includes(step) && enabledCheckSteps(declared).has(step),
+        keepGoing,
+        tools,
+        io,
+      });
+    }
+    if (fastResult.stdout.length > 0) {
+      io.stdout(fastResult.stdout);
+    }
+    if (fastResult.stderr.length > 0) {
+      io.stderr(fastResult.stderr);
+    }
+    if (fastResult.blocksAll || fastResult.config === undefined || fastResult.stderr.length > 0) {
+      return fastResult.exitCode;
+    }
+
+    const enabled = enabledCheckSteps(fastResult.config);
+    const runs = (step: CheckStep): boolean => selected.includes(step) && enabled.has(step);
+    const runTypecheckStep = deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io));
+    const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io));
+    const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
+    const runOwnershipStep =
+      deps.runOwnershipStep ?? ((dir) => runOracleCommand(["--ownership-only"], dir, io));
+    const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
+
+    let maxExit = fastResult.exitCode;
+    let streamed = false;
+    const failedSteps = new Set<CheckStep>(fastResult.failedSteps);
+    const record = (step: CheckStep, exitCode: number): void => {
+      streamed = true;
+      maxExit = Math.max(maxExit, exitCode);
+      if (exitCode !== 0) {
+        failedSteps.add(step);
+      }
+    };
+
+    if (runs("typecheck")) {
+      record("typecheck", await runTypecheckStep(root));
+    }
+    if (runs("format")) {
+      record("format", await runFormatStep(root));
+    }
+    if (runs("lint")) {
+      if (fastResult.blocksLint) {
+        io.stdout("- skipped lint (setup failed)\n");
+      } else {
+        io.stdout("\n$ starship lint\n");
+        record("lint", await runLintStep(root));
+      }
+    }
+    if (runs("ownership")) {
+      if (fastResult.blocksLint) {
+        io.stdout("- skipped ownership (setup failed)\n");
+      } else {
+        io.stdout("\n$ starship oracle --ownership-only\n");
+        record("ownership", await runOwnershipStep(root));
+      }
+    }
+    if (runs("oracle")) {
+      if (failedSteps.size > 0 && !keepGoing) {
+        streamed = true;
+        io.stdout(
+          `- skipped oracle (${Array.join([...failedSteps], ", ")} failed; pass --keep-going to run it anyway)\n`,
+        );
+      } else {
+        io.stdout("\n$ starship oracle\n");
+        record("oracle", await runOracleStep(root));
+      }
+    }
+    if (streamed) {
+      io.stdout(maxExit === 0 ? "\n✓ check: passed\n" : `\n✗ check: failed (exit ${maxExit})\n`);
+    }
+    return maxExit;
+  },
+);
 
 function validateFlags(
   args: ReadonlyArray<string>,
@@ -520,95 +560,101 @@ function usageCommandOf(args: ReadonlyArray<string>): UsageCommand | undefined {
     : undefined;
 }
 
-export function runCli(
-  args: ReadonlyArray<string>,
-  cwd: string,
-  terminal: { readonly color: boolean } = { color: false },
-): CliResult {
-  const command = args[0];
-  if (command === undefined || command === "--help" || command === "-h") {
-    return { exitCode: 0, stdout: `${USAGE}\n`, stderr: "" };
-  }
-  if (command === "--version" || command === "-V") {
-    const bad = validateFlags(args.slice(1), new Set());
-    return bad === undefined
-      ? { exitCode: 0, stdout: `${starshipVersion()}\n`, stderr: "" }
-      : usageError(bad, USAGE);
-  }
-  const usageCommand = usageCommandOf(args);
-  if (usageCommand !== undefined && wantsHelp(args)) {
-    return { exitCode: 0, stdout: `${COMMAND_USAGE[usageCommand]}\n`, stderr: "" };
-  }
-  if (command === "check") {
-    const parsed = parseCheckArgs(args.slice(1));
-    if (Result.isFailure(parsed)) {
-      return usageError(parsed.failure, COMMAND_USAGE.check);
+export const runCli: {
+  (cwd: string, terminal?: { readonly color: boolean }): (args: ReadonlyArray<string>) => CliResult;
+  (args: ReadonlyArray<string>, cwd: string, terminal?: { readonly color: boolean }): CliResult;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  (
+    args: ReadonlyArray<string>,
+    cwd: string,
+    terminal: { readonly color: boolean } = { color: false },
+  ): CliResult => {
+    const command = args[0];
+    if (command === undefined || command === "--help" || command === "-h") {
+      return { exitCode: 0, stdout: `${USAGE}\n`, stderr: "" };
     }
-    if (parsed.success.help) {
-      return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
+    if (command === "--version" || command === "-V") {
+      const bad = validateFlags(args.slice(1), new Set());
+      return bad === undefined
+        ? { exitCode: 0, stdout: `${starshipVersion()}\n`, stderr: "" }
+        : usageError(bad, USAGE);
     }
-    const { only, since, skipCommands, summary, warnDue: warnFlag } = parsed.success;
-    if (since !== undefined || summary) {
-      const flag = summary ? "--summary" : "--since";
-      return usageError(`runCli cannot run ${flag}; call runCheckCommand`, COMMAND_USAGE.check);
+    const usageCommand = usageCommandOf(args);
+    if (usageCommand !== undefined && wantsHelp(args)) {
+      return { exitCode: 0, stdout: `${COMMAND_USAGE[usageCommand]}\n`, stderr: "" };
     }
-    return runCheck(findRepoRoot(cwd), {
-      runCommands: !skipCommands,
-      warnDue: shouldWarnDue(warnFlag),
-      steps: only ?? SYNC_CHECK_STEPS,
-      explicitOnly: only,
-    });
-  }
-  if (command === "dag") {
-    const rest = args.slice(1);
-    const bad = validateFlags(rest, new Set(["--json", "--mermaid"]));
-    if (bad !== undefined || rest.length > 1) {
-      return usageError(bad ?? "Pass at most one of --json or --mermaid", COMMAND_USAGE.dag);
+    if (command === "check") {
+      const parsed = parseCheckArgs(args.slice(1));
+      if (Result.isFailure(parsed)) {
+        return usageError(parsed.failure, COMMAND_USAGE.check);
+      }
+      if (parsed.success.help) {
+        return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
+      }
+      const { only, since, skipCommands, summary, warnDue: warnFlag } = parsed.success;
+      if (since !== undefined || summary) {
+        const flag = summary ? "--summary" : "--since";
+        return usageError(`runCli cannot run ${flag}; call runCheckCommand`, COMMAND_USAGE.check);
+      }
+      return runCheck(findRepoRoot(cwd), {
+        runCommands: !skipCommands,
+        warnDue: shouldWarnDue(warnFlag),
+        steps: only ?? SYNC_CHECK_STEPS,
+        explicitOnly: only,
+      });
     }
-    const format: DagFormat =
-      rest[0] === "--json" ? "json" : rest[0] === "--mermaid" ? "mermaid" : "text";
-    return runDag(findRepoRoot(cwd), format);
-  }
-  if (command === "explain") {
-    const rest = args.slice(1);
-    if (rest.length > 1 || rest.some((arg) => arg.startsWith("-"))) {
-      return usageError("Pass at most one rule id", COMMAND_USAGE.explain);
+    if (command === "dag") {
+      const rest = args.slice(1);
+      const bad = validateFlags(rest, new Set(["--json", "--mermaid"]));
+      if (bad !== undefined || rest.length > 1) {
+        return usageError(bad ?? "Pass at most one of --json or --mermaid", COMMAND_USAGE.dag);
+      }
+      const format: DagFormat =
+        rest[0] === "--json" ? "json" : rest[0] === "--mermaid" ? "mermaid" : "text";
+      return runDag(findRepoRoot(cwd), format);
     }
-    return runExplain(findRepoRoot(cwd), rest[0]);
-  }
-  if (command === "laws") {
-    return runLaws(args.slice(1), findRepoRoot(cwd), { cwd, color: terminal.color });
-  }
-  if (command === "schemas") {
-    const rest = args.slice(1);
-    const bad = validateFlags(rest, new Set(["--check"]));
-    if (bad !== undefined) {
-      return usageError(bad, COMMAND_USAGE.schemas);
+    if (command === "explain") {
+      const rest = args.slice(1);
+      if (rest.length > 1 || Array.some(rest, (arg) => String.startsWith("-")(arg))) {
+        return usageError("Pass at most one rule id", COMMAND_USAGE.explain);
+      }
+      return runExplain(findRepoRoot(cwd), rest[0]);
     }
-    return runSchemas({ check: rest.includes("--check") });
-  }
-  if (command === "papercut" && args[1] === "triage") {
-    const rest = args.slice(2);
-    const bad = validateFlags(rest, new Set());
-    if (bad !== undefined) {
-      return usageError(bad, COMMAND_USAGE["papercut triage"]);
+    if (command === "laws") {
+      return runLaws(args.slice(1), findRepoRoot(cwd), { cwd, color: terminal.color });
     }
-    return runPapercutTriage(findRepoRoot(cwd));
-  }
-  if (command === "oracle" && args[1] === "lock") {
-    const bad = validateFlags(args.slice(2), new Set());
-    if (bad !== undefined) {
-      return usageError(bad, COMMAND_USAGE["oracle lock"]);
+    if (command === "schemas") {
+      const rest = args.slice(1);
+      const bad = validateFlags(rest, new Set(["--check"]));
+      if (bad !== undefined) {
+        return usageError(bad, COMMAND_USAGE.schemas);
+      }
+      return runSchemas({ check: rest.includes("--check") });
     }
-    return runOracleLock(findRepoRoot(cwd));
-  }
-  if (command === "init") {
-    const rest = args.slice(1);
-    const bad = validateFlags(rest, new Set(["--force"]));
-    if (bad !== undefined) {
-      return usageError(bad, COMMAND_USAGE.init);
+    if (command === "papercut" && args[1] === "triage") {
+      const rest = args.slice(2);
+      const bad = validateFlags(rest, new Set());
+      if (bad !== undefined) {
+        return usageError(bad, COMMAND_USAGE["papercut triage"]);
+      }
+      return runPapercutTriage(findRepoRoot(cwd));
     }
-    return runInit(cwd, { force: rest.includes("--force") });
-  }
-  return usageError(`Unknown command: ${args.join(" ")}`, USAGE);
-}
+    if (command === "oracle" && args[1] === "lock") {
+      const bad = validateFlags(args.slice(2), new Set());
+      if (bad !== undefined) {
+        return usageError(bad, COMMAND_USAGE["oracle lock"]);
+      }
+      return runOracleLock(findRepoRoot(cwd));
+    }
+    if (command === "init") {
+      const rest = args.slice(1);
+      const bad = validateFlags(rest, new Set(["--force"]));
+      if (bad !== undefined) {
+        return usageError(bad, COMMAND_USAGE.init);
+      }
+      return runInit(cwd, { force: rest.includes("--force") });
+    }
+    return usageError(`Unknown command: ${Array.join(args, " ")}`, USAGE);
+  },
+);

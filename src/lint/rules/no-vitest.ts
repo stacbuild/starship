@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { VITEST_LINT_RULE_META } from "../vitest-meta.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
@@ -26,7 +27,7 @@ export const noVitest: RuleDefinition = {
   },
   create(context) {
     const check = (node: AstNode, specifier: string): void => {
-      if (VITEST_MODULES.some((pattern) => matchModulePattern(pattern, specifier))) {
+      if (Array.some(VITEST_MODULES, (pattern) => matchModulePattern(pattern, specifier))) {
         context.report({
           node,
           message: formatOxlintMessage(

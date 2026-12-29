@@ -1,3 +1,4 @@
+import { Function } from "effect";
 export type OracleFixSafety = "safe" | "care" | "person";
 
 export type OracleFixWay = {
@@ -228,10 +229,18 @@ export const ORACLE_RULE_META = {
 
 export type OracleRuleId = keyof typeof ORACLE_RULE_META;
 
-export function formatOracleMessage(detail: string, meta: OracleRuleMeta): string {
-  return `${detail} (run \`starship explain ${meta.id}\`)`;
-}
+export const formatOracleMessage: {
+  (meta: OracleRuleMeta): (detail: string) => string;
+  (detail: string, meta: OracleRuleMeta): string;
+} = Function.dual(
+  2,
+  (detail: string, meta: OracleRuleMeta): string =>
+    `${detail} (run \`starship explain ${meta.id}\`)`,
+);
 
-export function oracleMessage(detail: string, id: OracleRuleId): string {
-  return formatOracleMessage(detail, ORACLE_RULE_META[id]);
-}
+export const oracleMessage: {
+  (id: OracleRuleId): (detail: string) => string;
+  (detail: string, id: OracleRuleId): string;
+} = Function.dual(2, (detail: string, id: OracleRuleId): string =>
+  formatOracleMessage(detail, ORACLE_RULE_META[id]),
+);

@@ -1,3 +1,4 @@
+import { Array, Function, Option } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
 import { walkAst } from "./branches.ts";
@@ -39,7 +40,7 @@ function destructured(
   if (pattern?.type !== "ObjectPattern") {
     return [];
   }
-  return (pattern.properties ?? []).flatMap((property) => {
+  return Array.flatMap(pattern.properties ?? [], (property) => {
     const key =
       property?.type !== "Property"
         ? undefined
@@ -65,9 +66,10 @@ function destructuredFrom(
 
 function referencesAt(node: AstNode, ancestors: ReadonlyArray<AstNode>): ReadonlyArray<Found> {
   const parent = ancestors.at(-1);
+  const parentPath = pathOf(parent);
   if (
     (parent?.type === "UnaryExpression" && parent.operator === "typeof") ||
-    pathOf(parent)?.join(".") === BUNDLED_MEMBER
+    (parentPath !== undefined && Array.join(parentPath, ".") === BUNDLED_MEMBER)
   ) {
     return [];
   }
@@ -93,31 +95,37 @@ function watchedName(
   path: ReadonlyArray<string>,
   watched: ReadonlySet<string>,
 ): string | undefined {
-  const start = path.findIndex((part) => !GLOBAL_OBJECTS.has(part) || watched.has(part));
-  const name = path.slice(start).join(".");
+  const start = Option.getOrElse(
+    Array.findFirstIndex(path, (part) => !GLOBAL_OBJECTS.has(part) || watched.has(part)),
+    () => -1,
+  );
+  const name = Array.join(path.slice(start), ".");
   return start !== -1 && watched.has(name) ? name : undefined;
 }
 
-export function globalReferences(
-  program: AstNode,
-  watched: ReadonlySet<string>,
-): ReadonlyArray<GlobalReference> {
-  const names = scopeNames();
-  const candidates: Array<Candidate> = [];
-  walkAst(program, (node, ancestors) => {
-    names.declare(node, ancestors);
-    if (inTypeContext(ancestors)) {
-      return;
-    }
-    for (const { node: at, path } of referencesAt(node, ancestors)) {
-      const name = watchedName(path, watched);
-      const [root] = path;
-      if (name !== undefined && root !== undefined) {
-        candidates.push({ node: at, name, root, chain: [...ancestors] });
+export const globalReferences: {
+  (watched: ReadonlySet<string>): (program: AstNode) => ReadonlyArray<GlobalReference>;
+  (program: AstNode, watched: ReadonlySet<string>): ReadonlyArray<GlobalReference>;
+} = Function.dual(
+  2,
+  (program: AstNode, watched: ReadonlySet<string>): ReadonlyArray<GlobalReference> => {
+    const names = scopeNames();
+    const candidates: Array<Candidate> = [];
+    walkAst(program, (node, ancestors) => {
+      names.declare(node, ancestors);
+      if (inTypeContext(ancestors)) {
+        return;
       }
-    }
-  });
-  return candidates.flatMap(({ node, name, root, chain }) =>
-    names.shadows(root, chain) ? [] : [{ node, name }],
-  );
-}
+      for (const { node: at, path } of referencesAt(node, ancestors)) {
+        const name = watchedName(path, watched);
+        const [root] = path;
+        if (name !== undefined && root !== undefined) {
+          candidates.push({ node: at, name, root, chain: [...ancestors] });
+        }
+      }
+    });
+    return Array.flatMap(candidates, ({ node, name, root, chain }) =>
+      names.shadows(root, chain) ? [] : [{ node, name }],
+    );
+  },
+);

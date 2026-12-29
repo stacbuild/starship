@@ -1,3 +1,5 @@
+import { String } from "effect";
+
 type Stored = {
   readonly url: string;
   readonly keys: () => ReadonlyArray<string>;
@@ -18,7 +20,8 @@ export const startRemoteCache = (failure?: number): Stored => {
         const { key } = request.params;
         const team = new URL(request.url).searchParams.get("slug");
         requests.push(`${request.method} ${team}`);
-        if (request.headers.get("User-Agent")?.includes("turbo") !== true) {
+        const userAgent = request.headers.get("User-Agent");
+        if (userAgent === null || !String.includes("turbo")(userAgent)) {
           return new Response("Not Found", { status: 404 });
         }
         if (

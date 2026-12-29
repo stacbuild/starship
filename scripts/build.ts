@@ -1,6 +1,6 @@
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Array, Record, Result, Schema } from "effect";
 import { buildEngine, builtEngineFile, isEngineFile } from "./build-engine.ts";
 import { buildFramework } from "./build-framework.ts";
 
@@ -31,18 +31,23 @@ const BuiltManifest = Schema.Struct({
 const Manifest = Schema.Record(Schema.String, Schema.Json);
 
 const sourceJson = readFileSync(join(ROOT, "package.json"), "utf8");
-const source = Schema.decodeSync(Schema.fromJsonString(SourceManifest))(sourceJson);
-const sourceFields = Schema.decodeSync(Schema.fromJsonString(Manifest))(sourceJson);
-const metadata = Object.fromEntries(
-  METADATA.flatMap((field) => {
+const source = Result.getOrThrow(
+  Schema.decodeResult(Schema.fromJsonString(SourceManifest))(sourceJson),
+);
+const sourceFields = Result.getOrThrow(
+  Schema.decodeResult(Schema.fromJsonString(Manifest))(sourceJson),
+);
+const metadata = Record.fromEntries(
+  Array.flatMap(METADATA, (field) => {
     const value = sourceFields[field];
     return value === undefined ? [] : [[field, value]];
   }),
 );
-const code = [...new Set([...Object.values(source.exports), ...Object.values(source.bin)])].filter(
+const code = Array.filter(
+  [...new Set([...Record.values(source.exports), ...Record.values(source.bin)])],
   (target) => CODE.test(target),
 );
-const entries = code.flatMap((target) => (isEngineFile(target) ? [] : [join(ROOT, target)]));
+const entries = Array.flatMap(code, (target) => (isEngineFile(target) ? [] : [join(ROOT, target)]));
 
 rmSync(DIST, { recursive: true, force: true });
 const build = Bun.spawnSync(
@@ -64,7 +69,7 @@ if (build.exitCode !== 0) {
   process.exit(1);
 }
 
-const engineFiles = await buildEngine(code.filter(isEngineFile), DIST);
+const engineFiles = await buildEngine(Array.filter(code, isEngineFile), DIST);
 const frameworkFiles = buildFramework(ROOT, DIST);
 
 for (const asset of ASSETS) {
@@ -72,10 +77,12 @@ for (const asset of ASSETS) {
 }
 
 const generated = readFileSync(join(DIST, "package.json"), "utf8");
-const built = Schema.decodeSync(Schema.fromJsonString(BuiltManifest))(generated);
+const built = Result.getOrThrow(
+  Schema.decodeResult(Schema.fromJsonString(BuiltManifest))(generated),
+);
 const exports: Record<string, ExportTarget> = {};
 const missing: Array<string> = [];
-for (const [subpath, target] of Object.entries(source.exports)) {
+for (const [subpath, target] of Record.toEntries(source.exports)) {
   const published = isEngineFile(target)
     ? builtEngineFile(target)
     : CODE.test(target)
@@ -91,32 +98,30 @@ for (const [subpath, target] of Object.entries(source.exports)) {
   }
 }
 if (missing.length > 0) {
-  process.stderr.write(`✗ build: dist/ has no target for export(s) ${missing.join(", ")}\n`);
+  process.stderr.write(`✗ build: dist/ has no target for export(s) ${Array.join(missing, ", ")}\n`);
   process.exit(1);
 }
 
-const dependencies = Object.fromEntries(
-  Object.entries(source.dependencies).map(([name, version]) => [
+const dependencies = Record.fromEntries(
+  Array.map(Record.toEntries(source.dependencies), ([name, version]) => [
     name,
     SHARED_DEPENDENCIES.has(name) ? `^${version}` : version,
   ]),
 );
 
-const manifest = Schema.decodeSync(Schema.fromJsonString(Manifest))(generated);
+const manifest = Result.getOrThrow(Schema.decodeResult(Schema.fromJsonString(Manifest))(generated));
 writeFileSync(
   join(DIST, "package.json"),
-  `${JSON.stringify(
-    {
+  `${Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))({
       ...manifest,
       ...metadata,
       dependencies,
       exports,
       files: [...built.files, ...engineFiles, ...frameworkFiles, ...ASSETS],
-    },
-    null,
-    2,
+    }),
   )}\n`,
 );
 process.stdout.write(
-  `✓ build: dist/ with ${Object.keys(exports).length} export(s) and ${Object.keys(source.bin).length} bin(s)\n`,
+  `✓ build: dist/ with ${Record.keys(exports).length} export(s) and ${Record.keys(source.bin).length} bin(s)\n`,
 );

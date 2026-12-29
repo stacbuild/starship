@@ -1,3 +1,4 @@
+import { Function } from "effect";
 import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
 import type { CaseTable } from "./case-table.ts";
 import type {
@@ -48,10 +49,10 @@ export type PackageClient = {
 const UNMUTATED_LIMIT: TimeLimit = { ms: 600_000, cause: "out of time" };
 const SEARCH_LIMIT: TimeLimit = { ms: 60_000, cause: "out of time" };
 
-export const createClient = (
-  workers: number,
-  post: (message: PackageMessage) => void,
-): PackageClient => {
+export const createClient: {
+  (post: (message: PackageMessage) => void): (workers: number) => PackageClient;
+  (workers: number, post: (message: PackageMessage) => void): PackageClient;
+} = Function.dual(2, (workers: number, post: (message: PackageMessage) => void): PackageClient => {
   const waiting = new Map<number, (reply: TaskReply) => void>();
   const owners = Promise.withResolvers<OwnersReply>();
   const types = Promise.withResolvers<TypeErrors>();
@@ -73,7 +74,7 @@ export const createClient = (
       } else if (reply.kind === "refused") {
         reject(new Refusal(reply.cause, reply.fix));
       } else if (reply.kind === "stale") {
-        reject(new StaleEngine(reply.missing));
+        reject(StaleEngine.make({ message: reply.missing }));
       } else {
         resolve(read(reply));
       }
@@ -134,4 +135,4 @@ export const createClient = (
       }
     },
   };
-};
+});

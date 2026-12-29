@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { LawVerdict, Route } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { clockUse, liveTimers } from "./clocks.ts";
 import { WHOLE_TEST } from "./case-table.ts";
@@ -77,12 +78,13 @@ export const keepModules = async ({
   globalThis.__oracleFirstFailure = true;
   await load(lean.sites);
   const tests = new Map(
-    registeredTests()
-      .filter(({ skipped }) => !skipped)
-      .map((test): [string, KeptTest] => {
+    Array.map(
+      Array.filter(registeredTests(), ({ skipped }) => !skipped),
+      (test): [string, KeptTest] => {
         const key = `${file} > ${test.suite} > ${test.name}`;
         return [key, { key, seed: seedOf(key), test, checks: [], hasAll: false }];
-      }),
+      },
+    ),
   );
 
   const collect = async (kept: KeptTest, history: number): Promise<void> => {

@@ -45,9 +45,34 @@ function cacheFolder(workspace: string, env: Environment): string {
   return join(resolve(workspace, base), "oracle");
 }
 
+function stripPrefix(text: string, prefix: string): string | undefined {
+  if (text.length < prefix.length) {
+    return undefined;
+  }
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (text[i] !== prefix[i]) {
+      return undefined;
+    }
+  }
+  let rest = "";
+  for (let i = prefix.length; i < text.length; i += 1) {
+    rest += text[i] ?? "";
+  }
+  return rest;
+}
+
+function takeChars(text: string, count: number): string {
+  let out = "";
+  const limit = Math.min(text.length, count);
+  for (let i = 0; i < limit; i += 1) {
+    out += text[i] ?? "";
+  }
+  return out;
+}
+
 function fromHome(directory: string): string {
-  const home = `${homedir()}${sep}`;
-  return directory.startsWith(home) ? join("~", directory.slice(home.length)) : directory;
+  const rest = stripPrefix(directory, `${homedir()}${sep}`);
+  return rest === undefined ? directory : join("~", rest);
 }
 
 function placeOf(directory: string): Pick<OracleCache, "path" | "directory"> {
@@ -56,10 +81,11 @@ function placeOf(directory: string): Pick<OracleCache, "path" | "directory"> {
 
 function lockfileHash(workspace: string): string {
   const hash = createHash("sha256");
-  for (const path of LOCKFILES.map((name) => join(workspace, name))) {
+  for (const name of LOCKFILES) {
+    const path = join(workspace, name);
     hash.update(existsSync(path) ? readFileSync(path) : "").update("\0");
   }
-  return hash.digest("hex").slice(0, HASH_LENGTH);
+  return takeChars(hash.digest("hex"), HASH_LENGTH);
 }
 
 export function oracleCaches(scope: CacheScope): ReadonlyArray<OracleCache> {
@@ -87,14 +113,26 @@ export function oracleCaches(scope: CacheScope): ReadonlyArray<OracleCache> {
 }
 
 export function entriesOf({ directory }: OracleCache): ReadonlyArray<string> {
-  return existsSync(directory)
-    ? readdirSync(directory).filter((name) => !name.startsWith("."))
-    : [];
+  if (!existsSync(directory)) {
+    return [];
+  }
+  const visible: Array<string> = [];
+  for (const name of readdirSync(directory)) {
+    if (name[0] !== ".") {
+      visible.push(name);
+    }
+  }
+  return visible;
 }
 
-export function hasNews(cache: OracleCache, restored: ReadonlyArray<string>): boolean {
+function hasNewsImpl(cache: OracleCache, restored: ReadonlyArray<string>): boolean {
   const entries = entriesOf(cache);
-  const unchanged = entries.filter((name) => restored.includes(name));
+  const unchanged: Array<string> = [];
+  for (const name of entries) {
+    if (restored.includes(name)) {
+      unchanged.push(name);
+    }
+  }
   if (unchanged.length === entries.length) {
     return false;
   }
@@ -104,4 +142,16 @@ export function hasNews(cache: OracleCache, restored: ReadonlyArray<string>): bo
     }
   }
   return true;
+}
+
+export function hasNews(restored: ReadonlyArray<string>): (cache: OracleCache) => boolean;
+export function hasNews(cache: OracleCache, restored: ReadonlyArray<string>): boolean;
+export function hasNews(
+  first: OracleCache | ReadonlyArray<string>,
+  second?: ReadonlyArray<string>,
+): boolean | ((cache: OracleCache) => boolean) {
+  if ("directory" in first) {
+    return hasNewsImpl(first, second ?? []);
+  }
+  return (cache: OracleCache) => hasNewsImpl(cache, first);
 }

@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { liveTimers, realClocks } from "./clocks.ts";
 import { outsideWork } from "./outside-work.ts";
 
@@ -19,7 +20,7 @@ export const watchCases = (horizon: number): CaseWatch => {
   let busyAt = 0;
 
   const isWaiting = (now: number): boolean =>
-    outsideWork.pending > 0 || [...liveTimers.values()].some((due) => due - now <= horizon);
+    outsideWork.pending > 0 || Array.some([...liveTimers.values()], (due) => due - now <= horizon);
 
   const timer = realClocks.setInterval(() => {
     const now = realClocks.monotonic();

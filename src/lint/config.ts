@@ -1,6 +1,6 @@
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
 import { compilePolicy, isUiLibrary, packLayers, uiServerOf } from "../core/index.ts";
-import { Result } from "effect";
+import { Array, Function, Record, Result } from "effect";
 import { boundariesLayer } from "./layers/boundaries.ts";
 import type { ImportWaiverOption } from "./layers/boundaries.ts";
 import { bugsLayer } from "./layers/bugs.ts";
@@ -69,7 +69,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
     options.noProseComments === true && proseLayer({}),
   ];
   return composeLayers({
-    layers: layers.filter((layer) => layer !== false),
+    layers: Array.filter(layers, (layer) => layer !== false),
     typeAware,
     rules: [options.rules ?? {}],
     overrides: options.overrides,
@@ -81,7 +81,7 @@ export function createStarshipOxlintConfig(options: StarshipOxlintOptions = {}):
 function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
   return {
     root,
-    workspaces: policy.workspaces.map((workspace) => {
+    workspaces: Array.map(policy.workspaces, (workspace) => {
       const { name, dir, kind, db, wire, targets } = workspace;
       const server = uiServerOf(workspace);
       return definedFields({
@@ -105,12 +105,19 @@ function unwrap<A>(result: Result.Result<A, string>): A {
   return result.success;
 }
 
-export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions): OxlintConfig {
+export const toOxlintConfig: {
+  (options: ToOxlintOptions): (config: StarshipConfig) => OxlintConfig;
+  (config: StarshipConfig, options: ToOxlintOptions): OxlintConfig;
+} = Function.dual(2, (config: StarshipConfig, options: ToOxlintOptions): OxlintConfig => {
   const { root } = options;
   const discovered = discoverLintWorkspaces(root);
   const policy = compilePolicy(
     config,
-    discovered.map(({ name, dir, exports }) => ({ name, dir, exports: Object.keys(exports) })),
+    Array.map(discovered, ({ name, dir, exports }) => ({
+      name,
+      dir,
+      exports: Record.keys(exports),
+    })),
   );
   const scope = scopeOf(root, policy);
   const databasePackages = [
@@ -125,7 +132,7 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
   const packOverrides = unwrap(decodeOxlintOverrides(oxlintPack?.overrides ?? []));
   const typeAware = pyramid.lintBugs !== undefined && pyramid.lintBugs.typeAware !== false;
   const guards = workspaceGuards(root, config, policy);
-  const reactHookFiles = policy.workspaces.flatMap((workspace) =>
+  const reactHookFiles = Array.flatMap(policy.workspaces, (workspace) =>
     workspace.kind !== "ui" ? [] : [workspace.dir === "." ? "**" : `${workspace.dir}/**`],
   );
   const layers: ReadonlyArray<LintLayer | false> = [
@@ -149,13 +156,13 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
       policy,
       databasePackages,
       discovered,
-      jsPluginNames: new Set((options.jsPlugins ?? []).map((plugin) => plugin.name)),
+      jsPluginNames: new Set(Array.map(options.jsPlugins ?? [], (plugin) => plugin.name)),
       externalImports: options.externalImports ?? [],
       guards,
     }),
   ];
   return composeLayers({
-    layers: layers.filter((layer) => layer !== false),
+    layers: Array.filter(layers, (layer) => layer !== false),
     typeAware,
     rules: [packRules, options.extraRules ?? {}],
     scope,
@@ -163,4 +170,4 @@ export function toOxlintConfig(config: StarshipConfig, options: ToOxlintOptions)
     ignorePatterns: [...(oxlintPack?.ignorePatterns ?? []), ...(options.ignorePatterns ?? [])],
     jsPlugins: options.jsPlugins,
   });
-}
+});

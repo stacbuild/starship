@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import type { EngineTimings } from "../timings.ts";
 
 export type PackageCheck = {
@@ -20,7 +21,7 @@ export type EndedCheck = {
 };
 
 const isTextList = (value: unknown): value is ReadonlyArray<string> =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
+  Array.isArray(value) && Array.every(value, (item) => typeof item === "string");
 
 const isPackageCheck = (value: unknown): value is PackageCheck =>
   typeof value === "object" &&
@@ -41,11 +42,14 @@ const isPackageCheck = (value: unknown): value is PackageCheck =>
   typeof value.allowsSqlite === "boolean";
 
 export const readChecks = (text: string): ReadonlyArray<PackageCheck> => {
-  const checks: unknown = JSON.parse(text);
-  if (!Array.isArray(checks) || !checks.every(isPackageCheck)) {
+  const checks: unknown = Result.getOrThrow(
+    Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(text),
+  );
+  if (!Array.isArray(checks) || !Array.every(checks, isPackageCheck)) {
     throw new Error("the engine reads a JSON list of package checks from its standard input");
   }
   return checks;
 };
 
-export const checksText = (checks: ReadonlyArray<PackageCheck>): string => JSON.stringify(checks);
+export const checksText = (checks: ReadonlyArray<PackageCheck>): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(checks));

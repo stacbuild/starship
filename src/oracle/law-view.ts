@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import { basename } from "node:path";
 import type { StarshipKind } from "../core/index.ts";
 import { changeOf } from "./law-diff.ts";
@@ -60,32 +61,38 @@ const UNDECLARED = "UNDECLARED";
 const ORACLE_SUFFIX = /\.oracle\.test\.[cm]?[jt]sx?$/i;
 
 function lawGroup(file: string): string {
-  return basename(file).replace(ORACLE_SUFFIX, "");
+  return String.replace(ORACLE_SUFFIX, "")(basename(file));
 }
 
 export function packageSlug(name: string): string {
-  return name.slice(name.lastIndexOf("/") + 1);
+  return String.slice(Option.getOrElse(String.lastIndexOf("/")(name), () => -1) + 1)(name);
 }
 
-export function matchesPackage(name: string, filter: string): boolean {
-  return name === filter || packageSlug(name) === filter;
-}
+export const matchesPackage: {
+  (filter: string): (name: string) => boolean;
+  (name: string, filter: string): boolean;
+} = Function.dual(
+  2,
+  (name: string, filter: string): boolean => name === filter || packageSlug(name) === filter,
+);
 
 function statusOf(id: string, diff: OracleLockDiff | undefined): LawStatus {
   if (diff === undefined) {
     return "unlocked";
   }
-  if (diff.added.some((law) => law.id === id)) {
+  if (Array.some(diff.added, (law) => law.id === id)) {
     return "added";
   }
-  return diff.changed.some((change) => change.after.id === id) ? "changed" : "locked";
+  return Array.some(diff.changed, (change) => change.after.id === id) ? "changed" : "locked";
 }
 
 export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
   const diff = input.locked === undefined ? undefined : diffOracleLock(input.locked, input.laws);
-  const changed = new Map((diff?.changed ?? []).map((change) => [change.after.id, change.before]));
-  const drifted = new Set(lawBodyDrift(input.locked ?? [], input.laws).map((law) => law.id));
-  const current = input.laws.map((law): LawView => ({
+  const changed = new Map(
+    Array.map(diff?.changed ?? [], (change) => [change.after.id, change.before]),
+  );
+  const drifted = new Set(Array.map(lawBodyDrift(input.locked ?? [], input.laws), (law) => law.id));
+  const current = Array.map(input.laws, (law): LawView => ({
     id: law.id,
     package: law.package,
     kind: input.kindOf(law.package),
@@ -99,7 +106,7 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
     owns: law.owns,
     bodyChanged: drifted.has(law.id),
   }));
-  const removed = (diff?.removed ?? []).map((law): LawView => ({
+  const removed = Array.map(diff?.removed ?? [], (law): LawView => ({
     id: law.id,
     package: law.package,
     kind: input.kindOf(law.package),
@@ -113,7 +120,13 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
     owns: [],
     bodyChanged: false,
   }));
-  return [...current, ...removed].toSorted(byPlace);
+  return Array.sort(
+    [...current, ...removed],
+    Order.make<LawView>((left, right) => {
+      const diff = byPlace(left, right);
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
 }
 
 function layerRank(kind: StarshipKind | undefined): number {
@@ -124,11 +137,11 @@ function layerRank(kind: StarshipKind | undefined): number {
 function byPlace(a: LawView, b: LawView): number {
   return (
     layerRank(a.kind) - layerRank(b.kind) ||
-    a.package.localeCompare(b.package) ||
+    String.localeCompare(b.package)(a.package) ||
     Number(a.status === "removed") - Number(b.status === "removed") ||
-    (a.group ?? "").localeCompare(b.group ?? "") ||
+    String.localeCompare(b.group ?? "")(a.group ?? "") ||
     (a.line ?? 0) - (b.line ?? 0) ||
-    a.id.localeCompare(b.id)
+    String.localeCompare(b.id)(a.id)
   );
 }
 
@@ -142,9 +155,9 @@ export function placeOf(view: LawView): string {
 
 export function summarizeLaws(views: ReadonlyArray<LawView>): LawsSummary {
   const count = (status: LawStatus): number =>
-    views.filter((view) => view.status === status).length;
+    Array.filter(views, (view) => view.status === status).length;
   return {
-    total: views.filter((view) => view.status !== "removed").length,
+    total: Array.filter(views, (view) => view.status !== "removed").length,
     locked: count("locked"),
     added: count("added"),
     changed: count("changed"),
@@ -157,7 +170,7 @@ export function pendingOf(summary: LawsSummary): number {
 }
 
 export function layerName(kind: StarshipKind | undefined): string {
-  return kind === undefined ? UNDECLARED : kind.toUpperCase();
+  return kind === undefined ? UNDECLARED : String.toUpperCase(kind);
 }
 
 export function packageBefore(view: LawView): string | undefined {
@@ -170,7 +183,10 @@ type LawReview = { readonly statement: TextChange; readonly limits: TextChange }
 
 export function reviewLaw(view: LawView): LawReview {
   if (view.status === "removed") {
-    return { statement: changeOf(view.statement), limits: changeOf(view.limits) };
+    return {
+      statement: changeOf(view.statement, undefined),
+      limits: changeOf(view.limits, undefined),
+    };
   }
   const { before } = view;
   return {
@@ -179,7 +195,10 @@ export function reviewLaw(view: LawView): LawReview {
   };
 }
 
-export function statementSize(view: LawView, cap: number | undefined): string {
+export const statementSize: {
+  (cap: number | undefined): (view: LawView) => string;
+  (view: LawView, cap: number | undefined): string;
+} = Function.dual(2, (view: LawView, cap: number | undefined): string => {
   const size = view.statement.length;
   if (view.status === "removed") {
     return `${size} chars`;
@@ -187,4 +206,4 @@ export function statementSize(view: LawView, cap: number | undefined): string {
   const change = size - (view.before?.statement.length ?? size);
   const delta = change === 0 ? "" : ` (${change > 0 ? "+" : ""}${change})`;
   return `${size}${cap === undefined ? "" : `/${cap}`} chars${delta}`;
-}
+});

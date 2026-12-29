@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { InstrumentedSites } from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
@@ -31,7 +32,7 @@ export type LoadedFile = {
 const installedModule = (key: string): Promise<InstalledModule> => {
   const load = installedModules.get(key);
   return load === undefined
-    ? Promise.reject(new StaleEngine(`${key} is not compiled into this engine`))
+    ? Promise.reject(StaleEngine.make({ message: `${key} is not compiled into this engine` }))
     : load();
 };
 
@@ -52,7 +53,7 @@ const isFileFactory = <Value>(value: Value): value is Value & FileFactory =>
   typeof value === "function";
 
 export const loadFile = async ({ file, code, installed }: Bundle): Promise<LoadedFile> => {
-  const modules = await Promise.all(installed.map(installedModule));
+  const modules = await Promise.all(Array.map(installed, installedModule));
   const makeSites = new Function(`return (${createLeanSites})()`);
   const makeFile = new Function(SITES, `return ${code}`);
   if (!isLeanFactory(makeSites) || !isFileFactory(makeFile)) {

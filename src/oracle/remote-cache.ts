@@ -1,3 +1,4 @@
+import { String } from "effect";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isOn } from "./environment.ts";
 import type { Environment } from "./environment.ts";
@@ -40,8 +41,8 @@ const modeOf = ({ env, isCi }: RemoteSettings): RemoteMode => {
   const chosen = env["TURBO_CACHE"] ?? "";
   const mode = chosen === "" ? "rw" : (REMOTE_MODE.exec(chosen)?.groups?.["mode"] ?? "");
   return {
-    reads: mode.includes("r"),
-    writes: isCi && mode.includes("w") && !isOn(env["TURBO_REMOTE_CACHE_READ_ONLY"]),
+    reads: String.includes("r")(mode),
+    writes: isCi && String.includes("w")(mode) && !isOn(env["TURBO_REMOTE_CACHE_READ_ONLY"]),
   };
 };
 
@@ -55,7 +56,7 @@ const addressOf = (api: string, env: Environment): ((key: string) => string) => 
       team.set(name, value);
     }
   }
-  return (key) => `${api.replace(/\/+$/, "")}/v8/artifacts/${key}?${team}`;
+  return (key) => `${String.replace(/\/+$/, "")(api)}/v8/artifacts/${key}?${team}`;
 };
 
 const sealWith =

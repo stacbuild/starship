@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Schema } from "effect";
+import { Array, Function, Option, Record, Result, Schema, String } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { Starship } from "../core/index.ts";
 import type { StarshipOxlintOptions, ToOxlintOptions } from "./config.ts";
@@ -29,7 +29,7 @@ export type LintProject = {
 };
 
 const writeFiles = (dir: string, files: Files): void => {
-  for (const [name, content] of Object.entries(files)) {
+  for (const [name, content] of Record.toEntries(files)) {
     const target = join(dir, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
@@ -53,12 +53,21 @@ const lintAll = (
   root: string,
   projects: ReadonlyArray<LintProject>,
 ): ReadonlyArray<ReadonlyArray<DiagnosticSummary>> => {
-  writeFiles(root, { ".oxlintrc.json": JSON.stringify(ROOT_CONFIG) });
+  writeFiles(root, {
+    ".oxlintrc.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(ROOT_CONFIG),
+    ),
+  });
   for (const [index, { config, files }] of projects.entries()) {
-    const dir = join(root, String(index));
+    const dir = join(root, globalThis.String(index));
     writeFiles(dir, files);
     writeFiles(dir, {
-      ".oxlintrc.json": JSON.stringify({ ...config(dir), options: undefined }),
+      ".oxlintrc.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          ...config(dir),
+          options: undefined,
+        }),
+      ),
     });
   }
   const { stdout, stderr } = Bun.spawnSync(
@@ -66,14 +75,15 @@ const lintAll = (
     { cwd: root, stdout: "pipe", stderr: "pipe" },
   );
   const report = stdout.toString();
-  if (!report.startsWith("{")) {
+  if (!String.startsWith("{")(report)) {
     throw new Error(`bun lint gave no report: ${report}${stderr.toString()}`);
   }
-  const { diagnostics } = Schema.decodeSync(Report)(report);
-  return projects.map((_, index) =>
-    diagnostics
-      .filter(({ filename }) => filename.startsWith(`${index}/`))
-      .map((found) => ({ ...found, filename: found.filename.slice(`${index}/`.length) })),
+  const { diagnostics } = Result.getOrThrow(Schema.decodeResult(Report)(report));
+  return Array.map(projects, (_, index) =>
+    Array.map(
+      Array.filter(diagnostics, ({ filename }) => String.startsWith(`${index}/`)(filename)),
+      (found) => ({ ...found, filename: String.slice(`${index}/`.length)(found.filename) }),
+    ),
   );
 };
 
@@ -102,37 +112,57 @@ export const lintTogether = (): Linted => {
   };
 };
 
-export function ruleHits(
-  diags: ReadonlyArray<DiagnosticSummary>,
-  code: string,
-): Map<string, number> {
-  const hits = new Map<string, number>();
-  for (const diag of diags) {
-    if (diag.code === code) {
-      hits.set(diag.filename, (hits.get(diag.filename) ?? 0) + 1);
+export const ruleHits: {
+  (code: string): (diags: ReadonlyArray<DiagnosticSummary>) => Map<string, number>;
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string): Map<string, number>;
+} = Function.dual(
+  2,
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string): Map<string, number> => {
+    const hits = new Map<string, number>();
+    for (const diag of diags) {
+      if (diag.code === code) {
+        hits.set(diag.filename, (hits.get(diag.filename) ?? 0) + 1);
+      }
     }
-  }
-  return hits;
-}
+    return hits;
+  },
+);
 
 export const baseConfig =
   (options: StarshipOxlintOptions = {}) =>
   (): OxlintConfig =>
     createStarshipOxlintConfig(options);
 
-export const starshipConfig =
+export const starshipConfig: {
+  (
+    options?: Omit<ToOxlintOptions, "root">,
+  ): (config: StarshipConfigInput) => (root: string) => OxlintConfig;
+  (
+    config: StarshipConfigInput,
+    options?: Omit<ToOxlintOptions, "root">,
+  ): (root: string) => OxlintConfig;
+} = Function.dual(
+  (args) =>
+    args.length >= 2 ||
+    (args.length === 1 &&
+      typeof args[0] === "object" &&
+      args[0] !== null &&
+      "workspaces" in args[0]),
   (config: StarshipConfigInput, options: Omit<ToOxlintOptions, "root"> = {}) =>
-  (root: string): OxlintConfig =>
-    toOxlintConfig(Starship.define(config), { root, ...options });
+    (root: string): OxlintConfig =>
+      toOxlintConfig(Starship.define(config), { root, ...options }),
+);
 
-export const TSCONFIG = JSON.stringify({
-  compilerOptions: {
-    target: "es2024",
-    lib: ["es2024", "dom"],
-    module: "preserve",
-    strict: true,
-  },
-});
+export const TSCONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: {
+      target: "es2024",
+      lib: ["es2024", "dom"],
+      module: "preserve",
+      strict: true,
+    },
+  }),
+);
 
 type Packages = StarshipConfigInput["workspaces"]["packages"];
 
@@ -142,29 +172,55 @@ export const CORE_ONLY = (packages: Packages): StarshipConfigInput => ({
 });
 
 export const ROOT = (...workspaces: ReadonlyArray<string>): string =>
-  JSON.stringify({ name: "root", private: true, workspaces });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "root",
+      private: true,
+      workspaces,
+    }),
+  );
 
-export const pkg = (name: string, extra = {}): string => JSON.stringify({ name, ...extra });
+export const pkg: {
+  (extra?: Readonly<Record<string, unknown>>): (name: string) => string;
+  (name: string, extra?: Readonly<Record<string, unknown>>): string;
+} = Function.dual(
+  (args) => typeof args[0] === "string",
+  (name: string, extra: Readonly<Record<string, unknown>> = {}): string =>
+    Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name, ...extra }),
+    ),
+);
 
 export const sourceLines = (count: number): string =>
-  Array.from({ length: count }, (_, index) => `export const v${index} = ${index};\n\n`).join("");
+  Array.join(
+    globalThis.Array.from(
+      { length: count },
+      (_, index) => `export const v${index} = ${index};\n\n`,
+    ),
+    "",
+  );
 
-export function hitsFrom(
-  diags: ReadonlyArray<DiagnosticSummary>,
-  code: string,
-): Readonly<Record<string, number>> {
-  return Object.fromEntries(ruleHits(diags, code));
-}
+export const hitsFrom: {
+  (code: string): (diags: ReadonlyArray<DiagnosticSummary>) => Readonly<Record<string, number>>;
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string): Readonly<Record<string, number>>;
+} = Function.dual(
+  2,
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string): Readonly<Record<string, number>> =>
+    Record.fromEntries(ruleHits(diags, code)),
+);
 
-export function messageOf(
-  diags: ReadonlyArray<DiagnosticSummary>,
-  code: string,
-  file: string,
-): string | undefined {
-  return diags.find((diag) => diag.code === code && diag.filename === file)?.message;
-}
+export const messageOf: {
+  (code: string, file: string): (diags: ReadonlyArray<DiagnosticSummary>) => string | undefined;
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string, file: string): string | undefined;
+} = Function.dual(
+  3,
+  (diags: ReadonlyArray<DiagnosticSummary>, code: string, file: string): string | undefined =>
+    Option.getOrUndefined(
+      Array.findFirst(diags, (diag) => diag.code === code && diag.filename === file),
+    )?.message,
+);
 
-export const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+export const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 export function removeProjects(): void {
   for (const dir of dirs.splice(0)) {

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Result, Schema } from "effect";
+import { Array, Function, Record, Result, Schema, String } from "effect";
 import { E2E_FILES_GLOB, ORACLE_FILES_GLOB } from "../core/index.ts";
 import { parseTestArgs, TEST_USAGE } from "./args.ts";
 import { runWithin } from "./run-within.ts";
@@ -18,14 +18,16 @@ const TimingsFile = Schema.Struct({
   files: Schema.Record(Schema.String, Schema.Finite),
 });
 
-const decodeTimings = Schema.decodeSync(Schema.fromJsonString(TimingsFile));
+const decodeTimings = Schema.decodeResult(Schema.fromJsonString(TimingsFile));
 
 const say = (message: string): void => {
   process.stderr.write(`starship-test: ${message}\n`);
 };
 
 const withoutPostgresEnv = (env: Environment): Environment =>
-  Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("PG")));
+  Record.fromEntries(
+    Array.filter(Record.toEntries(env), ([name]) => !String.startsWith("PG")(name)),
+  );
 
 async function openDatabases(major: number): Promise<TestDatabases> {
   const { beginRun, ensureServer, RUN_ENV, SERVER_ENV } = await import("./postgres/index.ts");
@@ -40,29 +42,36 @@ async function openDatabases(major: number): Promise<TestDatabases> {
   };
 }
 
-export function overBudget(
-  files: Readonly<Record<string, number>>,
-  budgetMs: number,
-): Array<string> {
-  return Object.entries(files)
-    .filter(([, ms]) => ms > budgetMs)
-    .map(([file, ms]) => `${file} took ${(ms / 1000).toFixed(1)} s`);
-}
+export const overBudget: {
+  (budgetMs: number): (files: Readonly<Record<string, number>>) => Array<string>;
+  (files: Readonly<Record<string, number>>, budgetMs: number): Array<string>;
+} = Function.dual(2, (files: Readonly<Record<string, number>>, budgetMs: number): Array<string> =>
+  Array.map(
+    Array.filter(Record.toEntries(files), ([, ms]) => ms > budgetMs),
+    ([file, ms]) => `${file} took ${(ms / 1000).toFixed(1)} s`,
+  ),
+);
 
 function keepsBudget(timings: string, budgetMs: number): boolean {
   if (!existsSync(timings)) {
     return true;
   }
-  const over = overBudget(decodeTimings(readFileSync(timings, "utf8")).files, budgetMs);
+  const over = overBudget(
+    decodeTimings(readFileSync(timings, "utf8")).pipe(Result.getOrThrow).files,
+    budgetMs,
+  );
   if (over.length === 0) {
     return true;
   }
   say(
-    [
-      `${over.length} test file(s) over the ${budgetMs / 1000} s budget:`,
-      ...over.map((line) => `  ${line}`),
-      "A file runs in one process, so the slowest file sets the run's time: make it faster or split it.",
-    ].join("\n"),
+    Array.join(
+      [
+        `${over.length} test file(s) over the ${budgetMs / 1000} s budget:`,
+        ...Array.map(over, (line) => `  ${line}`),
+        "A file runs in one process, so the slowest file sets the run's time: make it faster or split it.",
+      ],
+      "\n",
+    ),
   );
   return false;
 }
@@ -102,11 +111,11 @@ export async function runTests(argv: ReadonlyArray<string>): Promise<number> {
       say(
         `the run passed its ${runLimitMs / 1000} s limit and was killed. A test hangs (bun test's own timeout cannot stop a test that blocks), or the tests need splitting.`,
       );
-      return run.status || 1;
+      return run.status === 0 ? 1 : run.status;
     }
-    return keepsBudget(timings, fileBudgetMs) ? run.status : run.status || 1;
+    return keepsBudget(timings, fileBudgetMs) ? run.status : run.status === 0 ? 1 : run.status;
   } catch (error) {
-    say(error instanceof Error ? error.message : String(error));
+    say(error instanceof Error ? error.message : globalThis.String(error));
     return 1;
   } finally {
     await databases?.end();

@@ -14,7 +14,7 @@ import {
 const LaidOutWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
-  allowedPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowedPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const AllowedPathsOptions = Schema.Struct({

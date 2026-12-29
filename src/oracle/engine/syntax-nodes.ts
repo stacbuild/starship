@@ -1,3 +1,4 @@
+import { String } from "effect";
 import subset from "starship-engine:typescript-subset";
 import type { SyntaxNode, SubsetCompiler } from "@tanstack/oracles/oracle-gaps/typescript";
 
@@ -16,10 +17,10 @@ const addNodeMethods = (typescript: SubsetCompiler): SubsetCompiler => {
       return this.end;
     },
     getText(this: SyntaxNode, file = getSourceFileOfNode(this)) {
-      return file.text.slice(getTokenPosOfNode(this, file), this.end);
+      return String.slice(getTokenPosOfNode(this, file), this.end)(file.text);
     },
     getFullText(this: SyntaxNode, file = getSourceFileOfNode(this)) {
-      return file.text.slice(this.pos, this.end);
+      return String.slice(this.pos, this.end)(file.text);
     },
   };
   for (const constructor of [

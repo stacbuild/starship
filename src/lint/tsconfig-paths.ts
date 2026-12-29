@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { Option, Predicate, Schema } from "effect";
+import { Array, Option, Predicate, Record, Schema, String } from "effect";
 
 export type TsconfigPaths = {
   readonly base: string;
@@ -11,9 +11,10 @@ const Tsconfig = Schema.Struct({
   extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   compilerOptions: Schema.optionalKey(
     Schema.Struct({
-      baseUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      paths: Schema.optionalKey(
-        Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+      baseUrl: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+      paths: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
+        Schema.NullOr,
+        Schema.optionalKey,
       ),
     }),
   ),
@@ -26,7 +27,7 @@ type Layer = {
   readonly options: NonNullable<Tsconfig["compilerOptions"]>;
 };
 
-const CONFIG_DIR = /^\$\{configDir\}/;
+const CONFIG_DIR_TOKEN = "${configDir}";
 
 const decodeTsconfig = Schema.decodeUnknownOption(Tsconfig);
 
@@ -53,11 +54,11 @@ function resolvePackage(specifier: string, dir: string): string | undefined {
 }
 
 function extendedFile(specifier: string, dir: string): string | undefined {
-  if (!specifier.startsWith(".") && !isAbsolute(specifier)) {
+  if (!String.startsWith(".")(specifier) && !isAbsolute(specifier)) {
     return resolvePackage(specifier, dir);
   }
   const path = resolve(dir, specifier);
-  return [path, `${path}.json`].find(isFile);
+  return Option.getOrUndefined(Array.findFirst([path, `${path}.json`], isFile));
 }
 
 function extendsOf({ extends: extended = [] }: Tsconfig): ReadonlyArray<string> {
@@ -65,8 +66,8 @@ function extendsOf({ extends: extended = [] }: Tsconfig): ReadonlyArray<string> 
 }
 
 function repositoryPath(root: string, path: string): string {
-  const rel = relative(root, path).replaceAll("\\", "/");
-  return rel === "" ? "." : rel === ".." || rel.startsWith("../") ? path : rel;
+  const rel = String.replaceAll("\\", "/")(relative(root, path));
+  return rel === "" ? "." : rel === ".." || String.startsWith("../")(rel) ? path : rel;
 }
 
 export function tsconfigPathsReader(
@@ -86,40 +87,44 @@ export function tsconfigPathsReader(
       return [];
     }
     const dir = dirname(path);
-    const inherited = extendsOf(file)
-      .flatMap((specifier) => extendedFile(specifier, dir) ?? [])
-      .flatMap((target) => layersOf(target, [...extending, path]));
+    const targets = Array.flatMap(extendsOf(file), (specifier) => {
+      const target = extendedFile(specifier, dir);
+      return target === undefined ? [] : [target];
+    });
+    const inherited = Array.flatMap(targets, (target) => layersOf(target, [...extending, path]));
     return [...inherited, { dir, options: file.compilerOptions ?? {} }];
   };
 
   return (workspaceDir) => {
     const configDir = join(root, workspaceDir);
     const layers = layersOf(join(configDir, "tsconfig.json"), []);
-    const declaring = layers.findLast(({ options }) => options.paths !== undefined);
-    const mappings = Object.entries(declaring?.options.paths ?? {});
+    const declaring = Option.getOrUndefined(
+      Array.findLast(layers, ({ options }) => options.paths !== undefined),
+    );
+    const mappings = Record.toEntries(declaring?.options.paths ?? {});
     if (declaring === undefined || mappings.length === 0) {
       return undefined;
     }
-    const based = layers.findLast(({ options }) => options.baseUrl !== undefined);
+    const based = Option.getOrUndefined(
+      Array.findLast(layers, ({ options }) => options.baseUrl !== undefined),
+    );
     const baseUrl = based?.options.baseUrl ?? undefined;
+    const expandConfigDir = (value: string): string =>
+      String.startsWith(CONFIG_DIR_TOKEN)(value)
+        ? `${configDir}${String.slice(CONFIG_DIR_TOKEN.length)(value)}`
+        : value;
     const base =
       based === undefined || baseUrl === undefined
         ? declaring.dir
-        : resolve(
-            based.dir,
-            baseUrl.replace(CONFIG_DIR, () => configDir),
-          );
+        : resolve(based.dir, expandConfigDir(baseUrl));
     const targetFrom = (target: string): string =>
-      CONFIG_DIR.test(target)
-        ? relative(
-            base,
-            target.replace(CONFIG_DIR, () => configDir),
-          )
+      String.startsWith(CONFIG_DIR_TOKEN)(target)
+        ? relative(base, expandConfigDir(target))
         : target;
     return {
       base: repositoryPath(root, base),
-      mappings: Object.fromEntries(
-        mappings.map(([pattern, targets]) => [pattern, targets.map(targetFrom)]),
+      mappings: Record.fromEntries(
+        Array.map(mappings, ([pattern, targets]) => [pattern, Array.map(targets, targetFrom)]),
       ),
     };
   };

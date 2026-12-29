@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order } from "effect";
 import { reproducibleRoutes } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { RecordedTest } from "./messages.ts";
@@ -42,7 +43,7 @@ const casesOf = (test: number, row: TestRow, recorded: RecordedTest | undefined)
     return [{ test, history: WHOLE_TEST, calls, observed, changed: infected }];
   }
   let at = 0;
-  return Array.from(histories.calls, (calls, history) => {
+  return globalThis.Array.from(histories.calls, (calls, history) => {
     const start = at + 1;
     at = start + (histories.changed[at] ?? 0);
     return {
@@ -56,7 +57,7 @@ const casesOf = (test: number, row: TestRow, recorded: RecordedTest | undefined)
 };
 
 const medianOf = (calls: ReadonlyArray<number>): number =>
-  calls.toSorted((a, b) => a - b)[calls.length >> 1] ?? 0;
+  Array.sort(calls, Order.Number)[calls.length >> 1] ?? 0;
 
 const orderOf = (cases: ReadonlyArray<Case>, expensive: number): Int32Array => {
   const isExpensive = (at: number): number => ((cases[at]?.calls ?? 0) > expensive ? 1 : 0);
@@ -103,47 +104,78 @@ const byMutant = (
   return { starts, reaching };
 };
 
-export const buildCaseTable = (
-  rows: ReadonlyArray<readonly [string, TestRow]>,
-  recorded: ReadonlyMap<string, RecordedTest>,
-  mutants: number,
-): CaseTable => {
-  const tests: Array<string> = [];
-  const routes: Array<string> = [];
-  const cases: Array<Case> = [];
-  const workBounds = new Map<number, WorkBound>();
-  for (const [key, row] of rows) {
-    const { route = "", work, calls = 0 } = row;
-    if (row.state !== "pass" || !reproducibleRoutes.has(route)) {
-      continue;
+export const buildCaseTable: {
+  (
+    recorded: ReadonlyMap<string, RecordedTest>,
+    mutants: number,
+  ): (rows: ReadonlyArray<readonly [string, TestRow]>) => CaseTable;
+  (
+    rows: ReadonlyArray<readonly [string, TestRow]>,
+    recorded: ReadonlyMap<string, RecordedTest>,
+    mutants: number,
+  ): CaseTable;
+} = Function.dual(
+  3,
+  (
+    rows: ReadonlyArray<readonly [string, TestRow]>,
+    recorded: ReadonlyMap<string, RecordedTest>,
+    mutants: number,
+  ): CaseTable => {
+    const tests: Array<string> = [];
+    const routes: Array<string> = [];
+    const cases: Array<Case> = [];
+    const workBounds = new Map<number, WorkBound>();
+    for (const [key, row] of rows) {
+      const { route = "", work, calls = 0 } = row;
+      if (row.state !== "pass" || !reproducibleRoutes.has(route)) {
+        continue;
+      }
+      const test = tests.push(key) - 1;
+      routes.push(route);
+      const known = recorded.get(key);
+      if (
+        work !== undefined &&
+        row.clocked !== true &&
+        known?.histories !== undefined &&
+        calls > 0
+      ) {
+        workBounds.set(test, { ratio: work, calls, outside: new Set(known.outside) });
+      }
+      cases.push(...casesOf(test, row, known));
     }
-    const test = tests.push(key) - 1;
-    routes.push(route);
-    const known = recorded.get(key);
-    if (work !== undefined && row.clocked !== true && known?.histories !== undefined && calls > 0) {
-      workBounds.set(test, { ratio: work, calls, outside: new Set(known.outside) });
-    }
-    cases.push(...casesOf(test, row, known));
-  }
-  const expensive = EXPENSIVE_TIMES_MEDIAN * medianOf(cases.map(({ calls }) => calls));
-  const order = orderOf(cases, expensive);
-  return {
-    tests,
-    routes,
-    testOf: Int32Array.from(cases, ({ test }) => test),
-    historyOf: Int32Array.from(cases, ({ history }) => history),
-    observed: cases.map(({ observed }) => observed),
-    calls: Int32Array.from(cases, ({ calls }) => calls),
-    expensive,
-    workBounds,
-    order,
-    ...byMutant(cases, order, mutants),
-    changedAtLoad: new Set(rows.find(([, row]) => row.background === true)?.[1].infected),
-  };
-};
+    const expensive = EXPENSIVE_TIMES_MEDIAN * medianOf(Array.map(cases, ({ calls }) => calls));
+    const order = orderOf(cases, expensive);
+    return {
+      tests,
+      routes,
+      testOf: Int32Array.from(cases, ({ test }) => test),
+      historyOf: Int32Array.from(cases, ({ history }) => history),
+      observed: Array.map(cases, ({ observed }) => observed),
+      calls: Int32Array.from(cases, ({ calls }) => calls),
+      expensive,
+      workBounds,
+      order,
+      ...byMutant(cases, order, mutants),
+      changedAtLoad: new Set(
+        Option.getOrUndefined(Array.findFirst(rows, ([, row]) => row.background === true))?.[1]
+          .infected,
+      ),
+    };
+  },
+);
 
-export const casesReaching = ({ starts, reaching }: CaseTable, mutant: number): Int32Array =>
-  reaching.subarray(starts[mutant] ?? 0, starts[mutant + 1] ?? 0);
+export const casesReaching: {
+  (mutant: number): (arg0: CaseTable) => Int32Array;
+  (arg0: CaseTable, mutant: number): Int32Array;
+} = Function.dual(2, ({ starts, reaching }: CaseTable, mutant: number): Int32Array =>
+  reaching.subarray(starts[mutant] ?? 0, starts[mutant + 1] ?? 0),
+);
 
-export const reachesFile = (table: CaseTable, mutant: number): boolean =>
-  table.changedAtLoad.has(mutant) || casesReaching(table, mutant).length > 0;
+export const reachesFile: {
+  (mutant: number): (table: CaseTable) => boolean;
+  (table: CaseTable, mutant: number): boolean;
+} = Function.dual(
+  2,
+  (table: CaseTable, mutant: number): boolean =>
+    table.changedAtLoad.has(mutant) || casesReaching(table, mutant).length > 0,
+);

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
 import type { OracleCache } from "./oracle-cache.ts";
 import { removeUnused } from "./oracle-cache.ts";
 import { digestOf, sha256 } from "./digests.ts";
@@ -62,12 +62,13 @@ type SearchResult = {
 };
 
 const decodeKept = Schema.decodeUnknownOption(Kept);
-const encodeKept = Schema.encodeSync(Kept);
+const encodeKept = (entry: KeptEntry): string =>
+  Result.getOrThrow(Schema.encodeResult(Kept)(entry));
 
 const changedAt = (path: string): number => statSync(path, { throwIfNoEntry: false })?.ctimeMs ?? 0;
 
 export const startAfter = (written: ReadonlyArray<string>): number =>
-  Math.max(performance.timeOrigin + performance.now(), ...written.map(changedAt));
+  Math.max(performance.timeOrigin + performance.now(), ...Array.map(written, changedAt));
 
 const resultKey = ({ key }: PackageInputs): string => sha256(RESULTS, key);
 
@@ -87,7 +88,9 @@ const describeMiss = async (
   if (changed === undefined) {
     return "no prior cached result";
   }
-  return changed.length > 0 ? `${changed.join(", ")} changed` : "no cached entry for these inputs";
+  return changed.length > 0
+    ? `${Array.join(changed, ", ")} changed`
+    : "no cached entry for these inputs";
 };
 
 const decoded = (packed: Uint8Array): Option.Option<KeptEntry> => {
@@ -133,7 +136,7 @@ const remoteEntry = async (cache: OracleCache, key: string): Promise<Option.Opti
 const nextKey = (top: string, key: string, read: ReadonlyArray<string>): string =>
   sha256(
     key,
-    ...read.map((path) => `${path} ${digestOf(isAbsolute(path) ? path : join(top, path))}`),
+    ...Array.map(read, (path) => `${path} ${digestOf(isAbsolute(path) ? path : join(top, path))}`),
   );
 
 const findReports = async (top: string, start: string, lookup: Lookup): Promise<SearchResult> => {
@@ -149,33 +152,39 @@ const findReports = async (top: string, start: string, lookup: Lookup): Promise<
   }
 };
 
-export const restoreResult = async (
-  { root, out }: ResultPlace,
-  { cache, inputs }: ResultRequest,
-): Promise<RestoreOutcome> => {
-  const top = realpathSync(root);
-  let isRemote = false;
-  const anywhere: Lookup = async (key) => {
-    const local = localEntry(cache, key);
-    if (Option.isSome(local)) {
-      return local;
+export const restoreResult: {
+  (arg1: ResultRequest): (arg0: ResultPlace) => Promise<RestoreOutcome>;
+  (arg0: ResultPlace, arg1: ResultRequest): Promise<RestoreOutcome>;
+} = Function.dual(
+  2,
+  async ({ root, out }: ResultPlace, { cache, inputs }: ResultRequest): Promise<RestoreOutcome> => {
+    const top = realpathSync(root);
+    let isRemote = false;
+    const anywhere: Lookup = async (key) => {
+      const local = localEntry(cache, key);
+      if (Option.isSome(local)) {
+        return local;
+      }
+      const remote = await remoteEntry(cache, key);
+      isRemote ||= Option.isSome(remote);
+      return remote;
+    };
+    const found = await findReports(top, resultKey(inputs), anywhere);
+    if (found.reports === undefined) {
+      return { kind: "miss", reason: await describeMiss(cache, inputs, found.sawRead) };
     }
-    const remote = await remoteEntry(cache, key);
-    isRemote ||= Option.isSome(remote);
-    return remote;
-  };
-  const found = await findReports(top, resultKey(inputs), anywhere);
-  if (found.reports === undefined) {
-    return { kind: "miss", reason: await describeMiss(cache, inputs, found.sawRead) };
-  }
-  for (const [name, text] of Object.entries(found.reports).filter(([name]) =>
-    REPORT_FILES.includes(name),
-  )) {
-    writeFileSync(join(out, name), text.replaceAll(OUT, out).replaceAll(ROOT, root));
-  }
-  rememberInputs(cache, inputs);
-  return { kind: "hit", source: isRemote ? "the remote cache" : "this machine" };
-};
+    for (const [name, text] of Array.filter(Record.toEntries(found.reports), ([name]) =>
+      REPORT_FILES.includes(name),
+    )) {
+      writeFileSync(
+        join(out, name),
+        String.replaceAll(ROOT, root)(String.replaceAll(OUT, out)(text)),
+      );
+    }
+    rememberInputs(cache, inputs);
+    return { kind: "hit", source: isRemote ? "the remote cache" : "this machine" };
+  },
+);
 
 const cleanDaily = (cache: OracleCache): void => {
   const stamp = join(folderOf(cache), CLEANED);
@@ -187,55 +196,61 @@ const cleanDaily = (cache: OracleCache): void => {
 };
 
 const reportsIn = ({ root, out }: ResultPlace): Readonly<Record<string, string>> =>
-  Object.fromEntries(
-    REPORT_FILES.map((name) => [
+  Record.fromEntries(
+    Array.map(REPORT_FILES, (name) => [
       name,
-      readFileSync(join(out, name), "utf8").replaceAll(out, OUT).replaceAll(root, ROOT),
+      String.replaceAll(
+        root,
+        ROOT,
+      )(String.replaceAll(out, OUT)(readFileSync(join(out, name), "utf8"))),
     ]),
   );
 
-export const keepResult = (
-  place: ResultPlace,
-  { cache, inputs, read, startedAt }: FinishedRun,
-): void => {
-  const known = new Set(inputs.files);
-  const others = read.filter((path) => !known.has(path));
-  if ([...inputs.files, ...others].some((path) => changedAt(path) > startedAt)) {
-    return;
-  }
-  const top = realpathSync(place.root);
-  const unlisted = new Set(
-    others.map((path) => {
-      const short = relative(top, path);
-      return short === "" || short.startsWith("..") ? path : short;
-    }),
-  );
-  const write = (key: string, entry: KeptEntry): void => {
-    const packed = Bun.zstdCompressSync(encodeKept(entry));
-    writeEntry(cache, key, packed);
-    cache.upload(key, packed);
-  };
-  let key = resultKey(inputs);
-  for (;;) {
-    const entry = Option.getOrUndefined(localEntry(cache, key));
-    if (entry !== undefined && "reports" in entry) {
-      rememberInputs(cache, inputs);
+export const keepResult: {
+  (arg1: FinishedRun): (place: ResultPlace) => void;
+  (place: ResultPlace, arg1: FinishedRun): void;
+} = Function.dual(
+  2,
+  (place: ResultPlace, { cache, inputs, read, startedAt }: FinishedRun): void => {
+    const known = new Set(inputs.files);
+    const others = Array.filter(read, (path) => !known.has(path));
+    if (Array.some([...inputs.files, ...others], (path) => changedAt(path) > startedAt)) {
       return;
     }
-    const listed = entry?.read ?? [...unlisted].toSorted();
-    if (entry === undefined) {
-      if (unlisted.size === 0) {
-        write(key, { reports: reportsIn(place) });
+    const top = realpathSync(place.root);
+    const unlisted = new Set(
+      Array.map(others, (path) => {
+        const short = relative(top, path);
+        return short === "" || String.startsWith("..")(short) ? path : short;
+      }),
+    );
+    const write = (key: string, entry: KeptEntry): void => {
+      const packed = Bun.zstdCompressSync(encodeKept(entry));
+      writeEntry(cache, key, packed);
+      cache.upload(key, packed);
+    };
+    let key = resultKey(inputs);
+    for (;;) {
+      const entry = Option.getOrUndefined(localEntry(cache, key));
+      if (entry !== undefined && "reports" in entry) {
         rememberInputs(cache, inputs);
-        shareInputs(cache, inputs);
-        cleanDaily(cache);
         return;
       }
-      write(key, { read: listed });
+      const listed = entry?.read ?? Array.sort([...unlisted], Order.String);
+      if (entry === undefined) {
+        if (unlisted.size === 0) {
+          write(key, { reports: reportsIn(place) });
+          rememberInputs(cache, inputs);
+          shareInputs(cache, inputs);
+          cleanDaily(cache);
+          return;
+        }
+        write(key, { read: listed });
+      }
+      for (const path of listed) {
+        unlisted.delete(path);
+      }
+      key = nextKey(top, key, listed);
     }
-    for (const path of listed) {
-      unlisted.delete(path);
-    }
-    key = nextKey(top, key, listed);
-  }
-};
+  },
+);
