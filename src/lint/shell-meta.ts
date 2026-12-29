@@ -3,7 +3,7 @@ import type { RuleMeta } from "../core/index.ts";
 export const SHELL_LINT_RULE_META = {
   "starship/thin-shell": {
     id: "starship/thin-shell",
-    why: "Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.",
+    why: "Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 4 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.",
     ways: [
       {
         safety: "care",
@@ -24,7 +24,7 @@ export const SHELL_LINT_RULE_META = {
     ],
     example: {
       finding:
-        "`syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).",
+        "`syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 4. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).",
       fixed:
         "packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.",
     },

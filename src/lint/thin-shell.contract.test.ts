@@ -188,13 +188,13 @@ describe("cognitive complexity", () => {
 
 describe("thin-shell", () => {
   test(
-    "Starship.thinShell() alone caps service functions at 6 and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
+    "Starship.thinShell() alone caps service functions at 4 and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
     linted(
       shellProject({
-        "apps/api/src/six.ts": ifs(6),
-        "apps/api/src/seven.ts": ifs(7),
-        "apps/api/src/seven.contract.test.ts": ifs(7),
-        "apps/api/src/seven.testkit.ts": ifs(7),
+        "apps/api/src/four.ts": ifs(4),
+        "apps/api/src/five.ts": ifs(5),
+        "apps/api/src/five.contract.test.ts": ifs(5),
+        "apps/api/src/five.testkit.ts": ifs(5),
         "apps/web/src/eight.tsx": ifs(8),
         "apps/web/src/nine.tsx": ifs(9),
         "apps/spa/src/nine.ts": ifs(9),
@@ -202,15 +202,41 @@ describe("thin-shell", () => {
       }),
       (diags) => {
         expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-          "apps/api/src/seven.ts": 1,
+          "apps/api/src/five.ts": 1,
           "apps/web/src/nine.tsx": 1,
           "apps/spa/src/nine.ts": 1,
         });
-        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/seven.ts")).toBe(
-          "`pick` in apps/api/src/seven.ts has cognitive complexity 7, over its thin-shell service cap of 6. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/five.ts")).toBe(
+          "`pick` in apps/api/src/five.ts has cognitive complexity 5, over its thin-shell service cap of 4. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, "starship(thin-shell)", "apps/web/src/nine.tsx")).toContain(
           "has cognitive complexity 9, over its thin-shell ui cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more.",
+        );
+      },
+    ),
+  );
+
+  test(
+    "the default service cap reports the Eval 02 polling loop: an endless for with two ifs and a ??",
+    linted(
+      shellProject({
+        "apps/api/src/verification.ts": lines(
+          "type Step = { run: (id: string) => Promise<number>; sleep: (ms: number) => Promise<void> };",
+          "export const handler = async (step: Step, waits: ReadonlyArray<number>) => {",
+          "  for (let check = 0; ; check++) {",
+          "    const remaining = await step.run(`check-${check}`);",
+          "    if (remaining === 0) return remaining;",
+          "    if (remaining < 0) {",
+          '      return await step.run("expire");',
+          "    }",
+          "    await step.sleep(Math.min(waits[check] ?? 1, remaining));",
+          "  }",
+          "};",
+        ),
+      }),
+      (diags) => {
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/verification.ts")).toContain(
+          "over its thin-shell service cap of 4. Increments: line 3 (for +1), 5 (if +2), 6 (if +2).",
         );
       },
     ),
@@ -227,12 +253,12 @@ describe("thin-shell", () => {
         "apps/api/src/spread.ts": lines(
           mode,
           ...globalThis.Array.from(
-            { length: 7 },
+            { length: 5 },
             (_, index) => `export const L${index} = ${rungs(1)};`,
           ),
         ),
-        "apps/api/src/three.ts": lines(mode, `export const LEVEL = ${rungs(3)};`),
-        "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(3)};`, ifs(6)),
+        "apps/api/src/two.ts": lines(mode, `export const LEVEL = ${rungs(2)};`),
+        "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(2)};`, ifs(4)),
         "apps/web/src/three.tsx": lines(mode, `export const LEVEL = ${rungs(3)};`),
         "apps/api/src/deep.testkit.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
         "packages/orders/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
@@ -244,7 +270,7 @@ describe("thin-shell", () => {
           "apps/api/src/spread.ts": 1,
         });
         expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/deep.ts")).toStartWith(
-          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 6. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
+          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 4. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
         );
       },
     ),
@@ -571,13 +597,13 @@ describe("thin-shell scope", () => {
         },
       },
       (diags) => {
-        for (const code of [
-          "eslint(max-depth)",
-          "starship(max-lines-per-function)",
-          "starship(thin-shell)",
-          "starship(no-pure-modules-in-shell)",
-        ]) {
-          expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": 1 });
+        for (const [code, count] of [
+          ["eslint(max-depth)", 1],
+          ["starship(max-lines-per-function)", 1],
+          ["starship(thin-shell)", 2],
+          ["starship(no-pure-modules-in-shell)", 1],
+        ] as const) {
+          expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": count });
         }
       },
     ),

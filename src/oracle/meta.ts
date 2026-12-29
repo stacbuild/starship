@@ -153,16 +153,20 @@ export const ORACLE_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Cite the source the rule comes from: an upstream spec, an ADR, an issue or ticket, a contract, or a product rule.",
+        text: "Cite a source that already exists: an upstream spec, an issue or ticket, an external standard or contract, or the GLOSSARY.md definition of the term, which holds nouns and scope only.",
+      },
+      {
+        safety: "care",
+        text: "Delete the README rules that the law already states. Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns: that is the same README under another name.",
       },
       {
         safety: "person",
-        text: "When only the README states the rule, ask the developer for its source, or record the decision in an ADR and cite that.",
+        text: "When only the README states the rule, ask a person for the authoritative source and cite that.",
       },
     ],
     example: {
       finding: 'authority: "packages/membership/README.md, A check of the bios"',
-      fixed: 'authority: "docs/adr/0012-bio-verification.md, Decision"',
+      fixed: 'authority: "GLOSSARY.md, Verification Code"',
     },
   },
   "oracle/law-readability": {

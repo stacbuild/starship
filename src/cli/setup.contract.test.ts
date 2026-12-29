@@ -310,8 +310,14 @@ describe("setup self-check and unified check command", () => {
     writeFileSync(join(dir, "notes.md"), unformatted);
     const own = captureIo();
     expect(await runFormatCheck(dir, own.io)).toBe(1);
-    expect(own.stdout()).toContain("✗ format: 1 file(s) need formatting");
-    expect(own.stdout()).toContain("    notes.md\n");
+    expect(own.stdout()).toBe(
+      "✗ format: 1 file(s) need formatting; run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**'`\n    notes.md\n",
+    );
+    const suggested = /run `bun (?<args>[^`]+)`/.exec(own.stdout())?.groups?.["args"] ?? "";
+    Bun.spawnSync(["sh", "-c", `"$0" ${suggested}`, process.execPath], { cwd: dir });
+    expect(readFileSync(join(dir, "notes.md"), "utf8")).not.toBe(unformatted);
+    expect(readFileSync(join(dir, ".agents/skills/blood/SKILL.md"), "utf8")).toBe(unformatted);
+    expect(checkSetup(dir).findings).toEqual([]);
   });
 
   test("init appends the skill directories to .prettierignore once, and writes none when bunfig.toml already ignores Markdown", () => {

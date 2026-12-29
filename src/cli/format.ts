@@ -11,19 +11,31 @@ export const FORMAT_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Run `bun fmt --no-script` at the repository root and commit the result.",
+        text: "Run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**'` at the repository root and commit the result. A plain `bun fmt` can rewrite the skill copies, and then `starship/skill-copies` fails.",
       },
       {
         safety: "care",
-        text: "List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`.",
+        text: "List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`. Add `.agents/skills/**` and `.claude/skills/**` there to keep a plain `bun fmt` out of the skill copies.",
       },
     ],
     example: {
       finding: "packages/model/src/order.ts needs formatting",
-      fixed: "bun fmt --no-script rewrites packages/model/src/order.ts",
+      fixed: "the command rewrites packages/model/src/order.ts and leaves .agents/skills as it is",
     },
   },
 } satisfies { readonly [id: string]: RuleMeta };
+
+const skillPatterns = (root: string): ReadonlyArray<string> =>
+  Array.map(skillDirectories(root), (dir) => `${dir}/**`);
+
+const formatCommand = (root: string): string =>
+  Array.join(
+    [
+      "bun fmt --no-script",
+      ...Array.map(skillPatterns(root), (pattern) => `--ignore-pattern='${pattern}'`),
+    ],
+    " ",
+  );
 
 export type FormatRun = {
   readonly exitCode: number;
@@ -43,7 +55,7 @@ export async function checkFormat(root: string): Promise<FormatRun> {
   if (unsupported !== undefined) {
     return { exitCode: 2, files: [], problem: unsupported };
   }
-  const ignored = Array.map(skillDirectories(root), (dir) => `--ignore-pattern=${dir}/**`);
+  const ignored = Array.map(skillPatterns(root), (pattern) => `--ignore-pattern=${pattern}`);
   const child = Bun.spawn([process.execPath, ...FORMAT_ARGS, ...ignored], {
     cwd: root,
     env: { ...process.env, BUN_BE_BUN: "1" },
@@ -81,7 +93,7 @@ export const runFormatCheck: {
         ...(files.length === 0
           ? []
           : [
-              `✗ format: ${files.length} file(s) need formatting; run \`bun fmt --no-script\``,
+              `✗ format: ${files.length} file(s) need formatting; run \`${formatCommand(root)}\``,
               ...Array.map(files, (file) => `    ${file}`),
             ]),
         ...(problem === "" ? [] : [`✗ format: bun fmt cannot check every file\n${problem}`]),

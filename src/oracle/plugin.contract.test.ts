@@ -1394,6 +1394,9 @@ describe("oracle Oxlint plugin", () => {
           expect.stringContaining("This law.authority points at a README.md."),
         ]);
       }
+      expect(readmeAuthority("README.md")[0]).toContain(
+        "Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns.",
+      );
       expect(readmeAuthority("README.md")[0]).toEndWith(
         "(run `starship explain oracle/no-readme-authority`)",
       );

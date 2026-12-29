@@ -15,14 +15,17 @@ the prose lives in the oracle's own strings and names, never in a comment:
     easy to get wrong, and what a caller sees when it breaks. Histories,
     mechanics, and edge lists belong in the model, the constructed histories,
     or `limits`. Follow [Write plain rules](#write-plain-rules).
-  - `authority` points to where the rule is written: the root or
-    package `GLOSSARY.md`, an ADR, or an external spec, in its own words where you
-    can. It never names a person, a date, or a GitHub login. When no
-    document answers a question, define the term in `GLOSSARY.md` or record
-    the decision in an ADR in the same change, and cite that.
+  - `authority` points to a source that already exists: an upstream spec, an
+    issue or ticket, an external standard or contract, an existing ADR, or the
+    term's definition in the root or package `GLOSSARY.md`, in its own words
+    where you can. It never names a person, a date, or a GitHub login.
+    `GLOSSARY.md` holds nouns and their scope only, never behavior.
+    **Do NOT create a new ADR or Markdown doc to restate behavioral rules
+    already owned by `oracles.lock`.** When no source answers a question, ask a
+    person for the authoritative one at the gate.
     Never cite a `README.md` of the repository: a README that a package writes
-    about itself repeats the law. An upstream README passes when you cite its
-    URL.
+    about itself repeats the law, and so does a new doc with the README's rules
+    in it. An upstream README passes when you cite its URL.
   - `limits` is what the property does not establish, each limit with its
     reason about the code ("`slugify` drops every character outside ASCII"),
     never about who has not decided yet.

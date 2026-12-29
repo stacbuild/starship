@@ -199,7 +199,7 @@ cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 No oracle owns a `service` or `ui` file, so no decision may stay there.
 `Starship.thinShell()` checks every production file of those workspaces:
 
-- `starship/thin-shell` caps each function's cognitive complexity, 6 in
+- `starship/thin-shell` caps each function's cognitive complexity, 4 in
   `service` and 8 in `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
   plus their nesting depth; `else`, `else if`, each change of `&&` or `||`,
   and labeled jumps cost 1. The finding lists each increment by line. In `.tsx`

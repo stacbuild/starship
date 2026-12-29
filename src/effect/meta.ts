@@ -125,7 +125,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-error-in-success-channel": {
     id: "starship-effect/no-error-in-success-channel",
-    why: "An error in the success channel A of Effect<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. Result, Exit, and Cause state in their type that they hold a failure, so they may carry errors.",
+    why: "An error in the success channel A of Effect<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. A Result, Exit, or Cause may be the whole success value, because the type then states both outcomes to the caller. Nested in an object, array, tuple, Record, or Option it hides the failure again, so the rule rejects it there, and it rejects `Result.Failure` and `Exit.Failure` types everywhere.",
     ways: [
       {
         safety: "care",
@@ -137,7 +137,7 @@ export const EFFECT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Return the whole Result from Effect.result, or the Exit from Effect.exit, when the caller needs both outcomes as a value.",
+        text: "Return the Result from Effect.result, or the Exit from Effect.exit, as the whole success value when the caller needs both outcomes: `return read`, never `return { read }`.",
       },
     ],
     example: {

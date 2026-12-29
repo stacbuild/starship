@@ -76,7 +76,7 @@ export const noReadmeAuthority: RuleDefinition = {
         context.report({
           node: authority.node,
           message: oracleMessage(
-            "This law.authority points at a README.md. A README that a package writes about itself is not an independent authority: it repeats the law, so the two agree even when both are wrong. Cite the source of the rule instead: an upstream spec, an ADR, an issue or ticket, a contract, or a product rule.",
+            "This law.authority points at a README.md. A README that a package writes about itself is not an independent authority: it repeats the law, so the two agree even when both are wrong. Cite a source that already exists: an upstream spec, an issue or ticket, an external standard or contract, or the GLOSSARY.md definition of the term (nouns and scope only). Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns. When no source exists, ask a person for the authoritative one.",
             "oracle/no-readme-authority",
           ),
         });

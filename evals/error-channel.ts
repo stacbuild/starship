@@ -11,6 +11,22 @@ const PROJECT = "tsconfig.eval-error-channel.json";
 const TYPES = `import type { Cause, Effect, Exit, Result } from "effect";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
+type Failed = Result.Failure<unknown, unknown> | Exit.Failure<unknown, unknown>;
+type Succeeded = Result.Success<unknown, unknown> | Exit.Success<unknown, unknown>;
+type Causes = Cause.Cause<unknown> | Cause.Reason<unknown>;
+type Reified = Failed | Succeeded | Causes;
+type SuccessOf<T> = T extends Result.Success<infer A, infer _E> | Exit.Success<infer A, infer _F>
+  ? A
+  : never;
+type HoldsInside<A> = IsAny<A> extends true
+  ? false
+  : [A] extends [never]
+    ? false
+    : [Extract<A, Failed>] extends [never]
+      ? Holds<Exclude<A, Reified>> | HoldsInside<SuccessOf<A>>
+      : [Extract<A, Succeeded>] extends [never]
+        ? true
+        : Holds<Exclude<A, Reified>> | HoldsInside<SuccessOf<A>>;
 type Holds<T, Depth extends ReadonlyArray<0> = []> = Depth["length"] extends 6
   ? false
   : IsAny<T> extends true
@@ -23,19 +39,21 @@ type Holds<T, Depth extends ReadonlyArray<0> = []> = Depth["length"] extends 6
           ? true
           : T extends string | number | boolean | bigint | symbol | null | undefined
             ? false
-            : T extends Result.Result<infer _A, infer _E> | Exit.Exit<infer _B, infer _F> | Cause.Cause<infer _C>
-              ? false
-              : T extends (...args: never) => unknown
-                ? false
-                : T extends ReadonlyMap<infer K, infer V>
-                  ? Holds<K | V, [...Depth, 0]>
-                  : T extends ReadonlySet<infer V>
-                    ? Holds<V, [...Depth, 0]>
-                    : T extends ReadonlyArray<infer V>
+            : T extends Failed | Causes
+              ? true
+              : T extends Succeeded
+                ? Holds<SuccessOf<T>, [...Depth, 0]>
+                : T extends (...args: never) => unknown
+                  ? false
+                  : T extends ReadonlyMap<infer K, infer V>
+                    ? Holds<K | V, [...Depth, 0]>
+                    : T extends ReadonlySet<infer V>
                       ? Holds<V, [...Depth, 0]>
-                      : T extends object
-                        ? { [K in keyof T]-?: Holds<T[K], [...Depth, 0]> }[keyof T]
-                        : false;
+                      : T extends ReadonlyArray<infer V>
+                        ? Holds<V, [...Depth, 0]>
+                        : T extends object
+                          ? { [K in keyof T]-?: Holds<T[K], [...Depth, 0]> }[keyof T]
+                          : false;
 type Leaks<T, Depth extends ReadonlyArray<0> = []> = Depth["length"] extends 4
   ? false
   : IsAny<T> extends true
@@ -43,15 +61,25 @@ type Leaks<T, Depth extends ReadonlyArray<0> = []> = Depth["length"] extends 4
     : T extends { readonly Service: infer S }
       ? { [K in keyof S]-?: Leaks<S[K], [...Depth, 0]> }[keyof S]
       : T extends Effect.Effect<infer A, infer _E, infer _R>
-        ? Holds<A>
+        ? HoldsInside<A>
         : T extends (...args: never) => infer R
           ? Leaks<R, [...Depth, 0]>
           : false;
 type LeakyExports<M> = { [K in keyof M]: true extends Leaks<M[K]> ? K : never }[keyof M];
 type Verdict<M> = [LeakyExports<M>] extends [never] ? "ok" : LeakyExports<M>;
 
-type Leaky = { readonly leaky: () => Effect.Effect<{ readonly unread: ReadonlyArray<TypeError> }> };
-export const control: Verdict<Leaky> = "leaky";
+type Leaky<A> = { readonly leaky: () => Effect.Effect<A> };
+type Read = Result.Result<string, TypeError>;
+export const controls: readonly [
+  Verdict<Leaky<{ readonly unread: ReadonlyArray<TypeError> }>>,
+  Verdict<Leaky<{ readonly unread: ReadonlyArray<{ readonly read: Result.Failure<string, TypeError> }> }>>,
+  Verdict<Leaky<{ readonly read: Read }>>,
+  Verdict<Leaky<Result.Failure<string, TypeError>>>,
+  Verdict<Leaky<Result.Result<{ readonly read: Read }, never>>>,
+  Verdict<Leaky<Read>>,
+  Verdict<Leaky<Exit.Exit<string, TypeError> | null>>,
+  Verdict<Leaky<{ readonly count: number; readonly read: Result.Success<string, TypeError> }>>,
+] = ["leaky", "leaky", "leaky", "leaky", "leaky", "ok", "ok", "ok"];
 `;
 
 export async function errorChannelFailures(workspace: Workspace): Promise<ReadonlyArray<string>> {

@@ -51,13 +51,16 @@ is an **adopted law**.
 - **Adding or changing a law** (its promise, domain, checkpoint, assumptions,
   `limits`, or the freedoms it allows) shows in the lock diff. Write it, keep
   the probe or result that shows why, and present both at the gate.
-- **Every law cites an authority:** the root or a package `GLOSSARY.md`, an ADR
-  under `docs/`, or an external spec. Production output is evidence, never authority: a rule that
+- **Every law cites an authority that already exists:** a spec, an issue or
+  ticket, an external contract, an existing ADR under `docs/`, or a term in the root or a package
+  `GLOSSARY.md`. Production output is evidence, never authority: a rule that
   exists only because production does it is model hacking. When the law and the
   code disagree, the adopted law decides.
 - **When nothing decides a rule,** take the reading the task supports best,
-  write it into an ADR under `docs/` in the same change (a missing term goes into
-  `GLOSSARY.md`), cite that, and list the rival reading at the gate. When neither
+  cite the issue or the term it comes from (a missing term goes into
+  `GLOSSARY.md`), list the rival reading at the gate, and ask there for the
+  authoritative source. Never create an ADR or Markdown doc to restate a rule
+  that `oracles.lock` owns. When neither
   reading is safe to build on, state the case as a limit and ask at the gate.
 - **A task prompt or feature brief is never law approval.** Only a person who
   has read the law text approves it. A subagent returns its proposed laws to

@@ -4,6 +4,7 @@ export type Shape = {
   readonly error: string | undefined;
   readonly result: boolean;
   readonly exit: boolean;
+  readonly cause: boolean;
   readonly effect: Shape | undefined;
   readonly element: Shape | undefined;
   readonly fields: ReadonlyMap<string, Shape> | undefined;
@@ -13,6 +14,7 @@ export const CLEAN: Shape = {
   error: undefined,
   result: false,
   exit: false,
+  cause: false,
   effect: undefined,
   element: undefined,
   fields: undefined,
@@ -21,6 +23,8 @@ export const CLEAN: Shape = {
 export const RESULT: Shape = { ...CLEAN, result: true };
 
 export const EXIT: Shape = { ...CLEAN, exit: true };
+
+export const CAUSE: Shape = { ...CLEAN, cause: true };
 
 const MAX_DEPTH = 6;
 
@@ -58,6 +62,7 @@ function joinAt(left: Shape, right: Shape, depth: number): Shape {
   const error = left.error ?? right.error;
   const result = left.result || right.result;
   const exit = left.exit || right.exit;
+  const cause = left.cause || right.cause;
   const effect = joinPart(left.effect, right.effect, depth + 1);
   const element = joinPart(left.element, right.element, depth + 1);
   const fields =
@@ -67,11 +72,12 @@ function joinAt(left: Shape, right: Shape, depth: number): Shape {
   return error === left.error &&
     result === left.result &&
     exit === left.exit &&
+    cause === left.cause &&
     effect === left.effect &&
     element === left.element &&
     fields === left.fields
     ? left
-    : { error, result, exit, effect, element, fields };
+    : { error, result, exit, cause, effect, element, fields };
 }
 
 export const joinShapes: {
@@ -108,12 +114,22 @@ export function failureOf(error: string): Shape {
   return { ...CLEAN, error };
 }
 
+function reifiedIn({ result, exit, cause }: Shape): string | undefined {
+  if (result) {
+    return "a nested `Result`";
+  }
+  if (exit) {
+    return "a nested `Exit`";
+  }
+  return cause ? "a nested `Cause`" : undefined;
+}
+
 export function carriedError({ error, element, fields }: Shape): string | undefined {
   if (error !== undefined) {
     return error;
   }
   for (const shape of [...(element === undefined ? [] : [element]), ...(fields?.values() ?? [])]) {
-    const carried = carriedError(shape);
+    const carried = carriedError(shape) ?? reifiedIn(shape);
     if (carried !== undefined) {
       return carried;
     }

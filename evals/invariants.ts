@@ -549,10 +549,8 @@ function authorityFailures(tree: Tree, law: Law): ReadonlyArray<string> {
 const PLAIN_TERMS: ReadonlyArray<{ readonly says: string; readonly pattern: RegExp }> = [
   { says: "expired", pattern: /\bexpire[ds]?\b/i },
   { says: "deleted", pattern: /\bdeleted\b/i },
-  {
-    says: "approved or denied",
-    pattern: /\bapproved or (?:was |already )?denied\b|\bdenied or (?:was |already )?approved\b/i,
-  },
+  { says: "approved", pattern: /\bapproved\b/i },
+  { says: "denied", pattern: /\bdenied\b/i },
 ];
 
 function plainEnglishFailures(law: Law): ReadonlyArray<string> {

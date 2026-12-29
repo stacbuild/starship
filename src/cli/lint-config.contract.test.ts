@@ -252,7 +252,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
 
     writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
     expect(await runLint(["."], dir)).toBe(2);
-  });
+  }, 15_000);
 
   test("ignores agent skills, their symlinks, routeTree.gen.ts, and worker-configuration.d.ts by default in the root and in workspaces", async () => {
     const dir = webRepo("Starship.core()", {

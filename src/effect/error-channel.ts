@@ -2,7 +2,7 @@ import { Array } from "effect";
 import { resolve as resolvePath } from "node:path";
 import type { ErrorFlow } from "./error-flow.ts";
 import { errorFlow } from "./error-flow.ts";
-import { carriedError } from "./error-shape.ts";
+import { carriedError, listOf } from "./error-shape.ts";
 import { errorTypes } from "./error-types.ts";
 import { effectMessage } from "./meta.ts";
 import { MODULE_OPTION_SCHEMA, moduleOptions } from "./module-files.ts";
@@ -104,7 +104,8 @@ function callFindings(
   const args = Array.map(nodesAt(call.node, "arguments"), (node) => ({ node, scope: call.scope }));
   if (SUCCEED.has(name)) {
     return Array.flatMap(args.slice(0, 1), (argument) => {
-      const error = carriedError(flow.shapeOf(argument));
+      const shape = flow.shapeOf(argument);
+      const error = carriedError(name === "Effect.succeedSome" ? listOf(shape) : shape);
       return error === undefined
         ? []
         : [{ node: call.node, detail: `\`${name}\` puts ${error} in the success channel.` }];
@@ -138,7 +139,7 @@ export const noErrorInSuccessChannel: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow Error, DOMException, Schema.TaggedError, Schema.Error, Data.TaggedError, and Data.Error values in the success channel of an Effect, in every package kind and in tests: in the first type argument of an Effect.Effect or Effect.fn.Return annotation, also through type aliases, containers, and classes imported from another file of the repository; and in Effect.succeed or a return of Effect.gen, Effect.fn, or Effect.fnUntraced, whether the code constructs the error, received it in an Effect.catch* handler, or read it from the `.failure` of a Result or the `.cause` of an Exit. Result, Exit, and Cause may carry errors.",
+        "Disallow Error, DOMException, Schema.TaggedError, Schema.Error, Data.TaggedError, and Data.Error values in the success channel of an Effect, in every package kind and in tests: in the first type argument of an Effect.Effect or Effect.fn.Return annotation, also through type aliases, containers, and classes imported from another file of the repository; and in Effect.succeed or a return of Effect.gen, Effect.fn, or Effect.fnUntraced, whether the code constructs the error, received it in an Effect.catch* handler, or read it from the `.failure` of a Result or the `.cause` of an Exit. A Result, Exit, or Cause may be the whole success value, but never a field or an element of it, and Result.Failure and Exit.Failure count as errors everywhere.",
     },
     schema: [MODULE_OPTION_SCHEMA],
   },
@@ -163,7 +164,7 @@ export const noErrorInSuccessChannel: RuleDefinition = {
               : [
                   {
                     node: annotation.node,
-                    detail: `This Effect type holds the error \`${error}\` in its success channel.`,
+                    detail: `This Effect type holds ${error} in its success channel.`,
                   },
                 ];
           }),

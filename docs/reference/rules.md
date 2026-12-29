@@ -935,7 +935,7 @@ fixed:   type Order = { readonly id: string }
 
 ### `starship/thin-shell`
 
-Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
+Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 4 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
 
 Fixes:
 
@@ -947,7 +947,7 @@ Fixes:
 Example:
 
 ```text
-finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
+finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 4. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
 fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
 ```
 
@@ -1371,13 +1371,13 @@ fixed:   class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbo
 
 ### `starship-effect/no-error-in-success-channel`
 
-An error in the success channel A of Effect\<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch\* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. Result, Exit, and Cause state in their type that they hold a failure, so they may carry errors.
+An error in the success channel A of Effect\<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch\* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. A Result, Exit, or Cause may be the whole success value, because the type then states both outcomes to the caller. Nested in an object, array, tuple, Record, or Option it hides the failure again, so the rule rejects it there, and it rejects `Result.Failure` and `Exit.Failure` types everywhere.
 
 Fixes:
 
 - `[care]` Fail with the error, `return yield* error` or `Effect.fail(error)`, so it stays in E and the caller chooses to retry, report, or recover.
 - `[care]` Return plain data about the failure, such as a count, an id, or a status literal.
-- `[care]` Return the whole Result from Effect.result, or the Exit from Effect.exit, when the caller needs both outcomes as a value.
+- `[care]` Return the Result from Effect.result, or the Exit from Effect.exit, as the whole success value when the caller needs both outcomes: `return read`, never `return { read }`.
 
 Example:
 
@@ -1702,14 +1702,15 @@ A README that a package writes about itself is not an independent authority. The
 
 Fixes:
 
-- `[care]` Cite the source the rule comes from: an upstream spec, an ADR, an issue or ticket, a contract, or a product rule.
-- `[person]` When only the README states the rule, ask the developer for its source, or record the decision in an ADR and cite that.
+- `[care]` Cite a source that already exists: an upstream spec, an issue or ticket, an external standard or contract, or the GLOSSARY.md definition of the term, which holds nouns and scope only.
+- `[care]` Delete the README rules that the law already states. Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns: that is the same README under another name.
+- `[person]` When only the README states the rule, ask a person for the authoritative source and cite that.
 
 Example:
 
 ```text
 finding: authority: "packages/membership/README.md, A check of the bios"
-fixed:   authority: "docs/adr/0012-bio-verification.md, Decision"
+fixed:   authority: "GLOSSARY.md, Verification Code"
 ```
 
 ### `oracle/law-readability`
@@ -1993,12 +1994,12 @@ One formatter with one config keeps layout out of every diff and review.
 
 Fixes:
 
-- `[safe]` Run `bun fmt --no-script` at the repository root and commit the result.
-- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`.
+- `[safe]` Run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**'` at the repository root and commit the result. A plain `bun fmt` can rewrite the skill copies, and then `starship/skill-copies` fails.
+- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`. Add `.agents/skills/**` and `.claude/skills/**` there to keep a plain `bun fmt` out of the skill copies.
 
 Example:
 
 ```text
 finding: packages/model/src/order.ts needs formatting
-fixed:   bun fmt --no-script rewrites packages/model/src/order.ts
+fixed:   the command rewrites packages/model/src/order.ts and leaves .agents/skills as it is
 ```

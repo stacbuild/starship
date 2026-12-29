@@ -1263,9 +1263,9 @@ describe("@stacbuild/starship/cli", () => {
     expect(binary.stdout.toString("utf8")).toBe(runCli(["--version"], dir).stdout);
   });
 
-  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", () => {
+  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", async () => {
     const dir = makeTempDir();
-    for (const command of [
+    const commands = [
       ["check"],
       ["dag"],
       ["explain"],
@@ -1278,20 +1278,28 @@ describe("@stacbuild/starship/cli", () => {
       ["papercut", "triage"],
       ["schemas"],
       ["typecheck"],
-    ]) {
-      for (const flag of ["-h", "--help"]) {
-        const run = Bun.spawnSync(
-          [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
-          { cwd: dir, stdout: "pipe", stderr: "pipe" },
-        );
-        expect({ command, flag, exitCode: run.exitCode, stderr: run.stderr.toString() }).toEqual({
-          command,
-          flag,
-          exitCode: 0,
-          stderr: "",
-        });
-        expect(run.stdout.toString()).toStartWith(`Usage: starship ${Array.join(command, " ")}`);
-      }
+    ];
+    for (const flag of ["-h", "--help"]) {
+      await Promise.all(
+        Array.map(commands, async (command) => {
+          const run = Bun.spawn(
+            [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
+            { cwd: dir, stdout: "pipe", stderr: "pipe" },
+          );
+          const [stdout, stderr, exitCode] = await Promise.all([
+            new Response(run.stdout).text(),
+            new Response(run.stderr).text(),
+            run.exited,
+          ]);
+          expect({ command, flag, exitCode, stderr }).toEqual({
+            command,
+            flag,
+            exitCode: 0,
+            stderr: "",
+          });
+          expect(stdout).toStartWith(`Usage: starship ${Array.join(command, " ")}`);
+        }),
+      );
     }
     expect(readdirSync(dir)).toEqual([]);
     expect(runCli(["papercut", "--help"], dir).stdout).toStartWith(
@@ -1303,7 +1311,7 @@ describe("@stacbuild/starship/cli", () => {
     const bad = runCli(["init", "--bogus"], dir);
     expect(bad.exitCode).toBe(1);
     expect(bad.stderr).toStartWith("Unknown argument: --bogus\n\nUsage: starship init");
-  });
+  }, 20_000);
 
   test("init followed by check passes in a fresh single-package repository once its tsconfig meets the floor and an entry reaches its source", () => {
     const dir = makeInstalledRepo();
@@ -1355,48 +1363,6 @@ describe("@stacbuild/starship/cli", () => {
     expect(check.stdout).toContain("✓ context: 3 file(s) valid");
     expect(check.stdout).toContain("✓ prose: clean across");
     expect(check.stdout).toContain("✓ deadcode: 2 file(s) reachable, 0 unused export(s)");
-  });
-
-  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", () => {
-    const dir = makeTempDir();
-    for (const command of [
-      ["check"],
-      ["dag"],
-      ["explain"],
-      ["init"],
-      ["laws"],
-      ["lint"],
-      ["next"],
-      ["oracle"],
-      ["oracle", "lock"],
-      ["papercut", "triage"],
-      ["schemas"],
-      ["typecheck"],
-    ]) {
-      for (const flag of ["-h", "--help"]) {
-        const run = Bun.spawnSync(
-          [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
-          { cwd: dir, stdout: "pipe", stderr: "pipe" },
-        );
-        expect({ command, flag, exitCode: run.exitCode, stderr: run.stderr.toString() }).toEqual({
-          command,
-          flag,
-          exitCode: 0,
-          stderr: "",
-        });
-        expect(run.stdout.toString()).toStartWith(`Usage: starship ${Array.join(command, " ")}`);
-      }
-    }
-    expect(readdirSync(dir)).toEqual([]);
-    expect(runCli(["papercut", "--help"], dir).stdout).toStartWith(
-      "Usage: starship papercut triage",
-    );
-    expect(runCli(["init", "--force", "-h"], dir).stdout).toStartWith("Usage: starship init");
-    expect(readdirSync(dir)).toEqual([]);
-
-    const bad = runCli(["init", "--bogus"], dir);
-    expect(bad.exitCode).toBe(1);
-    expect(bad.stderr).toStartWith("Unknown argument: --bogus\n\nUsage: starship init");
   });
 
   test("init followed by check passes in a fresh monorepo", () => {

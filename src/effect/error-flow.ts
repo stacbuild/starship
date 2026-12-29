@@ -4,12 +4,17 @@ import {
   ELEMENT_METHODS,
   ELEMENT_READS,
   ERROR_HANDLERS,
+  CAUSE_BRANCHES,
   FAILURE_BRANCHES,
   FAILURE_OPTIONS,
   GUARDS,
   LIST_METHODS,
   OPTIONAL_ELEMENTS,
+  REIFIED_CALLS,
+  REIFIED_HANDLERS,
+  REIFIED_TRANSFORMS,
   TRANSPARENT,
+  VALUE_BRANCHES,
   WRITE_METHODS,
 } from "./error-operations.ts";
 import { elementSlots, functionOf, handlersIn, isDeferred, memberName } from "./error-syntax.ts";
@@ -17,6 +22,7 @@ import type { ErrorTypes } from "./error-types.ts";
 import type { Shape } from "./error-shape.ts";
 import {
   anyMember,
+  CAUSE,
   CLEAN,
   effectOf,
   EXIT,
@@ -224,10 +230,14 @@ export function errorFlow({
   const matched = ({ name, args }: Operation): Shape => {
     const outcomes = joinAll(
       Array.map(Array.flatMap(args, handlersIn), ([branch, handler]) =>
-        branch === "onFailure" ? failWith(handler, name) : callWith(handler, CLEAN),
+        branch !== "onFailure"
+          ? callWith(handler, CLEAN)
+          : CAUSE_BRANCHES.has(name)
+            ? callWith(handler, CAUSE)
+            : failWith(handler, name),
       ),
     );
-    return name === "Effect.match" || name === "Effect.matchEager" ? effectOf(outcomes) : outcomes;
+    return VALUE_BRANCHES.has(name) ? effectOf(outcomes) : outcomes;
   };
 
   const operate = (operation: Operation): Shape => {
@@ -238,6 +248,15 @@ export function errorFlow({
         failWith(handler, name);
       }
       return name === "Effect.tapError" || name === "Effect.tapErrorTag" ? self : CLEAN;
+    }
+    const received = REIFIED_HANDLERS.get(name);
+    if (received !== undefined) {
+      callWith(first, received);
+      return name === "Effect.catchCause" ? CLEAN : self;
+    }
+    const reified = REIFIED_CALLS.get(name) ?? REIFIED_TRANSFORMS.get(name);
+    if (reified !== undefined) {
+      return reified;
     }
     if (FAILURE_BRANCHES.has(name)) {
       return matched(operation);
@@ -277,8 +296,13 @@ export function errorFlow({
       case "Array.getFailures":
       case "Cause.prettyErrors":
         return listOf(failureOf(`the errors from \`${name}\``));
+      case "Exit.getCause":
+        return listOf(CAUSE);
       case "Cause.squash":
         return failureOf("the error from `Cause.squash`");
+      case "Array.make":
+        return listOf(joinAll([self, ...Array.map(args, shapeOf)]));
+      case "Array.of":
       case "Option.some":
       case "Option.fromNullishOr":
         return listOf(self);
@@ -311,10 +335,15 @@ export function errorFlow({
       }
       return CLEAN;
     }
+    if (REIFIED_TRANSFORMS.has(name) && rest.length === 0) {
+      return CLEAN;
+    }
     if (name === "pipe" || name === "Function.pipe") {
       return piped(shapeOf(self), rest);
     }
-    const dataLast = ERROR_HANDLERS.has(name) || (FAILURE_BRANCHES.has(name) && rest.length === 0);
+    const dataLast =
+      ERROR_HANDLERS.has(name) ||
+      (rest.length === 0 && (FAILURE_BRANCHES.has(name) || REIFIED_HANDLERS.has(name)));
     return operate({ name, self: shapeOf(self), args: dataLast ? args : rest });
   };
 

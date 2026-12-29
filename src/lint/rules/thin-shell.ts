@@ -24,7 +24,7 @@ import {
   ScopeFields,
 } from "./scope.ts";
 
-export const DEFAULT_SERVICE_MAX_COMPLEXITY = 6;
+export const DEFAULT_SERVICE_MAX_COMPLEXITY = 4;
 
 export const DEFAULT_UI_MAX_COMPLEXITY = 8;
 

@@ -248,7 +248,8 @@ the changelog, and commit messages that state an intent. Quote it, with the
 file and line. When nothing decides a behavior, it is a design question, not a
 bug. The developer's answer to a design question becomes an authority once
 it is written down: record a term in `GLOSSARY.md` (the root file or the
-package's own) and a behavior in an ADR under `docs/`, and cite that place. An authority never names a person, a date,
+package's own) and a behavior in its issue or ticket, and cite that place. The law itself
+records the behavior in `oracles.lock`, so never create an ADR or Markdown doc to restate it. An authority never names a person, a date,
 or a GitHub login.
 
 **Present each finding as a class of bugs**, not as one bad input: the rule the

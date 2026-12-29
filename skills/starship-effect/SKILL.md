@@ -174,12 +174,15 @@ and Effect error classes in the `A` of `Effect<A, E, R>`, in every package kind
 and in tests. A caller that receives an error in `A` cannot `retry` or
 `catchTag` it. The rule follows the error through objects, arrays, local
 variables, `Effect.catch*` handlers, `read.failure`, `exit.cause`, and error
-classes imported from another file:
+classes imported from another file. A `Result`, `Exit`, or `Cause` nested in the
+success value counts as an error too, and so does a `Result.Failure` or
+`Exit.Failure` type anywhere in it, so storing `read` instead of `read.failure`
+changes nothing:
 
 ```ts
 const unread = [];
 const read = yield* Effect.result(profiles.readBio(channel));
-if (Result.isFailure(read)) unread.push(read.failure);
+if (Result.isFailure(read)) unread.push({ channel, read });
 return { answer, unread };
 ```
 
@@ -190,8 +193,9 @@ Pick one of these instead:
   one error into another.
 - Return plain data about the failure: `{ answer, unreadCount: unread.length }`,
   an id, or a status literal.
-- Return the whole `Result`, `Exit`, or `Cause` when the caller needs both
-  outcomes: `return read`, not `return read.failure`.
+- Return one `Result`, `Exit`, or `Cause` as the whole success value when the
+  caller needs both outcomes: `return read`, not `return read.failure` or
+  `return { read }`.
 
 ## Running and determinism
 

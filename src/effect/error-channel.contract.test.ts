@@ -143,16 +143,18 @@ describe("starship-effect/no-error-in-success-channel", () => {
     ]);
   });
 
-  test("allows annotations whose errors sit in E, in Result, Exit, or Cause, or in a function the success value holds", () => {
+  test("allows annotations whose errors sit in E, in a Result, Exit, or Cause that is the whole success value, or in a function the success value holds", () => {
     const allowed = [
       ...Array.map(
         [
           "void, Unread",
           "Result.Result<string, Unread>",
-          "ReadonlyArray<Result.Result<string, Unread>>",
           "Exit.Exit<string, Unread>",
           "Cause.Cause<Unread>",
-          "{ readonly outcome: Exit.Exit<void, Error> }",
+          "Readonly<Result.Result<string, Unread>> | null",
+          "Exit.Exit<Result.Result<string, Unread>, Lost>",
+          "{ readonly read: Result.Success<string, Unread> }",
+          "{ readonly settle: (exit: Exit.Exit<void, Error>) => void }",
           "{ readonly report: (error: Error) => void }",
           "{ report(error: Error): void }",
           "Effect.Effect<string, Unread>",
@@ -164,6 +166,7 @@ describe("starship-effect/no-error-in-success-channel", () => {
         (success) => typed(success),
       ),
       `type Outcome = Result.Result<string, Unread>; ${typed("Outcome")}`,
+      `type Same<T> = T; ${typed("Same<Result.Result<string, Unread>>")}`,
       `type Tree = { readonly children: ReadonlyArray<Tree> }; ${typed("Tree")}`,
       "export declare const pair: Map<Error, string>;",
     ];
@@ -272,7 +275,8 @@ describe("starship-effect/no-error-in-success-channel", () => {
       "export const a = run.pipe(Effect.catch((error) => Effect.fail(error)));",
       "export const a = run.pipe(Effect.catch((error) => Effect.succeed(Result.fail(error))));",
       "export const a = run.pipe(Effect.catch((error) => Effect.succeed(Exit.fail(error))));",
-      "export const a = run.pipe(Effect.catch((error) => Effect.succeed({ cause: Cause.fail(error) })));",
+      "export const a = run.pipe(Effect.catch((error) => Effect.succeed(Cause.fail(error))));",
+      "export const a = run.pipe(Effect.catchCause((cause) => Effect.succeed(Exit.failCause(cause))));",
       "export const a = run.pipe(Effect.catch((error) => Effect.succeed({ status: 'failed', message: error.message })));",
       "export const a = run.pipe(Effect.catch((error) => Effect.succeed(`failed: ${error}`)));",
       "export const a = run.pipe(Effect.catch(({ retryable }) => Effect.succeed({ retryable })));",
@@ -285,7 +289,7 @@ describe("starship-effect/no-error-in-success-channel", () => {
       gen("return yield* new Unread({ retryable: true });"),
       gen("return yield* Effect.fail(new Unread({ retryable: true }));"),
       gen("return Result.fail(new Unread({ retryable: true }));"),
-      gen("return { outcome: Exit.fail(new Unread({ retryable: true })) };"),
+      gen("return Exit.fail(new Unread({ retryable: true }));"),
       gen("return { create: () => new Unread({ retryable: true }) };"),
       gen("const build = () => { return new Error(); }; return build.name;"),
       gen("const failures = []; failures.push(new Error()); return { count: failures.length };"),
@@ -390,7 +394,14 @@ describe("starship-effect/no-error-in-success-channel", () => {
     const allowed = [
       gen("return yield* Effect.result(run);"),
       gen("const read = yield* Effect.result(run); return read;"),
-      gen("const read = yield* Effect.result(run); return { read };"),
+      gen("const read = yield* Effect.result(run); return Result.mapError(read, toLost);"),
+      gen(
+        "const read = yield* Effect.result(run); if (Result.isFailure(read)) { return read; } return Result.succeed(read.success);",
+      ),
+      gen(
+        "const read = yield* Effect.result(run); return { bio: read.success, isUnread: Result.isFailure(read) };",
+      ),
+      gen("return { lift: Result.fromOption(() => new Unread({ retryable: true })) };"),
       gen("return yield* Effect.exit(run);"),
       gen("const read = yield* Effect.result(run); return read.success;"),
       gen(
@@ -412,6 +423,102 @@ describe("starship-effect/no-error-in-success-channel", () => {
       "export const read = Effect.runSync(Effect.result(run)).failure;",
     ];
     expect(found(allowed)).toEqual(each(allowed, 0));
+  });
+
+  test("flags the second Eval 02 shape: a narrowed Result pushed whole into an array the generator returns", () => {
+    const source = [
+      "type UnreadBio = { readonly channel: string; readonly read: Result.Failure<string | null, Unread> };",
+      'export const check = Effect.fn("check")(function* (channels: ReadonlyArray<string>) {',
+      "  const unread: UnreadBio[] = [];",
+      "  let answer = null;",
+      "  for (const channel of channels) {",
+      "    const read = yield* Effect.result(profiles.readBio(channel));",
+      "    if (Result.isFailure(read)) { unread.push({ channel, read }); continue; }",
+      "    answer = read.success;",
+      "  }",
+      "  const readLater = unread.some(({ read }) => read.failure.retryable);",
+    ];
+    expect(lint(...source, "  return { answer, unread, readLater };", "});")).toEqual([
+      heldIn("a nested `Result`"),
+    ]);
+    expect(
+      lint(...source, "  return { answer, unreadCount: unread.length, readLater };", "});"),
+    ).toEqual([]);
+    expect(lint(...source.slice(0, 1), typed("{ readonly unread: UnreadBio[] }"))).toEqual([
+      "This Effect type holds the error `Result.Failure` in its success channel.",
+    ]);
+  });
+
+  test("flags Result.Failure and Exit.Failure types everywhere, and a Result, Exit, or Cause type inside the success value", () => {
+    const flagged = [
+      ...Array.map(
+        [
+          "Result.Failure<string, Unread>",
+          "Exit.Failure<string, Unread>",
+          "string | Result.Failure<string, string>",
+          "{ readonly read: Result.Failure<string, Unread> }",
+          "Result.Result<{ readonly read: Result.Failure<string, Unread> }, never>",
+          "ReadonlyArray<Result.Result<string, Unread>>",
+          "[Result.Result<string, Unread>, number]",
+          "Record<string, Exit.Exit<string, Unread>>",
+          "Option.Option<Result.Result<string, Unread>>",
+          "{ readonly outcome: Exit.Exit<void, Error> }",
+          "{ readonly cause: Cause.Cause<Unread> }",
+          "ReadonlyArray<Cause.Reason<Unread>>",
+          "Exit.Exit<Error, never>",
+        ],
+        typed,
+      ),
+      `type Page<T> = { readonly items: T }; ${typed("Page<Result.Result<string, Unread>>")}`,
+      `interface Read extends Result.Failure<string, Unread> {} ${typed("Read")}`,
+    ];
+    expect(found(flagged)).toEqual(each(flagged, 1));
+    expect(lint(typed("{ readonly read: Result.Result<string, Unread> }"))).toEqual([
+      "This Effect type holds a nested `Result.Result` in its success channel.",
+    ]);
+    expect(
+      spelled(
+        'import type { Effect } from "effect"; import type { Failure } from "effect/Result";',
+        "export declare const a: Effect.Effect<Failure<string, string>>;",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("flags a Result, Exit, or Cause value that sits inside an object, array, Option, or Map of the success value", () => {
+    const failed = "const read = yield* Effect.result(run); if (Result.isFailure(read)) {";
+    const exited = "const exit = yield* Effect.exit(run); if (Exit.isFailure(exit)) {";
+    const flagged = [
+      gen("const read = yield* Effect.result(run); return { read };"),
+      gen(`${failed} return { read }; } return null;`),
+      gen(`${failed} return Option.some(read); } return Option.none();`),
+      gen(`${failed} return [read]; } return [];`),
+      gen(`${failed} return Array.of(read); } return [];`),
+      gen(`const held = []; ${failed} held.push(read); } return held;`),
+      gen(
+        `let held: ReadonlyArray<unknown> = []; ${failed} held = [...held, read]; } return held;`,
+      ),
+      gen(`const held = {}; ${failed} held.read = read; } return held;`),
+      gen(`const byId = new Map(); ${failed} byId.set(id, read); } return byId;`),
+      gen(`const held = []; ${exited} held.push({ exit }); } return { held };`),
+      gen(
+        "const read = yield* attempt(run); if (Result.isFailure(read)) { return { read }; } return 1;",
+      ),
+      gen(
+        "const read = yield* Effect.result(run); return { read: Result.mapError(read, toLost) };",
+      ),
+      gen("const read = yield* Effect.result(run); return { read: read.pipe(Result.map(toBio)) };"),
+      gen("const exit = yield* Effect.exit(run); return { cause: Exit.getCause(exit) };"),
+      gen("return { outcome: Exit.fail(new Unread({ retryable: true })) };"),
+      gen("return yield* Effect.forEach(ids, (id) => Effect.result(read(id)));"),
+      gen("return yield* Effect.all(tasks, { mode: 'result' });"),
+      "export const a = run.pipe(Effect.result, Effect.flatMap((read) => Effect.succeed({ read })));",
+      "export const a = run.pipe(Effect.result, Effect.flatMap((read) => Effect.succeedSome(read)));",
+      "export const a = run.pipe(Effect.catch((error) => Effect.succeed({ cause: Cause.fail(error) })));",
+      "export const a = run.pipe(Effect.catchCause((cause) => Effect.succeed({ cause })));",
+      "export const a = Effect.catchCause(run, (cause) => Effect.succeed({ cause }));",
+      "export const a = run.pipe(Effect.matchCauseEffect({ onFailure: (cause) => Effect.succeed([cause]), onSuccess: Effect.succeed }));",
+    ];
+    expect(found(flagged)).toEqual(each(flagged, 1));
   });
 
   test("resolves error classes imported from relative files, workspace packages, tsconfig paths, and subpath imports", () => {

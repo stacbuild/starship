@@ -796,7 +796,7 @@ production files only (test files and testkits are exempt):
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `serviceMaxComplexity` | `6` | Cognitive complexity per function in a `service`. |
+| `serviceMaxComplexity` | `4` | Cognitive complexity per function in a `service`. |
 | `uiMaxComplexity` | `8` | Cognitive complexity per function in a `ui`. |
 | `maxDepth` | `2` | Nested blocks per function. |
 | `maxLinesPerFunction` | `60` | Lines per function that returns no JSX. |

@@ -34,18 +34,31 @@ const ERROR_BASES: ReadonlySet<string> = new Set([
   "Schema.TaggedErrorClass",
 ]);
 
+const FAILURE_TYPES: ReadonlySet<string> = new Set(["Exit.Failure", "Result.Failure"]);
+
+const REIFIED_TYPES: ReadonlySet<string> = new Set([
+  "Cause.Cause",
+  "Cause.Die",
+  "Cause.Fail",
+  "Cause.Reason",
+  "Exit.Exit",
+  "Result.Result",
+]);
+
+const SUCCESS_TYPES: ReadonlySet<string> = new Set(["Exit.Success", "Result.Success"]);
+
+const OUTCOME_TYPES: ReadonlySet<string> = new Set(["Exit.Exit", "Result.Result"]);
+
+const SAME_VALUE: ReadonlySet<string> = new Set(["NonNullable", "Partial", "Readonly", "Required"]);
+
 const GLOBAL_CONTAINERS: ReadonlySet<string> = new Set([
   "Array",
   "Map",
-  "NonNullable",
-  "Partial",
   "Promise",
-  "Readonly",
   "ReadonlyArray",
   "ReadonlyMap",
   "ReadonlySet",
   "Record",
-  "Required",
   "Set",
 ]);
 
@@ -81,17 +94,28 @@ const STRUCTURAL_CHILDREN: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
   ["TSUnionType", ["types"]],
 ]);
 
+const SAME_PLACE: ReadonlySet<string> = new Set([
+  "TSInterfaceDeclaration",
+  "TSIntersectionType",
+  "TSParenthesizedType",
+  "TSTypeAliasDeclaration",
+  "TSTypeAnnotation",
+  "TSUnionType",
+]);
+
 export type ErrorTypes = {
   readonly errorClass: (expression: Sited) => string | undefined;
   readonly successError: (reference: Sited) => string | undefined;
 };
 
+type ErrorAt = (isNested: boolean) => string | undefined;
+
 type TypeContext = {
-  readonly parameters: ReadonlyMap<string, string | undefined>;
+  readonly parameters: ReadonlyMap<string, ErrorAt>;
   readonly seen: ReadonlySet<AstNode>;
 };
 
-type SitedType = Sited & TypeContext;
+type SitedType = Sited & TypeContext & { readonly isNested: boolean };
 
 const typeArguments = (node: AstNode): ReadonlyArray<AstNode> =>
   nodesAt(nodeAt(node, "typeArguments"), "params");
@@ -103,6 +127,29 @@ function firstError(names: Iterable<string | undefined>): string | undefined {
     }
   }
   return undefined;
+}
+
+function effectError(
+  name: string,
+  supplied: ReadonlyArray<ErrorAt>,
+  isNested: boolean,
+): string | undefined {
+  if (FAILURE_TYPES.has(name)) {
+    return `the error \`${name}\``;
+  }
+  if (SUCCESS_TYPES.has(name)) {
+    return supplied[0]?.(true);
+  }
+  if (REIFIED_TYPES.has(name)) {
+    return isNested
+      ? `a nested \`${name}\``
+      : OUTCOME_TYPES.has(name)
+        ? supplied[0]?.(isNested)
+        : undefined;
+  }
+  return EFFECT_CONTAINERS.has(name) || GLOBAL_CONTAINERS.has(name)
+    ? firstError(Array.map(supplied, (errorAt) => errorAt(true)))
+    : undefined;
 }
 
 export function errorTypes(resolve: Resolve): ErrorTypes {
@@ -141,28 +188,42 @@ export function errorTypes(resolve: Resolve): ErrorTypes {
     }
   };
 
-  const typeError = ({ node, scope, parameters, seen }: SitedType): string | undefined => {
+  const typeError = ({
+    node,
+    scope,
+    parameters,
+    seen,
+    isNested,
+  }: SitedType): string | undefined => {
     if (node.type === "TSTypeReference" || node.type === "TSInterfaceHeritage") {
-      return referenceError({ node, scope, parameters, seen });
+      return referenceError({ node, scope, parameters, seen, isNested });
     }
     if (node.type === "TSTypeOperator") {
       const operand = nodeAt(node, "typeAnnotation");
       return node.operator !== "readonly" || operand === undefined
         ? undefined
-        : typeError({ node: operand, scope, parameters, seen });
+        : typeError({ node: operand, scope, parameters, seen, isNested });
     }
     const children = Array.flatMap(STRUCTURAL_CHILDREN.get(node.type) ?? [], (key) =>
       nodesAt(node, key),
     );
     return firstError(
-      Array.map(children, (child) => typeError({ node: child, scope, parameters, seen })),
+      Array.map(children, (child) =>
+        typeError({
+          node: child,
+          scope,
+          parameters,
+          seen,
+          isNested: isNested || !SAME_PLACE.has(node.type),
+        }),
+      ),
     );
   };
 
   const declaredError = (
     { node, scope }: Binding,
-    supplied: ReadonlyArray<string | undefined>,
-    seen: ReadonlySet<AstNode>,
+    supplied: ReadonlyArray<ErrorAt>,
+    { seen, isNested }: Pick<SitedType, "seen" | "isNested">,
   ): string | undefined => {
     if (
       node === undefined ||
@@ -175,41 +236,54 @@ export function errorTypes(resolve: Resolve): ErrorTypes {
     const parameters = new Map(
       Array.flatMap(declared, (parameter, index) => {
         const name = nodeAt(parameter, "name")?.name;
-        return name === undefined ? [] : [[name, supplied[index]] as const];
+        const errorAt = supplied[index];
+        return name === undefined ? [] : [[name, errorAt ?? (() => undefined)] as const];
       }),
     );
-    return typeError({ node, scope, parameters, seen: new Set([...seen, node]) });
+    return typeError({ node, scope, parameters, seen: new Set([...seen, node]), isNested });
   };
 
-  const referenceError = ({ node, scope, parameters, seen }: SitedType): string | undefined => {
+  const referenceError = ({
+    node,
+    scope,
+    parameters,
+    seen,
+    isNested,
+  }: SitedType): string | undefined => {
     const path = namePath(nodeAt(node, "typeName") ?? nodeAt(node, "expression"));
     if (path === undefined) {
       return undefined;
     }
     const [name = ""] = path;
-    if (path.length === 1 && parameters.has(name)) {
-      return parameters.get(name);
+    const parameter = path.length === 1 ? parameters.get(name) : undefined;
+    if (parameter !== undefined) {
+      return parameter(isNested);
     }
     const resolved = resolve({ path, scope, meaning: "types" });
     if (resolved === undefined) {
       return undefined;
     }
     if (isError(resolved, seen)) {
-      return Array.join(path, ".");
+      return `the error \`${Array.join(path, ".")}\``;
     }
-    const supplied = Array.map(typeArguments(node), (argument) =>
-      typeError({ node: argument, scope, parameters, seen }),
+    const supplied = Array.map(
+      typeArguments(node),
+      (argument): ErrorAt =>
+        (isArgumentNested) =>
+          typeError({ node: argument, scope, parameters, seen, isNested: isArgumentNested }),
     );
     switch (resolved.kind) {
       case "global":
-        return GLOBAL_CONTAINERS.has(resolved.name) ? firstError(supplied) : undefined;
+        return SAME_VALUE.has(resolved.name)
+          ? supplied[0]?.(isNested)
+          : GLOBAL_CONTAINERS.has(resolved.name)
+            ? firstError(Array.map(supplied, (errorAt) => errorAt(true)))
+            : undefined;
       case "effect":
-        return EFFECT_CONTAINERS.has(resolved.name) || GLOBAL_CONTAINERS.has(resolved.name)
-          ? firstError(supplied)
-          : undefined;
+        return effectError(resolved.name, supplied, isNested);
       case "declared":
         return resolved.members.length === 0
-          ? declaredError(resolved.binding, supplied, seen)
+          ? declaredError(resolved.binding, supplied, { seen, isNested })
           : undefined;
     }
   };
@@ -231,7 +305,13 @@ export function errorTypes(resolve: Resolve): ErrorTypes {
       const resolved = resolve({ path, scope, meaning: "types" });
       return resolved?.kind === "effect" &&
         (EFFECT_TYPES.has(resolved.name) || resolved.name === "Effect")
-        ? typeError({ node: success, scope, parameters: new Map(), seen: new Set() })
+        ? typeError({
+            node: success,
+            scope,
+            parameters: new Map(),
+            seen: new Set(),
+            isNested: false,
+          })
         : undefined;
     },
   };

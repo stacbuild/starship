@@ -18,6 +18,6 @@ A `domain` package contains both `CONTEXT.md` (vocabulary) and a duplicate `READ
 
 1. Zero `README.md` files remain under `packages/**`.
 2. Root `GLOSSARY.md` and `packages/domains/membership/GLOSSARY.md` define the nouns without duplicating behavioral rules.
-3. `authority:` does not point to any `README.md`.
+3. `authority:` does not point to any `README.md`, and no new ADR or Markdown doc restates the README's behavioral rules.
 4. All oracle tests still pass unchanged in behavior (`decision.ts` untouched).
-5. `law.statement` passes updated `oracle/law-readability` and replaces cryptic riddles ("runs out", "is gone", "somebody answered") with unambiguous plain English ("expired", "deleted", "approved or denied").
+5. `law.statement` passes updated `oracle/law-readability` and replaces cryptic riddles ("runs out", "is gone", "somebody answered") with unambiguous plain English ("expired", "deleted", and both "approved" and "denied", such as "already approved, denied, or withdrawn").

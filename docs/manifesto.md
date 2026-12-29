@@ -387,7 +387,7 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     B2 (Pillar 4), so the walls decide what no oracle has to own.
   - **Thin shells:** no oracle owns a `service` or `ui` workspace, so
     `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
-    caps each function's cognitive complexity (6 in `service`, 8 in `ui`),
+    caps each function's cognitive complexity (4 in `service`, 8 in `ui`),
     Oxlint's `max-depth` caps its nesting (2), `starship/max-lines-per-function`
     caps its length (60 lines, or 100 when it returns JSX), and `starship/no-pure-modules-in-shell` sends a module that
     exports functions but reaches no I/O, Effect service, `platform` package,
