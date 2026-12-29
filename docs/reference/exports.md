@@ -126,7 +126,7 @@ package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/orac
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema (`OwnershipWaiver` included) and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `starship lint` wires into `toOxlintConfig`, and `sunsetOwnershipWaivers`, the `waiveOwnership` paths of every entry, which `starship oracle` leaves out of strict ownership. |
+| `@stacbuild/starship/sunset` | The `sunsets.yaml` Effect Schema (`OwnershipWaiver` included) and `sunsetsJsonSchema`, `checkSunsets`, `evaluateSunsets`, the lint helpers `sunsetImportWaivers`, `quarantinedPaths`, and `sunsetLintOverrides` that `starship lint` wires into `toOxlintConfig`, `groupLintOverrides`, which merges overrides that waive the same rules, `sunsetPathMatcher(root, pattern)`, which matches a file against a ledger path, and `sunsetOwnershipWaivers`, the `waiveOwnership` paths of every entry, which `starship oracle` leaves out of strict ownership. |
 
 ## papercut
 

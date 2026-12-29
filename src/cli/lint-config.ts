@@ -2,10 +2,16 @@ import { Array, Function, Record, Result } from "effect";
 import type { StarshipConfig } from "../core/index.ts";
 import { DEADCODE_RULE_META } from "../deadcode/index.ts";
 import { createEffectJsPlugin } from "../effect/index.ts";
-import type { GeneratedLintConfig, JsPluginDescriptor, OxlintOverride } from "../lint/index.ts";
+import type { GeneratedLintConfig, JsPluginDescriptor } from "../lint/index.ts";
 import { toOxlintConfig, writeLintConfigCache } from "../lint/index.ts";
 import { createOracleJsPlugin } from "../oracle/lint.ts";
-import { quarantinedPaths, sunsetImportWaivers, sunsetLintOverrides } from "../sunset/index.ts";
+import type { SunsetLintOverride } from "../sunset/index.ts";
+import {
+  groupLintOverrides,
+  quarantinedPaths,
+  sunsetImportWaivers,
+  sunsetLintOverrides,
+} from "../sunset/index.ts";
 import { declaresEffect, declaresOracle, sunsetsFileOf } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
 import { STALE_OXLINT_RULE } from "./setup.ts";
@@ -16,18 +22,17 @@ const CHECK_STEP_WAIVE_RULES: ReadonlySet<string> = new Set([
 ]);
 
 function lintOnlyOverrides(
-  overrides: ReadonlyArray<OxlintOverride>,
-): ReadonlyArray<OxlintOverride> {
-  return Array.flatMap(overrides, (override) => {
-    if (override.rules === undefined) {
-      return [override];
-    }
-    const kept = Array.filter(
-      Record.toEntries(override.rules),
-      ([rule]) => !CHECK_STEP_WAIVE_RULES.has(rule),
-    );
-    return kept.length === 0 ? [] : [{ ...override, rules: Record.fromEntries(kept) }];
-  });
+  overrides: ReadonlyArray<SunsetLintOverride>,
+): ReadonlyArray<SunsetLintOverride> {
+  return groupLintOverrides(
+    Array.flatMap(overrides, ({ files, rules }) => {
+      const kept = Array.filter(
+        Record.toEntries(rules),
+        ([rule]) => !CHECK_STEP_WAIVE_RULES.has(rule),
+      );
+      return kept.length === 0 ? [] : [{ files, rules: Record.fromEntries(kept) }];
+    }),
+  );
 }
 
 export const generateLintConfig: {

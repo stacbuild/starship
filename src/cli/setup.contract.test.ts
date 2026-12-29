@@ -431,6 +431,16 @@ describe("setup self-check and unified check command", () => {
       ".oxlintrc.json": "{}\n",
     });
     expect(staleFiles(one)).toEqual([".oxlintrc.json", "packages/b/.oxlintrc.json"]);
+
+    for (const path of ["packages/[a]", "packages/[a]/.oxlintrc.json"]) {
+      const bracketed = staleRepo(packs, {
+        "sunsets.yaml": staleWaiver({ path }),
+        "packages/[a]/package.json": '{ "name": "@acme/bracketed" }\n',
+        "packages/[a]/.oxlintrc.json": "{}\n",
+      });
+      expect(staleFiles(bracketed)).toContain("packages/b/.oxlintrc.json");
+      expect(staleFiles(bracketed)).not.toContain("packages/[a]/.oxlintrc.json");
+    }
   });
 
   test("an expired, triggered, invalid, unrelated, or undeclared sunset waives no stale Oxlint config, and the finding names why", () => {

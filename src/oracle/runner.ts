@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
+import { matchGlobWithin } from "../core/index.ts";
 import type { Answer, Answers, PreparedCheck } from "./answers.ts";
 import { answerChecks } from "./answers.ts";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
@@ -616,11 +617,17 @@ function declarativeSetFor(
 }
 
 function sourceExcluder(globs: ReadonlyArray<string>): (source: string) => boolean {
-  const matchers = Array.flatMap(globs, (glob) => {
-    const pattern = normalizePattern(glob);
-    return pattern.length === 0 ? [] : [new Bun.Glob(pattern), new Bun.Glob(`${pattern}/**`)];
-  });
-  return (source) => Array.some(matchers, (matcher) => matcher.match(source));
+  const patterns = Array.filter(
+    Array.map(globs, (glob) => normalizePattern(glob)),
+    (pattern) => pattern.length > 0,
+  );
+  const matchers = Array.flatMap(patterns, (pattern) => [
+    new Bun.Glob(pattern),
+    new Bun.Glob(`${pattern}/**`),
+  ]);
+  return (source) =>
+    Array.some(matchers, (matcher) => matcher.match(source)) ||
+    Array.some(patterns, (pattern) => matchGlobWithin(pattern, source));
 }
 
 export const unownedMutants: {

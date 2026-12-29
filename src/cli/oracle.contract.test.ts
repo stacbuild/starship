@@ -985,4 +985,25 @@ describe("strict ownership from starship.config.ts", () => {
     expect(waived).toContain("✓ starship oracle @example/orders: passed");
     expect(waived).not.toContain("✗ starship oracle");
   });
+
+  test("passes starship check --fast once a waiveOwnership path with literal brackets covers the file no oracle owns", async () => {
+    const page = "packages/model/src/[userId]/money.ts";
+    const ledger = lines(
+      "- id: late-oracles",
+      `  paths: ["${page}"]`,
+      "  reason: The page has no oracles yet.",
+      "  trigger: { kind: state, check: Oracles own the page }",
+      '  expires: "2099-01-01"',
+      "  remove: Write the oracles.",
+      "  owner: alice",
+      "  waiveOwnership:",
+      `    - { path: "${page}" }`,
+    );
+    const files = { [page]: STOWAWAY };
+    expect(await checkFast(strictRepo(STRICT_CONFIG, files))).toContain(
+      "so no oracle owns src/[userId]/money.ts.",
+    );
+    const waived = await checkFast(strictRepo(STRICT_CONFIG, { ...files, "sunsets.yaml": ledger }));
+    expect(waived).not.toContain("✗ starship oracle");
+  });
 });

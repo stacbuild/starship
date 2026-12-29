@@ -26,7 +26,9 @@ trigger and human owner.
    - `id`: unique kebab-case identifier.
    - `paths`: non-empty list of repo-relative file paths, directories, or globs
      covering the workaround (every pattern must match at least one live file;
-     a directory covers every file under it).
+     a directory covers every file under it). Write a route folder such as
+     `"src/app/users/[userId]/page.tsx"` as it is on disk, without escapes,
+     and quote it.
    - `reason`: one factual sentence explaining why the workaround exists.
    - `trigger`:
      - `{ kind: semver, package: <name>, condition: "<range>" }`: best choice

@@ -367,7 +367,8 @@ oracle plugins from the declared packs. Otherwise it uses the first legacy `oxli
 Starship's default preset. It refuses Bun older than 1.5.0 with exit code 2. Pass
 `--print-config <file>` to inspect the resolved config.
 
-Two checks run beside the lint:
+Two checks run beside the lint. When the generated config is over 256 KiB, they run one after the
+other, so at most two `bun lint` processes hold it at once:
 
 - `bun lint --doctor` must report an Oxlint config that is not ignored, no `bunfig.toml` `[lint]`
   override, no file it cannot lint, and no configured rule that does not run.
