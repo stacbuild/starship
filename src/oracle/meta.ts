@@ -194,7 +194,7 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-declaration-only-law": {
     id: "oracle/no-declaration-only-law",
-    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. Strict ownership already treats the standard declarative forms as code that needs no owner.",
+    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner.",
     ways: [
       { safety: "safe", text: "Delete the law." },
       {

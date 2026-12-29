@@ -4,7 +4,7 @@ import type { AstNode } from "./ast.ts";
 import { isValueWrapper, memberName, programStatements, single, unwrap, walk } from "./ast.ts";
 import type { OwnedCode } from "./callee-graph.ts";
 import { wholeNames } from "./callee-graph.ts";
-import { importedEffectModule } from "./declarative-imports.ts";
+import { importedEffectHttpApi, importedEffectModule } from "./declarative-imports.ts";
 import { isOracleFile } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import type { LoadProgram } from "./module-links.ts";
@@ -26,7 +26,23 @@ const FUNCTIONS: ReadonlySet<string> = new Set([
 
 const SCHEMA_CHECK = /^(?:is[A-Z]\w*|filter|refine|makeFilter|makeFilterGroup)$/;
 
-function isLogic(node: AstNode, schemaNames: ReadonlySet<string>): boolean {
+type SchemaImports = {
+  readonly schema: ReadonlySet<string>;
+  readonly annotations: ReadonlySet<string>;
+  readonly namespaces: ReadonlySet<string>;
+};
+
+function isHttpAnnotation(
+  object: AstNode | undefined,
+  { annotations, namespaces }: SchemaImports,
+): boolean {
+  return (
+    annotations.has(object?.name ?? "") ||
+    (memberName(object) === "HttpApiSchema" && namespaces.has(unwrap(object?.object)?.name ?? ""))
+  );
+}
+
+function isLogic(node: AstNode, imports: SchemaImports): boolean {
   switch (node.type) {
     case "Literal":
       return String.startsWith("/")(node.raw ?? "");
@@ -36,8 +52,9 @@ function isLogic(node: AstNode, schemaNames: ReadonlySet<string>): boolean {
       return unwrap(node.callee)?.name === "RegExp" || memberName(unwrap(node.callee)) === "check";
     case "MemberExpression":
       return (
-        schemaNames.has(unwrap(node.object)?.name ?? "") &&
-        SCHEMA_CHECK.test(memberName(node) ?? "")
+        isHttpAnnotation(unwrap(node.object), imports) ||
+        (imports.schema.has(unwrap(node.object)?.name ?? "") &&
+          SCHEMA_CHECK.test(memberName(node) ?? ""))
       );
     default:
       return FUNCTIONS.has(node.type);
@@ -45,11 +62,14 @@ function isLogic(node: AstNode, schemaNames: ReadonlySet<string>): boolean {
 }
 
 function holdsLogic(node: AstNode, program: AstNode): boolean {
-  const schemaNames = importedEffectModule(program, "Schema");
+  const imports: SchemaImports = {
+    ...importedEffectHttpApi(program),
+    schema: importedEffectModule(program, "Schema"),
+  };
   let held = false;
   walk(node, (child) => {
     const type = String.startsWith("TS")(child.type) && !isValueWrapper(child);
-    held ||= !type && isLogic(child, schemaNames);
+    held ||= !type && isLogic(child, imports);
     return !held && !type;
   });
   return held;
@@ -126,7 +146,7 @@ export const noDeclarationOnlyLaw: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Flag an oracleProperty whose owned code holds no function, no regular expression, and no schema check or filter: a law over pure declarations repeats the declaration.",
+        "Flag an oracleProperty whose owned code holds no function, no regular expression, no schema check or filter, and no HttpApiSchema annotation: a law over pure declarations repeats the declaration.",
     },
     schema: [],
   },
@@ -150,7 +170,7 @@ export const noDeclarationOnlyLaw: RuleDefinition = {
             context.report({
               node: law.node,
               message: oracleMessage(
-                `Law "${law.id}" owns only declarations: ${Array.join(law.owns, ", ")} ${law.owns.length === 1 ? "holds" : "hold"} no function, regular expression, or schema check, so the law can only repeat them. Event constants, a Schema.Struct without checks, and static Layer wiring need no law: delete "${law.id}". If strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form (Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge), which needs no owner. Never add a branch or a function to satisfy this rule.`,
+                `Law "${law.id}" owns only declarations: ${Array.join(law.owns, ", ")} ${law.owns.length === 1 ? "holds" : "hold"} no function, regular expression, schema check, or HttpApiSchema annotation, so the law can only repeat them. Event constants, a Schema.Struct without checks, and static Layer wiring need no law: delete "${law.id}". If strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form (Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge), which needs no owner. Never add a branch or a function to satisfy this rule.`,
                 "oracle/no-declaration-only-law",
               ),
             });

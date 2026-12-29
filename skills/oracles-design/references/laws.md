@@ -56,8 +56,9 @@ the prose lives in the oracle's own strings and names, never in a comment:
 Event constants, a `Schema.Struct` without checks, and static `Layer` wiring
 decide nothing, so a law over them can only repeat them.
 `oracle/no-declaration-only-law` rejects a law whose owned code holds no
-function, no regular expression, and no schema check or filter. Delete that
-law. If strict ownership then reports the code as unowned, replace the custom
+function, no regular expression, no schema check or filter, and no
+`HttpApiSchema` annotation. An annotation such as `HttpApiSchema.status(404)`
+is a wire contract, so a law may own it. Delete a rejected law. If strict ownership then reports the code as unowned, replace the custom
 wrapper factory with `Schema.TaggedStruct`, `Schema.Struct`, or a static
 `Layer.mergeAll` or `Layer.provideMerge` over named Layers: these forms need
 no owner. Never add a branch or a function to a declaration to keep its law.

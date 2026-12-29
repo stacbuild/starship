@@ -141,6 +141,36 @@ describe("oracle/no-declaration-only-law", () => {
     }
   });
 
+  test("allows an HttpApiSchema annotation, which states a wire contract, only from effect/http-api", () => {
+    const HTTP =
+      'import { HttpApiSchema } from "effect/http-api"; import { NotFound } from "@acme/model";';
+    for (const code of [
+      `${HTTP} export const error = [NotFound.pipe(HttpApiSchema.status(404))];`,
+      `${HTTP} export const Empty = HttpApiSchema.NoContent;`,
+      'import { HttpApiSchema as Wire } from "effect/http-api"; export const missing = NotFound.pipe(Wire.status(404));',
+      'import * as Http from "effect/http-api"; export const missing = NotFound.pipe(Http.HttpApiSchema.status(404));',
+    ]) {
+      expect(flags(code), code).toBe(false);
+    }
+    expect(
+      findings(
+        {
+          "src/errors.ts": `${HTTP} export const error = [NotFound.pipe(HttpApiSchema.status(404))];`,
+          "src/params.ts": 'import { Id } from "@acme/model"; export const params = { id: Id };',
+        },
+        ["src/errors.ts", "src/params.ts"],
+      ),
+    ).toEqual([]);
+    for (const code of [
+      'import { HttpApiSchema } from "./http.ts"; export const missing = NotFound.pipe(HttpApiSchema.status(404));',
+      'import { HttpApiSchema } from "effect/http-api"; export const NAME = "started";',
+      'import { HttpApiGroup } from "effect/http-api"; export const group = HttpApiGroup.make("orders");',
+      'import * as Http from "effect/http-api"; export const group = Http.HttpApiGroup.make("orders");',
+    ]) {
+      expect(flags(code), code).toBe(true);
+    }
+  });
+
   test("resolves a file#export entry to its own declaration and what that declaration refers to", () => {
     const code = lines(
       EFFECT,

@@ -73,6 +73,7 @@ export function importedValueNames(program: AstNode): ReadonlySet<string> {
 export function importedEffectHttpApi(program: AstNode) {
   const names = new Set<string>();
   const namespaces = new Set<string>();
+  const annotations = new Set<string>();
   for (const statement of programStatements(program)) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type") {
       continue;
@@ -93,12 +94,15 @@ export function importedEffectHttpApi(program: AstNode) {
         HTTP_API_MODULES.has(keyName(specifier.imported) ?? "")
       ) {
         names.add(local);
+        if (keyName(specifier.imported) === "HttpApiSchema") {
+          annotations.add(local);
+        }
       } else if (specifier.type === "ImportNamespaceSpecifier") {
         namespaces.add(local);
       }
     }
   }
-  return { names, namespaces };
+  return { names, namespaces, annotations };
 }
 
 export function memberRoot(node: AstNode | null | undefined): AstNode | undefined {

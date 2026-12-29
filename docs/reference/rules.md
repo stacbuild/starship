@@ -1681,7 +1681,7 @@ fixed:   A refund never exceeds the paid amount. The ledger ignores a repeated r
 
 ### `oracle/no-declaration-only-law`
 
-Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. Strict ownership already treats the standard declarative forms as code that needs no owner.
+Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner.
 
 Fixes:
 
