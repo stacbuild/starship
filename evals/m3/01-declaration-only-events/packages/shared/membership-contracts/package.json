@@ -1,0 +1,12 @@
+{
+  "name": "@acme/membership-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./events": "./src/events.ts"
+  },
+  "dependencies": {
+    "@acme/event-contracts": "workspace:*"
+  }
+}
