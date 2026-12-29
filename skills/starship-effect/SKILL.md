@@ -167,10 +167,36 @@ package without it.
   `Schema.Class` and `Schema.TaggedClass` are banned
   (`starship-effect/no-schema-class`).
 
+## Keep errors out of the success channel
+
+`starship-effect/no-error-in-success-channel` bans `Error`, `DOMException`,
+and Effect error classes in the `A` of `Effect<A, E, R>`, in every package kind
+and in tests. A caller that receives an error in `A` cannot `retry` or
+`catchTag` it. The rule follows the error through objects, arrays, local
+variables, `Effect.catch*` handlers, `read.failure`, `exit.cause`, and error
+classes imported from another file:
+
+```ts
+const unread = [];
+const read = yield* Effect.result(profiles.readBio(channel));
+if (Result.isFailure(read)) unread.push(read.failure);
+return { answer, unread };
+```
+
+Pick one of these instead:
+
+- Fail: `return yield* error`, `Effect.fail(error)`, or no `Effect.result` at
+  all. The caller chooses to retry, report, or recover. `Effect.mapError` turns
+  one error into another.
+- Return plain data about the failure: `{ answer, unreadCount: unread.length }`,
+  an id, or a status literal.
+- Return the whole `Result`, `Exit`, or `Cause` when the caller needs both
+  outcomes: `return read`, not `return read.failure`.
+
 ## Running and determinism
 
 - `starship-effect/no-effect-run`: only `service`, `ui`, and `tooling` packages, the effect pack's
-  hosts, and tests call `Effect.run*`, `ManagedRuntime.make`, or web handler
+  hosts, tests, and testkits call `Effect.run*`, `ManagedRuntime.make`, or web handler
   builders. Every other package returns the Effect.
 - `starship-effect/no-ambient-time-or-random`: read time from `Clock` or
   `DateTime`, and decode date strings with `Schema.DateTimeUtcFromString`.
@@ -182,7 +208,11 @@ package without it.
 
 Write a contract test's Effects with `it.effect` from
 `@stacbuild/starship/testing`, never `@effect/vitest`, which `bun test` cannot
-run. The test starts with a `TestClock` at 0: fork the effect that sleeps, then
+run. Contract tests and `*.testkit.ts` files may import a live Layer
+(`./orders.live.ts`, `OrdersLive`) and a concrete transport such as
+`FetchHttpClient`, and may call `Effect.run*`. In `domain` and `shared`
+packages an oracle test may not import a live Layer, and no file builds a
+service with `new`. The test starts with a `TestClock` at 0: fork the effect that sleeps, then
 call `TestClock.adjust`. Take a database per test from
 `@stacbuild/starship/testing/postgres` with `database(template)`, and run the
 package's tests with `starship-test --postgres`.
@@ -196,6 +226,7 @@ exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example:
 - `starship-effect/one-http-api-group`
 - `starship-effect/http-api-error-reporter-ignore`
 - `starship-effect/no-schema-class`
+- `starship-effect/no-error-in-success-channel`
 - `starship-effect/no-effect-run`
 - `starship-effect/no-ambient-time-or-random`
 - `starship-effect/prefer-effect-stdlib`

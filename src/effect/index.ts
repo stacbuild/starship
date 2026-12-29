@@ -24,6 +24,7 @@ export const EFFECT_RULES = {
   "starship-effect/no-service-constructor-imports": "error",
   "starship-effect/prefer-effect-match": "error",
   "starship-effect/no-schema-class": "error",
+  "starship-effect/no-error-in-success-channel": "error",
   "starship-effect/no-effect-run": "error",
   "starship-effect/no-vendor-transport": "error",
   "starship-effect/no-ambient-time-or-random": "error",

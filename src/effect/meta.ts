@@ -82,7 +82,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-service-constructor-imports": {
     id: "starship-effect/no-service-constructor-imports",
-    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.",
+    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. Oracle tests may not, and `new` on a service class stays banned everywhere.",
     ways: [
       { safety: "safe", text: "Access the service with `yield* Service` instead of `new`." },
       {
@@ -121,6 +121,29 @@ export const EFFECT_RULE_META = {
       finding: 'class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}',
       fixed:
         "class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}",
+    },
+  },
+  "starship-effect/no-error-in-success-channel": {
+    id: "starship-effect/no-error-in-success-channel",
+    why: "An error in the success channel A of Effect<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. Result, Exit, and Cause state in their type that they hold a failure, so they may carry errors.",
+    ways: [
+      {
+        safety: "care",
+        text: "Fail with the error, `return yield* error` or `Effect.fail(error)`, so it stays in E and the caller chooses to retry, report, or recover.",
+      },
+      {
+        safety: "care",
+        text: "Return plain data about the failure, such as a count, an id, or a status literal.",
+      },
+      {
+        safety: "care",
+        text: "Return the whole Result from Effect.result, or the Exit from Effect.exit, when the caller needs both outcomes as a value.",
+      },
+    ],
+    example: {
+      finding:
+        "const read = yield* Effect.result(readBio(channel)); return { bio: null, failure: Result.isFailure(read) ? read.failure : null }",
+      fixed: "return { bio: yield* readBio(channel) }",
     },
   },
   "starship-effect/no-effect-run": {

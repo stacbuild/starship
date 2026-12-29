@@ -1,11 +1,12 @@
-import { Array, Function, Record, String } from "effect";
+import { Array, Function, String } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { propertyName } from "./rule.ts";
 import type { SyntaxNode } from "./scope.ts";
 import {
+  childNodes,
   describeWorkspace,
-  isAstNode,
+  FUNCTION_NODES,
   moduleLoadListeners,
   SCOPE_OPTION_SCHEMA,
   scopedProductionFile,
@@ -54,17 +55,6 @@ function isRuntimeNode(node: SyntaxNode): boolean {
   );
 }
 
-function childNodes(node: AstNode, skip: (key: string) => boolean): ReadonlyArray<AstNode> {
-  const fields: Readonly<Record<string, unknown>> = node;
-  return Array.flatMap(Record.toEntries(fields), ([key, value]) => {
-    if (key === "parent" || skip(key)) {
-      return [];
-    }
-    const items: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
-    return Array.filter(items, isAstNode);
-  });
-}
-
 function valueNode(property: AstNode): AstNode | null | undefined {
   return typeof property.value === "object" ? property.value : undefined;
 }
@@ -93,12 +83,6 @@ function patternNames(pattern: AstNode | null | undefined): ReadonlyArray<string
       return Array.flatMap(runtimeChildren(pattern), patternNames);
   }
 }
-
-const FUNCTION_NODES: ReadonlySet<string> = new Set([
-  "FunctionDeclaration",
-  "FunctionExpression",
-  "ArrowFunctionExpression",
-]);
 
 const VAR_SCOPE_NODES: ReadonlySet<string> = new Set([
   ...FUNCTION_NODES,

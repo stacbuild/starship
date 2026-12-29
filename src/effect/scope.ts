@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { Array, Function, Option, Predicate, Schema, String } from "effect";
+import { Array, Function, Option, Predicate, Record, Schema, String } from "effect";
 import type { AstNode, RuleListener } from "./rule.ts";
 import { propertyName, TEST_FILE_PATTERN, unwrapTypes } from "./rule.ts";
 
@@ -232,6 +232,26 @@ type ModuleLoad = {
 export function isAstNode(value: unknown): value is AstNode {
   return Predicate.isObject(value) && "type" in value && typeof value.type === "string";
 }
+
+export const FUNCTION_NODES: ReadonlySet<string> = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+export const childNodes: {
+  (skip: (key: string) => boolean): (node: AstNode) => ReadonlyArray<AstNode>;
+  (node: AstNode, skip: (key: string) => boolean): ReadonlyArray<AstNode>;
+} = Function.dual(2, (node: AstNode, skip: (key: string) => boolean): ReadonlyArray<AstNode> => {
+  const fields: Readonly<Record<string, unknown>> = node;
+  return Array.flatMap(Record.toEntries(fields), ([key, value]) => {
+    if (key === "parent" || skip(key)) {
+      return [];
+    }
+    const items: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
+    return Array.filter(items, isAstNode);
+  });
+});
 
 export type SyntaxNode = AstNode & {
   readonly argument?: AstNode | null;
