@@ -120,7 +120,7 @@ package nor Vitest. Only `@stacbuild/starship/oracle`, `@stacbuild/starship/orac
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/context` | `checkContext` (required files, line caps of 150, 100, and 300, live relative links in the context files, `README.md`, and `docs/**/*.md`, and a `CONTEXT.md` and map row for every `domain` and stateful `vendor`), `checkProse` (em-dashes in every text file git lists and the mechanical prose tells in markdown), and `PROSE_RULE_META`, which holds `starship/no-em-dash` and the markdown prose rules. |
+| `@stacbuild/starship/context` | `checkContext` (required files, the Markdown files a repository may hold, root terms a package glossary redefines, line caps of 150, 100, and 300, live relative links in the context files, `README.md`, and `docs/**/*.md`, and a `GLOSSARY.md` and map row for every `domain` and stateful `vendor`), `checkProse` (em-dashes in every text file git lists and the mechanical prose tells in markdown), `CONTEXT_RULE_META`, which holds `starship/allowed-markdown` and `starship/glossary-redefinition`, and `PROSE_RULE_META`, which holds `starship/no-em-dash` and the markdown prose rules. |
 
 ## sunset
 

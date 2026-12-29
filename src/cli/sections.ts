@@ -163,22 +163,29 @@ export function tsconfigSection(report: TsconfigReport): Section {
   };
 }
 
-export function contextSection(context: ContextReport): Section {
-  if (context.findings.length === 0) {
-    return { lines: [`✓ context: ${context.checkedFiles.length} file(s) valid`], failures: 0 };
-  }
-  const failures = Array.filter(context.findings, (finding) => finding.level === "fail").length;
+export const contextSection: {
+  (sunsetsFile: string): (context: ContextReport) => Section;
+  (context: ContextReport, sunsetsFile: string): Section;
+} = Function.dual(2, (context: ContextReport, sunsetsFile: string): Section => {
+  const failing = Array.filter(context.findings, (finding) => finding.level === "fail");
+  const rules = [
+    ...new Set(Array.flatMap(failing, ({ rule }) => (rule === undefined ? [] : [rule]))),
+  ];
   return {
     lines: [
-      ...(failures === 0 ? [`✓ context: ${context.checkedFiles.length} file(s) valid`] : []),
+      ...(failing.length === 0 ? [`✓ context: ${context.checkedFiles.length} file(s) valid`] : []),
       ...Array.flatMap(context.findings, (finding) => [
-        `${finding.level === "fail" ? "✗" : "!"} context [${finding.file}]: ${finding.detail}`,
+        `${finding.level === "fail" ? "✗" : "!"} context [${finding.file}]${finding.rule === undefined ? "" : ` (${finding.rule})`}: ${finding.detail}`,
         ...(finding.fix === undefined ? [] : [`    fix:     ${finding.fix}`]),
+        ...(finding.sunset === undefined
+          ? []
+          : [`    sunset:  ${finding.sunset} (${sunsetsFile})`]),
       ]),
+      ...Array.map(rules, (rule) => `  explain: starship explain ${rule}`),
     ],
-    failures,
+    failures: failing.length,
   };
-}
+});
 
 export function proseSection(prose: ProseReport): Section {
   if (prose.findings.length === 0) {

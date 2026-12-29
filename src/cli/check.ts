@@ -102,7 +102,7 @@ function stepSections(steps: StepReports): ReadonlyArray<StepSection> {
       dagSection(report, verdicts, steps.sunsetsFile),
     ),
     ...sectionOf("tsconfig", steps.tsconfig, tsconfigSection),
-    ...sectionOf("context", steps.context, contextSection),
+    ...sectionOf("context", steps.context, (report) => contextSection(report, steps.sunsetsFile)),
     ...sectionOf("prose", steps.prose, proseSection),
     ...sectionOf("deadcode", steps.deadcode, (report) =>
       deadCodeSection(report, steps.sunsetsFile),

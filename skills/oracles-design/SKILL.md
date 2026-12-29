@@ -51,13 +51,13 @@ is an **adopted law**.
 - **Adding or changing a law** (its promise, domain, checkpoint, assumptions,
   `limits`, or the freedoms it allows) shows in the lock diff. Write it, keep
   the probe or result that shows why, and present both at the gate.
-- **Every law cites an authority:** `GLOSSARY.md`, a `CONTEXT.md`, an ADR, or
-  an external spec. Production output is evidence, never authority: a rule that
+- **Every law cites an authority:** the root or a package `GLOSSARY.md`, an ADR
+  under `docs/`, or an external spec. Production output is evidence, never authority: a rule that
   exists only because production does it is model hacking. When the law and the
   code disagree, the adopted law decides.
 - **When nothing decides a rule,** take the reading the task supports best,
-  write it into `GLOSSARY.md`, the package's `CONTEXT.md`, or an ADR in the same
-  change, cite that, and list the rival reading at the gate. When neither
+  write it into an ADR under `docs/` in the same change (a missing term goes into
+  `GLOSSARY.md`), cite that, and list the rival reading at the gate. When neither
   reading is safe to build on, state the case as a limit and ask at the gate.
 - **A task prompt or feature brief is never law approval.** Only a person who
   has read the law text approves it. A subagent returns its proposed laws to

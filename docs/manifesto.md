@@ -111,7 +111,7 @@ one entry, every entry matches a workspace, and no `package.json` carries a
 kind: "service"   Deployable backend composition roots ONLY (APIs, workers, jobs)
 kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer } adds a thin server,
                   ui: { library: true } marks components that several apps share)
-kind: "domain"    Transport-neutral server domains (Effect services + oracle files + CONTEXT.md, optional db slice)
+kind: "domain"    Transport-neutral server domains (Effect services + oracle files + GLOSSARY.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
 kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)
 kind: "shared"    Strictly browser-safe pure values, schemas, and wire contracts
@@ -163,7 +163,7 @@ option.
   - `domain` and `vendor` packages never use each other: only a service composes
     them, through ports the calling package declares. A **stateful vendor**
     (a `vendor` with `db`) owns its slice like a domain: it gets a
-    `CONTEXT.md` and the determinism rules, and passes the **Deletion Test**:
+    `GLOSSARY.md` and the determinism rules, and passes the **Deletion Test**:
     deleting the package removes its tables and nothing else.
   - `domain` holds transport-neutral services shared cleanly by every service.
     Lint bans transport execution (`Effect.run*`), HTTP/worker/UI imports, raw
@@ -657,7 +657,7 @@ directly in the lint error message:
 | :--- | :--- | :--- |
 | **Narration / tautology** | **Deleted** (use clear types & names) | Zero maintenance |
 | **Domain behavior & business rules** | Oracle files (`*.oracle.test.ts`: each `oracleProperty`'s `law`, model, and calibrations) + DB `CHECK`/`UNIQUE` + Effect schemas | Executed, calibrated, and mutation-checked by `starship oracle` |
-| **Architecture, wiring & vocabulary** | Root `AGENTS.md` (≤150L) · `CONTEXT-MAP.md` (≤100L) · single `GLOSSARY.md` · co-located `CONTEXT.md` (≤300L) in every `domain` and stateful `vendor` · on-demand `docs/adr/` | Deleting a domain deletes its `CONTEXT.md`; `starship check` verifies line caps, live links, and a map row and `CONTEXT.md` for every `domain` and stateful `vendor` |
+| **Architecture, wiring & vocabulary** | Root `AGENTS.md` (≤150L) · `CONTEXT-MAP.md` (≤100L) · root `GLOSSARY.md` for shared terms · co-located `GLOSSARY.md` (≤300L, nouns and scope only) in every `domain` and stateful `vendor` · on-demand `docs/adr/` | Deleting a domain deletes its `GLOSSARY.md`; `starship check` verifies line caps, live links, and a map row and `GLOSSARY.md` for every `domain` and stateful `vendor`, rejects every other Markdown file, and rejects a package glossary that redefines a root term |
 | **Planned temporary scaffolding** | **`sunsets.yaml`** (schema-validated YAML + generated JSON Schema; never hot-loaded into normal prompts) | Managed via the `sunsets` skill; checked uncached in CI on every run (`semver`, `command`, `expires`, orphan check, `quarantine: true`) |
 | **Unplanned friction / API traps** | **`papercuts.yaml`** (schema-validated YAML + generated JSON Schema) | Written via the `log-papercut` skill; schema-checked in CI; triaged regularly into real fixes |
 | **External platform/runtime quirks** | **Test description + assertion** (or the vendor's oracle `Layer`s) | Removing a workaround immediately fails a test explaining *why* it is needed |
@@ -666,8 +666,8 @@ directly in the lint error message:
 **Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (`no-prose-comments` +
 `quarantine: true` import blocker), [`@stacbuild/starship/context`](reference/exports.md#context) (starter templates,
 `writing` skill for docs & chat, and `starship check` for required files, line
-caps, live relative links, a map row and `CONTEXT.md` for every `domain` and
-stateful `vendor`, and mechanical prose linting, with `no-em-dash` over every
+caps, live relative links, a map row and `GLOSSARY.md` for every `domain` and
+stateful `vendor`, no stray Markdown or redefined root term, and mechanical prose linting, with `no-em-dash` over every
 text file git lists), [`@stacbuild/starship/sunset`](reference/exports.md#sunset) (`sunsets.yaml` Effect Schema
 + generated JSON Schema, `sunsets` skill, uncached CI trigger/expiry/orphan
 checker), [`@stacbuild/starship/papercut`](reference/exports.md#papercut) (`papercuts.yaml` Effect Schema + generated JSON

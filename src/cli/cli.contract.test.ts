@@ -140,6 +140,24 @@ const APPS: StarshipConfigInput = {
   packs: [{ pack: "core" }, { pack: "sunsets" }],
 };
 
+function readmeWaiver(rule: string): string {
+  return Array.join(
+    [
+      "- id: source-readme",
+      "  paths: [src/README.md]",
+      "  reason: The readme moves into docs/ in its own pull request.",
+      "  trigger: { kind: state, check: Readme moved }",
+      '  expires: "2026-07-01"',
+      "  remove: Delete src/README.md.",
+      "  owner: alice",
+      "  waiveLint:",
+      `    - { path: src/README.md, rule: ${rule} }`,
+      "",
+    ],
+    "\n",
+  );
+}
+
 describe("@stacbuild/starship/cli", () => {
   test("init scaffolds starter templates without oxlint.config.ts, flags unfilled placeholders, and passes once filled", () => {
     const dir = makeInstalledRepo();
@@ -646,7 +664,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(fallback.stderr).toContain("starship.config.ts is missing");
   });
 
-  test("check fails without starship.config.ts, and requires CONTEXT.md for each domain and each vendor that owns a db slice", () => {
+  test("check fails without starship.config.ts, and requires GLOSSARY.md for each domain and each vendor that owns a db slice", () => {
     const dir = makeTempDir();
     runInit(dir);
     rmSync(join(dir, "starship.config.ts"));
@@ -686,9 +704,65 @@ describe("@stacbuild/starship/cli", () => {
     }
     const context = runCheck(repo, { today: "2026-06-01" });
     expect(context.exitCode).toBe(1);
-    expect(context.stdout).toContain("✗ context [packages/orders/CONTEXT.md]");
-    expect(context.stdout).toContain("✗ context [packages/ledger/CONTEXT.md]");
-    expect(context.stdout).not.toContain("packages/stripe/CONTEXT.md");
+    expect(context.stdout).toContain("✗ context [packages/orders/GLOSSARY.md]");
+    expect(context.stdout).toContain("✗ context [packages/ledger/GLOSSARY.md]");
+    expect(context.stdout).not.toContain("packages/stripe/GLOSSARY.md");
+
+    const orders = join(repo, "packages/orders/GLOSSARY.md");
+    writeFileSync(orders, "# Orders glossary\n\n- **Refund:** Money sent back.\n");
+    const init = runInit(repo);
+    expect(init.stdout).toContain("✓ created packages/ledger/GLOSSARY.md");
+    expect(init.stdout).not.toContain("packages/orders/GLOSSARY.md");
+    expect(existsSync(join(repo, "packages/stripe/GLOSSARY.md"))).toBe(false);
+    expect(readFileSync(orders, "utf8")).toContain("**Refund:**");
+    expect(readFileSync(join(repo, "packages/ledger/GLOSSARY.md"), "utf8")).toContain(
+      "# <domain-name> glossary",
+    );
+    const started = runCheck(repo, { today: "2026-06-01" });
+    expect(started.stdout).toContain(
+      "✗ context [packages/ledger/GLOSSARY.md]: unfilled template placeholder: <Domain Term>",
+    );
+    expect(started.stdout).not.toContain("✗ context [packages/orders/GLOSSARY.md]");
+    expect(started.stdout).not.toContain("starship/allowed-markdown");
+    expect(started.stdout).not.toContain("starship/glossary-redefinition");
+
+    runInit(repo, { force: true });
+    expect(readFileSync(orders, "utf8")).toContain("**Refund:**");
+  });
+
+  test("context rejects a stray Markdown file, and an active sunset whose waiveLint names the rule downgrades it to a warning until it expires", () => {
+    const dir = makeInstalledRepo();
+    fillStarterDocs(dir);
+    syncStarshipSkills(dir, true);
+    writeConfig(dir, {
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [{ pack: "boundaries" }, { pack: "context" }, { pack: "sunsets" }],
+    });
+    writeWorkspace(dir, "package.json", { name: "acme" });
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/README.md"), "# Source\n");
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+    const only = { today: "2026-06-01", steps: ["context"], explicitOnly: ["context"] } as const;
+    const failure = "✗ context [src/README.md] (starship/allowed-markdown)";
+
+    const stray = runCheck(dir, only);
+    expect(stray.exitCode).toBe(1);
+    expect(stray.stdout).toContain(failure);
+    expect(stray.stdout).toContain("  explain: starship explain starship/allowed-markdown");
+
+    writeFileSync(join(dir, "sunsets.yaml"), readmeWaiver("starship/allowed-markdown"));
+    const waived = runCheck(dir, only);
+    expect(waived.exitCode).toBe(0);
+    expect(waived.stdout).toContain("✓ context");
+    expect(waived.stdout).toContain("! context [src/README.md] (starship/allowed-markdown)");
+    expect(waived.stdout).toContain("    sunset:  source-readme (sunsets.yaml)");
+
+    const expired = runCheck(dir, { ...only, today: "2026-07-01" });
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stdout).toContain(failure);
+
+    writeFileSync(join(dir, "sunsets.yaml"), readmeWaiver("starship/dead-file"));
+    expect(runCheck(dir, only).stdout).toContain(failure);
   });
 
   test("check verifies the oracle lock when Starship.oracle sets one, and oracle lock writes it only from such a config", () => {

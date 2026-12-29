@@ -4,7 +4,7 @@
 
 Start here for orientation:
 - [CONTEXT-MAP.md](CONTEXT-MAP.md): 1-page repository map, package-kind DAG, and workspace index.
-- [GLOSSARY.md](GLOSSARY.md): canonical domain vocabulary.
+- [GLOSSARY.md](GLOSSARY.md): canonical domain vocabulary. Each `domain` and stateful `vendor` package adds its own nouns in its `GLOSSARY.md`, and never redefines a root term.
 - [starship.config.ts](starship.config.ts): every workspace's kind, the Starship packs, and repository rules.
 - [sunsets.yaml](sunsets.yaml): planned temporary scaffolding with retirement triggers (never hot-loaded; managed via the `sunsets` skill).
 - [papercuts.yaml](papercuts.yaml): unplanned repository friction (written via the `log-papercut` skill).
@@ -28,10 +28,11 @@ Skills live in `.agents/skills`, with links in `.claude/skills`. Commit both. `b
 - **Boundaries:** Declare every workspace's kind in [starship.config.ts](starship.config.ts), never in `package.json`, and follow the package-kind DAG in [CONTEXT-MAP.md](CONTEXT-MAP.md). Run `starship explain <rule-id>` for any finding.
 - **Log friction:** When `starship check` or another tool fails and you work around it, or a rule, doc, or skill misleads you, add an entry to [papercuts.yaml](papercuts.yaml) with the `log-papercut` skill before you finish.
 - **No temporary deploy-skew shims:** Any deliberate temporary workaround requires an entry in [sunsets.yaml](sunsets.yaml) via the `sunsets` skill.
+- **Markdown files:** Write no `README.md`, `CONTEXT.md`, or other Markdown inside a package except the `GLOSSARY.md` of a `domain` or stateful `vendor`. `starship/allowed-markdown` rejects the rest.
 - **Refactor-first linting:** Fix lint and type errors cleanly rather than relaxing rules, adding `as`/`!`, or leaving `console.*` in prod or test code.
 - **Writing (docs and chat):** Follow the `writing` skill in docs and chat: lead with the answer or decision, use plain verbs and exact names, zero em-dashes, no filler openers or closers, and answer only what was asked (`starship check` enforces mechanical prose rules).
 - **Effect 4:** Read `node_modules/effect/AGENTS.md` completely before writing Effect code. The `starship-effect` skill overrides its service example.
-- **Zero prose comments:** Route domain rules to oracle files (`*.oracle.test.ts`), architecture to `CONTEXT-MAP.md` / `CONTEXT.md`, workarounds to `sunsets.yaml`, friction to `papercuts.yaml`, external quirks to tests/vendor oracles, and history to git.
+- **Zero prose comments:** Route domain rules to oracle files (`*.oracle.test.ts`), domain nouns to `GLOSSARY.md`, architecture to `CONTEXT-MAP.md` or `docs/`, workarounds to `sunsets.yaml`, friction to `papercuts.yaml`, external quirks to tests/vendor oracles, and history to git.
 
 ## Tests
 

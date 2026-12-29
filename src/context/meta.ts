@@ -2,6 +2,58 @@ import type { RuleMeta } from "../core/index.ts";
 
 const EM_DASH_ESCAPE = String.raw`"\u2014"`;
 
+export const CONTEXT_RULE_META = {
+  "starship/allowed-markdown": {
+    id: "starship/allowed-markdown",
+    why: "Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and one GLOSSARY.md per domain and stateful vendor package. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the file when the code, its oracle laws, and the glossaries already say what it says.",
+      },
+      {
+        safety: "care",
+        text: "Route each fact to its home, then delete the file: domain nouns to GLOSSARY.md, behavioral rules to *.oracle.test.ts files (recorded in oracles.lock), and architecture to CONTEXT-MAP.md or docs/.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to list the path in Starship.context({ allowMarkdown }) when a tool needs the file there, or for a sunset waiveLint entry while its content moves.",
+      },
+    ],
+    example: {
+      finding: "packages/orders/README.md is not one of the Markdown files Starship allows",
+      fixed:
+        "packages/orders/README.md is deleted; packages/orders/GLOSSARY.md defines Refund, and refund.oracle.test.ts states when one is allowed",
+    },
+  },
+  "starship/glossary-redefinition": {
+    id: "starship/glossary-redefinition",
+    why: "The root GLOSSARY.md defines each shared term once. A package GLOSSARY.md that defines the same term again gives one word two meanings, and a reader of either file never learns about the other.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Delete the package entry and use the term as the root GLOSSARY.md defines it. An entry that only points there, such as `See the root GLOSSARY.md`, passes.",
+      },
+      {
+        safety: "care",
+        text: "Rename the package entry, and its uses in the code, when the package means a different concept.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to change the root definition when the package entry is the right one.",
+      },
+    ],
+    example: {
+      finding:
+        'packages/orders/GLOSSARY.md redefines "Account", which the root GLOSSARY.md already defines',
+      fixed:
+        "packages/orders/GLOSSARY.md defines Billing Account, and Account keeps its root meaning",
+    },
+  },
+} satisfies { readonly [id: string]: RuleMeta };
+
+export type ContextRuleId = keyof typeof CONTEXT_RULE_META;
+
 export const PROSE_RULE_META = {
   "starship/no-em-dash": {
     id: "starship/no-em-dash",

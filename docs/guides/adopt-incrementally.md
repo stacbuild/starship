@@ -284,10 +284,24 @@ takes a whole content tree, such as `changes/**`, out of both the step and `no-p
 and `comments: false` leaves `no-prose-comments` off.
 
 `Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
-`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines,
+`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has its own `GLOSSARY.md` (300 lines,
 with a warning from 270) and a map row, and that relative links in those files, `README.md`, and
 `docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainGlossaryMaxLines` while you trim, then
 lower it again.
+
+Two rules run in the same step. `starship/allowed-markdown` rejects every Markdown file outside the
+[allowed paths](../reference/config.md#allowed-markdown-files), such as `packages/orders/README.md`.
+`starship/glossary-redefinition` rejects a package `GLOSSARY.md` that defines a term the root
+`GLOSSARY.md` already defines. To move an existing `CONTEXT.md` or package `README.md`:
+
+1. Define its nouns in the package's `GLOSSARY.md`. `bunx starship init` writes a starter file for
+   each `domain` and stateful `vendor` that has none.
+2. State its behavioral rules as laws in `*.oracle.test.ts` files.
+3. Move its architecture to `CONTEXT-MAP.md` or `docs/`, and delete the file.
+
+While many files move, list them in a `sunsets.yaml` entry with
+`waiveLint: [{ rule: starship/allowed-markdown, path: packages/*/README.md }]`. The findings become
+warnings until the entry expires.
 
 ## 13. Custom rules and core
 

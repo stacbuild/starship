@@ -421,6 +421,21 @@ describe("starship next", () => {
     });
   });
 
+  test("a stray Markdown file is a cluster of its own rule, with the fix in the sample", async () => {
+    const dir = makeRepo();
+    write(dir, { "src/README.md": "# Source\n" });
+    const { objective } = await nextOn(dir, TODAY);
+    expect(objective).toMatchObject({
+      _tag: "Cluster",
+      step: "context",
+      rule: "starship/allowed-markdown",
+      files: [{ file: "src/README.md" }],
+    });
+    const messages =
+      objective?._tag === "Cluster" ? Array.map(objective.samples, ({ message }) => message) : [];
+    expect(Array.join(messages, "")).toContain("Fix: Delete this file.");
+  });
+
   test("an architecture lint cluster outranks a static one and keeps 5 files and 10 samples", async () => {
     const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
     const guard = "Oracles guard this module: move the code cleanly and re-run `starship check`.";
