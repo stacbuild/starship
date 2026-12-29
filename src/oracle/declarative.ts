@@ -22,6 +22,7 @@ import {
   isHttpApiNamespaceMember,
   memberRoot,
 } from "./declarative-imports.ts";
+import { isStaticLayer } from "./declarative-layers.ts";
 import { parseProgram } from "./law-calls.ts";
 import type { LoadProgram } from "./module-links.ts";
 import { importedSite, patternNames, programLoader } from "./module-links.ts";
@@ -353,6 +354,7 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
   const localValues = new Set<string>();
   const localBindings = topLevelBindingNames(program);
   const httpApi = importedEffectHttpApi(program);
+  const layerNames = importedEffectModule(program, "Layer");
   const scope: DeclarativeScope = {
     schemaNames: importedEffectModule(program, "Schema"),
     effectNames: importedEffectModule(program, "Effect"),
@@ -400,7 +402,11 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
         if (name !== undefined && !isFunctionValue(declarator.init)) {
           localValues.add(name);
         }
-        if (name !== undefined && isDeclarativeNode(declarator.init, scope, false)) {
+        if (
+          name !== undefined &&
+          (isDeclarativeNode(declarator.init, scope, false) ||
+            isStaticLayer(declarator.init, layerNames))
+        ) {
           declared.add(name);
         } else if (
           name !== undefined &&

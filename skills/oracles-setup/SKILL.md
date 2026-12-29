@@ -223,8 +223,10 @@ one off, and only the developer decides that.
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
 | `oracle/law-concise` | oracle files | a `law.statement` longer than 750 characters, or than `maxStatementChars` |
 | `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
-| `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb, a code formula, or an internal camelCase name outside `allowTerms` |
-| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports |
+| `oracle/no-readme-authority` | oracle files | a `law.authority` that points at a `README.md` of the repository; a URL and a path under `node_modules` pass |
+| `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
+| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation |
+| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |
 | `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same file of at most 120 non-blank lines, under the same 700-character limit |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
@@ -367,10 +369,12 @@ failure under `--strict-ownership` or in a strict package (step 3). A
 module-level `Schema.*` or `effect/http-api` contract definition (`HttpApi`,
 `HttpApiEndpoint`, `HttpApiGroup`, `HttpApiMiddleware`, `HttpApiSchema`,
 `HttpApiSecurity`), a tagged error class carrying only
-`override readonly [ErrorReporter.ignore] = <boolean>`, and an abstract port
+`override readonly [ErrorReporter.ignore] = <boolean>`, an abstract port
 with an empty body and no `make`,
-`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so none
-counts as unowned.
+`class X extends Context.Service<X, Shape>()(id) {}`, and static `Layer`
+wiring (`Layer.mergeAll`, `Layer.merge`, `Layer.provide`, or
+`Layer.provideMerge` over named Layers) hold no logic, so none counts as
+unowned.
 
 In an oracle file, only `oracleProperty` registers tests. A plain test there
 is not a kill, and lint rejects it. The driver records production errors as

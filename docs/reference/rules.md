@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 119 rules, grouped below by the export that reports them.
+Starship ships 121 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -14,7 +14,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 17 |
-| `@stacbuild/starship/oracle` | 12 |
+| `@stacbuild/starship/oracle` | 14 |
 | `@stacbuild/starship/cli` | 14 |
 
 ## `@stacbuild/starship/core`
@@ -1696,14 +1696,30 @@ finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exc
 fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
 ```
 
+### `oracle/no-readme-authority`
+
+A README that a package writes about itself is not an independent authority. The author writes it next to the law, so the two agree even when both are wrong, and it becomes a second rulebook beside oracles.lock.
+
+Fixes:
+
+- `[care]` Cite the source the rule comes from: an upstream spec, an ADR, an issue or ticket, a contract, or a product rule.
+- `[person]` When only the README states the rule, ask the developer for its source, or record the decision in an ADR and cite that.
+
+Example:
+
+```text
+finding: authority: "packages/membership/README.md, A check of the bios"
+fixed:   authority: "docs/adr/0012-bio-verification.md, Decision"
+```
+
 ### `oracle/law-readability`
 
-A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs, and internal names hide the promise or make them read the implementation first.
+A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs that hide who acts, and internal names hide the promise or make them read the implementation first.
 
 Fixes:
 
 - `[safe]` Write `law`, `law.statement`, and any `law.limits` inline in the oracle file or as top-level `const` literals there instead of importing or computing them, so lint and `starship oracle lock` can read them.
-- `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`
+- `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.` A state (`the code is expired`) or an ability (`the bio cannot be read`) needs no actor.
 - `[care]` Say formulas in words and replace internal names with the GLOSSARY.md term.
 - `[person]` Ask the owner to add a public protocol or product name to Starship.oracle({ allowTerms }).
 
@@ -1714,6 +1730,24 @@ finding: For every order, refundMinor <= paidMinor; repeated requests are ignore
 fixed:   A refund never exceeds the paid amount. The ledger ignores a repeated request.
 ```
 
+### `oracle/no-declaration-only-law`
+
+Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner.
+
+Fixes:
+
+- `[safe]` Delete the law.
+- `[care]` When strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form: Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge over named Layers.
+- `[care]` When the law states a real decision, own the function that makes it. Never add a branch or a function to a declaration to satisfy this rule.
+- `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: law "two-events" owns src/events.ts, which only holds `event<Started>()("verification.started")`
+fixed:   src/events.ts holds `Schema.TaggedStruct("verification.started", { requestId: Schema.String })`, and "two-events" is gone
+```
+
 ### `oracle/no-redundant-callee-law`
 
 A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.
@@ -1722,7 +1756,7 @@ Fixes:
 
 - `[safe]` Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.
 - `[safe]` When the caller law owns a whole file and the helper lives in another one, add the helper to the caller law's owns list before you delete the callee law.
-- `[care]` When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.
+- `[care]` When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file. A whole-file owns entry passes when two or more other laws reach the file, or when package.json exports the file or something in it.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
 Example:

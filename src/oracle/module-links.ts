@@ -43,7 +43,10 @@ export function programLoader(): LoadProgram {
   };
 }
 
-function resolveModule(from: string, specifier: string): string | undefined {
+export const resolveModule: {
+  (specifier: string): (from: string) => string | undefined;
+  (from: string, specifier: string): string | undefined;
+} = Function.dual(2, (from: string, specifier: string): string | undefined => {
   if (!RELATIVE.test(specifier)) {
     return undefined;
   }
@@ -62,7 +65,7 @@ function resolveModule(from: string, specifier: string): string | undefined {
   return found !== undefined && nearestPackage(found)?.dir === nearestPackage(from)?.dir
     ? found
     : undefined;
-}
+});
 
 export function importLinks(program: AstNode): ReadonlyMap<string, ImportLink> {
   const links = new Map<string, ImportLink>();
@@ -232,32 +235,47 @@ function statementSite(
   return source === undefined ? undefined : exportedSite(source, local, load, seen);
 }
 
-function exportedSite(
-  path: string,
-  name: string,
-  load: LoadProgram,
-  seen: ReadonlySet<string>,
-): BindingSite | undefined {
-  const key = `${path}#${name}`;
-  const program = seen.has(key) ? undefined : load(path);
-  if (program === undefined) {
+export const exportedSite: {
+  (
+    name: string,
+    load: LoadProgram,
+    seen: ReadonlySet<string>,
+  ): (path: string) => BindingSite | undefined;
+  (
+    path: string,
+    name: string,
+    load: LoadProgram,
+    seen: ReadonlySet<string>,
+  ): BindingSite | undefined;
+} = Function.dual(
+  4,
+  (
+    path: string,
+    name: string,
+    load: LoadProgram,
+    seen: ReadonlySet<string>,
+  ): BindingSite | undefined => {
+    const key = `${path}#${name}`;
+    const program = seen.has(key) ? undefined : load(path);
+    if (program === undefined) {
+      return undefined;
+    }
+    const visited = new Set([...seen, key]);
+    const statements = programStatements(program);
+    for (const statement of statements) {
+      if (explicitlyExports(statement, name)) {
+        return statementSite(statement, { path, name }, load, visited);
+      }
+    }
+    for (const statement of statements) {
+      if (statement.type !== "ExportAllDeclaration" || single(statement.exported) !== undefined) {
+        continue;
+      }
+      const found = statementSite(statement, { path, name }, load, visited);
+      if (found !== undefined) {
+        return found;
+      }
+    }
     return undefined;
-  }
-  const visited = new Set([...seen, key]);
-  const statements = programStatements(program);
-  for (const statement of statements) {
-    if (explicitlyExports(statement, name)) {
-      return statementSite(statement, { path, name }, load, visited);
-    }
-  }
-  for (const statement of statements) {
-    if (statement.type !== "ExportAllDeclaration" || single(statement.exported) !== undefined) {
-      continue;
-    }
-    const found = statementSite(statement, { path, name }, load, visited);
-    if (found !== undefined) {
-      return found;
-    }
-  }
-  return undefined;
-}
+  },
+);

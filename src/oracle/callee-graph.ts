@@ -9,6 +9,7 @@ import {
   programStatements,
   single,
   unwrap,
+  walk,
 } from "./ast.ts";
 import type { LoadProgram } from "./module-links.ts";
 import { importedSite, importLinks } from "./module-links.ts";
@@ -20,6 +21,7 @@ export type OwnedCode = {
 
 export type PackageGraph = {
   readonly isFunction: (code: OwnedCode) => boolean;
+  readonly functionsOf: (file: string) => ReadonlyArray<OwnedCode> | undefined;
   readonly reachOf: (caller: OwnedCode) => ReadonlySet<string>;
 };
 
@@ -292,8 +294,44 @@ function functionNames(node: AstNode): ReadonlySet<string> {
   return freeNames({ unit: node, text: single(node.body), inData: false });
 }
 
-function wholeNames(node: AstNode): ReadonlySet<string> {
+export function wholeNames(node: AstNode): ReadonlySet<string> {
   return freeNames({ unit: node, text: node, inData: false });
+}
+
+function holds(node: AstNode, found: (child: AstNode) => boolean): boolean {
+  let held = false;
+  walk(node, (child) => {
+    held ||= found(child);
+    return !held && !FUNCTION_VALUES.has(child.type);
+  });
+  return held;
+}
+
+function holdsFunction(node: AstNode): boolean {
+  return holds(node, ({ type }) => type === "FunctionDeclaration" || FUNCTION_VALUES.has(type));
+}
+
+function isNamedUnit(statement: AstNode): boolean {
+  return (
+    (statement.type === "FunctionDeclaration" && statement.id?.name !== undefined) ||
+    (statement.type === "VariableDeclaration" &&
+      statement.kind === "const" &&
+      Array.every(statement.declarations ?? [], ({ id }) => id?.type === "Identifier"))
+  );
+}
+
+function functionUnits({
+  functions,
+  data,
+  statements,
+}: FileUnits): ReadonlyArray<string> | undefined {
+  const bodies = Array.filter([...data], ([, init]) => holdsFunction(init));
+  return Array.some(
+    statements,
+    (statement) => !isNamedUnit(statement) && holdsFunction(statement),
+  ) || Array.some(bodies, ([, init]) => holds(init, isDataUnitMember))
+    ? undefined
+    : [...functions.keys(), ...Array.map(bodies, ([name]) => name)];
 }
 
 export const packageGraph: {
@@ -385,6 +423,11 @@ export const packageGraph: {
 
   return {
     isFunction: ({ file, name = "" }) => unitsOf(file)?.functions.has(name) === true,
+    functionsOf: (file) => {
+      const units = unitsOf(file);
+      const names = units === undefined ? undefined : functionUnits(units);
+      return names === undefined ? undefined : Array.map(names, (name) => ({ file, name }));
+    },
     reachOf,
   };
 });

@@ -28,11 +28,14 @@ const DEFAULT_ALLOWED_TERMS: ReadonlyArray<string> = [
   "packageJson",
 ];
 
-const PARTICIPLES =
-  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|set|put|cut|hit";
+const ACTIONS =
+  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|approved|revoked|removed|ordered|settled|released|confirmed|counted|touched|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|charged|billed|dispatched|emitted|published|notified|retried|queued|cancell?ed|stopped|updated|changed|read|written|bound|listed|named|shown|used|asked|told|made|run|given|taken|seen|put|cut|hit";
+
+const CAPABILITY = globalThis.String
+  .raw`\b(?:can|could)(?:not|n't|'t)?(?:\s+(?:not|never|only|still|also|always|no\s+longer))?\s+`;
 
 const PASSIVE = new RegExp(
-  `\\b(?:(?:is|are|was|were)(?:n't|\\s+(?:not|never|no\\s+longer|being))?|(?:be|been)(?:\\s+(?:not|never))?)\\s+(?:${PARTICIPLES})\\b`,
+  `\\b(?:(?:is|are|was|were)(?:n't|\\s+(?:not|never|no\\s+longer|being))?|(?:(?<!${CAPABILITY})be|been)(?:\\s+(?:not|never))?)\\s+(?:${ACTIONS})\\b`,
   "gi",
 );
 
@@ -150,7 +153,7 @@ export const lawReadability: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Keep each oracleProperty law statically declared in the oracle file and its law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice, and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
+        "Keep each oracleProperty law statically declared in the oracle file and its law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice for actions (a state such as `is expired` and an ability such as `cannot be read` pass), and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
     },
     schema: [
       {

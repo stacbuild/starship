@@ -20,14 +20,18 @@ the prose lives in the oracle's own strings and names, never in a comment:
     can. It never names a person, a date, or a GitHub login. When no
     document answers a question, write the answer into `GLOSSARY.md`, the
     package's `CONTEXT.md`, or an ADR in the same change, and cite that.
+    Never cite a `README.md` of the repository: a README that a package writes
+    about itself repeats the law. An upstream README passes when you cite its
+    URL.
   - `limits` is what the property does not establish, each limit with its
     reason about the code ("`slugify` drops every character outside ASCII"),
     never about who has not decided yet.
-  - Three rules check this in every repository with `Starship.oracle()`:
+  - Four rules check this in every repository with `Starship.oracle()`:
     `oracle/law-readability` checks the plain rules, `oracle/law-concise` caps
-    each `statement` at 750 characters (or `maxStatementChars`), and
+    each `statement` at 750 characters (or `maxStatementChars`),
     `oracle/no-fake-attribution` rejects a person's approval stamp in
-    `authority`, such as `Decision by <name> (GitHub <login>)`. Where the
+    `authority`, such as `Decision by <name> (GitHub <login>)`, and
+    `oracle/no-readme-authority` rejects a `README.md` there. Where the
     config turns one off, hold the same limit by hand: a reviewer of
     `oracles.lock` needs it either way.
 - **Write the file in literate order:** the `law` first, then the `model`,
@@ -47,6 +51,18 @@ the prose lives in the oracle's own strings and names, never in a comment:
   `CONTEXT.md`, when the team wants one outside the code. It never shows how
   production computes the answer.
 
+## Write no law for a declaration
+
+Event constants, a `Schema.Struct` without checks, and static `Layer` wiring
+decide nothing, so a law over them can only repeat them.
+`oracle/no-declaration-only-law` rejects a law whose owned code holds no
+function, no regular expression, no schema check or filter, and no
+`HttpApiSchema` annotation. An annotation such as `HttpApiSchema.status(404)`
+is a wire contract, so a law may own it. Delete a rejected law. If strict ownership then reports the code as unowned, replace the custom
+wrapper factory with `Schema.TaggedStruct`, `Schema.Struct`, or a static
+`Layer.mergeAll` or `Layer.provideMerge` over named Layers: these forms need
+no owner. Never add a branch or a function to a declaration to keep its law.
+
 ## Write plain rules
 
 A person approves the statement without reading the code, so
@@ -54,7 +70,9 @@ A person approves the statement without reading the code, so
 
 - Use at most 20 words. Each line, bullet, and sentence counts on its own.
 - Put the actor first and use the active voice and present tense: "The ledger
-  ignores a repeated request", never "Repeated requests are ignored".
+  ignores a repeated request", never "Repeated requests are ignored". A state
+  ("the code is expired") or an ability ("the bio cannot be read") needs no
+  actor.
 - State the rule. Leave out the proof preamble: "A refund pays once", never
   "For every order, a refund pays once".
 - Write two sentences instead of joining clauses with a semicolon.
@@ -63,6 +81,23 @@ A person approves the statement without reading the code, so
 - Use the domain term, never a function or field name such as `priceMinor`.
   Protocol and product names such as `base64url` and `iOS` pass, and the
   rule's `allowTerms` option adds yours.
+
+**Write plain English, not riddles.** Say what happened with the word a
+support colleague would use. Real product and vendor names, such as Stripe,
+Sentry, Apple, and Postgres, belong in a law when the rule is about them.
+
+| Bad | Good |
+| :--- | :--- |
+| A code that runs out approves nothing. | An expired code approves nothing. |
+| Acme withdraws the request of an account that is gone. | Acme withdraws the request when its account is deleted. |
+| A request that somebody answered is closed to the check. | The check skips a request that an operator approved or denied. |
+| The request waits when a bio may read later. | The request stays pending when a bio cannot be read. |
+| The payment company says no to the card. | Stripe declines the card. |
+| The error watcher hears about the crash. | Acme reports the crash to Sentry. |
+| The refund is approved. | An operator approves the refund. |
+
+Lint checks the mechanical rules, and a person approves the meaning. Never
+ask a language model to judge or score a law.
 
 **Give each promise its own bullet.** The lock file, `starship laws`, and
 `starship laws --diff` keep the line breaks of a statement, so write it as an

@@ -147,9 +147,27 @@ export const ORACLE_RULE_META = {
       fixed: 'authority: "packages/orders/CONTEXT.md, Refunds"',
     },
   },
+  "oracle/no-readme-authority": {
+    id: "oracle/no-readme-authority",
+    why: "A README that a package writes about itself is not an independent authority. The author writes it next to the law, so the two agree even when both are wrong, and it becomes a second rulebook beside oracles.lock.",
+    ways: [
+      {
+        safety: "care",
+        text: "Cite the source the rule comes from: an upstream spec, an ADR, an issue or ticket, a contract, or a product rule.",
+      },
+      {
+        safety: "person",
+        text: "When only the README states the rule, ask the developer for its source, or record the decision in an ADR and cite that.",
+      },
+    ],
+    example: {
+      finding: 'authority: "packages/membership/README.md, A check of the bios"',
+      fixed: 'authority: "docs/adr/0012-bio-verification.md, Decision"',
+    },
+  },
   "oracle/law-readability": {
     id: "oracle/law-readability",
-    why: "A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs, and internal names hide the promise or make them read the implementation first.",
+    why: "A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs that hide who acts, and internal names hide the promise or make them read the implementation first.",
     ways: [
       {
         safety: "safe",
@@ -157,7 +175,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`",
+        text: "Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.` A state (`the code is expired`) or an ability (`the bio cannot be read`) needs no actor.",
       },
       {
         safety: "care",
@@ -174,6 +192,31 @@ export const ORACLE_RULE_META = {
       fixed: "A refund never exceeds the paid amount. The ledger ignores a repeated request.",
     },
   },
+  "oracle/no-declaration-only-law": {
+    id: "oracle/no-declaration-only-law",
+    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner.",
+    ways: [
+      { safety: "safe", text: "Delete the law." },
+      {
+        safety: "care",
+        text: "When strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form: Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge over named Layers.",
+      },
+      {
+        safety: "care",
+        text: "When the law states a real decision, own the function that makes it. Never add a branch or a function to a declaration to satisfy this rule.",
+      },
+      {
+        safety: "person",
+        text: "Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'law "two-events" owns src/events.ts, which only holds `event<Started>()("verification.started")`',
+      fixed:
+        'src/events.ts holds `Schema.TaggedStruct("verification.started", { requestId: Schema.String })`, and "two-events" is gone',
+    },
+  },
   "oracle/no-redundant-callee-law": {
     id: "oracle/no-redundant-callee-law",
     why: "A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.",
@@ -188,7 +231,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.",
+        text: "When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file. A whole-file owns entry passes when two or more other laws reach the file, or when package.json exports the file or something in it.",
       },
       {
         safety: "person",

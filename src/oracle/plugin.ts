@@ -16,6 +16,8 @@ import {
   unwrap,
   walk,
 } from "./ast.ts";
+import { noFakeAttribution, noReadmeAuthority } from "./authority.ts";
+import { noDeclarationOnlyLaw } from "./declaration-only-laws.ts";
 import {
   isOracleFile,
   isSourceFile,
@@ -23,6 +25,7 @@ import {
   isTestkitFile,
   isTestSupportFile,
 } from "./files.ts";
+import { isOraclePropertyCall, lawText } from "./law-text.ts";
 import { oracleMessage } from "./meta.ts";
 import { clearPackageCache, nearestPackage } from "./package-files.ts";
 import { clearPackageLawCaches } from "./package-laws.ts";
@@ -31,8 +34,7 @@ import { noRedundantCalleeLaw } from "./redundant-laws.ts";
 import type { OracleLintPlugin, RuleContext, RuleDefinition } from "./rule.ts";
 import type { SymbolicValue } from "./scope.ts";
 import { noSiblingLawSprawl } from "./sprawl.ts";
-import type { StaticLookup } from "./static-text.ts";
-import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
+import { normalizeLawText } from "./static-text.ts";
 import {
   FAST_CHECK_MODULE,
   FUNCTION_TYPES,
@@ -584,10 +586,6 @@ function ambientCall(node: AstNode): string | undefined {
 
 function isFunctionNode(node: AstNode | undefined): node is AstNode {
   return node !== undefined && FUNCTION_TYPES.has(node.type);
-}
-
-function isOraclePropertyCall(node: AstNode): boolean {
-  return isValue(valueOf(node.callee), ORACLE_MODULE, "oracleProperty");
 }
 
 type Impurity = {
@@ -1410,28 +1408,6 @@ const requireOracleTests: RuleDefinition = {
   },
 };
 
-const constLookup: StaticLookup = (identifier) => {
-  const declaration = declarationOf(identifier);
-  return declaration?.kind === "variable" &&
-    declaration.declarationKind === "const" &&
-    declaration.path?.length === 0
-    ? single(declaration.node.init)
-    : undefined;
-};
-
-function lawText(call: AstNode, field: string): { node: AstNode; text: string } | undefined {
-  const law = findStaticProperty(call.arguments?.[0], "law", constLookup);
-  if (law.kind !== "found") {
-    return undefined;
-  }
-  const value = findStaticProperty(law.value, field, constLookup);
-  if (value.kind !== "found") {
-    return undefined;
-  }
-  const text = staticText(value.value, constLookup);
-  return text === undefined ? undefined : { node: value.value, text };
-}
-
 const ConciseOptions = Schema.Struct({ maxChars: Schema.optionalKey(Schema.Int) });
 
 const decodeConciseOptions = Schema.decodeUnknownOption(ConciseOptions);
@@ -1479,48 +1455,6 @@ const lawConcise: RuleDefinition = {
   },
 };
 
-const FAKE_ATTRIBUTION: ReadonlyArray<RegExp> = [
-  /\bDecision by\b.+\(GitHub\s+[^)]+\)/i,
-  /\(GitHub\s+[^)]+\)/i,
-];
-
-const noFakeAttribution: RuleDefinition = {
-  meta: {
-    type: "problem",
-    docs: {
-      description:
-        "Keep person and GitHub approval stamps out of oracleProperty law.authority; authority points to where the rule is documented.",
-    },
-    schema: [],
-  },
-  create(context) {
-    if (!inOracleFile(context)) {
-      return {};
-    }
-    return {
-      CallExpression(node) {
-        if (!isOraclePropertyCall(node)) {
-          return;
-        }
-        const authority = lawText(node, "authority");
-        if (
-          authority === undefined ||
-          !Array.some(FAKE_ATTRIBUTION, (pattern) => pattern.test(authority.text))
-        ) {
-          return;
-        }
-        context.report({
-          node: authority.node,
-          message: oracleMessage(
-            "This law.authority carries a person's approval stamp, such as `Decision by <name> (GitHub <login>)`. An agent cannot prove who approved a law, and oracles.lock records human review. Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.",
-            "oracle/no-fake-attribution",
-          ),
-        });
-      },
-    };
-  },
-};
-
 export const oraclePlugin: OracleLintPlugin = {
   meta: { name: "oracle" },
   rules: {
@@ -1533,7 +1467,9 @@ export const oraclePlugin: OracleLintPlugin = {
     "require-oracle-tests": requireOracleTests,
     "law-concise": lawConcise,
     "no-fake-attribution": noFakeAttribution,
+    "no-readme-authority": noReadmeAuthority,
     "law-readability": lawReadability,
+    "no-declaration-only-law": noDeclarationOnlyLaw,
     "no-redundant-callee-law": noRedundantCalleeLaw,
     "no-sibling-law-sprawl": noSiblingLawSprawl,
   },

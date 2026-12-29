@@ -4,7 +4,9 @@ import type { AstNode } from "./ast.ts";
 import type { PackageGraph } from "./callee-graph.ts";
 import { packageGraph } from "./callee-graph.ts";
 import { lawOwnsInProgram, parseProgram } from "./law-calls.ts";
+import type { LoadProgram } from "./module-links.ts";
 import { programLoader, readText } from "./module-links.ts";
+import { exportedFiles } from "./package-exports.ts";
 import { discoverOracleFiles } from "./package-files.ts";
 import { normalizeLawText } from "./static-text.ts";
 
@@ -24,11 +26,17 @@ const lawsCache = new Map<string, ReadonlyArray<OwnedLaw>>();
 
 const graphCache = new Map<string, PackageGraph>();
 
+const loaderCache = new Map<string, LoadProgram>();
+
+const exportsCache = new Map<string, ReadonlySet<string>>();
+
 const lineCache = new Map<string, number | undefined>();
 
 export function clearPackageLawCaches(): void {
   lawsCache.clear();
   graphCache.clear();
+  loaderCache.clear();
+  exportsCache.clear();
   lineCache.clear();
 }
 
@@ -76,12 +84,25 @@ export const siblingLaws: {
   ),
 );
 
+export function loaderOfPackage(packageDir: string): LoadProgram {
+  const load = loaderCache.get(packageDir) ?? programLoader();
+  loaderCache.set(packageDir, load);
+  return load;
+}
+
+export function exportsOfPackage(packageDir: string): ReadonlySet<string> {
+  const files =
+    exportsCache.get(packageDir) ?? exportedFiles(packageDir, loaderOfPackage(packageDir));
+  exportsCache.set(packageDir, files);
+  return files;
+}
+
 export function graphOfPackage(packageDir: string): PackageGraph {
   const cached = graphCache.get(packageDir);
   if (cached !== undefined) {
     return cached;
   }
-  const graph = packageGraph(packageDir, programLoader());
+  const graph = packageGraph(packageDir, loaderOfPackage(packageDir));
   graphCache.set(packageDir, graph);
   return graph;
 }

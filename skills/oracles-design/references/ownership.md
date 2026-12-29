@@ -58,12 +58,24 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
   `settle` already mutates the `retryDelaySeconds` and `isLastTry` it calls,
   so separate `retry-delay` and `last-try` laws repeat `settle`. State the
   helper's promise in the caller's law instead (lint
-  `oracle/no-redundant-callee-law`).
+  `oracle/no-redundant-callee-law`). The same lint flags a law that owns a
+  whole internal file when exactly one other law reaches every function in it
+  and `package.json` `exports` names no part of the file, directly or through
+  a re-export.
 - A whole-file entry (`src/admin.ts`) owns that file's functions and not the
   functions they call in other files. List those too:
   `owns: ["src/admin.ts", "src/admin-rules.ts"]`.
 - A module that several workflows share, such as a glob matcher, may keep one
-  law of its own when that law owns the whole file (`src/glob.ts`).
+  law of its own when that law owns the whole file (`src/glob.ts`) and two or
+  more other laws reach it, or the package exports it.
+- Own no pure declaration. Event constants, a `Schema.Struct` without checks,
+  and static `Layer` wiring need no owner in a strict package, and
+  `oracle/no-declaration-only-law` rejects a law that owns nothing else.
+  Static wiring means `Layer.mergeAll`, `Layer.merge`, `Layer.provide`, or
+  `Layer.provideMerge`, alone or in a `.pipe(...)`, over named Layers
+  (`DbLive`, `Mail.Live`) and each other. A custom factory such as
+  `event<T>()("name")` does need an owner: replace it with
+  `Schema.TaggedStruct` or `Schema.Struct`.
 - Group cohesive promises into one law (lint `oracle/no-sibling-law-sprawl`).
   Laws in one file that share an `owns` list and a driver must stay at 3 or
   fewer, and two of them whose statements total at most 700 characters are
