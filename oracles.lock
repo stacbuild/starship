@@ -345,14 +345,18 @@ tsconfig-floor:
     Each floor flag must resolve to true unless relaxed, and no strict sub-flag may resolve to false.
     With the Effect pack, every tsconfig needs the Effect plugin with diagnostics active and suggestions failing tsc.
     Every required rule for the workspace kind must be error, with no override disabling flags or weakening rules.
+    One exception: an override scoped to test and testkit files alone may lower the layer-provision rule and the async-function rule.
     Each finding names the file and origin.
   limits: >-
     Up to three workspaces with up to two resolved tsconfigs each; option values are
     true, false, the string true, or unset; plugins come from a fixed pool of valid
     strict/hybrid configs, bypass flags, weakened severities, malformed/weakening
-    overrides, and non-lists; origins are known for every set option or for none. The
-    law judges resolved options as given, not how the resolver merges an extends chain.
-  bodyHash: "v1-14d44b6640785c5c"
+    overrides, and non-lists, or are a strict config with one override that sets one of
+    three rules for up to three globs from a fixed pool of test, testkit, and wider
+    globs, or for a missing or malformed include; origins are known for every set option
+    or for none. The law judges resolved options as given, not how the resolver merges
+    an extends chain.
+  bodyHash: "v1-1c81b0913a4b0e39"
 
 workspace-coverage:
   package: "@stacbuild/starship"
