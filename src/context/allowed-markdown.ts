@@ -34,7 +34,7 @@ const ROOT_MARKDOWN: ReadonlyArray<string> = [
   "CHANGELOG.md",
 ];
 
-const SKILL_DIRS: ReadonlyArray<string> = [".agents/skills", ".claude/skills"];
+const SKILL_DIRS: ReadonlyArray<string> = [".agents/skills", ".claude/skills", ".codex/skills"];
 
 const MARKDOWN_DIRS: ReadonlyArray<string> = [
   "docs",

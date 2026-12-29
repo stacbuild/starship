@@ -3,6 +3,29 @@ import type { RuleMeta } from "../core/index.ts";
 const EM_DASH_ESCAPE = String.raw`"\u2014"`;
 
 export const CONTEXT_RULE_META = {
+  "starship/context": {
+    id: "starship/context",
+    why: "Agents read AGENTS.md, CONTEXT-MAP.md, and the glossaries before they read code. Each domain package and each vendor package that owns a db slice therefore keeps a GLOSSARY.md of its nouns and a row in CONTEXT-MAP.md, and the context files stay short, filled in, and free of broken links.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Run `bunx starship init` to write the starter files that are missing, then replace their placeholders. Fix or remove each broken link.",
+      },
+      {
+        safety: "care",
+        text: "Write the package's GLOSSARY.md from the nouns its schemas and API types already use, and add a row with the package's directory or name to CONTEXT-MAP.md.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunsets.yaml entry while legacy packages get their docs one by one: add waiveLint: [{ rule: starship/context, path: contexts/legacy-orders }]. It waives only the missing GLOSSARY.md and the missing CONTEXT-MAP.md row of the packages its path matches, never the root files, broken links, or line caps, and it stops when the entry expires.",
+      },
+    ],
+    example: {
+      finding: "domain workspace `packages/orders` is missing from CONTEXT-MAP.md",
+      fixed:
+        "CONTEXT-MAP.md has a row for packages/orders, and packages/orders/GLOSSARY.md defines Refund",
+    },
+  },
   "starship/allowed-markdown": {
     id: "starship/allowed-markdown",
     why: "Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and one GLOSSARY.md per domain and stateful vendor package. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.",

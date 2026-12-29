@@ -39,7 +39,10 @@ function uses(
 
 const decodeSunsets = Schema.decodeUnknownOption(SunsetsFile);
 
-function declaredSunsets(root: string, file: string): ReadonlyArray<Sunset> {
+export const declaredSunsets: {
+  (file: string): (root: string) => ReadonlyArray<Sunset>;
+  (root: string, file: string): ReadonlyArray<Sunset>;
+} = Function.dual(2, (root: string, file: string): ReadonlyArray<Sunset> => {
   try {
     return Option.getOrElse(
       decodeSunsets(Bun.YAML.parse(readFileSync(join(root, file), "utf8"))),
@@ -48,7 +51,7 @@ function declaredSunsets(root: string, file: string): ReadonlyArray<Sunset> {
   } catch {
     return [];
   }
-}
+});
 
 function sunsetUses(root: string, file: string): ReadonlyArray<RetiredRuleUse> {
   return Array.flatMap(declaredSunsets(root, file), (entry) =>
@@ -78,3 +81,7 @@ export const retiredLintRuleUses: {
     ...(sunsets === undefined ? [] : sunsetUses(root, sunsets)),
   ];
 });
+
+export function isRetiredLintRule(rule: string): boolean {
+  return Array.some(RETIRED_LINT_RULES, ({ id }) => id === rule);
+}

@@ -39,7 +39,8 @@ starship check [--only <steps> | --fast] [--since <commit>] [--summary] [--keep-
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
 stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, no retired lint rule
-such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, and a `strict` rule for each
+such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, no `starship/` rule in `waiveLint`
+that neither lint nor a check reads from it, and a `strict` rule for each
 `platform` or `tooling` package that holds oracle files), then runs every
 enabled step in order:
 
@@ -54,7 +55,7 @@ enabled step in order:
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle()` without `lock: false` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
-| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills` and `.claude/skills` |
+| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills`, `.claude/skills`, and `.codex/skills` |
 | `lint` | always | `starship lint` |
 | `ownership` | `Starship.oracle()` | [`starship oracle --ownership-only`](#ownership-only): no production function or file of a strict package without an owning oracle. It runs no test, so it takes seconds |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
@@ -64,7 +65,9 @@ git repository, a walk of the tree). The `context` step does not run the prose r
 `--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
 `waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, or `starship/unused-export`
 for a path downgrades that `deadcode` finding to a `!` warning. One that names
-`starship/allowed-markdown` does the same for that `context` finding.
+`starship/tsconfig-effect-plugin` does the same for that `tsconfig` finding, and one that names
+`starship/allowed-markdown` or `starship/context` for that `context` finding: see
+[sunsets](config.md#sunsets-papercuts-and-context).
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking

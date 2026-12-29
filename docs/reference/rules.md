@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 121 rules, grouped below by the export that reports them.
+Starship ships 123 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -10,12 +10,12 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | :--- | ---: |
 | `@stacbuild/starship/core` | 25 |
 | `@stacbuild/starship/dag` | 5 |
-| `@stacbuild/starship/context` | 10 |
+| `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 17 |
 | `@stacbuild/starship/oracle` | 14 |
-| `@stacbuild/starship/cli` | 14 |
+| `@stacbuild/starship/cli` | 15 |
 
 ## `@stacbuild/starship/core`
 
@@ -505,6 +505,23 @@ fixed:   serverPaths: ["src/server.ts"]
 ```
 
 ## `@stacbuild/starship/context`
+
+### `starship/context`
+
+Agents read AGENTS.md, CONTEXT-MAP.md, and the glossaries before they read code. Each domain package and each vendor package that owns a db slice therefore keeps a GLOSSARY.md of its nouns and a row in CONTEXT-MAP.md, and the context files stay short, filled in, and free of broken links.
+
+Fixes:
+
+- `[safe]` Run `bunx starship init` to write the starter files that are missing, then replace their placeholders. Fix or remove each broken link.
+- `[care]` Write the package's GLOSSARY.md from the nouns its schemas and API types already use, and add a row with the package's directory or name to CONTEXT-MAP.md.
+- `[person]` Ask the owner for a sunsets.yaml entry while legacy packages get their docs one by one: add waiveLint: \[{ rule: starship/context, path: contexts/legacy-orders }\]. It waives only the missing GLOSSARY.md and the missing CONTEXT-MAP.md row of the packages its path matches, never the root files, broken links, or line caps, and it stops when the entry expires.
+
+Example:
+
+```text
+finding: domain workspace `packages/orders` is missing from CONTEXT-MAP.md
+fixed:   CONTEXT-MAP.md has a row for packages/orders, and packages/orders/GLOSSARY.md defines Refund
+```
 
 ### `starship/allowed-markdown`
 
@@ -1895,6 +1912,23 @@ finding: Starship.oxlint({ rules }) names the retired lint rule starship/no-em-d
 fixed:   Starship.prose({ exclude: ["changes/**"] })
 ```
 
+### `starship/unhonored-waiver`
+
+A sunset waiveLint entry switches off Oxlint rules and the few check rules that read waivers. An entry that names any other starship rule waives nothing, so the ledger would record an exception that the check never makes.
+
+Fixes:
+
+- `[safe]` Correct the rule ID when it is a typo. `starship explain` lists every rule.
+- `[care]` Delete the waiveLint entry and fix the finding it was meant to waive.
+- `[person]` Ask the owner to use the setting that covers the rule: waiveDagEdges for one dependency edge between workspaces, Starship.tsconfig({ relax }) for a compiler flag of starship/tsconfig-floor, or Starship.prose({ exclude }) for a tree of imported text.
+
+Example:
+
+```text
+finding: sunset legacy-tsconfig waiveLint for contexts/** names starship/tsconfig-floor, which waiveLint cannot waive
+fixed:   the entry is gone, and contexts/orders/tsconfig.json extends @stacbuild/starship/tsconfig.json
+```
+
 ### `starship/unstrict-oracles`
 
 An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.
@@ -1994,8 +2028,8 @@ One formatter with one config keeps layout out of every diff and review.
 
 Fixes:
 
-- `[safe]` Run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**'` at the repository root and commit the result. A plain `bun fmt` can rewrite the skill copies, and then `starship/skill-copies` fails.
-- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`. Add `.agents/skills/**` and `.claude/skills/**` there to keep a plain `bun fmt` out of the skill copies.
+- `[safe]` Run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**' --ignore-pattern='.codex/skills/**'` at the repository root and commit the result. A plain `bun fmt` can rewrite the skill copies, and then `starship/skill-copies` fails.
+- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`. Add `.agents/skills/**`, `.claude/skills/**`, and `.codex/skills/**` there to keep a plain `bun fmt` out of the skill copies.
 
 Example:
 

@@ -116,6 +116,30 @@ export const SETUP_RULE_META = {
       fixed: 'Starship.prose({ exclude: ["changes/**"] })',
     },
   },
+  "starship/unhonored-waiver": {
+    id: "starship/unhonored-waiver",
+    why: "A sunset waiveLint entry switches off Oxlint rules and the few check rules that read waivers. An entry that names any other starship rule waives nothing, so the ledger would record an exception that the check never makes.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Correct the rule ID when it is a typo. `starship explain` lists every rule.",
+      },
+      {
+        safety: "care",
+        text: "Delete the waiveLint entry and fix the finding it was meant to waive.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner to use the setting that covers the rule: waiveDagEdges for one dependency edge between workspaces, Starship.tsconfig({ relax }) for a compiler flag of starship/tsconfig-floor, or Starship.prose({ exclude }) for a tree of imported text.",
+      },
+    ],
+    example: {
+      finding:
+        "sunset legacy-tsconfig waiveLint for contexts/** names starship/tsconfig-floor, which waiveLint cannot waive",
+      fixed:
+        "the entry is gone, and contexts/orders/tsconfig.json extends @stacbuild/starship/tsconfig.json",
+    },
+  },
   "starship/unstrict-oracles": {
     id: "starship/unstrict-oracles",
     why: "An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.",

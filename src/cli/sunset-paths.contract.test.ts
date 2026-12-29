@@ -201,7 +201,57 @@ describe("sunset paths with literal brackets", () => {
   });
 });
 
+const waives = (index: number, bit: number): boolean => (((index % 31) + 1) & (1 << bit)) !== 0;
+
 describe("sunset override grouping", () => {
+  test("suppresses exactly the rules each of 60 files waives, with one override per rule at most", async () => {
+    const statements = {
+      "no-debugger": "debugger;",
+      "no-var": "var a = 1;",
+      "no-empty": "if (globalThis) {}",
+      "no-alert": 'alert("x");',
+      "no-console": 'console.log("x");',
+    };
+    const rules = Record.keys(statements);
+    const files = Array.makeBy(60, (index) => `src/legacy/f${index}.ts`);
+    const source = `${Array.join(Record.values(statements), "\n")}\nexport {};\n`;
+    const dir = fixture({
+      "starship.config.ts": lines(
+        'import { Starship } from "@stacbuild/starship";',
+        "export default Starship.define({",
+        '  workspaces: { packages: { acme: { kind: "tooling" } } },',
+        `  packs: [Starship.boundaries(), Starship.oxlint({ rules: ${json(Record.fromEntries(Array.map(rules, (rule) => [rule, "error"] as const)))} }), Starship.sunsets()],`,
+        "});",
+      ),
+      ...Record.fromEntries(
+        Array.map([...files, "src/kept.ts"], (file) => [file, source] as const),
+      ),
+      "sunsets.yaml": ledger(
+        Array.map(files, (path, index) => ({
+          id: `legacy-${index}`,
+          path,
+          rules: Array.filter(rules, (_, bit) => waives(index, bit)),
+        })),
+      ),
+    });
+    const waiving = Array.filter(generated(dir).overrides, ({ rules: off }) =>
+      Array.some(rules, (rule) => off?.[rule] === "off"),
+    );
+    expect(waiving).toHaveLength(rules.length);
+    const expected = [
+      ...Array.flatMap(files, (file, index) =>
+        Array.flatMap(rules, (rule, bit) =>
+          waives(index, bit) ? [] : [`eslint(${rule}) ${file}`],
+        ),
+      ),
+      ...Array.map(rules, (rule) => `eslint(${rule}) src/kept.ts`),
+    ];
+    expect(await starshipLint(dir)).toEqual({
+      exitCode: 1,
+      hits: Array.sort(expected, Order.String),
+    });
+  });
+
   test("collapses 520 entries that waive one rule set into one override, with the diagnostics of one override per path", async () => {
     const files = Array.makeBy(520, (index) => `src/legacy/f${index}.ts`);
     const rules = ["no-debugger", "starship/dead-file"];

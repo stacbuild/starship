@@ -259,6 +259,8 @@ describe("generated Oxlint config from starship.config.ts", () => {
       ".agents/skills/vendor/bad.mjs": BAD_SOURCE,
       ".agents/skills/vendor/scripts/bad.ts": BAD_SOURCE,
       ".claude/skills/local/bad.js": BAD_SOURCE,
+      ".codex/skills/foo/bad.ts": BAD_SOURCE,
+      "apps/web/.codex/skills/foo/bad.ts": BAD_SOURCE,
       "apps/web/.agents/skills/vendor/bad.mjs": BAD_SOURCE,
       "routeTree.gen.ts": BAD_SOURCE,
       "worker-configuration.d.ts": BAD_TYPES,
@@ -280,6 +282,7 @@ describe("generated Oxlint config from starship.config.ts", () => {
       "apps/web/src/env.d.ts": BAD_TYPES,
       ".agents/bad.mjs": BAD_SOURCE,
       ".claude/bad.mjs": BAD_SOURCE,
+      ".codex/bad.mjs": BAD_SOURCE,
     };
     const always = ["apps/web/src/ok.ts", "starship.config.ts"];
     const linted = lintedFiles(webRepo("Starship.core()", files));

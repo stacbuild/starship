@@ -25,8 +25,9 @@ import type { SetupRuleId } from "./setup-meta.ts";
 import { SETUP_RULE_META, STALE_OXLINT_RULE } from "./setup-meta.ts";
 import { skillProblems } from "./skills.ts";
 import { unstrictOraclePackages } from "./strict-ownership.ts";
+import { unhonoredWaivers } from "./waiver-rules.ts";
 
-export { SETUP_RULE_META, STALE_OXLINT_RULE } from "./setup-meta.ts";
+export { SETUP_RULE_META } from "./setup-meta.ts";
 export type { SetupRuleId } from "./setup-meta.ts";
 
 const LEDGER_SCHEMA_PLACEHOLDERS: ReadonlyArray<string> = [
@@ -383,6 +384,12 @@ export const checkSetup: {
         ...use,
         blocks: "lint",
         meta: SETUP_RULE_META["starship/retired-lint-rule"],
+      })),
+      ...Array.map(unhonoredWaivers(root, config), (waiver): SetupFinding => ({
+        rule: "starship/unhonored-waiver",
+        ...waiver,
+        blocks: "lint",
+        meta: SETUP_RULE_META["starship/unhonored-waiver"],
       })),
       ...unstrictOracleFindings(root, config),
     );

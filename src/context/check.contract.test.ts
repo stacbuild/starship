@@ -295,6 +295,7 @@ describe("starship/allowed-markdown", () => {
             "templates/AGENTS.md",
             ".agents/skills/writing/SKILL.md",
             ".claude/skills/local/references/a.md",
+            ".codex/skills/foo/SKILL.md",
             "node_modules/pkg/README.md",
             "packages/orders/node_modules/pkg/README.md",
             "packages/orders/dist/README.md",

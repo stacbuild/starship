@@ -90,7 +90,9 @@ from here on goes into `sunsets.yaml` with a retirement trigger, instead of a di
 - `waiveImports` lets `starship/boundary-imports` allow an exact import.
 - `waiveLint` turns one rule off for exact paths. For `starship/dead-file`,
   `starship/misnamed-test-file`, and `starship/unused-export`, it downgrades the `deadcode` finding
-  to a warning.
+  to a warning. `starship/tsconfig-effect-plugin`, `starship/context`, and `starship/allowed-markdown`
+  work the same way, and [the config reference](../reference/config.md#sunsets-papercuts-and-context)
+  lists every check rule it covers.
 - `quarantine: true` blocks new imports of the entry's paths.
 
 `Starship.papercuts()` adds a ledger for friction your agents hit; it never blocks a PR. Use the
@@ -277,7 +279,7 @@ Then tighten in this order:
 
 `Starship.prose()` turns on the `prose` step and `starship/no-prose-comments` in lint. The `prose`
 step reads every text file git lists and reports each em-dash; it skips binary files, symlinks,
-lockfiles, `dist`, `build`, `coverage`, `.agents/skills`, and `.claude/skills`. In `.md` and `.mdx`
+lockfiles, `dist`, `build`, `coverage`, `.agents/skills`, `.claude/skills`, and `.codex/skills`. In `.md` and `.mdx`
 files it also reports chat residue, placeholders, and the other mechanical prose tells. Write a
 data literal that must render the character as the escape `"\u2014"` or `&mdash;`. `exclude`
 takes a whole content tree, such as `changes/**`, out of both the step and `no-prose-comments`,
@@ -288,6 +290,10 @@ and `comments: false` leaves `no-prose-comments` off.
 with a warning from 270) and a map row, and that relative links in those files, `README.md`, and
 `docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainGlossaryMaxLines` while you trim, then
 lower it again.
+
+In a repository with many legacy packages, waive their missing `GLOSSARY.md` files and map rows with
+`waiveLint: [{ rule: starship/context, path: contexts/** }]` in a `sunsets.yaml` entry. New packages
+outside `contexts/` still need both.
 
 Two rules run in the same step. `starship/allowed-markdown` rejects every Markdown file outside the
 [allowed paths](../reference/config.md#allowed-markdown-files), such as `packages/orders/README.md`.

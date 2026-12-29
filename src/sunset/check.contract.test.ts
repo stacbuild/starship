@@ -51,6 +51,36 @@ function lintEntry(
   ];
 }
 
+const ledgerOf = (
+  paths: ReadonlyArray<string>,
+  rulesAt: (index: number) => ReadonlyArray<string>,
+): string =>
+  Array.join(
+    lintEntry(
+      "legacy",
+      "src",
+      Array.flatMap(paths, (path, index) =>
+        Array.map(rulesAt(index), (rule) => `{ rule: ${rule}, path: ${path} }`),
+      ),
+    ),
+    "\n",
+  );
+
+const sources = (paths: ReadonlyArray<string>): Record<string, string> =>
+  Record.fromEntries(Array.map(paths, (path) => [path, ""] as const));
+
+const ordersRepo = (rule: string, path: string): string =>
+  makeRepo({
+    "contexts/orders/package.json": "{}",
+    "sunsets.yaml": Array.join(
+      lintEntry("contexts", "contexts/orders", [`{ rule: ${rule}, path: ${path} }`]),
+      "\n",
+    ),
+  });
+
+const ordersFindings = (rule: string, path: string) =>
+  checkSunsets(ordersRepo(rule, path), { today: "2026-06-01" }).findings;
+
 function ownershipEntry(
   id: string,
   paths: string,
@@ -270,16 +300,51 @@ describe("@stacbuild/starship/sunset", () => {
       },
       {
         files: [
-          "apps/web/src/old",
-          "apps/web/src/old/**",
-          "apps/web/src/c.ts",
           "apps/web/src/*.tsx",
           "apps/web/src/*.tsx/**",
+          "apps/web/src/c.ts",
+          "apps/web/src/old",
+          "apps/web/src/old/**",
         ],
         rules: { "no-console": "off" },
       },
     ]);
     expect(sunsetLintOverrides(makeRepo({ "sunsets.yaml": "[]\n" }))).toEqual([]);
+  });
+
+  test("writes at most one override per waived rule for files with distinct rule subsets, and one when every file waives the same rules", () => {
+    const rules = ["no-alert", "no-console", "no-debugger", "no-empty", "no-var"];
+    const files = Array.makeBy(62, (index) => `src/f${index}.ts`);
+    const subsetOf = (index: number): ReadonlyArray<string> =>
+      Array.filter(rules, (_, bit) => (((index % 31) + 1) & (1 << bit)) !== 0);
+
+    const mixed = sunsetLintOverrides(
+      makeRepo({ ...sources(files), "sunsets.yaml": ledgerOf(files, subsetOf) }),
+    );
+    expect(mixed).toHaveLength(rules.length);
+    expect(
+      Array.map(files, (file) =>
+        Array.flatMap(mixed, (override) =>
+          override.files.includes(file) ? Record.keys(override.rules) : [],
+        ),
+      ),
+    ).toEqual(Array.map(files, (_, index) => [...subsetOf(index)]));
+
+    const many = Array.makeBy(500, (index) => `src/g${index}.ts`);
+    const same = sunsetLintOverrides(
+      makeRepo({ ...sources(many), "sunsets.yaml": ledgerOf(many, () => rules) }),
+    );
+    expect(same).toHaveLength(1);
+    expect(same[0]?.files).toHaveLength(500);
+    expect(Record.keys(same[0]?.rules ?? {})).toEqual(rules);
+  });
+
+  test("lets a starship/context waiver name the GLOSSARY.md a package does not have yet, and no other missing file", () => {
+    const glossary = "contexts/orders/GLOSSARY.md";
+    expect(ordersFindings("starship/context", glossary)).toEqual([]);
+    expect(ordersFindings("starship/context", "contexts/orders/README.md")).toHaveLength(1);
+    expect(ordersFindings("starship/context", "contexts/orders/src/GLOSSARY.md")).toHaveLength(1);
+    expect(ordersFindings("starship/allowed-markdown", glossary)).toHaveLength(1);
   });
 
   test("reads the part of a path that exists on disk literally, in every path field, and escapes it for Oxlint", () => {
@@ -319,13 +384,13 @@ describe("@stacbuild/starship/sunset", () => {
     ]);
     const raw = globalThis.String.raw;
     expect(sunsetLintOverrides(repo)[0]?.files).toEqual([
-      raw`app/\(shop\)/\[...slug\]/page.ts`,
-      raw`app/\(shop\)/\[...slug\]`,
-      raw`app/\(shop\)/\[...slug\]/**`,
-      raw`app/\{b\}/*.ts`,
-      raw`app/\{b\}/*.ts/**`,
       "app/[gone]/page.ts",
       "app/[gone]/page.ts/**",
+      raw`app/\(shop\)/\[...slug\]`,
+      raw`app/\(shop\)/\[...slug\]/**`,
+      raw`app/\(shop\)/\[...slug\]/page.ts`,
+      raw`app/\{b\}/*.ts`,
+      raw`app/\{b\}/*.ts/**`,
     ]);
   });
 

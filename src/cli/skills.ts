@@ -18,6 +18,7 @@ const SKILLS_DIR = join(PACKAGE_ROOT, "skills");
 
 const AGENTS_SKILLS_DIR = ".agents/skills";
 const CLAUDE_SKILLS_DIR = ".claude/skills";
+const CODEX_SKILLS_DIR = ".codex/skills";
 
 const SKILL_FILE = "SKILL.md";
 
@@ -266,7 +267,7 @@ export const syncStarshipSkills: {
 
 export function skillDirectories(root: string): ReadonlyArray<string> {
   const realRoot = realpathSync(root);
-  const dirs = Array.flatMap([AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR], (dir) =>
+  const dirs = Array.flatMap([AGENTS_SKILLS_DIR, CLAUDE_SKILLS_DIR, CODEX_SKILLS_DIR], (dir) =>
     existsSync(join(root, dir))
       ? [dir, posix(relative(realRoot, realpathSync(join(root, dir))))]
       : [],

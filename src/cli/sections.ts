@@ -150,18 +150,26 @@ export const dagSection: {
   },
 );
 
-export function tsconfigSection(report: TsconfigReport): Section {
-  if (report.findings.length === 0) {
-    return {
-      lines: [`✓ tsconfig: ${report.checked.length} file(s) meet the floor`],
-      failures: 0,
-    };
-  }
+export const tsconfigSection: {
+  (sunsetsFile: string): (report: TsconfigReport) => Section;
+  (report: TsconfigReport, sunsetsFile: string): Section;
+} = Function.dual(2, (report: TsconfigReport, sunsetsFile: string): Section => {
+  const failures = Array.filter(report.findings, ({ level }) => level === "fail").length;
   return {
-    lines: Array.map(report.findings, (finding) => failureLine("tsconfig", finding)),
-    failures: report.findings.length,
+    lines: [
+      ...(failures === 0 ? [`✓ tsconfig: ${report.checked.length} file(s) meet the floor`] : []),
+      ...Array.flatMap(report.findings, (finding) =>
+        finding.sunset === undefined
+          ? [failureLine("tsconfig", finding)]
+          : [
+              `! tsconfig [${finding.file}] (${finding.rule}): ${finding.detail}`,
+              `    sunset:  ${finding.sunset} (${sunsetsFile})`,
+            ],
+      ),
+    ],
+    failures,
   };
-}
+});
 
 export const contextSection: {
   (sunsetsFile: string): (context: ContextReport) => Section;

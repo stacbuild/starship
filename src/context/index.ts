@@ -7,6 +7,7 @@ export {
   type CheckContextOptions,
   type ContextFinding,
   type ContextReport,
+  type WorkspaceWaiver,
 } from "./check.ts";
 export {
   CONTEXT_RULE_META,

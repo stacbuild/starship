@@ -80,7 +80,7 @@ export const LintWaiver = Schema.Struct({
     Schema.isPattern(LINT_RULE, { toJsonSchema: () => ({ pattern: LINT_RULE.source }) }),
   ).annotate({
     description:
-      "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`).",
+      "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`), or a check rule that waivers cover (for example `starship/dead-file`, `starship/context`, or `starship/tsconfig-effect-plugin`).",
   }),
   path: NonEmptyString.annotate({
     description:

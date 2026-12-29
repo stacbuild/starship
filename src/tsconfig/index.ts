@@ -3,6 +3,7 @@ export {
   type CheckTsconfigsOptions,
   type TsconfigFinding,
   type TsconfigReport,
+  type TsconfigWaiver,
 } from "./check.ts";
 export { typecheckProjects } from "./projects.ts";
 export {

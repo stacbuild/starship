@@ -110,7 +110,7 @@
                 "rule": {
                   "type": "string",
                   "pattern": "^(?:[@a-z0-9][a-z0-9@:._-]*(?:\\/[a-z0-9][a-z0-9:._-]*)*\\/)?[a-z0-9][a-z0-9-]*$",
-                  "description": "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`)."
+                  "description": "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`), or a check rule that waivers cover (for example `starship/dead-file`, `starship/context`, or `starship/tsconfig-effect-plugin`)."
                 },
                 "path": {
                   "type": "string",
@@ -300,7 +300,7 @@
                 "rule": {
                   "type": "string",
                   "pattern": "^(?:[@a-z0-9][a-z0-9@:._-]*(?:\\/[a-z0-9][a-z0-9:._-]*)*\\/)?[a-z0-9][a-z0-9-]*$",
-                  "description": "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`)."
+                  "description": "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`), or a check rule that waivers cover (for example `starship/dead-file`, `starship/context`, or `starship/tsconfig-effect-plugin`)."
                 },
                 "path": {
                   "type": "string",

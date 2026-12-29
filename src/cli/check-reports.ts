@@ -27,6 +27,7 @@ import { checkPlan, declaresOracle, oracleLockOf } from "./packs.ts";
 import type { DagVerdict } from "./sections.ts";
 import type { CheckSetupOptions, SetupReport } from "./setup.ts";
 import { checkSetup } from "./setup.ts";
+import { CONTEXT_RULE, MARKDOWN_RULE, pathWaivers, TSCONFIG_EFFECT_RULE } from "./waiver-rules.ts";
 
 type StepReportOptions = {
   readonly today: string;
@@ -69,7 +70,13 @@ export const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] }
 
 const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "context", "prose", "deadcode", "e2e"];
 
-const SUNSET_STEPS: ReadonlyArray<CheckStep> = ["ledgers", "dag", "context", "deadcode"];
+const SUNSET_STEPS: ReadonlyArray<CheckStep> = [
+  "ledgers",
+  "dag",
+  "tsconfig",
+  "context",
+  "deadcode",
+];
 
 function normalizeRepoPath(path: string): string {
   return String.replace(
@@ -216,6 +223,7 @@ export const collectStepReports: {
         : undefined;
     const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
     const waivers = lintWaivers(sunsets?.report);
+    const active = sunsets?.report.active ?? [];
     const files = Array.some(FILE_STEPS, runs) ? listRepoFiles(root) : [];
     return {
       sunsetsFile: sunsets?.file ?? DEFAULT_SUNSETS_FILE,
@@ -235,16 +243,19 @@ export const collectStepReports: {
         runs("dag") && dag !== undefined
           ? { report: dag, verdicts: judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS) }
           : undefined,
-      tsconfig: runs("tsconfig") ? checkTsconfigs(root, config, { files }) : undefined,
+      tsconfig: runs("tsconfig")
+        ? checkTsconfigs(root, config, {
+            files,
+            effectPluginWaivers: pathWaivers(root, active, TSCONFIG_EFFECT_RULE),
+          })
+        : undefined,
       context:
         runs("context") && plan.context !== undefined && dag !== undefined
           ? checkContext(root, dag.policy ?? { workspaces: [] }, {
               ...plan.context,
               files,
-              markdownWaivers: Array.filter(
-                waivers,
-                ({ rule }) => rule === "starship/allowed-markdown",
-              ),
+              markdownWaivers: Array.filter(waivers, ({ rule }) => rule === MARKDOWN_RULE),
+              workspaceWaivers: pathWaivers(root, active, CONTEXT_RULE),
             })
           : undefined,
       prose: runs("prose") ? checkProse(root, { exclude: plan.prose?.exclude, files }) : undefined,

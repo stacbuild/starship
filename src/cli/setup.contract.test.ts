@@ -320,6 +320,24 @@ describe("setup self-check and unified check command", () => {
     expect(checkSetup(dir).findings).toEqual([]);
   });
 
+  test("the format step skips .codex/skills once it exists, and init adds it to .prettierignore without copying skills there", async () => {
+    const dir = makeRepo();
+    Bun.spawnSync([process.execPath, "fmt", "--no-script"], { cwd: dir });
+    const skill = join(dir, ".codex/skills/foo/SKILL.md");
+    const unformatted = "# Foo\n\n*  one\n*  two\n";
+    mkdirSync(join(skill, ".."), { recursive: true });
+    writeFileSync(skill, unformatted);
+    rmSync(join(dir, ".prettierignore"), { force: true });
+    expect(await runFormatCheck(dir, captureIo().io)).toBe(0);
+
+    runInit(dir);
+    expect(readFileSync(join(dir, ".prettierignore"), "utf8")).toContain("\n/.codex/skills/\n");
+    expect(readdirSync(join(dir, ".codex/skills"))).toEqual(["foo"]);
+    Bun.spawnSync([process.execPath, "fmt", "--no-script"], { cwd: dir });
+    expect(readFileSync(skill, "utf8")).toBe(unformatted);
+    expect(checkSetup(dir).findings).toEqual([]);
+  });
+
   test("init appends the skill directories to .prettierignore once, and writes none when bunfig.toml already ignores Markdown", () => {
     const own = makeBareRepo("starship-ignore-own-");
     writeFileSync(join(own, ".prettierignore"), "dist");

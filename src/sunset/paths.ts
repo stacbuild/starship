@@ -57,20 +57,46 @@ export const lintOverrideFiles: {
   ),
 );
 
+type RuleGroup = { readonly files: ReadonlyArray<string>; readonly rules: Array<string> };
+
+function sameFiles(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  return left.length === right.length && Array.every(left, (file, index) => file === right[index]);
+}
+
+function filesByRule(
+  overrides: ReadonlyArray<SunsetLintOverride>,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const byRule = new Map<string, Set<string>>();
+  for (const { files, rules } of overrides) {
+    for (const rule of Record.keys(rules)) {
+      const waived = byRule.get(rule) ?? new Set<string>();
+      for (const file of files) {
+        waived.add(file);
+      }
+      byRule.set(rule, waived);
+    }
+  }
+  return byRule;
+}
+
 export function groupLintOverrides(
   overrides: ReadonlyArray<SunsetLintOverride>,
 ): ReadonlyArray<SunsetLintOverride> {
-  const groups = new Map<
-    string,
-    { readonly files: Set<string>; readonly rules: SunsetLintOverride["rules"] }
-  >();
-  for (const { files, rules } of overrides) {
-    const key = Array.join(Array.sort(Record.keys(rules), Order.String), "\n");
-    const group = groups.get(key) ?? { files: new Set<string>(), rules };
-    for (const file of files) {
-      group.files.add(file);
+  const byRule = filesByRule(overrides);
+  const groups: Array<RuleGroup> = [];
+  for (const rule of Array.sort([...byRule.keys()], Order.String)) {
+    const files = Array.sort([...(byRule.get(rule) ?? [])], Order.String);
+    const group = Option.getOrUndefined(
+      Array.findFirst(groups, (candidate) => sameFiles(candidate.files, files)),
+    );
+    if (group === undefined) {
+      groups.push({ files, rules: [rule] });
+    } else {
+      group.rules.push(rule);
     }
-    groups.set(key, group);
   }
-  return Array.map([...groups.values()], ({ files, rules }) => ({ files: [...files], rules }));
+  return Array.map(groups, ({ files, rules }) => ({
+    files,
+    rules: Record.fromEntries(Array.map(rules, (rule) => [rule, "off" as const])),
+  }));
 }

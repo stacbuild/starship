@@ -350,6 +350,28 @@ declared workspace, nested ones included, minus `exclude` and `node_modules/`:
 the value. `strict` and its sub-flags never relax; record each relaxed flag in `sunsets.yaml`
 with the trigger that removes it. Target, lib, module, paths, and emit settings stay the host's.
 
+To enable `Starship.effect()` before every tsconfig has the plugin, record a sunset whose `waiveLint`
+names `starship/tsconfig-effect-plugin` for a tsconfig, a directory, or a glob:
+
+```yaml
+- id: legacy-effect-plugin
+  paths: [contexts]
+  reason: The contexts add the Effect plugin one package at a time.
+  trigger:
+    kind: state
+    check: Every tsconfig.json under contexts extends @stacbuild/starship/effect/tsconfig.json.
+  expires: "2027-03-31"
+  waiveLint:
+    - rule: starship/tsconfig-effect-plugin
+      path: contexts/**
+  remove: Extend the Effect preset in each tsconfig.json, then delete this entry.
+  owner: platform-team
+```
+
+While the entry is active, the finding is a `!` warning that names it. The other three rules and
+`starship typecheck` still fail on those tsconfigs. `exclude` is broader: it takes a tsconfig out of
+all four rules and out of `starship typecheck`.
+
 ### lintBugs
 
 Turns on the bug rules and type information (`starship lint --type-aware`). With
@@ -419,7 +441,7 @@ dynamic, `require`, `export from`, and type imports. Tests run on `bun:test`,
 
 Turns on the `prose` step and `starship/no-prose-comments`. The step reads every text file git
 lists, skipping binary files, symlinks, lockfiles, `.git`, `node_modules`, `.turbo`, `.output`,
-`.wrangler`, `.next`, `dist`, `build`, `coverage`, `.agents/skills`, and `.claude/skills`. It reports
+`.wrangler`, `.next`, `dist`, `build`, `coverage`, `.agents/skills`, `.claude/skills`, and `.codex/skills`. It reports
 each em-dash (`starship/no-em-dash`) in any of those files and the markdown prose rules in `.md`
 and `.mdx` files.
 
@@ -894,6 +916,21 @@ through `sunsetOwnershipWaivers(root, file)` and adds them to the package's excl
 `starship check` fails a `waiveOwnership` path that matches no tracked file or falls outside the
 entry's `paths`. Deleting the entry makes the code strict-owned again.
 
+`waiveLint` covers every Oxlint rule and these check rules, whose finding it downgrades to a `!`
+warning that names the sunset:
+
+| Rule | Step | What the waiver covers |
+| :--- | :--- | :--- |
+| `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export` | `deadcode` | Each finding for a file the path matches |
+| `starship/tsconfig-effect-plugin` | `tsconfig` | Each finding for a tsconfig the path matches |
+| `starship/allowed-markdown` | `context` | Each Markdown file the path matches |
+| `starship/context` | `context` | The missing `GLOSSARY.md` and the missing `CONTEXT-MAP.md` row of a workspace whose directory or `GLOSSARY.md` the path matches |
+| `starship/stale-oxlint-config` | `setup` | Each Oxlint config the path matches, without a warning |
+
+A waiver stops when its entry expires, its trigger fires, or `starship check` reports a problem in the
+entry. Any other `starship/` rule in `waiveLint`, such as `starship/tsconfig-floor`, fails setup and
+`starship lint` (`starship/unhonored-waiver`), because no check would read the waiver.
+
 A ledger path may hold literal brackets, parentheses, or braces, such as
 `src/app/(dashboard)/[...slug]/page.tsx`. Starship reads the leading part of a path that exists on
 disk literally and the rest as a glob, so `src/app/users/[userId]/*.tsx` works too. Quote a path
@@ -920,14 +957,22 @@ that holds brackets or braces inside `{ path: ... }` or `[...]`, where YAML give
 When `starship.config.ts` is missing or invalid, `starship check` fails immediately during setup
 with exit code 2 and skips the remaining steps.
 
+### Legacy packages without context docs
+
+Declare the real kinds of legacy packages first and write their docs later: a sunset whose `waiveLint`
+is `[{ rule: starship/context, path: contexts/** }]` waives the missing `GLOSSARY.md` and the missing
+`CONTEXT-MAP.md` row of each `domain` and stateful `vendor` under `contexts/`. A package elsewhere,
+such as `packages/domains/orders`, still needs both. The root `AGENTS.md`, `CONTEXT-MAP.md`, and
+`GLOSSARY.md`, broken links, line caps, and `starship/glossary-redefinition` take no waiver.
+
 ### Allowed Markdown files
 
 `starship/allowed-markdown` rejects each `.md` file that is not one of these:
 
 - `AGENTS.md`, `CLAUDE.md`, `CONTEXT-MAP.md`, `GLOSSARY.md`, `README.md`, `CONTRIBUTING.md`,
   `SECURITY.md`, and `CHANGELOG.md` at the repository root
-- files under `docs/`, `.github/`, `skills/`, `templates/`, `.agents/skills/`, and `.claude/skills/`,
-  and under the directory of the repository that either skill directory links to
+- files under `docs/`, `.github/`, `skills/`, `templates/`, `.agents/skills/`, `.claude/skills/`, and
+  `.codex/skills/`, and under the directory of the repository that one of the skill directories links to
 - `GLOSSARY.md` in the directory of a `domain`, or of a `vendor` with a `db`
 - paths that `allowMarkdown` lists: a file, a directory, or a glob, such as `.changeset/**` or
   `packages/*/CHANGELOG.md`
@@ -1007,7 +1052,8 @@ Starship.oxlint({
 
 - **Dependencies and build output:** `**/node_modules/**`, `**/dist/**`, `**/.turbo/**`,
   `**/.source/**`, `**/.alchemy/**`, and `**/.tanstack/**`.
-- **Agent skills:** `**/.agents/skills/**` and `**/.claude/skills/**`, symlinks included.
+- **Agent skills:** `**/.agents/skills/**`, `**/.claude/skills/**`, and `**/.codex/skills/**`, symlinks
+  included.
 - **Generated files:** `**/routeTree.gen.ts` (TanStack Router) and `**/worker-configuration.d.ts`
   (Wrangler).
 

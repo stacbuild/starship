@@ -18,6 +18,11 @@ export type ContextFinding = {
   readonly sunset?: string;
 };
 
+export type WorkspaceWaiver = {
+  readonly matches: (path: string) => boolean;
+  readonly sunset: string;
+};
+
 export type ContextReport = {
   readonly checkedFiles: ReadonlyArray<string>;
   readonly findings: ReadonlyArray<ContextFinding>;
@@ -29,6 +34,7 @@ export type CheckContextOptions = {
   readonly domainGlossaryMaxLines?: number | undefined;
   readonly allowMarkdown?: ReadonlyArray<string> | undefined;
   readonly markdownWaivers?: ReadonlyArray<MarkdownWaiver> | undefined;
+  readonly workspaceWaivers?: ReadonlyArray<WorkspaceWaiver> | undefined;
   readonly files?: ReadonlyArray<string> | undefined;
 };
 
@@ -63,6 +69,27 @@ export function needsGlossaryDoc(workspace: CompiledWorkspace): boolean {
 export function glossaryPath(workspace: Pick<CompiledWorkspace, "dir">): string {
   const dir = String.replaceAll("\\", "/")(workspace.dir);
   return dir === "." ? GLOSSARY_FILE : `${dir}/${GLOSSARY_FILE}`;
+}
+
+function workspaceFinding(
+  workspace: Pick<CompiledWorkspace, "dir">,
+  waivers: ReadonlyArray<WorkspaceWaiver>,
+  finding: Pick<ContextFinding, "file" | "detail" | "fix">,
+): ContextFinding {
+  const glossary = glossaryPath(workspace);
+  const waiver =
+    glossary === GLOSSARY_FILE
+      ? undefined
+      : Option.getOrUndefined(
+          Array.findFirst(
+            waivers,
+            ({ matches }) => matches(dirname(glossary)) || matches(glossary),
+          ),
+        );
+  const base = { rule: "starship/context", ...finding } as const;
+  return waiver === undefined
+    ? { level: "fail", ...base }
+    : { level: "warn", ...base, sunset: waiver.sunset };
 }
 
 function countLines(content: string): number {
@@ -285,6 +312,14 @@ function lineCapFindings(
       ];
 }
 
+function missingFile(relPath: string): Pick<ContextFinding, "file" | "detail" | "fix"> {
+  return {
+    file: relPath,
+    detail: "missing required context-plane file",
+    fix: `Run \`starship init\` to write a starter ${relPath}, then fill it in. Every domain and every vendor that owns a db slice keeps a GLOSSARY.md of its nouns and scope.`,
+  };
+}
+
 function checkMarkdownFile(
   root: string,
   relPath: string,
@@ -293,12 +328,7 @@ function checkMarkdownFile(
 ): string | undefined {
   const fullPath = join(root, relPath);
   if (!existsSync(fullPath)) {
-    findings.push({
-      level: "fail",
-      file: relPath,
-      detail: "missing required context-plane file",
-      fix: `Run \`starship init\` to write a starter ${relPath}, then fill it in. Every domain and every vendor that owns a db slice keeps a GLOSSARY.md of its nouns and scope.`,
-    });
+    findings.push({ level: "fail", ...missingFile(relPath) });
     return undefined;
   }
 
@@ -420,6 +450,7 @@ export const checkContext: {
 
     const checkedFiles: Array<string> = ["AGENTS.md", "CONTEXT-MAP.md", GLOSSARY_FILE];
     const findings: Array<ContextFinding> = [];
+    const waivers = options.workspaceWaivers ?? [];
 
     checkMarkdownFile(root, "AGENTS.md", { max: agentsMax }, findings);
     const contextMap = checkMarkdownFile(root, "CONTEXT-MAP.md", { max: contextMapMax }, findings);
@@ -430,7 +461,11 @@ export const checkContext: {
       const glossary = glossaryPath(workspace);
       if (glossary !== GLOSSARY_FILE) {
         checkedFiles.push(glossary);
-        checkMarkdownFile(root, glossary, domainCap, findings);
+        if (existsSync(join(root, glossary))) {
+          checkMarkdownFile(root, glossary, domainCap, findings);
+        } else {
+          findings.push(workspaceFinding(workspace, waivers, missingFile(glossary)));
+        }
       }
 
       if (
@@ -438,12 +473,13 @@ export const checkContext: {
         !mentionsExactIdentifier(contextMap, dir) &&
         !mentionsExactIdentifier(contextMap, workspace.name)
       ) {
-        findings.push({
-          level: "fail",
-          file: "CONTEXT-MAP.md",
-          detail: `${workspace.kind} workspace \`${dir}\` is missing from CONTEXT-MAP.md`,
-          fix: `Add a row for \`${dir}\` in CONTEXT-MAP.md.`,
-        });
+        findings.push(
+          workspaceFinding(workspace, waivers, {
+            file: "CONTEXT-MAP.md",
+            detail: `${workspace.kind} workspace \`${dir}\` is missing from CONTEXT-MAP.md`,
+            fix: `Add a row for \`${dir}\` in CONTEXT-MAP.md.`,
+          }),
+        );
       }
     }
 

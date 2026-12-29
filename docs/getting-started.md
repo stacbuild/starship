@@ -272,6 +272,9 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
 - **`starship check` reports `starship/retired-lint-rule`.** `Starship.oxlint` or a sunset
   `waiveLint` still names `starship/no-em-dash`. Delete the entry; the `prose` step reports
   em-dashes, and `Starship.prose({ exclude })` takes whole content trees out of it.
+- **`starship check` reports `starship/unhonored-waiver`.** A sunset `waiveLint` names a `starship/`
+  rule that no waiver can switch off, such as `starship/tsconfig-floor`. The finding lists the check
+  rules `waiveLint` covers. Correct the rule ID, or delete the entry and fix the finding.
 - **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
   to `Starship.deadCode({ entry })`.
 

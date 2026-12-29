@@ -177,8 +177,8 @@ function fileFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray
   const byFile = (step: NextStep, rule: string, file: string, message: string, line?: number) =>
     finding({ step, rule, group: file, scope: scopeOf(policy, file), file, line, message });
   return [
-    ...Array.map(steps.tsconfig?.findings ?? [], (item) =>
-      byFile("tsconfig", item.rule, item.file, item.detail),
+    ...Array.flatMap(steps.tsconfig?.findings ?? [], (item) =>
+      item.level !== "fail" ? [] : [byFile("tsconfig", item.rule, item.file, item.detail)],
     ),
     ...Array.flatMap(steps.context?.findings ?? [], (item) =>
       item.level !== "fail"

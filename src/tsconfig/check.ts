@@ -1,15 +1,22 @@
-import { Array, Function, Predicate } from "effect";
+import { Array, Function, Option, Predicate } from "effect";
 import { basename } from "node:path";
 import type { PolicyFinding, RuleMeta, StarshipConfig, TsconfigWorkspace } from "../core/index.ts";
 import { evaluateTsconfigs, packLayers } from "../core/index.ts";
 import { tsconfigResolver } from "./resolve.ts";
 import { declaredFiles } from "./workspace-files.ts";
 
+export type TsconfigWaiver = {
+  readonly matches: (file: string) => boolean;
+  readonly sunset: string;
+};
+
 export type TsconfigFinding = {
+  readonly level: "fail" | "waived";
   readonly rule: string;
   readonly file: string;
   readonly detail: string;
   readonly meta: RuleMeta;
+  readonly sunset?: string;
 };
 
 export type TsconfigReport = {
@@ -19,19 +26,28 @@ export type TsconfigReport = {
 
 export type CheckTsconfigsOptions = {
   readonly files?: ReadonlyArray<string>;
+  readonly effectPluginWaivers?: ReadonlyArray<TsconfigWaiver>;
 };
 
 const TYPESCRIPT_FILE = /\.(?:ts|tsx|mts|cts)$/;
 
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/;
 
-function findingOf(finding: PolicyFinding): TsconfigFinding {
-  return {
-    rule: finding.rule,
-    file: finding.file ?? "tsconfig.json",
-    detail: finding.detail,
-    meta: finding.meta,
-  };
+const EFFECT_PLUGIN_RULE = "starship/tsconfig-effect-plugin";
+
+function findingOf(
+  finding: PolicyFinding,
+  effectPluginWaivers: ReadonlyArray<TsconfigWaiver>,
+): TsconfigFinding {
+  const file = finding.file ?? "tsconfig.json";
+  const base = { rule: finding.rule, file, detail: finding.detail, meta: finding.meta };
+  const waiver =
+    finding.rule === EFFECT_PLUGIN_RULE
+      ? Option.getOrUndefined(Array.findFirst(effectPluginWaivers, ({ matches }) => matches(file)))
+      : undefined;
+  return waiver === undefined
+    ? { level: "fail", ...base }
+    : { level: "waived", ...base, sunset: waiver.sunset };
 }
 
 function tsconfigOf(dir: string): string {
@@ -70,7 +86,9 @@ export const checkTsconfigs: {
       checked: Array.flatMap(workspaces, (workspace) =>
         Array.map(workspace.tsconfigs, ({ file }) => file),
       ),
-      findings: Array.map(evaluateTsconfigs(workspaces, { relax, effect }), findingOf),
+      findings: Array.map(evaluateTsconfigs(workspaces, { relax, effect }), (finding) =>
+        findingOf(finding, options.effectPluginWaivers ?? []),
+      ),
     };
   },
 );

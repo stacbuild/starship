@@ -50,6 +50,7 @@ const DEFAULT_IGNORED_PREFIXES: ReadonlyArray<string> = [
   "build",
   ".agents/skills",
   ".claude/skills",
+  ".codex/skills",
 ];
 
 const DEFAULT_IGNORED_FILES = new Set([

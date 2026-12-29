@@ -1,6 +1,5 @@
 import { Array, Function, Record, Result } from "effect";
 import type { StarshipConfig } from "../core/index.ts";
-import { DEADCODE_RULE_META } from "../deadcode/index.ts";
 import { createEffectJsPlugin } from "../effect/index.ts";
 import type { GeneratedLintConfig, JsPluginDescriptor } from "../lint/index.ts";
 import { toOxlintConfig, writeLintConfigCache } from "../lint/index.ts";
@@ -14,23 +13,14 @@ import {
 } from "../sunset/index.ts";
 import { declaresEffect, declaresOracle, sunsetsFileOf } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
-import { STALE_OXLINT_RULE } from "./setup.ts";
-
-const CHECK_STEP_WAIVE_RULES: ReadonlySet<string> = new Set([
-  ...Record.keys(DEADCODE_RULE_META),
-  STALE_OXLINT_RULE,
-  "starship/allowed-markdown",
-]);
+import { isCheckStepWaiveRule, unhonoredWaivers } from "./waiver-rules.ts";
 
 function lintOnlyOverrides(
   overrides: ReadonlyArray<SunsetLintOverride>,
 ): ReadonlyArray<SunsetLintOverride> {
   return groupLintOverrides(
     Array.flatMap(overrides, ({ files, rules }) => {
-      const kept = Array.filter(
-        Record.toEntries(rules),
-        ([rule]) => !CHECK_STEP_WAIVE_RULES.has(rule),
-      );
+      const kept = Array.filter(Record.toEntries(rules), ([rule]) => !isCheckStepWaiveRule(rule));
       return kept.length === 0 ? [] : [{ files, rules: Record.fromEntries(kept) }];
     }),
   );
@@ -42,11 +32,11 @@ export const generateLintConfig: {
 } = Function.dual(
   2,
   (root: string, config: StarshipConfig): Result.Result<GeneratedLintConfig, string> => {
-    const retired = retiredLintRuleUses(root, config);
-    if (retired.length > 0) {
+    const rejected = [...retiredLintRuleUses(root, config), ...unhonoredWaivers(root, config)];
+    if (rejected.length > 0) {
       return Result.fail(
         Array.join(
-          Array.map(retired, (use) => `${use.file}: ${use.detail}`),
+          Array.map(rejected, (use) => `${use.file}: ${use.detail}`),
           "\n",
         ),
       );

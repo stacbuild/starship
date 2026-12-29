@@ -182,6 +182,7 @@ describe("@stacbuild/starship/context checkProse", () => {
       "packages/a/node_modules/x.js": `module.exports = "${EM_DASH}";\n`,
       ".agents/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       ".claude/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
+      ".codex/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       "dist/out.js": `export const out = "${EM_DASH}";\n`,
       "packages/a/dist/out.js": `export const nestedOut = "${EM_DASH}";\n`,
       "apps/web/.output/server.js": `export const server = "${EM_DASH}";\n`,

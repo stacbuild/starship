@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { Array, Function, Option, Order, Result, Schema, String } from "effect";
 import type {
   CommandRun,
@@ -15,6 +15,9 @@ import type { Sunset } from "./schema.ts";
 import { SunsetsFile } from "./schema.ts";
 
 export const DEFAULT_SUNSETS_FILE = "sunsets.yaml";
+
+const CONTEXT_RULE = "starship/context";
+const GLOSSARY_FILE = "GLOSSARY.md";
 
 export type CheckSunsetsOptions = {
   readonly today: string;
@@ -186,6 +189,30 @@ function listRepoFiles(root: string): ReadonlyArray<string> {
   return out;
 }
 
+function waivedGlossaries(
+  root: string,
+  entries: ReadonlyArray<Sunset>,
+  repoFiles: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const patterns = Array.flatMap(entries, (entry) =>
+    Array.flatMap(entry.waiveLint ?? [], ({ rule, path }) =>
+      rule === CONTEXT_RULE && basename(normalizeRepoPath(path)) === GLOSSARY_FILE
+        ? [sunsetPathMatcher(root, normalizeRepoPath(path))]
+        : [],
+    ),
+  );
+  return patterns.length === 0
+    ? []
+    : Array.filter(
+        Array.flatMap(repoFiles, (file) =>
+          basename(file) === "package.json" && file !== "package.json"
+            ? [`${dirname(file)}/${GLOSSARY_FILE}`]
+            : [],
+        ),
+        (glossary) => Array.some(patterns, (matches) => matches(glossary)),
+      );
+}
+
 function parseSunsetsFile(
   root: string,
   file: string,
@@ -323,7 +350,7 @@ export const checkSunsets: {
   return evaluateSunsets(entries, {
     today: options.today,
     warnDue: options.warnDue === true,
-    trackedFiles: repoFiles,
+    trackedFiles: [...repoFiles, ...waivedGlossaries(root, entries, repoFiles)],
     glob: (pattern) => {
       const matches = matchers.get(pattern) ?? sunsetPathMatcher(root, pattern);
       matchers.set(pattern, matches);

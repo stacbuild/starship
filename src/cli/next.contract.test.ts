@@ -421,6 +421,39 @@ describe("starship next", () => {
     });
   });
 
+  test("an active waiver of starship/tsconfig-effect-plugin lets next move on until it expires", async () => {
+    const dir = makeRepo();
+    writeConfigCode(dir, [
+      "Starship.boundaries(),",
+      "Starship.tsconfig(),",
+      "Starship.effect(),",
+      "Starship.sunsets(),",
+      "Starship.papercuts(),",
+      "Starship.context(),",
+    ]);
+    const cluster = { _tag: "Cluster", rule: "starship/tsconfig-effect-plugin" };
+    expect((await nextOn(dir, TODAY)).objective).toMatchObject(cluster);
+    write(dir, {
+      "sunsets.yaml": Array.join(
+        [
+          "- id: legacy-effect-plugin",
+          "  paths: [tsconfig.json]",
+          "  reason: The Effect plugin comes in its own PR.",
+          "  trigger: { kind: state, check: Plugin added }",
+          '  expires: "2026-07-01"',
+          "  remove: Extend the Effect preset.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { rule: starship/tsconfig-effect-plugin, path: tsconfig.json }",
+          "",
+        ],
+        "\n",
+      ),
+    });
+    expect((await nextOn(dir, TODAY)).objective).toMatchObject({ _tag: "Rung" });
+    expect((await nextOn(dir, "2026-07-02")).objective).toMatchObject({ _tag: "Cluster" });
+  });
+
   test("a stray Markdown file is a cluster of its own rule, with the fix in the sample", async () => {
     const dir = makeRepo();
     write(dir, { "src/README.md": "# Source\n" });

@@ -22,6 +22,7 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/.tanstack/**",
   "**/.agents/skills/**",
   "**/.claude/skills/**",
+  "**/.codex/skills/**",
   "**/routeTree.gen.ts",
   "**/worker-configuration.d.ts",
 ];

@@ -135,6 +135,7 @@ describe("checkTsconfigs", () => {
 
     expect(checkTsconfigs(repo, configOf(["@x/app"])).findings).toEqual([
       {
+        level: "fail",
         rule: "starship/tsconfig-floor",
         file: "packages/app/tsconfig.json",
         detail:
