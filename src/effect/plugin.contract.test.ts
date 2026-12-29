@@ -216,6 +216,7 @@ describe("@stacbuild/starship/effect", () => {
     }
     expect(EFFECT_RULES["starship-effect/no-vendor-transport"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/prefer-inferred-service"]).toBe("error");
+    expect(EFFECT_RULES["starship-effect/no-error-in-success-channel"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/one-http-api-group"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/http-api-error-reporter-ignore"]).toBe("error");
   });
@@ -531,6 +532,68 @@ describe("@stacbuild/starship/effect", () => {
         runRule("no-service-constructor-imports", at(dir, "a.ts"), scoped(), visits),
         dir,
       ).toEqual([]);
+    }
+  });
+
+  test("no-service-constructor-imports lets contract tests and testkits import live layers, and refuses them in oracles and `new` on a service everywhere", () => {
+    const imports: ReadonlyArray<Visit> = [
+      ["ImportDeclaration", importOf("./mailer.live.ts", [named("Mailer")])],
+      ["ImportDeclaration", importOf("@example/db/runtime", [named("DatabaseLive")])],
+    ];
+    const construction: ReadonlyArray<Visit> = [
+      ["ClassDeclaration", serviceClass("Mailer", { shape: true })],
+      ["NewExpression", { type: "NewExpression", callee: id("Mailer"), arguments: [] }],
+    ];
+    const messages = (dir: string, file: string): ReadonlyArray<string> =>
+      runRule("no-service-constructor-imports", at(dir, file), scoped(), [
+        ...imports,
+        ...construction,
+      ]);
+    for (const dir of ["packages/orders", "packages/model"]) {
+      for (const file of ["a.contract.test.ts", "a.test.ts", "a.spec.tsx", "a.testkit.ts"]) {
+        const found = messages(dir, `src/repo/${file}`);
+        expect(found, `${dir} ${file}`).toHaveLength(1);
+        expect(found[0]).toContain("Do not instantiate Context.Service `Mailer` with `new`.");
+      }
+      for (const file of ["a.ts", "a.oracle.test.ts", "a.oracle.test.tsx"]) {
+        const found = messages(dir, `src/${file}`);
+        expect(found, `${dir} ${file}`).toHaveLength(3);
+        expect(found[0]).toContain('must not import live service module "./mailer.live.ts".');
+        expect(found[1]).toContain("must not import live service layer `DatabaseLive`.");
+      }
+    }
+  });
+
+  test("no-effect-run and no-vendor-transport spare every test kind and testkit, and refuse the production file beside them", () => {
+    const transport: ReadonlyArray<Visit> = [
+      ["ImportDeclaration", importOf("effect/http", [named("FetchHttpClient")])],
+    ];
+    for (const file of [
+      "a.contract.test.ts",
+      "a.oracle.test.ts",
+      "a.testkit.ts",
+      "a.testkit.tsx",
+    ]) {
+      for (const dir of ["packages/orders", "packages/model", "packages/stripe", "packages/db"]) {
+        expect(
+          runRule("no-effect-run", at(dir, `src/${file}`), scoped(), RUNTIME_CALLS),
+          `${dir} ${file}`,
+        ).toEqual([]);
+      }
+      expect(
+        runRule("no-vendor-transport", at("packages/stripe", `src/${file}`), scoped(), transport),
+        file,
+      ).toEqual([]);
+    }
+    for (const file of ["a.ts", "testkit.ts"]) {
+      expect(
+        runRule("no-effect-run", at("packages/stripe", `src/${file}`), scoped(), RUNTIME_CALLS),
+        file,
+      ).toHaveLength(6);
+      expect(
+        runRule("no-vendor-transport", at("packages/stripe", `src/${file}`), scoped(), transport),
+        file,
+      ).toHaveLength(1);
     }
   });
 

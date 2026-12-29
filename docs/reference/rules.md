@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 116 rules, grouped below by the export that reports them.
+Starship ships 117 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -13,7 +13,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/context` | 8 |
 | `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
-| `@stacbuild/starship/effect` | 16 |
+| `@stacbuild/starship/effect` | 17 |
 | `@stacbuild/starship/oracle` | 12 |
 | `@stacbuild/starship/cli` | 14 |
 
@@ -1290,7 +1290,7 @@ fixed:   Effect.fail(Missing.make())
 
 ### `starship-effect/no-service-constructor-imports`
 
-Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.
+Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. Oracle tests may not, and `new` on a service class stays banned everywhere.
 
 Fixes:
 
@@ -1333,6 +1333,23 @@ Example:
 ```text
 finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}
 fixed:   class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}
+```
+
+### `starship-effect/no-error-in-success-channel`
+
+An error in the success channel A of Effect\<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch\* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. Result, Exit, and Cause state in their type that they hold a failure, so they may carry errors.
+
+Fixes:
+
+- `[care]` Fail with the error, `return yield* error` or `Effect.fail(error)`, so it stays in E and the caller chooses to retry, report, or recover.
+- `[care]` Return plain data about the failure, such as a count, an id, or a status literal.
+- `[care]` Return the whole Result from Effect.result, or the Exit from Effect.exit, when the caller needs both outcomes as a value.
+
+Example:
+
+```text
+finding: const read = yield* Effect.result(readBio(channel)); return { bio: null, failure: Result.isFailure(read) ? read.failure : null }
+fixed:   return { bio: yield* readBio(channel) }
 ```
 
 ### `starship-effect/no-effect-run`

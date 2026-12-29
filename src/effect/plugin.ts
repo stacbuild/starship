@@ -1,5 +1,6 @@
 import { Array, Option, String } from "effect";
 import { noRawCrypto } from "./crypto.ts";
+import { noErrorInSuccessChannel } from "./error-channel.ts";
 import { noHttpApiBelowShell } from "./http-api-boundary.ts";
 import type { EffectNames } from "./http-api-errors.ts";
 import {
@@ -16,6 +17,7 @@ import { classMembers, memberAccess, propertyName, TEST_FILE_PATTERN } from "./r
 import {
   DEFAULT_DETERMINISTIC_KINDS,
   forbidsAmbient,
+  isTestOrTestkit,
   SCOPE_OPTION_SCHEMA,
   scopedWorkspace,
   scopeOptions,
@@ -124,6 +126,8 @@ const AMBIENT_VERBS: Readonly<Record<AmbientRead, string>> = {
   "crypto-random": "read ambient randomness with",
   parse: "parse dates with",
 };
+
+const ORACLE_FILE_PATTERN = /\.oracle\.test\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
 const SCHEMA_CLASS_CONSTRUCTORS: ReadonlySet<string> = new Set(["Class", "TaggedClass"]);
 
@@ -378,7 +382,7 @@ const noServiceConstructorImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow instantiating Context.Service classes with `new`, and importing live service layers into the deterministic kinds starship.config.ts names (default: domain and shared).",
+        "Disallow instantiating Context.Service classes with `new`, and importing live service layers into the production files and *.oracle.test.* files of the deterministic kinds starship.config.ts names (default: domain and shared). Other tests and testkits may import live layers.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -389,6 +393,7 @@ const noServiceConstructorImports: RuleDefinition = {
     const deterministic =
       scope !== undefined &&
       workspace !== undefined &&
+      (ORACLE_FILE_PATTERN.test(context.filename) || !isTestOrTestkit(context.filename)) &&
       (scope.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS).includes(workspace.kind);
 
     return {
@@ -518,7 +523,7 @@ const noEffectRun: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside services, ui packages, tooling, the effect pack's hosts, and tests.",
+        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside services, ui packages, tooling, the effect pack's hosts, tests, and testkits.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -528,7 +533,7 @@ const noEffectRun: RuleDefinition = {
       scoped === undefined ||
       RUN_KINDS.has(scoped.workspace.kind) ||
       (scoped.scope.hosts ?? []).includes(scoped.workspace.name) ||
-      TEST_FILE_PATTERN.test(context.filename)
+      isTestOrTestkit(context.filename)
     ) {
       return {};
     }
@@ -573,7 +578,7 @@ const noVendorTransport: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow importing concrete HTTP transports (FetchHttpClient, NodeHttpClient, BunHttpClient, BrowserHttpClient) in vendor packages outside tests; depend on HttpClient.HttpClient and let the composition root provide the transport.",
+        "Disallow importing concrete HTTP transports (FetchHttpClient, NodeHttpClient, BunHttpClient, BrowserHttpClient) in vendor packages outside tests and testkits; depend on HttpClient.HttpClient and let the composition root provide the transport.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -582,7 +587,7 @@ const noVendorTransport: RuleDefinition = {
     if (
       scoped === undefined ||
       scoped.workspace.kind !== "vendor" ||
-      TEST_FILE_PATTERN.test(context.filename)
+      isTestOrTestkit(context.filename)
     ) {
       return {};
     }
@@ -858,6 +863,7 @@ export const effectPlugin: EffectLintPlugin = {
     "no-service-constructor-imports": noServiceConstructorImports,
     "prefer-effect-match": preferEffectMatch,
     "no-schema-class": noSchemaClass,
+    "no-error-in-success-channel": noErrorInSuccessChannel,
     "no-effect-run": noEffectRun,
     "no-vendor-transport": noVendorTransport,
     "no-ambient-time-or-random": noAmbientTimeOrRandom,

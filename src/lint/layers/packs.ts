@@ -108,7 +108,11 @@ export const packOf: {
     ),
 );
 
-function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
+function effectRules(
+  pack: EffectPack,
+  scope: RuleScope,
+  discovered: ReadonlyArray<LintWorkspace>,
+): RuleTable {
   const deterministicKinds = [...(pack.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS)];
   const hosts = [...(pack.hosts ?? [])];
   return {
@@ -117,6 +121,10 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-manual-tagged-construction": "error",
     "starship-effect/prefer-effect-match": "error",
     "starship-effect/no-schema-class": "error",
+    "starship-effect/no-error-in-success-channel": [
+      "error",
+      { root: scope.root, packages: resolvablePackageOptions(discovered) },
+    ],
     "starship-effect/no-service-constructor-imports": ["error", { ...scope, deterministicKinds }],
     "starship-effect/no-effect-run": ["error", { ...scope, hosts }],
     "starship-effect/no-vendor-transport":
@@ -440,7 +448,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     ioWallsRules(options, io),
     { "starship/runtime-targets": ["error", scope] },
     testKindRules(options, io),
-    effect === undefined ? none : effectRules(effect, scope),
+    effect === undefined ? none : effectRules(effect, scope, options.discovered),
     oracle === undefined
       ? none
       : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
