@@ -1,18 +1,26 @@
 import { Array, Function, Predicate, Result, Schema, String } from "effect";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { glossaryPath, needsGlossaryDoc } from "../context/index.ts";
+import type { WorkspaceWaiver } from "../context/index.ts";
+import { glossaryPath, needsGlossaryDoc, workspaceWaiver } from "../context/index.ts";
+import type { StarshipConfig } from "../core/index.ts";
 import { compilePolicy } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
 import { discoverWorkspaces, loadStarshipConfig, STARSHIP_CONFIG_FILE } from "../dag/index.ts";
+import { checkSunsets } from "../sunset/index.ts";
+import { addedFiles } from "./added-files.ts";
 import { CLAUDE_FILE, claudeLoadsAgents } from "./agents-import.ts";
 import { ignoreSkillDirectories } from "./formatter-ignore.ts";
 import { PACKAGE_ROOT, SCHEMAS_DIR } from "./package-root.ts";
+import { sunsetsFileOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
+import { todayIsoDate } from "./setup.ts";
 import { syncStarshipSkills } from "./skills.ts";
+import { CONTEXT_RULE, pathWaivers } from "./waiver-rules.ts";
 
 export type RunInitOptions = {
   readonly force?: boolean;
+  readonly today?: string;
 };
 
 type Rendered = {
@@ -114,7 +122,20 @@ const TEMPLATE_TARGETS: ReadonlyArray<TemplateTarget> = [
   { dest: "GLOSSARY.md", render: verbatim },
 ];
 
-function packageGlossaryTargets(root: string): ReadonlyArray<TemplateTarget> {
+function glossaryWaivers(
+  root: string,
+  config: StarshipConfig,
+  today: string,
+): ReadonlyArray<WorkspaceWaiver> {
+  const file = sunsetsFileOf(config);
+  if (file === undefined) {
+    return [];
+  }
+  const { active } = checkSunsets(root, { today, file, runCommands: false, warnDue: false });
+  return pathWaivers(root, active, CONTEXT_RULE, addedFiles(root, undefined));
+}
+
+function packageGlossaryTargets(root: string, today: string): ReadonlyArray<TemplateTarget> {
   const config = loadStarshipConfig(root);
   if (Result.isFailure(config)) {
     return [];
@@ -123,12 +144,16 @@ function packageGlossaryTargets(root: string): ReadonlyArray<TemplateTarget> {
     config.success,
     Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
   );
+  const waivers = glossaryWaivers(root, config.success, today);
   const missing = Array.filter(
-    Array.map(Array.filter(workspaces, needsGlossaryDoc), (workspace) => glossaryPath(workspace)),
-    (dest) => !existsSync(join(root, dest)),
+    workspaces,
+    (workspace) =>
+      needsGlossaryDoc(workspace) &&
+      !existsSync(join(root, glossaryPath(workspace))) &&
+      workspaceWaiver(workspace, waivers) === undefined,
   );
-  return Array.map(missing, (dest) => ({
-    dest,
+  return Array.map(missing, (workspace) => ({
+    dest: glossaryPath(workspace),
     template: PACKAGE_GLOSSARY_TEMPLATE,
     render: verbatim,
   }));
@@ -166,7 +191,10 @@ export const runInit: {
       );
     };
     Array.forEach(TEMPLATE_TARGETS, write);
-    Array.forEach(keepsConfig ? packageGlossaryTargets(root) : [], write);
+    Array.forEach(
+      keepsConfig ? packageGlossaryTargets(root, options.today ?? todayIsoDate()) : [],
+      write,
+    );
     lines.push(
       ...syncStarshipSkills(root, options.force === true),
       ...ignoreSkillDirectories(root),

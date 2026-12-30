@@ -36,6 +36,7 @@ export type DeadCodeWaiver = {
 export type CheckDeadCodeOptions = {
   readonly files?: ReadonlyArray<string>;
   readonly waivers?: ReadonlyArray<DeadCodeWaiver>;
+  readonly inScope?: (file: string) => boolean;
 };
 
 export type DeadCodeFinding = {
@@ -214,6 +215,7 @@ export const checkDeadCode: {
   (args) => typeof args[0] === "string",
   (root: string, config: StarshipConfig, options: CheckDeadCodeOptions = {}): DeadCodeReport => {
     const pack = packLayers(config).deadCode;
+    const inScope = options.inScope ?? ((): boolean => true);
     const files = options.files ?? listRepoFiles(root);
     const workspaces = discoverWorkspaces(root).workspaces;
     const policy = compilePolicy(
@@ -306,7 +308,7 @@ export const checkDeadCode: {
     const unused =
       pack?.exports === false
         ? []
-        : Array.filter(graph.unused, (entry) => !isTestkitFile(entry.file));
+        : Array.filter(graph.unused, ({ file }) => inScope(file) && !isTestkitFile(file));
     const dead = Array.filter(graph.dead, (file) => closed(file, open));
     const deadFiles = new Set(dead);
     const singleConsumers =
@@ -320,17 +322,18 @@ export const checkDeadCode: {
             movable: (file) => movableExports({ file, text: readText(root, file) }),
             forwarded: (file) => forwardedImports({ file, text: readText(root, file) }),
           });
-    const reportableCount = Array.filter(modules, (module) => module.reportable).length;
+    const reported = Array.filter(modules, ({ file, reportable }) => reportable && inScope(file));
+    const unreachable = Array.filter([...graph.dead, ...misnamed], inScope);
     return {
-      files: reportableCount,
-      reachable: reportableCount - graph.dead.length - misnamed.length,
+      files: reported.length,
+      reachable: reported.length - unreachable.length,
       unusedExports: unused.length,
       findings: [
         ...Array.map(
-          Array.filter(misnamed, (file) => closed(file, openInProduction)),
+          Array.filter(misnamed, (file) => inScope(file) && closed(file, openInProduction)),
           (file) => finding("starship/misnamed-test-file", file, misnamedTestDetail(file)),
         ),
-        ...Array.map(dead, (file) =>
+        ...Array.map(Array.filter(dead, inScope), (file) =>
           finding("starship/dead-file", file, `${file} is reachable from no entry`),
         ),
         ...Array.map(unused, (entry) =>
@@ -340,12 +343,18 @@ export const checkDeadCode: {
             `${entry.file} exports ${entry.type ? "type " : ""}${entry.name}, which no reached module imports; ${hint(Array.findFirst(byFile.get(entry.file)?.exports ?? [], (candidate) => candidate.name === entry.name).pipe(Option.getOrUndefined))}`,
           ),
         ),
-        ...Array.map(singleConsumers, (found) =>
-          finding("starship/shared-single-consumer", found.file, sharedSingleConsumerDetail(found)),
+        ...Array.map(
+          Array.filter(singleConsumers, ({ file }) => inScope(file)),
+          (found) =>
+            finding(
+              "starship/shared-single-consumer",
+              found.file,
+              sharedSingleConsumerDetail(found),
+            ),
         ),
       ],
       notes: Array.map(
-        [...open],
+        Array.filter([...open], ([, file]) => inScope(file)),
         ([dir, file]) =>
           `${file} holds a non-literal import(), so deadcode reports no dead files in ${dir === "." ? "the root workspace" : dir}`,
       ),

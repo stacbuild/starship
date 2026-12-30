@@ -71,14 +71,22 @@ export function glossaryPath(workspace: Pick<CompiledWorkspace, "dir">): string 
   return dir === "." ? GLOSSARY_FILE : `${dir}/${GLOSSARY_FILE}`;
 }
 
-function workspaceFinding(
-  workspace: Pick<CompiledWorkspace, "dir">,
-  waivers: ReadonlyArray<WorkspaceWaiver>,
-  finding: Pick<ContextFinding, "file" | "detail" | "fix">,
-): ContextFinding {
-  const glossary = glossaryPath(workspace);
-  const waiver =
-    glossary === GLOSSARY_FILE
+export const workspaceWaiver: {
+  (
+    waivers: ReadonlyArray<WorkspaceWaiver>,
+  ): (workspace: Pick<CompiledWorkspace, "dir">) => WorkspaceWaiver | undefined;
+  (
+    workspace: Pick<CompiledWorkspace, "dir">,
+    waivers: ReadonlyArray<WorkspaceWaiver>,
+  ): WorkspaceWaiver | undefined;
+} = Function.dual(
+  2,
+  (
+    workspace: Pick<CompiledWorkspace, "dir">,
+    waivers: ReadonlyArray<WorkspaceWaiver>,
+  ): WorkspaceWaiver | undefined => {
+    const glossary = glossaryPath(workspace);
+    return glossary === GLOSSARY_FILE
       ? undefined
       : Option.getOrUndefined(
           Array.findFirst(
@@ -86,6 +94,15 @@ function workspaceFinding(
             ({ matches }) => matches(dirname(glossary)) || matches(glossary),
           ),
         );
+  },
+);
+
+function workspaceFinding(
+  workspace: Pick<CompiledWorkspace, "dir">,
+  waivers: ReadonlyArray<WorkspaceWaiver>,
+  finding: Pick<ContextFinding, "file" | "detail" | "fix">,
+): ContextFinding {
+  const waiver = workspaceWaiver(workspace, waivers);
   const base = { rule: "starship/context", ...finding } as const;
   return waiver === undefined
     ? { level: "fail", ...base }

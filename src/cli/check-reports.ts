@@ -339,7 +339,7 @@ export const collectStepReports: {
           })
         : undefined,
       deadcode: runs("deadcode")
-        ? deadCodeReport(checkDeadCode(root, config, { files, waivers }), covers)
+        ? deadCodeReport(checkDeadCode(root, config, { files, waivers, inScope }), covers)
         : undefined,
       e2e:
         runs("e2e") && plan.e2e !== undefined

@@ -182,6 +182,86 @@ describe("starship check --package", () => {
     expect(kit.stdout).not.toContain(APP);
   });
 
+  const A = "packages/a";
+  const B = "packages/b";
+  const manifest = (name: string, dependencies: Readonly<Record<string, string>> = {}): string =>
+    json({ name: `@acme/${name}`, private: true, exports: "./src/index.ts", dependencies });
+  const deadcode = (files: Files): string =>
+    repo({
+      "starship.config.ts": `export default ${json({
+        workspaces: {
+          packages: {
+            "@acme/a": { kind: "shared" },
+            "@acme/b": { kind: "domain" },
+            "@acme/kit": { kind: "tooling" },
+            "@acme/app": { kind: "tooling" },
+          },
+        },
+        packs: [{ pack: "boundaries" }, { pack: "deadCode", packageExports: "internal" }],
+      })};\n`,
+      [`${KIT}/package.json`]: manifest("kit"),
+      [`${KIT}/src/index.ts`]: "export {};\n",
+      [`${APP}/package.json`]: manifest("app"),
+      [`${APP}/src/index.ts`]: "export {};\n",
+      [`${A}/package.json`]: manifest("a"),
+      [`${A}/tsconfig.json`]: json({
+        extends: "@stacbuild/starship/tsconfig.json",
+        compilerOptions: { types: [] },
+        include: ["src"],
+      }),
+      [`${B}/package.json`]: manifest("b", { "@acme/a": "workspace:*" }),
+      ...files,
+    });
+
+  test("reports the deadcode findings of the named package alone, and counts the imports of the others", async () => {
+    const root = deadcode({
+      [`${A}/src/index.ts`]:
+        'export type Used = "used";\nexport type Idle = "idle";\nexport const twice = (value: number): number => value * 2;\n',
+      [`${B}/src/index.ts`]:
+        'import { twice, type Used } from "@acme/a";\nimport { count } from "./count.ts";\n\nconst used: Used = "used";\nBun.stdout.write(used + twice(count));\n',
+      [`${B}/src/count.ts`]: "export const count = 1;\nexport const spare = 2;\n",
+      [`${B}/src/orphan.ts`]: "export const orphan = 1;\n",
+    });
+    const a = await check(root, "--only=deadcode", "--package", "@acme/a");
+    expect(a.exitCode).toBe(1);
+    expect(a.stdout).toContain(`✗ deadcode [${A}/src/index.ts] (starship/unused-export)`);
+    expect(a.stdout).toContain("exports type Idle, which no reached module imports");
+    expect(a.stdout).toContain(`✗ deadcode [${A}/src/index.ts] (starship/shared-single-consumer)`);
+    expect(a.stdout).not.toContain("exports type Used");
+    expect(a.stdout).not.toContain("exports twice, which no reached module imports");
+    expect(a.stdout).not.toContain(`[${B}/`);
+
+    const b = await check(root, "--only=deadcode", "--package", B);
+    expect(b.exitCode).toBe(1);
+    expect(b.stdout).toContain(`✗ deadcode [${B}/src/orphan.ts] (starship/dead-file)`);
+    expect(b.stdout).toContain(`✗ deadcode [${B}/src/count.ts] (starship/unused-export)`);
+    expect(b.stdout).not.toContain(`[${A}/`);
+
+    const both = await check(root, "--only=deadcode", "--package", "@acme/a,@acme/b");
+    expect(both.stdout).toBe((await check(root, "--only=deadcode")).stdout);
+  });
+
+  test("passes the deadcode step of a clean package with its own counts and notes while another package fails", async () => {
+    const root = deadcode({
+      [`${A}/src/index.ts`]: 'export type Used = "used";\n',
+      [`${B}/src/index.ts`]:
+        'import type { Used } from "@acme/a";\nimport { count } from "./count.ts";\n\nexport const load = (used: Used): Promise<unknown> => import(used + count);\n',
+      [`${B}/src/count.ts`]: "export const count = 1;\nexport const spare = 2;\n",
+    });
+    const a = await check(root, "--only=deadcode", "--package", "@acme/a");
+    expect(a.exitCode).toBe(0);
+    expect(a.stdout).toContain("✓ deadcode: 1 file(s) reachable, 0 unused export(s)\n");
+    expect(a.stdout).not.toContain(B);
+    const b = await check(root, "--only=deadcode", "--package", "@acme/b");
+    expect(b.exitCode).toBe(1);
+    expect(b.stdout).toContain(`- deadcode: ${B}/src/index.ts holds a non-literal import()`);
+
+    const fast = await check(root, "--fast", "--package", "@acme/a");
+    expect(fast.stdout).toContain("✓ deadcode: 1 file(s) reachable, 0 unused export(s)\n");
+    expect(fast.stdout).not.toContain(`${B}/`);
+    expect((await check(root, "--fast")).stdout).toContain(`✗ deadcode [${B}/src/count.ts]`);
+  }, 60_000);
+
   test("runs ownership and oracle on the named package alone", async () => {
     const root = repo({
       "starship.config.ts": `export default ${json({
