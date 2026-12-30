@@ -3,53 +3,10 @@ import { targetsOf } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { Baseline } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type { BaselineFile, JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
 import type { Mutant } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
+import type { KeptFile, KeptResult } from "./kept-file-schema.ts";
+import { KeptFilesText } from "./kept-file-schema.ts";
 import type { Owners } from "./ownership.ts";
 import { TYPE_ERROR } from "./type-rejections.ts";
-
-export const FILE_RESULTS = "oracle-files.json";
-
-const Text = Schema.String;
-const Texts = Schema.Array(Schema.String);
-
-const KeptResult = Schema.Struct({
-  place: Text,
-  isReached: Schema.Boolean,
-  owners: Schema.optionalKey(Texts),
-  judgement: Schema.Struct({
-    outcome: Schema.Literals(["killed", TYPE_ERROR]),
-    class: Schema.optionalKey(Text),
-    by: Schema.optionalKey(Texts),
-    laws: Schema.optionalKey(Texts),
-    randomAlso: Schema.optionalKey(Schema.Boolean),
-    changedTests: Schema.optionalKey(Texts),
-  }).pipe(Schema.optionalKey),
-});
-
-type KeptResult = typeof KeptResult.Type;
-
-export const KeptFile = Schema.Struct({
-  file: Text,
-  baseline: Schema.Struct({
-    file: Text,
-    replays: Schema.Boolean,
-    tests: Schema.Array(
-      Schema.Struct({
-        key: Text,
-        fullName: Text,
-        names: Schema.optionalKey(Texts),
-        state: Schema.Literals(["passed", "skipped"]),
-        message: Text,
-      }),
-    ),
-  }),
-  results: Schema.Array(KeptResult),
-});
-
-export type KeptFile = typeof KeptFile.Type;
-
-export const isKeptFiles = KeptFile.pipe(Schema.Array, Schema.is);
-
-export const KeptFilesText = KeptFile.pipe(Schema.Array, Schema.fromJsonString);
 
 type Judged = { readonly result: JudgedMutant; readonly killedIn: string | undefined };
 

@@ -12,7 +12,7 @@ import { Array, Function, Option, Order, Record, Result, Schema, String } from "
 import type { OracleCache } from "./oracle-cache.ts";
 import { removeUnused } from "./oracle-cache.ts";
 import { digestOf, sha256 } from "./digests.ts";
-import { FILE_RESULTS, KeptFile, KeptFilesText } from "./engine/kept-files.ts";
+import { FILE_RESULTS, KeptFile, KeptFilesText } from "./engine/kept-file-schema.ts";
 import type { FileInputs } from "./file-inputs.ts";
 import type { PackageInputs } from "./package-inputs.ts";
 import { changedInputs, rememberInputs, shareInputs } from "./prior-inputs.ts";

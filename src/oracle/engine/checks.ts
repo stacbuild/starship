@@ -1,7 +1,7 @@
 import { Array, Result, Schema } from "effect";
 import type { EngineTimings } from "../timings.ts";
-import type { KeptFile } from "./kept-files.ts";
-import { isKeptFiles } from "./kept-files.ts";
+import type { KeptFile } from "./kept-file-schema.ts";
+import { isKeptFiles } from "./kept-file-schema.ts";
 
 export type LawClaims = {
   readonly file: string;

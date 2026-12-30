@@ -1,6 +1,6 @@
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import { buildEngine, builtEngineFile, isEngineFile } from "./build-engine.ts";
 import { buildFramework } from "./build-framework.ts";
 
@@ -9,6 +9,7 @@ const SHARED_DEPENDENCIES: ReadonlySet<string> = new Set(["effect"]);
 const DIST = join(ROOT, "dist");
 const ASSETS: ReadonlyArray<string> = ["skills", "templates", "schemas", "tsconfig", "docs"];
 const CODE = /\.(?:ts|mjs)$/;
+const BUNDLED_WITH_FRAMEWORK = /^oracle\/(?:engine|tanstack-oracles)\//;
 const METADATA: ReadonlyArray<string> = [
   "description",
   "keywords",
@@ -71,6 +72,23 @@ if (build.exitCode !== 0) {
 
 const engineFiles = await buildEngine(Array.filter(code, isEngineFile), DIST);
 const frameworkFiles = buildFramework(ROOT, DIST);
+
+const transpiler = new Bun.Transpiler({ loader: "js" });
+const unshipped = Array.filter(
+  [...new Bun.Glob("**/*.js").scanSync(DIST)],
+  (file) =>
+    !BUNDLED_WITH_FRAMEWORK.test(file) &&
+    Array.some(
+      transpiler.scanImports(String.replace(/^#!.*/, "")(readFileSync(join(DIST, file), "utf8"))),
+      ({ path }) => String.startsWith("@tanstack/oracles")(path),
+    ),
+);
+if (unshipped.length > 0) {
+  process.stderr.write(
+    `✗ build: ${Array.join(unshipped, ", ")} imports @tanstack/oracles, which users do not install\n`,
+  );
+  process.exit(1);
+}
 
 for (const asset of ASSETS) {
   cpSync(join(ROOT, asset), join(DIST, asset), { recursive: true });
