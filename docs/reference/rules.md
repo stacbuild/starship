@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 123 rules, grouped below by the export that reports them.
+Starship ships 124 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -11,7 +11,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/core` | 25 |
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
-| `@stacbuild/starship/deadcode` | 3 |
+| `@stacbuild/starship/deadcode` | 4 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 17 |
 | `@stacbuild/starship/oracle` | 14 |
@@ -716,6 +716,23 @@ Example:
 ```text
 finding: apps/web/e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate
 fixed:   apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts
+```
+
+### `starship/shared-single-consumer`
+
+A shared package holds code that several workspaces run. A function that one domain, vendor, or shared package alone imports belongs in that package, next to the code it serves. A service or ui package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.
+
+Fixes:
+
+- `[safe]` Move the declaration and its tests into the package that imports it, then delete the export from the shared package.
+- `[care]` If another workspace holds its own copy of the function, import the shared one there and delete the copy.
+- `[person]` Ask the owner for a sunset waiveLint entry while a second consumer is on its way.
+
+Example:
+
+```text
+finding: packages/money/src/round.ts exports roundCents, which @acme/orders (domain) alone uses; move it from shared package @acme/money into @acme/orders
+fixed:   packages/orders/src/round.ts declares roundCents, and @acme/money no longer exports it
 ```
 
 ### `starship/unused-export`

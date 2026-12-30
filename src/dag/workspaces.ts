@@ -31,6 +31,7 @@ const RootPackageJson = Schema.Struct({
 
 const WorkspacePackageJson = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
+  private: Schema.optionalKey(Schema.Boolean),
   exports: Schema.optionalKey(Schema.Unknown),
   main: Schema.optionalKey(Schema.Unknown),
   module: Schema.optionalKey(Schema.Unknown),
@@ -59,6 +60,7 @@ export type DiscoveredWorkspace = {
   readonly dir: string;
   readonly canonicalDir: string;
   readonly packageJson: string;
+  readonly isPrivate: boolean;
   readonly exports: ReadonlyMap<string, ExportTarget>;
   readonly main: string | undefined;
   readonly module: string | undefined;
@@ -286,6 +288,7 @@ function readWorkspace(root: string, packageJson: string, canonicalDir: string):
       dir: dirname(packageJson),
       canonicalDir,
       packageJson,
+      isPrivate: manifest.private === true,
       exports: exportsOf(manifest.exports),
       main: stringOf(manifest.main),
       module: stringOf(manifest.module),

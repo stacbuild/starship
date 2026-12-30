@@ -8,7 +8,7 @@ import type { Resolver } from "./resolve.ts";
 type EntryOptions = {
   readonly entry: ReadonlyArray<string>;
   readonly ignore: ReadonlyArray<string>;
-  readonly packageExports: "public" | "internal";
+  readonly packageExports: "public" | "internal" | undefined;
 };
 
 type EntryInput = {
@@ -99,7 +99,8 @@ function manifestEntries(
   input: EntryInput,
   workspace: DiscoveredWorkspace,
 ): ReadonlyArray<GraphEntry> {
-  const manifestPublic = input.options.packageExports === "public";
+  const manifestPublic =
+    (input.options.packageExports ?? (workspace.isPrivate ? "internal" : "public")) === "public";
   return [
     ...targetEntries(
       input,
