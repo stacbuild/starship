@@ -1,5 +1,6 @@
 import { Array, Option, Record, Result, Schema, String } from "effect";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
 import { placeEngineFiles } from "./engine-archive.ts";
@@ -19,6 +20,8 @@ const BUILTIN = new RegExp(`^(?:node:)?(?:${Array.join(GUARDED_MODULES, "|")})$`
 const PGLITE = /(?:^|\/)@electric-sql\/pglite(?:$|\/dist\/)/;
 const PGLITE_ENTRY = /\/@electric-sql\/pglite\/dist\/index\.c?js$/;
 const GUARDED_PGLITE = "guarded-pglite";
+const PARSER = /^oxc-parser$/;
+const PARSER_BINDING = /[\\/]parser\.[^\\/]+\.node$/;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 const guardedSource = (name: string): string => {
@@ -48,6 +51,27 @@ const guardedPgliteSource = (path: string): string => {
   );
 };
 
+const parserSource = (): string => {
+  const loaded = Record.keys<string, unknown>(createRequire(import.meta.url).cache);
+  const binding = Array.findFirst(loaded, (path) => PARSER_BINDING.test(path));
+  if (Option.isNone(binding)) {
+    throw new Error("oxc-parser loaded no native binding, which the engine must contain");
+  }
+  const [wrapper, native] = Array.map(
+    [Bun.resolveSync("oxc-parser/src-js/wrap.js", import.meta.dir), binding.value],
+    (path) =>
+      Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path)),
+  );
+  return Array.join(
+    [
+      `import { wrap } from ${wrapper};`,
+      `import binding from ${native};`,
+      "export const parseSync = (...input) => wrap(binding.parseSync(...input));",
+    ],
+    "\n",
+  );
+};
+
 const providedSources = (
   installed: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, () => string> => {
@@ -64,6 +88,7 @@ const providedSources = (
         `export * from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(`${oracles}/src/index.ts`))};`,
     ],
     ["typescript", () => `import library from ${library};\nexport default library;`],
+    ["parser", parserSource],
     ["typescript-subset", () => typescriptSubset(oracles)],
     ["installed-modules", () => installedModulesSource(installed)],
   ]);
@@ -86,6 +111,9 @@ const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
         contents: sources.get(path)?.() ?? "",
         loader: "js",
       }));
+      build.onResolve({ filter: PARSER }, ({ importer }) =>
+        String.startsWith(own)(importer) ? { path: "parser", namespace: PROVIDED } : undefined,
+      );
       build.onResolve({ filter: /^vitest$/ }, () => ({ path: ENGINE_FILES.vitest }));
       build.onResolve({ filter: FRAMEWORK }, () => ({ path: ENGINE_FILES.framework }));
       build.onResolve({ filter: SHARED }, ({ path, importer }) =>

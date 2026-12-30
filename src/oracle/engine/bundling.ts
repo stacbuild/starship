@@ -1,6 +1,10 @@
-import { Array, Function, Record, Result, Schema, String } from "effect";
+import { Array, Function, Order, Record, Result, Schema, String } from "effect";
 import { dirname, relative, resolve } from "node:path";
+import { parseSync } from "oxc-parser";
+import type { ImportDeclaration, ParseResult, Program } from "oxc-parser";
 import { Refusal } from "@tanstack/oracles/oracle-gaps/ending.mjs";
+import type { AstNode } from "../ast.ts";
+import { single, walk } from "../ast.ts";
 import { INSTALLED, READ_NODE_ENV, installedKey, leaveInstalled } from "./installed-imports.ts";
 import type { Bundle } from "./messages.ts";
 
@@ -14,46 +18,126 @@ type BundleRequest = {
 
 type OnLoaded = (paths: ReadonlyArray<string>) => void;
 
-const VITE_ONLY = /\b__vite(?<name>Env|Glob)\b/;
-const IMPORT =
-  /^import\s*(?:(?<whole>[\w$]+)\s*,?\s*)?(?:\*\s*as\s+(?<all>[\w$]+)|\{(?<some>[^}]*)\})?\s*(?:from\s*)?"(?<path>[^"\n]+)";?$/gm;
+type Edit = { readonly start: number; readonly end: number; readonly text: string };
+
+const VITE = "__vite";
+const VITE_ONLY: ReadonlyMap<string | undefined, string> = new Map([
+  [`${VITE}Env`, "env"],
+  [`${VITE}Glob`, "glob"],
+]);
 const SCRIPT = /\.[cm]?[jt]sx?$/;
-const EXPORT = /^export\s*\{[^}]*\};?$/gm;
 
-const namedImports = (names: string): ReadonlyArray<string> =>
-  Array.flatMap(String.split(names, ","), (name) => {
-    const trimmed = String.replace(/\s+as\s+/, ": ")(String.trim(name));
-    return trimmed === "" ? [] : [trimmed];
+const parseBundle = (text: string): ParseResult => {
+  const parsed = parseSync("bundle.js", text, { sourceType: "module" });
+  const [error] = parsed.errors;
+  if (error !== undefined && parsed.program.body.length === 0) {
+    throw new Error(`the bundle does not parse: ${error.message}`);
+  }
+  return parsed;
+};
+
+const viteOnlyIn = ({ program }: ParseResult): string | undefined => {
+  const root = single(program);
+  if (root === undefined) {
+    return undefined;
+  }
+  const memberNames = new Set<AstNode | null | undefined>();
+  let found: string | undefined;
+  walk(root, (node) => {
+    if (node.computed === false) {
+      memberNames.add(node.type === "MemberExpression" ? node.property : node.key);
+    }
+    if (node.type === "Identifier" && !memberNames.has(node)) {
+      found ??= VITE_ONLY.get(node.name);
+    }
+    return found === undefined;
   });
+  return found;
+};
 
-const asFunction = (text: string): Pick<Bundle, "code" | "installed"> => {
+const bindingsOf = (
+  { specifiers }: ImportDeclaration,
+  module: string,
+  text: string,
+): ReadonlyArray<string> => {
+  const whole: Array<string> = [];
+  const names: Array<string> = [];
+  for (const specifier of specifiers) {
+    const { name } = specifier.local;
+    if (specifier.type === "ImportNamespaceSpecifier") {
+      whole.push(`${name} = ${module}`);
+    } else if (specifier.type === "ImportDefaultSpecifier") {
+      names.push(`default: ${name}`);
+    } else {
+      const { start, end } = specifier.imported;
+      names.push(`${String.slice(start, end)(text)}: ${name}`);
+    }
+  }
+  return names.length === 0 ? whole : [...whole, `{ ${Array.join(names, ", ")} } = ${module}`];
+};
+
+const withEdits = (text: string, edits: ReadonlyArray<Edit>): string => {
+  const parts: Array<string> = [];
+  let from = 0;
+  for (const edit of Array.sort(
+    edits,
+    Order.mapInput(Order.Number, ({ start }: Edit) => start),
+  )) {
+    parts.push(String.slice(from, edit.start)(text), edit.text);
+    from = edit.end;
+  }
+  return Array.join([...parts, String.slice(from)(text)], "");
+};
+
+const moduleStatements = (
+  { body }: Program,
+  text: string,
+): Pick<Bundle, "installed"> & {
+  readonly bindings: ReadonlyArray<string>;
+  readonly removed: ReadonlyArray<Edit>;
+} => {
   const installed: Array<string> = [];
   const bindings: Array<string> = [];
-  for (const { groups = {} } of String.matchAll(IMPORT)(text)) {
-    const key = installedKey(groups["path"] ?? "");
+  const removed: Array<Edit> = [];
+  const moduleOf = (path: string): string => {
+    const key = installedKey(path);
     if (!installed.includes(key)) {
       installed.push(key);
     }
-    const module = `installed[${installed.indexOf(key)}]`;
-    const names = [
-      ...(groups["whole"] === undefined ? [] : [`default: ${groups["whole"]}`]),
-      ...namedImports(groups["some"] ?? ""),
-    ];
-    if (groups["all"] !== undefined) {
-      bindings.push(`${groups["all"]} = ${module}`);
-    }
-    if (names.length > 0) {
-      bindings.push(`{ ${Array.join(names, ", ")} } = ${module}`);
+    return `installed[${installed.indexOf(key)}]`;
+  };
+  for (const statement of body) {
+    const { type, start, end } = statement;
+    if (type === "ImportDeclaration") {
+      bindings.push(...bindingsOf(statement, moduleOf(statement.source.value), text));
+      removed.push({ start, end, text: "" });
+    } else if (type === "ExportAllDeclaration") {
+      moduleOf(statement.source.value);
+      removed.push({ start, end, text: "" });
+    } else if (type === "ExportNamedDeclaration" || type === "ExportDefaultDeclaration") {
+      if (type === "ExportNamedDeclaration" && statement.source !== null) {
+        moduleOf(statement.source.value);
+      }
+      removed.push({ start, end: statement.declaration?.start ?? end, text: "" });
     }
   }
+  return { installed, bindings, removed };
+};
+
+const asFunction = (
+  { program, module }: ParseResult,
+  text: string,
+): Pick<Bundle, "code" | "installed"> => {
+  const { installed, bindings, removed } = moduleStatements(program, text);
   const imports = bindings.length === 0 ? "" : `const ${Array.join(bindings, ", ")};\n`;
-  const body = String.replaceAll(
-    "import.meta",
-    "importMeta",
-  )(String.replace(EXPORT, "")(String.replace(IMPORT, "")(text)));
+  const metas = Array.map(module.importMetas, ({ start, end }) => ({
+    start,
+    end,
+    text: "importMeta",
+  }));
   return {
     installed,
-    code: `(async function (installed, importMeta) { "use strict";\n${imports}${body}\n})`,
+    code: `(async function (installed, importMeta) { "use strict";\n${imports}${withEdits(text, [...removed, ...metas])}\n})`,
   };
 };
 
@@ -89,8 +173,8 @@ const build = async ({
     metafile: onLoaded !== undefined,
     define: {
       ...READ_NODE_ENV,
-      "import.meta.env": "__viteEnv",
-      "import.meta.glob": "__viteGlob",
+      "import.meta.env": `${VITE}Env`,
+      "import.meta.glob": `${VITE}Glob`,
     },
   });
   if (vitestUser !== undefined) {
@@ -114,15 +198,15 @@ const bundleOf = async (
   built: Bun.BuildArtifact | undefined,
 ): Promise<Bundle> => {
   const text = (await built?.text()) ?? "";
-  const viteOnlyMatch = VITE_ONLY.exec(text)?.groups?.["name"];
-  const viteOnly = viteOnlyMatch === undefined ? undefined : String.toLowerCase(viteOnlyMatch);
+  const parsed = parseBundle(text);
+  const viteOnly = String.includes(VITE)(text) ? viteOnlyIn(parsed) : undefined;
   if (viteOnly !== undefined) {
     throw new Refusal(
       `${file} uses import.meta.${viteOnly}, which only Vite provides`,
       "Read process.env, or pass the value in, so that the code runs without Vite.",
     );
   }
-  return { id, file, ...asFunction(text) };
+  return { id, file, ...asFunction(parsed, text) };
 };
 
 export const failingBundle: {
