@@ -44,3 +44,29 @@ test("the domain core rules get the workspace scope from the effect pack and fro
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("no-sibling-law-sprawl gets 50 characters less than maxStatementChars from the oracle pack", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "starship-packs-")));
+  try {
+    writeFileSync(join(root, "package.json"), '{"name":"@example/app","private":true}');
+    for (const [options, maxCombinedChars] of [
+      [{}, 1050],
+      [{ maxStatementChars: 2000 }, 1950],
+      [{ maxStatementChars: 750 }, 700],
+    ] as const) {
+      const { rules } = toOxlintConfig(
+        Starship.define({
+          workspaces: { packages: { "@example/app": { kind: "tooling" } } },
+          packs: [Starship.core(), Starship.oracle(options)],
+        }),
+        { root, jsPlugins: [{ name: "oracle", specifier: "oracle-plugin" }] },
+      );
+      expect(rules?.["oracle/no-sibling-law-sprawl"]).toEqual([
+        "error",
+        expect.objectContaining({ maxCombinedChars }),
+      ]);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -260,7 +260,7 @@ tsconfig, the `starship-effect` skill, and the `starship-effect/*` lint rules:
 builders outside services, ui packages, tooling, the effect pack's `hosts`, and tests;
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
 randomness; `domain-core-imports`, `no-domain-mutable-state`, and
-`immutable-domain-signatures` for a pure, stateless `domain` core;
+`immutable-domain-signatures` for a pure, stateless `domain` core and `shared` package;
 `compose-domain-layers` for one composed Layer per `domain` package;
 `no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;

@@ -229,10 +229,12 @@ which also reports the Effect diagnostics. Install it with `bun add --dev --exac
 and extend `@stacbuild/starship/effect/tsconfig.json` (or
 `@stacbuild/starship/effect/tsconfig.hybrid.json` in `ui` and `tooling` workspaces). A repository without Effect skips this step.
 
-Four rules hold each `domain` package to a pure core: `starship-effect/domain-core-imports`,
-`no-domain-mutable-state`, `immutable-domain-signatures`, and `compose-domain-layers`. In an existing
-package, move retries, caches, configuration, and vendor types to the `service` or `platform` that runs
-them, and record a sunset with `waiveLint` for each file that has to wait. See
+Three rules keep the core of each `domain` package and all production code of each `shared` package
+pure: `starship-effect/domain-core-imports`, `no-domain-mutable-state`, and
+`immutable-domain-signatures`. A fourth, `compose-domain-layers`, reads `domain` packages only. In an
+existing package, move retries, caches, configuration, and vendor types to the `service` or `platform`
+that runs them, turn an SDK's Promise into an Effect in the adapter that calls it, and record a sunset
+with `waiveLint` for each file that has to wait. See
 [Domain core](../reference/config.md#domain-core).
 
 Vendor clients depend on `HttpClient.HttpClient` instead of a transport package
