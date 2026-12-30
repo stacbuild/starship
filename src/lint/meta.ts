@@ -291,7 +291,7 @@ export const LINT_RULE_META = {
   },
   "starship/adapter-imports": {
     id: "starship/adapter-imports",
-    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead.",
     ways: [
       {
         safety: "safe",
@@ -299,11 +299,11 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.",
+        text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.",
       },
       {
         safety: "care",
-        text: "Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.",
+        text: "Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.",
       },
       {
         safety: "care",
@@ -317,7 +317,7 @@ export const LINT_RULE_META = {
     example: {
       finding: 'packages/orders/src/checkout.ts imports "./repo/orders.ts"',
       fixed:
-        "src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, and src/index.ts re-exports both",
+        "src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, src/live.ts composes it into OrdersLive, and src/index.ts re-exports Orders and OrdersLive",
     },
   },
   "starship/adapter-io": {

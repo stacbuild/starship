@@ -9,6 +9,7 @@ import {
   withGuardNote,
 } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
+import { SPLIT_JSX_SECTIONS } from "../shell-meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { functionName } from "./branches.ts";
@@ -24,7 +25,7 @@ import {
   ScopeFields,
 } from "./scope.ts";
 
-export const DEFAULT_SERVICE_MAX_COMPLEXITY = 4;
+export const DEFAULT_SERVICE_MAX_COMPLEXITY = 8;
 
 export const DEFAULT_UI_MAX_COMPLEXITY = 8;
 
@@ -107,18 +108,20 @@ function rulesModule(rel: string): string {
   return parent === "." ? name : `${parent}/${name}`;
 }
 
-const ANY_PURE_PACKAGE = "in a domain, vendor, platform, or shared package";
+const BY_CONCERN = "in the package its concern names";
+
+const IN_SHARED = "in a shared package, the only kind with oracles that browser code may import";
 
 function decisionHome(options: ThinShellOptions, rel: string): string {
   const workspace = owningWorkspace(options.workspaces, rel);
   if (workspace?.kind === "service") {
-    return ANY_PURE_PACKAGE;
+    return BY_CONCERN;
   }
   if (workspace?.kind === "ui") {
     const path = packageRelative(workspace, rel);
     return Array.some(workspace.uiServerPaths ?? [], (glob) => matchGlobWithin(glob, path))
-      ? ANY_PURE_PACKAGE
-      : "in a shared package";
+      ? BY_CONCERN
+      : IN_SHARED;
   }
   const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
   const target = rulesModule(rel);
@@ -130,15 +133,12 @@ function decisionHome(options: ThinShellOptions, rel: string): string {
 const JSX_FILE = /\.[jt]sx$/i;
 
 const SPLIT_SECTIONS =
-  "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules.";
+  "Split the conditional UI sections into focused subcomponents in the same file.";
 
 const EXTRACT_VIEW_RULES =
-  "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents.";
+  "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file, then extract view-model rules that remain into a shared package where an oracle can own them.";
 
 const isSlot = (site: ComplexitySite): boolean => site.jsx === true;
-
-const UI_JSX_FIX =
-  "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.";
 
 function isUiJsx(
   rel: string,
@@ -160,7 +160,9 @@ function decisionSentence(
   const base = decisionBaseName(name);
   return base === undefined
     ? []
-    : [`Move the decisions into a pure \`${base}Decision\` ${decisionHome(options, rel)}.`];
+    : [
+        `Simplify \`${base}\` or split a private helper in this file first. If a rule remains, move it into a pure \`${base}Decision\` ${decisionHome(options, rel)}.`,
+      ];
 }
 
 export const thinShell: RuleDefinition = {
@@ -210,7 +212,7 @@ export const thinShell: RuleDefinition = {
     const messageOf = (detail: string, sites: ReadonlyArray<ComplexitySite>): string =>
       withGuardNote(
         isUiJsx(rel, options, sites)
-          ? `${detail} [care] ${UI_JSX_FIX} (run \`starship explain starship/thin-shell\`)`
+          ? `${detail} [${SPLIT_JSX_SECTIONS.safety}] ${SPLIT_JSX_SECTIONS.text} (run \`starship explain starship/thin-shell\`)`
           : formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
         "starship/thin-shell",
         options.guards,

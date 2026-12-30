@@ -952,19 +952,19 @@ fixed:   type Order = { readonly id: string }
 
 ### `starship/thin-shell`
 
-Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 4 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
+Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 8 in service and ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
 
 Fixes:
 
-- `[care]` Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.
-- `[care]` In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.
-- `[care]` Flatten the nesting that is left: return early, and map over data instead of branching inside loops.
+- `[care]` First simplify in place: return early, map over data instead of branching inside loops, or split a private helper in the same file. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` In .tsx ui components, split conditional JSX sections into focused subcomponents, keep the labels and predicates of one component in its own file, and extract only view-model rules into a shared package.
+- `[care]` When a business rule moves out, own it with an oracle, and have the shell call it and run the I/O it returns.
 - `[person]` Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.
 
 Example:
 
 ```text
-finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 4. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
+finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 8. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
 fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
 ```
 
@@ -974,8 +974,8 @@ A service or ui function past one screen mixes wiring with decisions no oracle o
 
 Fixes:
 
-- `[care]` Extract each decision into a pure function in a domain, vendor, or shared package, and each I/O step into a named function.
-- `[care]` Split a component along its visible sections into focused subcomponents, and move state and effects into a hook.
+- `[care]` First split the function in place: give each I/O or wiring step a named private helper in the same module. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` Split a component along its visible sections into focused subcomponents, starting in the same module, and move state and effects into a hook. Keep the labels and copy of one component beside it, never in a shared package.
 - `[person]` Ask the owner to change maxLinesPerFunction or maxLinesPerJsxFunction in Starship.thinShell(), or to record a sunset waiveLint entry while the split lands.
 
 Example:
@@ -991,15 +991,15 @@ Service and ui workspaces hold no oracle tests, so a pure module there is a set 
 
 Fixes:
 
-- `[care]` Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically.
-- `[care]` Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.
+- `[care]` First fold a helper that one file uses into that file as a private function, when it is wiring, a CLI flag, or a label or predicate of one component. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` Move view models and local-first { sql, params } query plans into a shared package, where strict oracle ownership covers them automatically.
 - `[person]` Ask the owner to add a browser adapter package to Starship.thinShell({ browserPackages }), or record a sunset waiveLint entry while the move lands.
 
 Example:
 
 ```text
-finding: apps/worker/src/jobs-policy.ts is a pure module in @acme/worker (service): it exports `retryDelay` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.
-fixed:   packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it, and apps/worker imports it from @acme/jobs
+finding: apps/worker/src/scrub-event.ts is a pure module in @acme/worker (service): it exports `scrubEvent` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.
+fixed:   packages/observability/src/scrub-event.ts exports scrubEvent from @acme/observability, a platform package with serviceOnly, and apps/worker imports it from there. It never moves to a domain or shared package.
 ```
 
 ### `starship/io-imports`
@@ -1058,13 +1058,13 @@ fixed:   export const clip = (segment: (text: string) => Iterable<string>, text:
 
 ### `starship/adapter-imports`
 
-Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.
+Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead.
 
 Fixes:
 
 - `[safe]` Change an import used only for types to `import type`.
-- `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.
-- `[care]` Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.
+- `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.
+- `[care]` Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.
 - `[care]` Move a constant or a pure function the core needs out of the adapter, and import it from both sides.
 - `[person]` Ask the owner for a sunset waiveLint entry while the ports move.
 
@@ -1072,7 +1072,7 @@ Example:
 
 ```text
 finding: packages/orders/src/checkout.ts imports "./repo/orders.ts"
-fixed:   src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, and src/index.ts re-exports both
+fixed:   src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, src/live.ts composes it into OrdersLive, and src/index.ts re-exports Orders and OrdersLive
 ```
 
 ### `starship/adapter-io`

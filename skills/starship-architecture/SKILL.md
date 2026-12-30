@@ -33,6 +33,25 @@ with `starship/boundary-imports`, which also requires every cross-workspace
 import to use the package name, never a relative path or a `tsconfig.json`
 `paths` alias into another workspace.
 
+### Place code by its concern
+
+Keep code in the file that uses it until it is a rule an oracle should own or a
+second workspace needs it. Then pick the package by what the code is about,
+never by whether it is pure:
+
+| Concern | Goes to |
+| :--- | :--- |
+| Business rule, state transition, permission, refusal reason | `domain` |
+| Database, HTTP rate limits and caches, mail, token signing | `platform` |
+| Observability and PII scrubbing, retries, polling, recovery sweeps | `platform: { serviceOnly: true }` |
+| Wire contract, or a pure rule that two or more workspaces or browser code use | `shared` |
+| Boot entrypoint, CLI flags, Layer provision | the `service`, as private helpers in the same file |
+| Labels, copy, and predicates of one component | the `ui`, beside the component |
+
+Never move observability scrubbing, CLI flags, or the copy of one component
+into a `domain` or `shared` (`*-contracts`) package. A scrubber such as
+`scrubEvent` belongs in `@acme/observability`, even though it is pure.
+
 ### Keep reporting and retries in services: serviceOnly platforms
 
 Declare `platform: { serviceOnly: true }` on a `platform` package that reports
@@ -133,7 +152,7 @@ rules hold the walls on production files of every `domain`, `vendor`, and
 | :--- | :--- | :--- |
 | A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, `cloudflare:*`, React Native, or Expo import, and any use of `document`, `window`, `navigator`, or browser storage. |
 | A | `starship/no-db-reexport` | A value export of the database set from any workspace except `tooling`, such as `export * from "drizzle-orm"`. Import the ORM directly in `src/repo/**`; a `platform` database package exports only its client and schema slices. While the re-export exists, waived or not, Lock A treats that whole package as part of the database set. |
-| Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts`. An import of the package's own `src/index.ts`, by path or by package name, counts when that file re-exports an adapter: import the module that declares the value. |
+| Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts` and `src/live.ts`. An import of the package's own `src/index.ts` or `src/live.ts`, by path or by package name, counts when an adapter is behind that file: import the module that declares the value. |
 | B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
 | B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
 
@@ -159,10 +178,22 @@ Put each piece where the walls expect it:
   services and imports no I/O package, and an oracle owns it: only adapter files that pass
   the locks are left out of ownership, whatever directory holds the rest.
 
-- The port of a repo or HTTP service: `src/<noun>.ts`, as an abstract
-  `Context.Service<Orders, Shape>()(id)` with no `static layer`. The adapter
-  exports the live Layer (`ordersLive`), `src/index.ts` re-exports it, and the
-  `service` or `ui` provides it.
+- The ports of repo and HTTP services: one `src/ports.ts` per package, each port
+  an abstract `Context.Service<Orders, Shape>()(id)` with no `static layer` and
+  no logic. A port that one workflow calls may sit beside that workflow
+  instead. Do not create a file per port. No lint rule checks this.
+- The live Layers: each adapter exports its own (`ordersLive`), and
+  `src/live.ts` composes them into one `*Live` facade that the `service` or `ui`
+  provides. Use static wiring there, which needs no oracle:
+
+  ```ts
+  // packages/orders/src/live.ts
+  export const OrdersLive = Layer.mergeAll(ordersLive, receiptsLive);
+  ```
+
+- The public surface: a thin `src/index.ts` that re-exports the ports, the
+  workflows, and `OrdersLive`, and declares nothing. With one adapter, skip
+  `src/live.ts` and re-export `ordersLive` from `src/index.ts`.
 
 When an adapter passes a B2 cap, extract the decision into a pure function an
 oracle owns and call it from the adapter, or split a fat file along its
@@ -199,12 +230,12 @@ cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 No oracle owns a `service` or `ui` file, so no decision may stay there.
 `Starship.thinShell()` checks every production file of those workspaces:
 
-- `starship/thin-shell` caps each function's cognitive complexity, 4 in
-  `service` and 8 in `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
+- `starship/thin-shell` caps each function's cognitive complexity at 8 in
+  `service` and `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
   plus their nesting depth; `else`, `else if`, each change of `&&` or `||`,
   and labeled jumps cost 1. The finding lists each increment by line. In `.tsx`
-  components, split conditional UI sections into focused subcomponents and
-  extract pure view-model rules into `shared`.
+  components, split conditional UI sections into focused subcomponents, and
+  extract only view-model rules into `shared`.
 - `max-depth` allows 2 nested blocks. `starship/max-lines-per-function` allows
   60 lines, or 100 in a function that returns JSX.
 - `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`
@@ -216,9 +247,17 @@ No oracle owns a `service` or `ui` file, so no decision may stay there.
   packages to `Starship.thinShell({ browserPackages })` rather than disabling
   `checkUiBrowserPureModules`.
 
-Fix all four the same way: move the decision into a pure function in a
-`domain`, `vendor`, or `shared` package, own it with an oracle, and have the
-shell call it. A `platform` package works when a `strict` rule selects it.
+Fix all four in this order:
+
+1. Simplify in place: return early, map over data, or split a private helper in
+   the same file. Fold a pure module that one file uses back into that file.
+   Stop here for a boot entrypoint, CLI flags, trivial wiring, or the labels of
+   one component.
+2. Move what remains to the package its concern names
+   ([Place code by its concern](#place-code-by-its-concern)), and have the shell
+   call it. An oracle owns a rule in `domain` or `shared`, and in a `platform`
+   package that a `strict` rule selects.
+
 Never add an unused import to make a pure module look like a shell. Ask the
 owner before raising a cap or adding a path budget, where the last budget that
 matches a file wins:

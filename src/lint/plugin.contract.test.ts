@@ -2263,7 +2263,7 @@ describe("ports in the core and oracles without a database", () => {
   };
 
   test(
-    "adapter-imports lets only src/index.ts and the adapters of a domain or vendor package value-import src/repo/ or src/http/, and passes types, tests, and testkits",
+    "adapter-imports lets only src/index.ts, src/live.ts, and the adapters of a domain or vendor package value-import src/repo/ or src/http/, and passes types, tests, and testkits",
     linted(
       {
         config: starshipConfig({
@@ -2328,9 +2328,83 @@ describe("ports in the core and oracles without a database", () => {
         });
         const message = messageOf(diags, code, "packages/orders/src/checkout.ts");
         expect(message).toContain(
-          "packages/orders/src/checkout.ts imports the adapter packages/orders/src/repo/orders.ts; in @example/orders (domain) only src/index.ts and the adapters do.",
+          "packages/orders/src/checkout.ts imports the adapter packages/orders/src/repo/orders.ts; in @example/orders (domain) only src/index.ts, src/live.ts, and the adapters do.",
         );
         expect(message).toContain("(run `starship explain starship/adapter-imports`)");
+      },
+    ),
+  );
+
+  test(
+    "src/live.ts composes adapters and src/index.ts re-exports it, while core and oracle files reach adapters through neither",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: { packages: PACKAGES },
+          packs: [{ pack: "core" }, { pack: "ioWalls" }],
+        }),
+        files: {
+          ...WORKSPACES,
+          "packages/orders/package.json": pkg("@example/orders", {
+            exports: { ".": "./src/index.ts", "./live": "./src/live.ts" },
+          }),
+          "packages/orders/src/ports.ts": "export const Orders = 1;\n",
+          "packages/orders/src/repo/orders.ts": lines(
+            'import { Pool } from "pg";',
+            "export const ordersLive = Pool;",
+          ),
+          "packages/orders/src/http/send.ts": 'export const send = () => fetch("https://x");\n',
+          "packages/orders/src/live.ts": lines(
+            'import { send } from "./http/send.ts";',
+            'import { ordersLive } from "./repo/orders.ts";',
+            'export { Port } from "./index.ts";',
+            "export const OrdersLive = [ordersLive, send];",
+          ),
+          "packages/orders/src/index.ts": lines(
+            'export { Orders as Port } from "./ports.ts";',
+            'export { OrdersLive } from "./live.ts";',
+          ),
+          "packages/orders/src/through-live.ts": 'export { OrdersLive } from "./live.ts";\n',
+          "packages/orders/src/through-index.ts": 'export { OrdersLive } from "./index.ts";\n',
+          "packages/orders/src/through-name.ts":
+            'export { OrdersLive } from "@example/orders/live";\n',
+          "packages/orders/src/typed.ts":
+            'import type { OrdersLive } from "./live.ts";\nexport type Live = typeof OrdersLive;\n',
+          "packages/orders/src/nested/live.ts": 'export * from "../repo/orders.ts";\n',
+          "packages/orders/src/live.oracle.test.ts":
+            'import { OrdersLive } from "./live.ts";\nvoid OrdersLive;\n',
+          "packages/orders/src/index.oracle.test.ts":
+            'import { OrdersLive } from "./index.ts";\nvoid OrdersLive;\n',
+          "packages/orders/src/repo/orders.contract.test.ts":
+            'import { OrdersLive } from "../live.ts";\nvoid OrdersLive;\n',
+          "packages/stripe/src/http/client.ts": 'export const get = () => fetch("https://x");\n',
+          "packages/stripe/src/live.mts": 'export { get } from "./http/client.ts";\n',
+          "packages/device/src/live.ts": lines(
+            'import { Pool } from "pg";',
+            'export const live = [Pool, fetch("https://x")];',
+          ),
+          "packages/device/src/core.ts": 'export { live } from "./live.ts";\n',
+        },
+      },
+      (diags) => {
+        const code = "starship(adapter-imports)";
+        expect(hitsFrom(diags, code)).toEqual({
+          "packages/orders/src/through-live.ts": 1,
+          "packages/orders/src/through-index.ts": 1,
+          "packages/orders/src/through-name.ts": 1,
+          "packages/orders/src/nested/live.ts": 1,
+          "packages/orders/src/live.oracle.test.ts": 1,
+          "packages/orders/src/index.oracle.test.ts": 1,
+        });
+        expect(messageOf(diags, code, "packages/orders/src/through-live.ts")).toContain(
+          "imports its own package's entry packages/orders/src/live.ts, which loads the adapter packages/orders/src/http/send.ts;",
+        );
+        expect(messageOf(diags, code, "packages/orders/src/through-index.ts")).toContain(
+          "imports its own package's entry packages/orders/src/index.ts, which loads the adapter packages/orders/src/http/send.ts;",
+        );
+        expect(hitsFrom(diags, "starship(io-imports)")).toEqual({
+          "packages/device/src/live.ts": 2,
+        });
       },
     ),
   );

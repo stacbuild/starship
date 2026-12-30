@@ -367,11 +367,12 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       (`starship/no-db-reexport`), and Lock A counts a package that still does
       as part of the database set.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
-      `vendor` package, only the adapters and `src/index.ts` value-import
-      `src/repo/**` or `src/http/**`, and no core or oracle file reaches them
-      through its own `src/index.ts`. The core declares an abstract port, the
-      adapter exports its live `Layer`, and `src/index.ts` re-exports that
-      `Layer` for the shell to provide. Every test file but a contract test or
+      `vendor` package, only the adapters, `src/index.ts`, and `src/live.ts`
+      value-import `src/repo/**` or `src/http/**`, and no core or oracle file
+      reaches them through its own `src/index.ts` or `src/live.ts`. The core
+      declares an abstract port, the adapter exports its live `Layer`,
+      `src/live.ts` composes the live Layers, and `src/index.ts` re-exports the
+      result for the shell to provide. Every test file but a contract test or
       a testkit is held too, so an oracle provides an in-memory `Layer`.
     - **Lock B1** (`starship/adapter-io`): every file under `src/repo/**`
       reaches the database set, and every file under `src/http/**` reaches
@@ -387,11 +388,14 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     B2 (Pillar 4), so the walls decide what no oracle has to own.
   - **Thin shells:** no oracle owns a `service` or `ui` workspace, so
     `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
-    caps each function's cognitive complexity (4 in `service`, 8 in `ui`),
+    caps each function's cognitive complexity (8 in `service` and in `ui`),
     Oxlint's `max-depth` caps its nesting (2), `starship/max-lines-per-function`
     caps its length (60 lines, or 100 when it returns JSX), and `starship/no-pure-modules-in-shell` sends a module that
     exports functions but reaches no I/O, Effect service, `platform` package,
-    runtime global, or UI to a package where strict ownership covers it.
+    runtime global, or UI out of the shell. Simplify a flagged function or
+    split a private helper in the same file first. Move what remains by
+    concern: a business rule to `domain`, observability and retries to
+    `platform`, and a rule two or more workspaces use to `shared`.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
     comments** enforced in the same fast pass; the `prose` check step bans
     em-dashes in every text file git lists, code included.
