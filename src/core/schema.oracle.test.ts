@@ -399,7 +399,7 @@ const ORACLE_FULL = {
     { kind: ["tooling"], packages: [VAULT, "@acme/undeclared"], exclude: ["src/legacy.ts"] },
   ],
   lock: { file: "ops/oracles.lock", exclude: ["@acme/*", "tools-kit"] },
-  maxStatementChars: 750,
+  maxStatementChars: 1100,
   banFakeAttribution: true,
   maxWords: 24,
   allowTerms: ["rUSD", "gRPC"],

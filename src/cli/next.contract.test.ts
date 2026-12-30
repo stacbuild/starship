@@ -727,7 +727,7 @@ describe("starship next", () => {
       {
         pack: "oracle",
         lock: {},
-        maxStatementChars: 750,
+        maxStatementChars: 1100,
         banFakeAttribution: true,
         strict: [{ packages: [APP] }],
       },

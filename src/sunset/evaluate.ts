@@ -34,6 +34,7 @@ export type SunsetDagEdgeWaiver = {
 
 export type SunsetLintOverride = {
   readonly files: ReadonlyArray<string>;
+  readonly excludeFiles?: ReadonlyArray<string>;
   readonly rules: Readonly<Record<string, "off">>;
 };
 

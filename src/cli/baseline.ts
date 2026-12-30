@@ -48,7 +48,7 @@ const HOOK_VARIABLES: ReadonlySet<string> = new Set([
 
 type GitRun = { readonly exitCode: number; readonly out: string; readonly error: string };
 
-function git(cwd: string, ...args: ReadonlyArray<string>): GitRun {
+export function git(cwd: string, ...args: ReadonlyArray<string>): GitRun {
   const run = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd,
     env: {

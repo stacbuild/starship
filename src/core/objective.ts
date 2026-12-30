@@ -230,6 +230,11 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship-effect/no-raw-fetch",
       "starship-effect/prefer-effect-stdlib",
       "starship-effect/no-http-api-below-shell",
+      "starship-effect/domain-core-imports",
+      "starship-effect/no-domain-mutable-state",
+      "starship-effect/immutable-domain-signatures",
+      "starship-effect/compose-domain-layers",
+      "starship/shared-single-consumer",
     ],
   },
   {

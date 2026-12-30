@@ -379,7 +379,7 @@ describe("starship lint with @stacbuild/starship/oracle", () => {
 });
 
 describe("starship lint with the oracle law rules", () => {
-  test("no-fake-attribution and a 750-character law-concise run by default, false turns each off, and maxStatementChars moves the cap", () => {
+  test("no-fake-attribution and an 1100-character law-concise run by default, false turns each off, and maxStatementChars moves the cap", () => {
     const law = lines(
       'import { oracleProperty } from "@stacbuild/starship/oracle";',
       'const WHO = "Ada (GitHub ada)";',

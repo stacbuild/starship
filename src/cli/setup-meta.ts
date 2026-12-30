@@ -140,6 +140,26 @@ export const SETUP_RULE_META = {
         "the entry is gone, and contexts/orders/tsconfig.json extends @stacbuild/starship/tsconfig.json",
     },
   },
+  "starship/broad-oracle-test-waiver": {
+    id: "starship/broad-oracle-test-waiver",
+    why: "A directory or glob waiver for oracle/require-oracle-tests also covers every test file added later, so a new unit test under it would never have to become an oracle or a contract test.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Replace the directory or glob with one waiveLint entry for each test file that still waits for its migration. `git ls-files <directory>` lists them.",
+      },
+      {
+        safety: "care",
+        text: "Migrate the test files to oracle or contract tests and delete the waiveLint entry.",
+      },
+    ],
+    example: {
+      finding:
+        "sunset legacy-tests waiveLint for packages/orders/** covers more than one file: oracle/require-oracle-tests waivers must list explicit file paths",
+      fixed:
+        "waiveLint: [{ rule: oracle/require-oracle-tests, path: packages/orders/src/refund.test.ts }]",
+    },
+  },
   "starship/unstrict-oracles": {
     id: "starship/unstrict-oracles",
     why: "An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.",

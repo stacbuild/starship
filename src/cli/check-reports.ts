@@ -20,19 +20,30 @@ import type {
 import { activeSunsets, checkSunsets, DEFAULT_SUNSETS_FILE } from "../sunset/index.ts";
 import type { TsconfigReport } from "../tsconfig/index.ts";
 import { checkTsconfigs } from "../tsconfig/index.ts";
+import { addedFiles } from "./added-files.ts";
 import type { CheckStep } from "./check-args.ts";
 import type { E2eReport } from "./e2e.ts";
 import { checkE2e } from "./e2e.ts";
 import { checkPlan, declaresOracle, oracleLockOf } from "./packs.ts";
+import type { PackageScope } from "./package-scope.ts";
+import { inDirs, scopeDirs } from "./package-scope.ts";
 import type { DagVerdict } from "./sections.ts";
 import type { CheckSetupOptions, SetupReport } from "./setup.ts";
 import { checkSetup } from "./setup.ts";
-import { CONTEXT_RULE, MARKDOWN_RULE, pathWaivers, TSCONFIG_EFFECT_RULE } from "./waiver-rules.ts";
+import {
+  CONTEXT_RULE,
+  coversAdded,
+  MARKDOWN_RULE,
+  pathWaivers,
+  TSCONFIG_EFFECT_RULE,
+} from "./waiver-rules.ts";
 
 type StepReportOptions = {
   readonly today: string;
   readonly runCommands?: boolean | undefined;
   readonly warnDue?: boolean | undefined;
+  readonly since?: string | undefined;
+  readonly packages?: PackageScope | undefined;
 };
 
 type CollectCheckOptions = StepReportOptions &
@@ -67,6 +78,8 @@ type CheckReports = {
 };
 
 export const NO_SUNSETS: SunsetsReport = { count: 0, entries: [], findings: [] };
+
+const CONTEXT_MAP = "CONTEXT-MAP.md";
 
 const FILE_STEPS: ReadonlyArray<CheckStep> = ["tsconfig", "context", "prose", "deadcode", "e2e"];
 
@@ -194,6 +207,47 @@ function sunsetOptions(file: string, options: StepReportOptions): CheckSunsetsOp
   return sunsetsOptions;
 }
 
+type InScope = (file: string) => boolean;
+
+type WaiverCover = ReturnType<typeof coversAdded>;
+
+function deadCodeReport(report: DeadCodeReport, covers: WaiverCover): DeadCodeReport {
+  return {
+    ...report,
+    findings: Array.map(report.findings, (finding) => {
+      const { sunset, ...rest } = finding;
+      return sunset === undefined || covers(finding) ? finding : { ...rest, level: "fail" };
+    }),
+  };
+}
+
+function contextReport(
+  report: ContextReport,
+  covers: WaiverCover,
+  inScope: InScope,
+): ContextReport {
+  return {
+    checkedFiles: Array.filter(report.checkedFiles, inScope),
+    findings: Array.flatMap(report.findings, (finding) => {
+      const { sunset, ...rest } = finding;
+      const { rule, file } = finding;
+      if (!inScope(file) && !(rule === CONTEXT_RULE && file === CONTEXT_MAP)) {
+        return [];
+      }
+      return sunset === undefined || rule !== MARKDOWN_RULE || covers({ rule, file })
+        ? [finding]
+        : [{ ...rest, level: "fail" }];
+    }),
+  };
+}
+
+function tsconfigReport(report: TsconfigReport, inScope: InScope): TsconfigReport {
+  return {
+    checked: Array.filter(report.checked, inScope),
+    findings: Array.filter(report.findings, ({ file }) => inScope(file)),
+  };
+}
+
 export const collectStepReports: {
   (
     config: StarshipConfig,
@@ -224,6 +278,10 @@ export const collectStepReports: {
     const dag = runs("dag") || runs("context") ? checkDag(root, config) : undefined;
     const waivers = lintWaivers(sunsets?.report);
     const active = sunsets?.report.active ?? [];
+    const added = addedFiles(root, options.since);
+    const covers = coversAdded(waivers, added);
+    const dirs = options.packages === undefined ? undefined : scopeDirs(root, options.packages);
+    const inScope: InScope = (file) => dirs === undefined || inDirs(dirs, file);
     const files = Array.some(FILE_STEPS, runs) ? listRepoFiles(root) : [];
     return {
       sunsetsFile: sunsets?.file ?? DEFAULT_SUNSETS_FILE,
@@ -244,22 +302,45 @@ export const collectStepReports: {
           ? { report: dag, verdicts: judgeDagFindings(dag.findings, sunsets?.report ?? NO_SUNSETS) }
           : undefined,
       tsconfig: runs("tsconfig")
-        ? checkTsconfigs(root, config, {
-            files,
-            effectPluginWaivers: pathWaivers(root, active, TSCONFIG_EFFECT_RULE),
-          })
+        ? tsconfigReport(
+            checkTsconfigs(root, config, {
+              files,
+              effectPluginWaivers: pathWaivers(root, active, TSCONFIG_EFFECT_RULE, added),
+            }),
+            inScope,
+          )
         : undefined,
       context:
         runs("context") && plan.context !== undefined && dag !== undefined
-          ? checkContext(root, dag.policy ?? { workspaces: [] }, {
-              ...plan.context,
-              files,
-              markdownWaivers: Array.filter(waivers, ({ rule }) => rule === MARKDOWN_RULE),
-              workspaceWaivers: pathWaivers(root, active, CONTEXT_RULE),
-            })
+          ? contextReport(
+              checkContext(
+                root,
+                {
+                  workspaces: Array.filter(
+                    dag.policy?.workspaces ?? [],
+                    ({ dir }) => dirs === undefined || dirs.includes(dir),
+                  ),
+                },
+                {
+                  ...plan.context,
+                  files,
+                  markdownWaivers: Array.filter(waivers, ({ rule }) => rule === MARKDOWN_RULE),
+                  workspaceWaivers: pathWaivers(root, active, CONTEXT_RULE, added),
+                },
+              ),
+              covers,
+              inScope,
+            )
           : undefined,
-      prose: runs("prose") ? checkProse(root, { exclude: plan.prose?.exclude, files }) : undefined,
-      deadcode: runs("deadcode") ? checkDeadCode(root, config, { files, waivers }) : undefined,
+      prose: runs("prose")
+        ? checkProse(root, {
+            exclude: plan.prose?.exclude,
+            files: Array.filter(files, inScope),
+          })
+        : undefined,
+      deadcode: runs("deadcode")
+        ? deadCodeReport(checkDeadCode(root, config, { files, waivers }), covers)
+        : undefined,
       e2e:
         runs("e2e") && plan.e2e !== undefined
           ? checkE2e(root, plan.e2e, compilePolicy(config, lockWorkspaces(root)), files)
