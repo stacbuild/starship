@@ -1,4 +1,4 @@
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import { isRecord } from "./ast.ts";
@@ -7,19 +7,28 @@ import { isOracleFile } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import { nearestPackage } from "./package-files.ts";
 import type { LocalLaw, OwnedLaw } from "./package-laws.ts";
-import { lawsInProgram, nonBlankLines, siblingLaws } from "./package-laws.ts";
+import { lawsInProgram, siblingLaws } from "./package-laws.ts";
+import {
+  MAX_MICRO_LAWS,
+  MAX_MICRO_LINES,
+  MAX_MODULE_LINES,
+  MAX_SHARED_MICRO_LAWS,
+  lawKey,
+  packageSprawl,
+} from "./package-sprawl.ts";
 import { ownedCode } from "./redundant-laws.ts";
 import type { RuleDefinition } from "./rule.ts";
+import { OracleWorkspace, WORKSPACES_SCHEMA, owningWorkspace, rootRelative } from "./workspaces.ts";
 
 const MAX_HARNESS_LAWS = 3;
-
-const MAX_MODULE_LINES = 120;
 
 const DEFAULT_MAX_PAIR_CHARS = 700;
 
 const POSITION_KEYS: ReadonlySet<string> = new Set(["start", "end", "loc", "range", "parent"]);
 
 const SprawlOptions = Schema.Struct({
+  root: Schema.optionalKey(Schema.String),
+  workspaces: OracleWorkspace.pipe(Schema.Array, Schema.optionalKey),
   maxCombinedChars: Schema.optionalKey(Schema.Int),
 });
 
@@ -70,11 +79,6 @@ function fingerprint(node: AstNode): string {
   );
 }
 
-function soleFile(law: OwnedLaw): string | undefined {
-  const files = new Set(Array.map(law.owns, (entry) => ownedCode(entry)?.file));
-  return files.size === 1 ? [...files][0] : undefined;
-}
-
 function groupsBy<A>(
   items: ReadonlyArray<A>,
   keyOf: (item: A) => string | undefined,
@@ -115,19 +119,11 @@ function shortestTwo<A extends OwnedLaw>(
     : [second.law, first.law, total];
 }
 
-const byPlaceOrder: Order.Order<OwnedLaw> = Order.make((a, b) =>
-  String.localeCompare(b.path)(a.path),
-);
-
 function lawList(laws: ReadonlyArray<OwnedLaw>): string {
   return Array.join(
     Array.map(laws, (law) => `"${law.id}"`),
     ", ",
   );
-}
-
-function lawKey(law: Pick<OwnedLaw, "path" | "id">): string {
-  return `${law.path}#${law.id}`;
 }
 
 const PAIR_REASON = (pair: number, maxPairChars: number): string =>
@@ -178,43 +174,18 @@ function harnessSprawl(
   return found;
 }
 
-function moduleSprawl(
-  laws: ReadonlyArray<OwnedLaw>,
-  packageDir: string,
-  maxPairChars: number,
-): ReadonlyMap<string, string> {
-  const found = new Map<string, string>();
-  for (const [file, group] of groupsBy(Array.sort(laws, byPlaceOrder), soleFile)) {
-    const lines = nonBlankLines(join(packageDir, file));
-    const pair = shortestTwo(group);
-    if (
-      lines === undefined ||
-      lines > MAX_MODULE_LINES ||
-      pair === undefined ||
-      pair[2] > maxPairChars
-    ) {
-      continue;
-    }
-    const [fold, keep, total] = pair;
-    found.set(
-      lawKey(fold),
-      `Laws ${lawList(group)} each own only ${file}, a module of ${lines} non-blank lines, and ${PAIR_REASON(total, maxPairChars)}. Fold "${fold.id}" into "${keep.id}", so one law states what the module promises.`,
-    );
-  }
-  return found;
-}
-
 export const noSiblingLawSprawl: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
-      description:
-        "Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than 3 or the two shortest statements total at most maxCombinedChars (700 by default), and laws of one package that own only the same source file of at most 120 non-blank lines when the two shortest total at most maxCombinedChars.",
+      description: `Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose files other laws of the package already own, when those files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same files, and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, from ${MAX_SHARED_MICRO_LAWS + 1} in a shared package and from ${MAX_MICRO_LAWS + 1} in any other, counted per src/<module> directory when the package is the whole repository. Files that hold only declarations never count.`,
     },
     schema: [
       {
         type: "object",
         properties: {
+          root: { type: "string" },
+          workspaces: WORKSPACES_SCHEMA,
           maxCombinedChars: { type: "integer", minimum: 0 },
         },
         additionalProperties: false,
@@ -229,18 +200,22 @@ export const noSiblingLawSprawl: RuleDefinition = {
     }
     const option = Option.getOrUndefined(decodeOptions(context.options?.[0]));
     const maxPairChars = Math.max(0, option?.maxCombinedChars ?? DEFAULT_MAX_PAIR_CHARS);
+    const workspace = owningWorkspace(
+      option?.workspaces ?? [],
+      rootRelative(option?.root ?? owner.dir, filename),
+    );
     return {
       Program(node) {
         const local = lawsInProgram(filename, node);
         const harness = harnessSprawl(local, maxPairChars);
-        const module = moduleSprawl(
-          [...local, ...siblingLaws(owner.dir, filename)],
-          owner.dir,
+        const packaged = packageSprawl([...local, ...siblingLaws(owner.dir, filename)], {
+          packageDir: owner.dir,
           maxPairChars,
-        );
+          workspace,
+        });
         for (const law of local) {
           const key = lawKey(law);
-          const detail = harness.get(key) ?? module.get(key);
+          const detail = harness.get(key) ?? packaged.get(key);
           if (detail !== undefined) {
             context.report({
               node: law.node,

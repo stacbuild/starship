@@ -207,15 +207,59 @@ describe("oracle/no-declaration-only-law", () => {
     expect(verdict("src/code.ts#Person")).toBe(false);
     expect(verdict("src/code.ts#Request")).toBe(false);
     expect(verdict("src/code.ts#Runner.run")).toBe(false);
-    expect(verdict("src/code.ts#NAME", "src/code.ts#run")).toBe(false);
-    expect(verdict("src/code.ts#NAME", "src/code-schema.ts")).toBe(false);
+    expect(verdict("src/code.ts#NAME", "src/code.ts#run")).toBe(true);
+    expect(verdict("src/code.ts#Person", "src/code-schema.ts")).toBe(false);
+  });
+
+  test("names each declarative owns entry of a law that also owns logic, and only that entry", () => {
+    const files = {
+      "src/settle.ts": "export const settle = (paid: number): number => Math.max(0, paid);",
+      "src/ledger.ts":
+        'import { Context } from "effect"; export class Ledger extends Context.Service<Ledger, { readonly total: number }>()("@acme/Ledger") {}',
+      "src/clock.ts":
+        'import { Context, Effect, Layer } from "effect"; export class Clock extends Context.Service<Clock>()("@acme/Clock", { make: Effect.gen(function* () { return { now: 1 }; }) }) { static readonly layer = Layer.effect(this, this.make); }',
+      "src/types.ts": "export type Paid = number; export interface Bill { readonly paid: Paid }",
+      "src/row.ts": `${EFFECT} export const Row = Schema.Struct({ id: Schema.String });`,
+      "src/live.ts": `${EFFECT} import { A, B } from "./layers.ts"; export const Live = Layer.mergeAll(A, B);`,
+      "src/wire.ts":
+        'import { HttpApiSchema } from "effect/http-api"; import { Gone } from "@acme/model"; export const gone = Gone.pipe(HttpApiSchema.status(410));',
+      "src/seconds.ts": "export const WINDOW = 5 * 60;",
+    };
+    const named = (...owns: ReadonlyArray<string>): ReadonlyArray<string> =>
+      Array.map(
+        findings(files, owns),
+        (message) => /^Law "law" lists (\S+) in owns/.exec(message)?.[1] ?? message,
+      );
+    expect(
+      named(
+        "src/settle.ts",
+        "src/ledger.ts",
+        "src/clock.ts",
+        "src/types.ts",
+        "src/types.ts#Bill",
+        "src/row.ts#Row",
+        "src/live.ts",
+        "src/wire.ts",
+        "src/seconds.ts",
+      ),
+    ).toEqual([
+      "src/ledger.ts",
+      "src/types.ts",
+      "src/types.ts#Bill",
+      "src/row.ts#Row",
+      "src/live.ts",
+    ]);
+    expect(named("src/settle.ts", "src/clock.ts", "src/wire.ts")).toEqual([]);
+    expect(findings(files, ["src/settle.ts", "src/ledger.ts"])[0]).toContain(
+      'Remove src/ledger.ts from the owns list of "law"',
+    );
   });
 
   test("stays silent when it cannot read the owned code, when no owns list exists, and outside oracle files", () => {
     const constant = 'export const NAME = "started";';
     expect(flags(constant, ["src/missing.ts"])).toBe(false);
     expect(flags(constant, ["src/code.ts#gone"])).toBe(false);
-    expect(flags(constant, ["src/code.ts", "src/missing.ts"])).toBe(false);
+    expect(flags(constant, ["src/missing.ts", "src/code.ts#gone"])).toBe(false);
     expect(flags(constant, ["../other/src/code.ts"])).toBe(false);
     expect(flags("export const = 1;")).toBe(false);
     expect(flags(constant, [])).toBe(false);

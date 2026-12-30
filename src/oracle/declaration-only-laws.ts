@@ -1,20 +1,23 @@
-import { Array, String } from "effect";
+import { Array, Function, String } from "effect";
 import { basename, join, resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
 import { isValueWrapper, memberName, programStatements, single, unwrap, walk } from "./ast.ts";
 import type { OwnedCode } from "./callee-graph.ts";
 import { wholeNames } from "./callee-graph.ts";
 import { importedEffectHttpApi, importedEffectModule } from "./declarative-imports.ts";
+import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import { isOracleFile } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import type { LoadProgram } from "./module-links.ts";
-import { importedSite, patternNames } from "./module-links.ts";
+import { importedSite, patternNames, readText } from "./module-links.ts";
 import { nearestPackage } from "./package-files.ts";
 import { lawsInProgram, loaderOfPackage } from "./package-laws.ts";
 import { ownedCode } from "./redundant-laws.ts";
 import type { RuleDefinition } from "./rule.ts";
 
 type OwnedNature = "logic" | "declarations" | "unknown";
+
+type OwnedEntries = { readonly id: string; readonly owns: ReadonlyArray<string> };
 
 type CodeSite = { readonly path: string; readonly name: string };
 
@@ -97,6 +100,16 @@ function declarationNamed(program: AstNode, name: string): AstNode | undefined {
   return undefined;
 }
 
+function isTypeName(program: AstNode, name: string): boolean {
+  return Array.some(programStatements(program), (statement) => {
+    const declared = single(statement.declaration) ?? statement;
+    return (
+      (declared.type === "TSTypeAliasDeclaration" || declared.type === "TSInterfaceDeclaration") &&
+      declared.id?.name === name
+    );
+  });
+}
+
 function referencesOf(site: CodeSite, node: AstNode, load: LoadProgram): ReadonlyArray<CodeSite> {
   return Array.map(
     [...wholeNames(node)],
@@ -106,8 +119,11 @@ function referencesOf(site: CodeSite, node: AstNode, load: LoadProgram): Readonl
 
 function namedNature(start: CodeSite, load: LoadProgram): OwnedNature {
   const program = load(start.path);
-  if (program === undefined || declarationNamed(program, start.name) === undefined) {
+  if (program === undefined) {
     return "unknown";
+  }
+  if (declarationNamed(program, start.name) === undefined) {
+    return isTypeName(program, start.name) ? "declarations" : "unknown";
   }
   const seen = new Set<string>();
   const queue = [start];
@@ -126,13 +142,17 @@ function namedNature(start: CodeSite, load: LoadProgram): OwnedNature {
   return "declarations";
 }
 
+const ownedName = (code: OwnedCode): string | undefined =>
+  code.name === undefined ? undefined : String.split(code.name, ".")[0];
+
 function natureOf(code: OwnedCode | undefined, packageDir: string, load: LoadProgram): OwnedNature {
   if (code === undefined) {
     return "unknown";
   }
   const path = join(packageDir, code.file);
-  if (code.name !== undefined) {
-    return namedNature({ path, name: String.split(code.name, ".")[0] ?? "" }, load);
+  const name = ownedName(code);
+  if (name !== undefined) {
+    return namedNature({ path, name }, load);
   }
   const program = load(path);
   if (program === undefined) {
@@ -141,12 +161,78 @@ function natureOf(code: OwnedCode | undefined, packageDir: string, load: LoadPro
   return holdsLogic(program, program) ? "logic" : "declarations";
 }
 
+function needsNoOwner(code: OwnedCode | undefined, packageDir: string, load: LoadProgram): boolean {
+  const path = code === undefined ? undefined : join(packageDir, code.file);
+  const text = path === undefined ? undefined : readText(path);
+  if (code === undefined || path === undefined || text === undefined) {
+    return false;
+  }
+  const name = ownedName(code);
+  if (name === undefined) {
+    return isDeclarativeModule(path, text);
+  }
+  const program = load(path);
+  return (
+    declarativeBindings(path, text).has(name) ||
+    (program !== undefined &&
+      declarationNamed(program, name) === undefined &&
+      isTypeName(program, name))
+  );
+}
+
+export const logicFiles: {
+  (packageDir: string): (owns: ReadonlyArray<string>) => ReadonlySet<string> | undefined;
+  (owns: ReadonlyArray<string>, packageDir: string): ReadonlySet<string> | undefined;
+} = Function.dual(
+  2,
+  (owns: ReadonlyArray<string>, packageDir: string): ReadonlySet<string> | undefined => {
+    const load = loaderOfPackage(packageDir);
+    const files = new Set<string>();
+    for (const entry of owns) {
+      const code = ownedCode(entry);
+      if (code === undefined) {
+        return undefined;
+      }
+      if (natureOf(code, packageDir, load) !== "declarations") {
+        files.add(code.file);
+      }
+    }
+    return files;
+  },
+);
+
+const NO_LOGIC = "no function, regular expression, schema check, or HttpApiSchema annotation";
+
+const wholeLawDetail = ({ id, owns }: OwnedEntries): string =>
+  `Law "${id}" owns only declarations: ${Array.join(owns, ", ")} ${owns.length === 1 ? "holds" : "hold"} ${NO_LOGIC}, so the law can only repeat them. Event constants, a Schema.Struct without checks, and static Layer wiring need no law: delete "${id}". If strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form (Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge), which needs no owner. Never add a branch or a function to satisfy this rule.`;
+
+const entryDetail = (id: string, entry: string): string =>
+  `Law "${id}" lists ${entry} in owns, but it holds ${NO_LOGIC}: the law can kill no mutant there, and strict ownership asks no owner for it. Remove ${entry} from the owns list of "${id}". Never add a branch or a function to satisfy this rule.`;
+
+function detailsOf(
+  law: OwnedEntries,
+  packageDir: string,
+  load: LoadProgram,
+): ReadonlyArray<string> {
+  const declarations = Array.filter(
+    law.owns,
+    (entry) => natureOf(ownedCode(entry), packageDir, load) === "declarations",
+  );
+  if (declarations.length > 0 && declarations.length === law.owns.length) {
+    return [wholeLawDetail(law)];
+  }
+  return Array.map(
+    Array.filter(declarations, (entry) => needsNoOwner(ownedCode(entry), packageDir, load)),
+    (entry) => entryDetail(law.id, entry),
+  );
+}
+
 export const noDeclarationOnlyLaw: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Flag an oracleProperty whose owned code holds no function, no regular expression, no schema check or filter, and no HttpApiSchema annotation: a law over pure declarations repeats the declaration.",
+        "Flag an oracleProperty whose owned code holds no function, no regular expression, no schema check or filter, and no HttpApiSchema annotation, because a law over pure declarations repeats the declaration. In a law that also owns logic, flag each owns entry that holds only declarations strict ownership exempts: types, abstract Context.Service ports, Schema declarations, constants, and static Layers.",
     },
     schema: [],
   },
@@ -160,19 +246,10 @@ export const noDeclarationOnlyLaw: RuleDefinition = {
       Program(program) {
         const load = loaderOfPackage(owner.dir);
         for (const law of lawsInProgram(filename, program)) {
-          if (
-            law.owns.length > 0 &&
-            Array.every(
-              law.owns,
-              (entry) => natureOf(ownedCode(entry), owner.dir, load) === "declarations",
-            )
-          ) {
+          for (const detail of detailsOf(law, owner.dir, load)) {
             context.report({
               node: law.node,
-              message: oracleMessage(
-                `Law "${law.id}" owns only declarations: ${Array.join(law.owns, ", ")} ${law.owns.length === 1 ? "holds" : "hold"} no function, regular expression, schema check, or HttpApiSchema annotation, so the law can only repeat them. Event constants, a Schema.Struct without checks, and static Layer wiring need no law: delete "${law.id}". If strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form (Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge), which needs no owner. Never add a branch or a function to satisfy this rule.`,
-                "oracle/no-declaration-only-law",
-              ),
+              message: oracleMessage(detail, "oracle/no-declaration-only-law"),
             });
           }
         }

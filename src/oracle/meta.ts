@@ -1,4 +1,6 @@
 import { Function } from "effect";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
+
 export type OracleFixSafety = "safe" | "care" | "person";
 
 export type OracleFixWay = {
@@ -124,7 +126,7 @@ export const ORACLE_RULE_META = {
       },
     ],
     example: {
-      finding: "This law.statement has 1240 characters, over the 750-character limit.",
+      finding: `This law.statement has ${DEFAULT_MAX_STATEMENT_CHARS + 490} characters, over the ${DEFAULT_MAX_STATEMENT_CHARS}-character limit.`,
       fixed: "statement: A refund returns the paid amount once. It never exceeds that amount.",
     },
   },
@@ -198,9 +200,12 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-declaration-only-law": {
     id: "oracle/no-declaration-only-law",
-    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner.",
+    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner, so listing one next to real logic claims coverage the law cannot give.",
     ways: [
-      { safety: "safe", text: "Delete the law." },
+      {
+        safety: "safe",
+        text: "Remove the declarative entry from owns when the law also owns logic. Delete the law when it owns nothing else.",
+      },
       {
         safety: "care",
         text: "When strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form: Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge over named Layers.",
@@ -251,11 +256,15 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-sibling-law-sprawl": {
     id: "oracle/no-sibling-law-sprawl",
-    why: "Several short laws over one harness or one tiny module split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. One law with a bullet per promise reads better and runs once.",
+    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files other laws already own adds a review and no coverage. One law with a bullet per promise reads better and runs once.",
     ways: [
       {
         safety: "care",
         text: "Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.",
+      },
+      {
+        safety: "care",
+        text: "Fold a law over a few tiny helpers into the law of the workflow that calls them.",
       },
       {
         safety: "care",

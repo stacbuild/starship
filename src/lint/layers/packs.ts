@@ -180,8 +180,13 @@ function oracleRules(
           ],
     "oracle/no-declaration-only-law": "error",
     "oracle/no-redundant-callee-law": "error",
-    "oracle/no-sibling-law-sprawl":
-      maxChars === false ? "error" : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
+    "oracle/no-sibling-law-sprawl": [
+      "error",
+      definedFields({
+        ...scope,
+        maxCombinedChars: maxChars === false ? undefined : Math.max(0, maxChars - 50),
+      }),
+    ],
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }
