@@ -248,13 +248,27 @@ const adapterIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): strin
     ),
   );
 
-function adapterBehind(walled: Walled, barrel: string): string | undefined {
+const wiringIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): ReadonlyArray<string> =>
+  Array.filter(targets, (target) => isWiringFile(packageRelative(workspace, target)));
+
+function adapterBehind(
+  walled: Walled,
+  barrel: string,
+  seen: ReadonlyArray<string> = [],
+): string | undefined {
   const file = resolve(walled.options.root, barrel);
-  return adapterIn(
-    walled,
-    Array.flatMap(scanOf(file)?.modules ?? [], ({ typeOnly, specifier }) =>
-      typeOnly ? [] : ownTargets(walled, file, specifier),
-    ),
+  const targets = Array.flatMap(scanOf(file)?.modules ?? [], ({ typeOnly, specifier }) =>
+    typeOnly ? [] : ownTargets(walled, file, specifier),
+  );
+  const visited = [...seen, barrel];
+  const unseen = Array.filter(wiringIn(walled, targets), (target) => !visited.includes(target));
+  return (
+    adapterIn(walled, targets) ??
+    Option.getOrUndefined(
+      Array.findFirst(unseen, (target) =>
+        Option.fromUndefinedOr(adapterBehind(walled, target, visited)),
+      ),
+    )
   );
 }
 
@@ -268,16 +282,14 @@ function adapterReached(
   if (adapter !== undefined) {
     return { adapter };
   }
-  const barrel = Option.getOrUndefined(
-    Array.findFirst(targets, (target) => isWiringFile(packageRelative(walled.workspace, target))),
-  );
+  const [barrel] = wiringIn(walled, targets);
   const behind = barrel === undefined ? undefined : adapterBehind(walled, barrel);
   return barrel === undefined || behind === undefined ? undefined : { adapter: behind, barrel };
 }
 
 function reachedDetail({ rel, workspace }: Walled, { adapter, barrel }: ReachedAdapter): string {
   return barrel === undefined
-    ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts and the adapters do.`
+    ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts, src/live.ts, and the adapters do.`
     : `${rel} imports its own package's entry ${barrel}, which loads the adapter ${adapter}; in ${describeWorkspace(workspace)} core and oracle files import the module that declares the value instead.`;
 }
 
@@ -286,7 +298,7 @@ export const adapterImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring file src/index.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
+        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },

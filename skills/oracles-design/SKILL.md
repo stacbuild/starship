@@ -66,6 +66,22 @@ is an **adopted law**.
   has read the law text approves it. A subagent returns its proposed laws to
   the agent that started it, and never runs `starship oracle lock`.
 
+**Group laws by workflow, not by file.** One law covers one business workflow
+or domain concept, such as "a refund pays once", and its `owns` list names every
+file that workflow uses.
+
+- Never write a law per small file, and never cut one workflow into parts or
+  join unrelated promises to reach a character count. When a statement passes
+  `maxStatementChars`, move histories and mechanics into the model or `limits`.
+- Split a workflow into two laws only when its halves are distinct: each has its
+  own promise, and a change to one leaves the other true. Requesting a refund
+  and settling it with the bank are two halves.
+- Move code that is not domain behavior out before you write a law for it.
+  Retries, polling, and observability scrubbing go to a `platform` package (the
+  `starship-architecture` skill), so no domain law mentions them.
+- Delete a sweep law, one that owns leftover files to clear a gap, when another
+  law covers those files. Deleting an adopted law shows in the lock diff.
+
 When two readings predict different behavior, use the law discovery card
 (`instruments/law-discovery.md` in the reference docs).
 

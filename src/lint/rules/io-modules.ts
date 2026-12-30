@@ -251,7 +251,7 @@ export function globalEngineOf({ name }: Pick<GlobalUse, "name">): DatabaseEngin
     : undefined;
 }
 
-const WIRING_FILE = /^src\/index\.[cm]?tsx?$/;
+const WIRING_FILE = /^src\/(?:index|live)\.[cm]?tsx?$/;
 
 export const isWiringFile = (fileRelative: string): boolean => WIRING_FILE.test(fileRelative);
 

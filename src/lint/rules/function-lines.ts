@@ -1,6 +1,8 @@
 import { Array, Schema } from "effect";
+import type { RuleMeta } from "../../core/index.ts";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
+import { SPLIT_COMPONENT } from "../shell-meta.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { functionName } from "./branches.ts";
 import { codeLineNumbers } from "./code-lines.ts";
@@ -20,6 +22,10 @@ const optionsOf = cachedOptions(Schema.decodeUnknownOption(FunctionLinesOptions)
 
 const isCalledInPlace = (fn: AstNode): boolean =>
   fn.parent?.type === "CallExpression" && fn.parent.callee === fn;
+
+const RULE = LINT_RULE_META["starship/max-lines-per-function"];
+
+const JSX_RULE: RuleMeta = { ...RULE, ways: [SPLIT_COMPONENT] };
 
 export const maxLinesPerFunction: RuleDefinition = {
   meta: {
@@ -62,7 +68,7 @@ export const maxLinesPerFunction: RuleDefinition = {
           node: fn,
           message: formatOxlintMessage(
             `\`${functionName(fn)}\` has ${count} lines of code, over the ${cap}-line cap for a function that returns ${jsx ? "JSX" : "no JSX"}.`,
-            LINT_RULE_META["starship/max-lines-per-function"],
+            jsx ? JSX_RULE : RULE,
           ),
         });
       }

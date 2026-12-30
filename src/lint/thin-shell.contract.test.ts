@@ -123,6 +123,13 @@ const DEEP = lines(
   "}",
 );
 
+const component = (name: string, ...body: ReadonlyArray<string>): string =>
+  lines(
+    `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
+    ...Array.map(body, (line) => `  ${line}`),
+    "}",
+  );
+
 const linted = lintTogether();
 
 describe("cognitive complexity", () => {
@@ -188,13 +195,13 @@ describe("cognitive complexity", () => {
 
 describe("thin-shell", () => {
   test(
-    "Starship.thinShell() alone caps service functions at 4 and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
+    "Starship.thinShell() alone caps service and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
     linted(
       shellProject({
-        "apps/api/src/four.ts": ifs(4),
-        "apps/api/src/five.ts": ifs(5),
-        "apps/api/src/five.contract.test.ts": ifs(5),
-        "apps/api/src/five.testkit.ts": ifs(5),
+        "apps/api/src/eight.ts": ifs(8),
+        "apps/api/src/nine.ts": ifs(9),
+        "apps/api/src/nine.contract.test.ts": ifs(9),
+        "apps/api/src/nine.testkit.ts": ifs(9),
         "apps/web/src/eight.tsx": ifs(8),
         "apps/web/src/nine.tsx": ifs(9),
         "apps/spa/src/nine.ts": ifs(9),
@@ -202,12 +209,12 @@ describe("thin-shell", () => {
       }),
       (diags) => {
         expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-          "apps/api/src/five.ts": 1,
+          "apps/api/src/nine.ts": 1,
           "apps/web/src/nine.tsx": 1,
           "apps/spa/src/nine.ts": 1,
         });
-        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/five.ts")).toBe(
-          "`pick` in apps/api/src/five.ts has cognitive complexity 5, over its thin-shell service cap of 4. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/nine.ts")).toBe(
+          "`pick` in apps/api/src/nine.ts has cognitive complexity 9, over its thin-shell service cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more. Simplify `pick` or split a private helper in this file first. If a rule remains, move it into a pure `pickDecision` in the package its concern names. [care] First simplify in place: return early, map over data instead of branching inside loops, or split a private helper in the same file. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, "starship(thin-shell)", "apps/web/src/nine.tsx")).toContain(
           "has cognitive complexity 9, over its thin-shell ui cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more.",
@@ -216,30 +223,36 @@ describe("thin-shell", () => {
     ),
   );
 
-  test(
-    "the default service cap reports the Eval 02 polling loop: an endless for with two ifs and a ??",
-    linted(
-      shellProject({
-        "apps/api/src/verification.ts": lines(
-          "type Step = { run: (id: string) => Promise<number>; sleep: (ms: number) => Promise<void> };",
-          "export const handler = async (step: Step, waits: ReadonlyArray<number>) => {",
-          "  for (let check = 0; ; check++) {",
-          "    const remaining = await step.run(`check-${check}`);",
-          "    if (remaining === 0) return remaining;",
-          "    if (remaining < 0) {",
-          '      return await step.run("expire");',
-          "    }",
-          "    await step.sleep(Math.min(waits[check] ?? 1, remaining));",
-          "  }",
-          "};",
-        ),
-      }),
-      (diags) => {
-        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/verification.ts")).toContain(
-          "over its thin-shell service cap of 4. Increments: line 3 (for +1), 5 (if +2), 6 (if +2).",
-        );
-      },
+  const polling = {
+    "apps/api/src/verification.ts": lines(
+      "type Step = { run: (id: string) => Promise<number>; sleep: (ms: number) => Promise<void> };",
+      "export const handler = async (step: Step, waits: ReadonlyArray<number>) => {",
+      "  for (let check = 0; ; check++) {",
+      "    const remaining = await step.run(`check-${check}`);",
+      "    if (remaining === 0) return remaining;",
+      "    if (remaining < 0) {",
+      '      return await step.run("expire");',
+      "    }",
+      "    await step.sleep(Math.min(waits[check] ?? 1, remaining));",
+      "  }",
+      "};",
     ),
+  };
+
+  test(
+    "the default service cap passes a polling loop that scores 5: an endless for with two ifs and a ??",
+    linted(shellProject(polling), (diags) => {
+      expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({});
+    }),
+  );
+
+  test(
+    "serviceMaxComplexity: 4 reports the same polling loop",
+    linted(shellProject(polling, { serviceMaxComplexity: 4 }), (diags) => {
+      expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/verification.ts")).toContain(
+        "over its thin-shell service cap of 4. Increments: line 3 (for +1), 5 (if +2), 6 (if +2).",
+      );
+    }),
   );
 
   const mode = "declare const MODE: number;";
@@ -253,7 +266,7 @@ describe("thin-shell", () => {
         "apps/api/src/spread.ts": lines(
           mode,
           ...globalThis.Array.from(
-            { length: 5 },
+            { length: 9 },
             (_, index) => `export const L${index} = ${rungs(1)};`,
           ),
         ),
@@ -270,7 +283,7 @@ describe("thin-shell", () => {
           "apps/api/src/spread.ts": 1,
         });
         expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/deep.ts")).toStartWith(
-          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 4. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
+          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 8. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
         );
       },
     ),
@@ -314,7 +327,7 @@ describe("thin-shell", () => {
             Option.getOrUndefined,
           ),
         ).toContain(
-          "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Move the decisions into a pure `runDecision` in packages/orders/src/run-rules.ts.",
+          "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Simplify `run` or split a private helper in this file first. If a rule remains, move it into a pure `runDecision` in packages/orders/src/run-rules.ts.",
         );
         expect(
           Array.findFirst(messages, (message) => String.startsWith("`callback`")(message)).pipe(
@@ -345,7 +358,35 @@ describe("thin-shell", () => {
       expect(hitsFrom(diags, "starship(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
       });
+      const message = messageOf(diags, "starship(max-lines-per-function)", "apps/api/src/long.ts");
+      expect(message).toContain(
+        "[care] First split the function in place: give each I/O or wiring step a named private helper in the same module. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package;",
+      );
+      expect(message).toContain(
+        "Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package.",
+      );
     }),
+  );
+
+  test(
+    "a component over its line cap is told to split along its sections in the same file, and to keep its copy out of shared",
+    linted(
+      shellProject(
+        { "apps/web/src/page.tsx": component("Page", "const on = a;", "return <p>{on}</p>;") },
+        { maxLinesPerJsxFunction: 3 },
+      ),
+      (diags) => {
+        const message = messageOf(
+          diags,
+          "starship(max-lines-per-function)",
+          "apps/web/src/page.tsx",
+        );
+        expect(message).toContain(
+          "[care] Split a component along its visible sections into focused subcomponents, starting in the same module, and move state and effects into a hook. Keep the labels and copy of one component beside it, never in a shared package.",
+        );
+        expect(message).not.toContain("domain package");
+      },
+    ),
   );
 
   test(
@@ -359,13 +400,6 @@ describe("thin-shell", () => {
     }),
   );
 });
-
-const component = (name: string, ...body: ReadonlyArray<string>): string =>
-  lines(
-    `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
-    ...Array.map(body, (line) => `  ${line}`),
-    "}",
-  );
 
 const sitesOf = (body: string) => {
   const program: unknown = parseSync("slots.tsx", `const view = (a, b) => ${body};`).program;
@@ -405,9 +439,9 @@ describe("thin-shell in ui workspaces", () => {
   );
 
   const SPLIT =
-    "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules. [care]";
+    "Split the conditional UI sections into focused subcomponents in the same file. [care]";
   const EXTRACT =
-    "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents. [care]";
+    "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file, then extract view-model rules that remain into a shared package where an oracle can own them. [care]";
 
   const RULE_CODE = "starship(thin-shell)";
 
@@ -439,9 +473,10 @@ describe("thin-shell in ui workspaces", () => {
         for (const file of ["slots", "callback", "mixed", "branches"]) {
           expect(message(`apps/web/src/${file}.tsx`)).not.toMatch(/Decision`/);
         }
-        const anywhere =
-          "Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care]";
-        const shared = "Move the decisions into a pure `pickDecision` in a shared package. [care]";
+        const local =
+          "Simplify `pick` or split a private helper in this file first. If a rule remains, move it into a pure `pickDecision`";
+        const anywhere = `${local} in the package its concern names. [care]`;
+        const shared = `${local} in a shared package, the only kind with oracles that browser code may import. [care]`;
         expect(message("apps/web/src/browser.ts")).toContain(shared);
         expect(message("apps/spa/src/browser.ts")).toContain(shared);
         expect(message("apps/web/src/server/load.ts")).toContain(anywhere);
@@ -600,7 +635,7 @@ describe("thin-shell scope", () => {
         for (const [code, count] of [
           ["eslint(max-depth)", 1],
           ["starship(max-lines-per-function)", 1],
-          ["starship(thin-shell)", 2],
+          ["starship(thin-shell)", 1],
           ["starship(no-pure-modules-in-shell)", 1],
         ] as const) {
           expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": count });
@@ -959,7 +994,7 @@ describe("no-pure-modules-in-shell", () => {
           "apps/web/src/server/total.ts": 1,
         });
         expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
-          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
+          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] First fold a helper that one file uses into that file as a private function, when it is wiring, a CLI flag, or a label or predicate of one component. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
           "it exports `default`",
