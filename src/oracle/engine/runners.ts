@@ -38,7 +38,7 @@ export type Runners = {
 
 type RunnersListener = {
   readonly onReply: (queued: QueuedTask, reply: TaskReply) => void;
-  readonly onRead: (owner: number, path: string | undefined) => void;
+  readonly onRead: (owner: number, path: string | undefined, oracleFile: string) => void;
   readonly onSpent?: (queued: QueuedTask, reply: TaskReply) => void;
   readonly workerUrl?: string;
 };
@@ -137,8 +137,9 @@ export const startRunners: {
           return;
         }
         if (data.kind === "read") {
-          if (runner.running !== undefined && runner.running.cancelledAt === undefined) {
-            onRead(runner.running.queued.package, data.path);
+          if (runner.running !== undefined) {
+            const { queued } = runner.running;
+            onRead(queued.package, data.path, queued.task.file);
           }
         } else {
           finish(runner, data);

@@ -19,6 +19,7 @@ import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
+import { FreeRider, freeRiderGaps, freeRiderProblems } from "./free-riders.ts";
 import type { OwnershipAnswer } from "./engine/ownership-answers.ts";
 import { askOwnership } from "./ownership-only.ts";
 import { ownedSources } from "./owns.ts";
@@ -102,6 +103,7 @@ export type OraclePackageReport = {
   readonly out: string | null;
   readonly report: string | null;
   readonly reused: boolean;
+  readonly reusedFiles?: ReadonlyArray<string>;
   readonly partial: boolean;
   readonly provisional: boolean;
   readonly mutants: number;
@@ -209,6 +211,8 @@ const GapResults = Schema.Struct({
   provisional: Schema.optionalKey(Schema.Boolean),
   baseline: Schema.Array(BaselineEntry),
   results: Schema.Array(MutantResult),
+  freeRiders: FreeRider.pipe(Schema.Array, Schema.optionalKey),
+  reusedFiles: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type GapResults = typeof GapResults.Type;
@@ -582,7 +586,7 @@ function inDeclarativeBinding(result: MutantResult, declarative: ReadonlySet<str
 }
 
 export function resultGaps(results: GapResults): ReadonlyArray<OracleGap> {
-  return Array.map(Array.filter(results.results, isGap), (result) => ({
+  const gaps = Array.map(Array.filter(results.results, isGap), (result) => ({
     id: result.id,
     key: result.key ?? result.id,
     outcome: result.outcome,
@@ -591,6 +595,7 @@ export function resultGaps(results: GapResults): ReadonlyArray<OracleGap> {
     original: result.original ?? null,
     replacement: result.replacement ?? null,
   }));
+  return [...gaps, ...freeRiderGaps(results.freeRiders ?? [])];
 }
 
 export type OracleOwnership = {
@@ -1063,6 +1068,9 @@ function reportOn(
   answer: Answer,
 ): OraclePackageReport {
   const report = checkPackage(options, target, check, answer);
+  if (report.gapsExitCode === 0) {
+    answer.keepFiles();
+  }
   if (report.status === "passed" && report.gaps.length === 0) {
     answer.keep();
   }
@@ -1107,6 +1115,13 @@ function judgedFiles(
   });
 }
 
+function reuseOf(
+  { reusedFiles = [] }: GapResults,
+  isReused: boolean | undefined,
+): Pick<OraclePackageReport, "reusedFiles"> {
+  return reusedFiles.length > 0 && isReused !== true ? { reusedFiles } : {};
+}
+
 function judge(
   options: RunOracleOptions,
   target: PackageTarget,
@@ -1131,6 +1146,7 @@ function judge(
     ...shared,
     report: join(shared.out, "summary.md"),
     provisional: results.provisional === true,
+    ...reuseOf(results, shared.reused),
     mutants: counted.length,
     killed: Array.filter(counted, (result) => result.outcome === "killed").length,
     typeErrors: Array.filter(counted, (result) => result.outcome === TYPE_ERROR).length,
@@ -1156,7 +1172,7 @@ function judge(
   if (Array.some(gaps, (gap) => gap.outcome === "setup-error")) {
     problems.push(SETUP_ERROR_HINT);
   }
-  problems.push(...undecidedHint(gaps));
+  problems.push(...undecidedHint(gaps), ...freeRiderProblems(results.freeRiders ?? []));
   if (report.provisional && failures.length === 0) {
     problems.push("oracle-gaps marked the report provisional: a baseline oracle file failed");
   }
@@ -1216,6 +1232,9 @@ export const renderOracleReport: {
       ...(report.ownershipOnly ? ["ownership only, no test or mutant ran"] : []),
       ...(report.partial ? ["partial run (--only)"] : []),
       ...(report.reused ? ["unchanged since an earlier run"] : []),
+      ...(report.reusedFiles === undefined
+        ? []
+        : [`${report.reusedFiles.length} oracle file(s) unchanged since an earlier run`]),
       ...(report.gaps.length > 0 && report.exitCode === 0 ? ["gaps allowed (--allow-gaps)"] : []),
     ];
     lines.push(

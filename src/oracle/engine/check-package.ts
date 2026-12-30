@@ -1,45 +1,46 @@
-import { Array, Function, Option, Order, String } from "effect";
-import { mkdirSync, rmSync } from "node:fs";
+import { Array, Function, Order, String } from "effect";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { declarationsIn, nameMutants } from "@tanstack/oracles/oracle-gaps/analysis.mjs";
 import type { GapOptions } from "@tanstack/oracles/oracle-gaps/args.mjs";
 import { loadAuthored } from "@tanstack/oracles/oracle-gaps/authored.mjs";
 import type { AuthoredMutant } from "@tanstack/oracles/oracle-gaps/authored.mjs";
-import type { Pass } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { relativeWithin } from "@tanstack/oracles/oracle-gaps/paths.mjs";
 import { firstPassFiles, firstPassOwners } from "@tanstack/oracles/oracle-gaps/plan.mjs";
 import { authoredKey, gapsOf, keyAndSelect } from "@tanstack/oracles/oracle-gaps/report.mjs";
-import type { BaselineFile, JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
+import type { JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
 import type { Mutant } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
 import {
-  baselineLines,
-  blockedLines,
   escapeControls,
   gapLine,
   progressLine,
   streamLine,
-  verdictLine,
 } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 import { typescript } from "./syntax-nodes.ts";
 import { judgeAuthoredMutants } from "./authored.ts";
-import { bundleFile, bundleFiles, failingBundle } from "./bundling.ts";
+import {
+  baselineLog,
+  describeBaseline,
+  describeUnread,
+  slowestTestsOf,
+} from "./baseline-report.ts";
 import type { PackageCheck } from "./checks.ts";
-import { buildProblemOf } from "./error-text.ts";
 import type { Evidence } from "./evidence.ts";
 import { readEvidence } from "./evidence.ts";
+import type { FreeRiders } from "./free-riders.ts";
+import { creditKey, findFreeRiders, freeRiderLine } from "./free-riders.ts";
 import type { InstrumentedPackage } from "./instrumenting.ts";
 import { instrumentPackage } from "./instrumenting.ts";
 import { createJudge } from "./judging.ts";
-import type { Bundle } from "./messages.ts";
+import { FILE_RESULTS, fileResultsText, keptBaseline, planReuse } from "./kept-files.ts";
+import { bundleAll, whyUnread } from "./open-bundles.ts";
 import type { Owners } from "./ownership.ts";
 import { ownersIn, ownersOfFiles, wholeFileOwners } from "./ownership.ts";
 import { namesFunctions, ownersRequest } from "./owners-request.ts";
 import type { PackageClient } from "./package-client.ts";
 import type { PackageTimings } from "./package-messages.ts";
 import { createPhases } from "./phases.ts";
-import { isRefusal } from "./refusals.ts";
 import { writeReport } from "./report.ts";
-import type { Stream } from "./stream.ts";
 import { createStream, logNote } from "./stream.ts";
 import { createTally } from "./tally.ts";
 import { createTrials } from "./trials.ts";
@@ -56,10 +57,7 @@ export type CheckOutput = {
 };
 
 const LISTED_NAMES = 10;
-const UNREAD =
-  "it has no oracleProperty call with an owns list that the engine can read, so none of its laws judges a mutant";
 const PROGRESS_EVERY = 25;
-const SLOWEST_TESTS = 10;
 
 const selectAuthored = (
   authored: ReadonlyArray<AuthoredMutant>,
@@ -93,20 +91,6 @@ const unknownLine = (names: ReadonlyArray<string>): string => {
   );
 };
 
-const secondsOf = ({ units }: Pass): string =>
-  Array.reduce(units, 0, (sum, { seconds }) => sum + seconds).toFixed(1);
-
-const unmutatedLine = ({ first, second, baseline }: Evidence): string => {
-  const tests = Array.filter(
-    [...first.rows.values()],
-    ({ background }) => background !== true,
-  ).length;
-  return streamLine(
-    "progress",
-    `unmutated: ${tests} tests in ${secondsOf(first)}s and ${secondsOf(second)}s; nondeterministic: ${baseline.nondeterministic.size}`,
-  );
-};
-
 const againLine = (undecided: number): string =>
   streamLine(
     "progress",
@@ -115,39 +99,6 @@ const againLine = (undecided: number): string =>
 
 const byNumber = (a: JudgedMutant, b: JudgedMutant): number =>
   (a.number ?? 0) - (b.number ?? 0) || String.localeCompare(b.source)(a.source);
-
-const unlessRefused = async <Value>(
-  building: Promise<Value>,
-  otherwise: (problem: string) => Value | Promise<Value>,
-): Promise<Value> => {
-  try {
-    return await building;
-  } catch (error) {
-    if (isRefusal(error)) {
-      throw error;
-    }
-    return otherwise(buildProblemOf(error).message);
-  }
-};
-
-const bundleOrFail = (
-  file: string,
-  code: ReadonlyMap<string, string>,
-  onLoaded: PackageClient["loaded"],
-): Promise<Bundle> =>
-  unlessRefused(bundleFile({ file, replaced: code, onLoaded }), (problem) =>
-    failingBundle(file, problem),
-  );
-
-const bundleAll = (
-  files: ReadonlyArray<string>,
-  pkg: string,
-  code: ReadonlyMap<string, string>,
-  onLoaded: PackageClient["loaded"],
-): Promise<ReadonlyArray<Bundle>> =>
-  unlessRefused(bundleFiles(files, pkg, code, onLoaded), () =>
-    Promise.all(Array.map(files, (file) => bundleOrFail(file, code, onLoaded))),
-  );
 
 const chooseFirstFiles = (
   options: GapOptions,
@@ -180,77 +131,6 @@ const chooseFirstFiles = (
   });
 };
 
-const describeBaseline = (
-  file: string,
-  { first, broken }: Evidence,
-  owners: Owners,
-  relative: (file: string) => string,
-): BaselineFile => {
-  const tests =
-    Option.getOrUndefined(Array.findFirst(first.units, (unit) => unit.file === file))?.tests ?? [];
-  const failing = broken.has(file) ? [] : (first.failing.get(file) ?? []);
-  const laws = Array.map(failing, (key) => {
-    const test = Option.getOrUndefined(Array.findFirst(tests, (each) => each.key === key));
-    return Array.join([relative(file), ...(test?.names ?? [test?.fullName ?? ""])], " > ");
-  });
-  return {
-    file: relative(file),
-    ordinary: false,
-    replays: owners.ownsFunction(file),
-    failure: first.failed.get(file),
-    laws: first.failed.has(file) ? laws : undefined,
-    tests,
-  };
-};
-
-const whyUnread = (file: string, code: ReadonlyMap<string, string>): Promise<string> =>
-  unlessRefused(
-    bundleFile({ file, replaced: code }).then(() => UNREAD),
-    (problem) => problem,
-  );
-
-const slowestTestsOf = (
-  { judging, ofFile }: Evidence,
-  relative: (file: string) => string,
-): PackageTimings["slowestTests"] =>
-  Array.sort(
-    Array.flatMap(judging, (file) =>
-      Array.map(ofFile(file).tests, ({ key, ms }) => ({
-        file: relative(file),
-        test: String.slice(file.length + " > ".length)(key),
-        seconds: ms / 1000,
-      })),
-    ),
-    Order.make<PackageTimings["slowestTests"][number]>((a, b) => {
-      const diff = b.seconds - a.seconds;
-      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
-    }),
-  ).slice(0, SLOWEST_TESTS);
-
-const describeUnread = (file: string, failure: string): BaselineFile => ({
-  file,
-  ordinary: true,
-  replays: false,
-  failure,
-  laws: undefined,
-  tests: [],
-});
-
-const logBaseline = (
-  stream: Stream,
-  baseline: ReadonlyArray<BaselineFile>,
-  evidence: Evidence,
-): void => {
-  for (const line of [
-    ...baselineLines(baseline),
-    verdictLine(baseline),
-    ...blockedLines(baseline),
-    unmutatedLine(evidence),
-  ]) {
-    stream.log(line);
-  }
-};
-
 export const checkPackage: {
   (arg1: PackageCheck, client: PackageClient): (options: GapOptions) => Promise<CheckOutput>;
   (options: GapOptions, arg1: PackageCheck, client: PackageClient): Promise<CheckOutput>;
@@ -258,7 +138,15 @@ export const checkPackage: {
   3,
   async (
     options: GapOptions,
-    { root, oracleFiles: listed, isExhaustive, isSubset, allowsSqlite }: PackageCheck,
+    {
+      root,
+      oracleFiles: listed,
+      laws,
+      kept: keptFiles,
+      isExhaustive,
+      isSubset,
+      allowsSqlite,
+    }: PackageCheck,
     client: PackageClient,
   ): Promise<CheckOutput> => {
     const phases = createPhases();
@@ -269,6 +157,7 @@ export const checkPackage: {
 
     mkdirSync(out, { recursive: true });
     rmSync(join(out, "error.log"), { force: true });
+    rmSync(join(out, FILE_RESULTS), { force: true });
     const stream = createStream();
     stream.log(logNote(out));
 
@@ -305,22 +194,26 @@ export const checkPackage: {
     const files = new Map<string, OracleFile>();
     const typed = { root, directory: pkg, tsconfig: options.tsconfig };
     const wellTyped = new Set<number | undefined>();
+    const checkTypes = async (some: ReadonlyArray<Mutant>): Promise<ReadonlySet<Mutant>> => {
+      const mistyped = await phases.during("schemaMistakes", findMistyped(typed, some));
+      for (const mutant of Array.filter(some, (each) => !mistyped.has(each))) {
+        wellTyped.add(mutant.number);
+      }
+      return mistyped;
+    };
     const trials = createTrials({
       client,
       tally,
       mutants,
-      findMistyped: async (some) => {
-        const mistyped = await phases.during("schemaMistakes", findMistyped(typed, some));
-        for (const mutant of Array.filter(some, (each) => !mistyped.has(each))) {
-          wellTyped.add(mutant.number);
-        }
-        return mistyped;
-      },
+      findMistyped: checkTypes,
       onError: failure.reject,
     });
 
     const open = async (names: ReadonlyArray<string>): Promise<void> => {
-      const bundling = phases.during("bundling", bundleAll(names, pkg, code, client.loaded));
+      const bundling = phases.during(
+        "bundling",
+        bundleAll({ files: names, pkg, code, onLoaded: client.loaded }),
+      );
       for (const bundle of await bundling) {
         client.provide(bundle);
         const file: OracleFile = openOracleFile({
@@ -348,7 +241,10 @@ export const checkPackage: {
     let running: Promise<void> | undefined;
     let endMutants: (() => void) | undefined;
     const isWhole = only === undefined && options.sample === undefined && !isSubset;
-    if (needsProgram && isWhole) {
+    const kept = new Map(
+      isWhole ? Array.map(keptFiles, (each) => [join(pkg, each.file), each]) : [],
+    );
+    if (needsProgram && isWhole && kept.size === 0) {
       await open([...oracleFiles]);
       running = start();
       if (!isExhaustive) {
@@ -361,7 +257,8 @@ export const checkPackage: {
     const unread = Promise.all(
       Array.map(
         Array.filter(testFiles, (file) => !oracleFiles.has(file)),
-        async (file) => describeUnread(relative(file), await whyUnread(file, code)),
+        async (file) =>
+          describeUnread({ file: relative(file), failure: await whyUnread({ file, code }) }),
       ),
     );
     unread.catch(failure.reject);
@@ -369,20 +266,25 @@ export const checkPackage: {
     const owners =
       askedOwners === undefined ? ownersOfFiles(asked) : ownersIn(await orFailure(askedOwners));
     nameMutants(pkg, sources, declarations, mutants, owners);
-    const queued = keyAndSelect(mutants, { only, sample: options.sample, sources });
+    const selected = keyAndSelect(mutants, { only, sample: options.sample, sources });
+    const reuse = await orFailure(
+      planReuse({ kept, mutants: selected, owners, findMistyped: checkTypes }),
+    );
+    const queued = Array.filter(selected, (mutant) => !reuse.mutants.has(mutant));
     const unknown = only === undefined ? [] : unknownNames(only, mutants, authored);
     if (unknown.length > 0) {
       stream.log(unknownLine(unknown));
     }
-    const firstFiles = chooseFirstFiles(
+    const ownerFiles = chooseFirstFiles(
       options,
       testFiles,
       oracleFiles,
       sources,
       owners,
-      queued,
+      selected,
       instrumented,
     );
+    const firstFiles = Array.filter(ownerFiles, reuse.opens);
     if (running === undefined) {
       await open(firstFiles);
       running = start();
@@ -415,15 +317,24 @@ export const checkPackage: {
       firstFiles.length + evidence.judging.length,
     );
     const baseline = [
-      ...Array.map(firstFiles, (file) => describeBaseline(file, evidence, owners, relative)),
+      ...Array.map(ownerFiles, (file) => {
+        const unchanged = reuse.opens(file) ? undefined : kept.get(file);
+        return unchanged === undefined
+          ? describeBaseline({ file, evidence, owners, relative })
+          : keptBaseline(unchanged);
+      }),
       ...(await unread),
     ];
-    logBaseline(stream, baseline, evidence);
+    for (const line of baselineLog({ baseline, evidence })) {
+      stream.log(line);
+    }
     const wasDeterministic = evidence.baseline.nondeterministic.size === 0;
 
     const results: Array<JudgedMutant> = [];
+    const killedIn = new Map<number | undefined, string | undefined>();
+    const credited = new Set<string>();
     let gaps = 0;
-    const { judge, undecided, judgeUndecided } = createJudge({
+    const { judge, undecided, judgeUndecided, settleWork } = createJudge({
       client,
       tally,
       owners,
@@ -435,8 +346,14 @@ export const checkPackage: {
       },
       relative,
       isExhaustive,
-      onResult: (result) => {
+      onResult: (result, killer) => {
         results.push(result);
+        killedIn.set(result.number, killer);
+        if (result.outcome === "killed" && killer !== undefined) {
+          for (const test of result.by ?? []) {
+            credited.add(creditKey(`${killer} > ${test}`, result.source));
+          }
+        }
         if (gapsOf([result]).length > 0 && !isUnnoticedSchemaMistake(result)) {
           gaps += 1;
           stream.log(gapLine(result));
@@ -482,12 +399,39 @@ export const checkPackage: {
       stream.log(againLine(undecided()));
       await orFailure(judgeUndecided());
     }
+    for (const { result, killedIn: killer } of reuse.judged(evidence.baseline, oracleFiles)) {
+      results.push(result);
+      killedIn.set(result.number, killer);
+    }
     results.sort(byNumber);
     const judged = await orFailure(
       phases.during("schemaMistakes", withTypeErrors(typed, results, wellTyped)),
     );
     for (const result of gapsOf([...Array.filter(judged, isUnnoticedSchemaMistake), ...patched])) {
       stream.log(gapLine(result));
+    }
+    const freeRiders: FreeRiders =
+      isWhole && evidence.first.failed.size === 0
+        ? await orFailure(
+            findFreeRiders({
+              client,
+              owners,
+              files,
+              oracleFiles,
+              evidence: () => evidence,
+              relative,
+              settleWork,
+              laws,
+              mutants,
+              results: judged,
+              credited,
+              findMistyped: (some) => phases.during("schemaMistakes", findMistyped(typed, some)),
+              log: stream.log,
+            }),
+          )
+        : { found: [], unproven: new Set(Array.map(firstFiles, relative)) };
+    for (const freeRider of freeRiders.found) {
+      stream.log(freeRiderLine(freeRider));
     }
     endMutants();
     const mutantSeconds = phases.seconds().mutants;
@@ -508,15 +452,46 @@ export const checkPackage: {
         typecheck: typecheckReport,
         tally,
         results: [...judged, ...patched],
+        freeRiders: freeRiders.found,
+        reusedFiles: Array.map(
+          Array.filter(ownerFiles, (file) => !reuse.opens(file)),
+          relative,
+        ),
         mutantSeconds,
       },
       stream,
     );
+    const isRepeatable = wasDeterministic && evidence.baseline.nondeterministic.size === 0;
+    if (isWhole && isRepeatable && !isExhaustive) {
+      const described = new Map(Array.map(baseline, (each) => [join(pkg, each.file), each]));
+      writeFileSync(
+        join(out, FILE_RESULTS),
+        fileResultsText({
+          kept,
+          mutants,
+          owners,
+          baseline: new Map(
+            Array.flatMap(firstFiles, (file) => {
+              const passed = described.get(file);
+              return passed === undefined ||
+                passed.failure !== undefined ||
+                freeRiders.unproven.has(relative(file))
+                ? []
+                : [[file, passed]];
+            }),
+          ),
+          judged: Array.map(judged, (result) => ({
+            result,
+            killedIn: killedIn.get(result.number),
+          })),
+        }),
+      );
+    }
     return {
       stdout: `${logNote(out)}\n${summary}\n`,
       stderr: stream.text(),
-      isRepeatable: wasDeterministic && evidence.baseline.nondeterministic.size === 0,
-      timings: { phases: phases.seconds(), slowestTests: slowestTestsOf(evidence, relative) },
+      isRepeatable,
+      timings: { phases: phases.seconds(), slowestTests: slowestTestsOf({ evidence, relative }) },
     };
   },
 );

@@ -1,6 +1,6 @@
 import { Array, Record } from "effect";
 import { isAbsolute, join, resolve } from "node:path";
-import { FILE_READ, enterReader, noteFileCall, noteUntracedRead } from "./file-reads.ts";
+import { FILE_READ, noteFileCall, noteUntracedRead } from "./file-reads.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
 
@@ -14,7 +14,6 @@ let directory = process.cwd();
 
 export const enterPackage = (entered: string): void => {
   directory = entered;
-  enterReader(entered);
 };
 
 const resolvePlaces =

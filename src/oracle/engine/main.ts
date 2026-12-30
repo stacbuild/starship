@@ -1,4 +1,4 @@
-import { Array, Order, String } from "effect";
+import { Array, Order, Record, String } from "effect";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import type { EngineTimings } from "../timings.ts";
@@ -35,6 +35,7 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
     packages[check]?.postMessage(answer);
   };
   const inputs = Array.map(checks, () => new Set<string>());
+  const fileReads = Array.map(checks, () => new Map<string, Set<string>>());
   const untraced = new Set<number>();
   const spending = Array.map(checks, createSpending);
   const directories = new Map<number, string>();
@@ -42,11 +43,13 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
     onReply: (queued, reply) => {
       post(queued.package, { kind: "reply", id: queued.id, reply });
     },
-    onRead: (owner, path) => {
+    onRead: (owner, path, oracleFile) => {
       if (path === undefined) {
         untraced.add(owner);
       } else {
         inputs[owner]?.add(path);
+        const known = fileReads[owner]?.get(oracleFile) ?? new Set();
+        fileReads[owner]?.set(oracleFile, known.add(path));
       }
     },
     onSpent: ({ package: owner, task }, reply) => {
@@ -119,7 +122,15 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
         const { code, stdout, stderr, isRepeatable, timings } = message;
         const isTraced = isRepeatable && !untraced.has(check);
         const traced = isTraced
-          ? { inputs: Array.sort([...(inputs[check] ?? [])], Order.String) }
+          ? {
+              inputs: Array.sort([...(inputs[check] ?? [])], Order.String),
+              fileReads: Record.fromEntries(
+                Array.map([...(fileReads[check] ?? [])], ([file, paths]) => [
+                  relative(directories.get(check) ?? "", file),
+                  Array.sort([...paths], Order.String),
+                ]),
+              ),
+            }
           : {};
         const timed = timings === undefined ? {} : { timings: withSpending(check, timings) };
         end({ check, code, stdout, stderr, ...traced, ...timed });

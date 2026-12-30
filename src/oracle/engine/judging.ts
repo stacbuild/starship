@@ -50,16 +50,18 @@ type JudgeInput = {
   readonly readAgain: () => void;
   readonly relative: (file: string) => string;
   readonly isExhaustive: boolean;
-  readonly onResult: (result: JudgedMutant) => void;
+  readonly onResult: (result: JudgedMutant, killedIn?: string) => void;
 };
 
 type Judge = {
   readonly judge: (mutant: Mutant, ending: TrialEnding) => Promise<void>;
   readonly undecided: () => number;
   readonly judgeUndecided: () => Promise<void>;
+  readonly settleWork: (files: ReadonlyArray<string>) => Promise<void>;
 };
 
 const SHORT_COST = 10;
+const WORK_BUDGET = "work budget";
 const COSTLIER_WHEN_CUT = 10;
 
 const sameTest = (unit: Unit, first: Evidence["first"], key: string): boolean => {
@@ -197,7 +199,8 @@ export const createJudge = (input: JudgeInput): Judge => {
     if (isUndecided(result) && !judged.isExclusive) {
       undecided.push({ judged, result });
     } else {
-      input.onResult(result);
+      const last = units.at(-1);
+      input.onResult(result, last?.cause === WORK_BUDGET ? undefined : last?.file);
     }
   };
 
@@ -397,6 +400,7 @@ export const createJudge = (input: JudgeInput): Judge => {
   };
 
   return {
+    settleWork: runInOrderTwice,
     undecided: () => undecided.length,
     judgeUndecided: async () => {
       for (const each of undecided) {

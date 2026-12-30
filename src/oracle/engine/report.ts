@@ -7,6 +7,8 @@ import type { BaselineFile, JudgedMutant } from "@tanstack/oracles/oracle-gaps/r
 import { escapeControls, streamLine } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 import type { TypecheckReport } from "@tanstack/oracles/oracle-gaps/typecheck.mjs";
 import type { Evidence } from "./evidence.ts";
+import type { FreeRider } from "./free-riders.ts";
+import { freeRidersSection } from "./free-riders.ts";
 import type { Stream } from "./stream.ts";
 import type { Tally } from "./tally.ts";
 
@@ -22,6 +24,8 @@ type FinishedRun = {
   readonly typecheck: TypecheckReport;
   readonly tally: Tally;
   readonly results: ReadonlyArray<JudgedMutant>;
+  readonly freeRiders: ReadonlyArray<FreeRider>;
+  readonly reusedFiles: ReadonlyArray<string>;
   readonly mutantSeconds: number;
 };
 
@@ -96,6 +100,8 @@ const resultsJson = (run: FinishedRun, id: string, inputs: string): string => {
       mutantSeconds,
       evidence: tally.counts(),
       results,
+      freeRiders: run.freeRiders,
+      reusedFiles: run.reusedFiles,
     }),
   );
 };
@@ -124,7 +130,7 @@ export const writeReport: {
       "",
     ),
   );
-  write("summary.md", renderReport(report));
+  write("summary.md", `${renderReport(report)}${freeRidersSection(run.freeRiders)}`);
   write("test-output.log", tally.output());
   const summary = renderStdout({
     ...report,

@@ -51,9 +51,9 @@ export const onFileRead = (listener: OnRead): void => {
   tell = listener;
 };
 
-export const enterReader = (directory: string): void => {
-  seen = reads.get(directory) ?? new Set();
-  reads.set(directory, seen);
+export const enterReader = (oracleFile: string): void => {
+  seen = reads.get(oracleFile) ?? new Set();
+  reads.set(oracleFile, seen);
 };
 
 const noteRead = (file: unknown): void => {

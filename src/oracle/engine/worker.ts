@@ -8,7 +8,7 @@ import { installClocks } from "./clocks.ts";
 import { recordUnhandled, runCopy } from "./copy.ts";
 import { allowSqlite } from "./database-guards.ts";
 import { stackOf } from "./error-text.ts";
-import { onFileRead } from "./file-reads.ts";
+import { enterReader, onFileRead } from "./file-reads.ts";
 import { installHistories } from "./histories.ts";
 import { rememberGlobals } from "./isolation.ts";
 import { keepModules } from "./kept-modules.ts";
@@ -182,9 +182,10 @@ const search = async (
 };
 
 const run = async (request: RunnerTask): Promise<TaskReply> => {
+  const { task } = request;
+  enterReader(task.file);
   const opened = await openBundle(request);
   enter(opened.owner);
-  const { task } = request;
   switch (task.kind) {
     case "share":
     case "whole":

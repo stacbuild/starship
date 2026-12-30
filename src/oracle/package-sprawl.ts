@@ -15,7 +15,7 @@ export const MAX_MICRO_LAWS = 2;
 
 export const MAX_SHARED_MICRO_LAWS = 1;
 
-export type PackageSprawlOptions = {
+type PackageSprawlOptions = {
   readonly packageDir: string;
   readonly maxPairChars: number;
   readonly workspace: OracleWorkspace | undefined;

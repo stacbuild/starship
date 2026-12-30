@@ -1,11 +1,21 @@
 import { Array, Result, Schema } from "effect";
 import type { EngineTimings } from "../timings.ts";
+import type { KeptFile } from "./kept-files.ts";
+import { isKeptFiles } from "./kept-files.ts";
+
+export type LawClaims = {
+  readonly file: string;
+  readonly id: string;
+  readonly owns: ReadonlyArray<string>;
+};
 
 export type PackageCheck = {
   readonly root: string;
   readonly directory: string;
   readonly args: ReadonlyArray<string>;
   readonly oracleFiles: ReadonlyArray<string>;
+  readonly laws: ReadonlyArray<LawClaims>;
+  readonly kept: ReadonlyArray<KeptFile>;
   readonly isExhaustive: boolean;
   readonly isSubset: boolean;
   readonly allowsSqlite: boolean;
@@ -17,11 +27,22 @@ export type EndedCheck = {
   readonly stdout: string;
   readonly stderr: string;
   readonly inputs?: ReadonlyArray<string>;
+  readonly fileReads?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly timings?: EngineTimings;
 };
 
 const isTextList = (value: unknown): value is ReadonlyArray<string> =>
   Array.isArray(value) && Array.every(value, (item) => typeof item === "string");
+
+const isLawClaims = (value: unknown): value is LawClaims =>
+  typeof value === "object" &&
+  value !== null &&
+  "file" in value &&
+  typeof value.file === "string" &&
+  "id" in value &&
+  typeof value.id === "string" &&
+  "owns" in value &&
+  isTextList(value.owns);
 
 const isPackageCheck = (value: unknown): value is PackageCheck =>
   typeof value === "object" &&
@@ -34,6 +55,11 @@ const isPackageCheck = (value: unknown): value is PackageCheck =>
   isTextList(value.args) &&
   "oracleFiles" in value &&
   isTextList(value.oracleFiles) &&
+  "laws" in value &&
+  Array.isArray(value.laws) &&
+  Array.every(value.laws, isLawClaims) &&
+  "kept" in value &&
+  isKeptFiles(value.kept) &&
   "isExhaustive" in value &&
   typeof value.isExhaustive === "boolean" &&
   "isSubset" in value &&
