@@ -4,6 +4,7 @@ export {
   INIT_TEMPLATE_PLACEHOLDERS,
   glossaryPath,
   needsGlossaryDoc,
+  workspaceWaiver,
   type CheckContextOptions,
   type ContextFinding,
   type ContextReport,

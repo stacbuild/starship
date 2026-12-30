@@ -866,7 +866,9 @@ discovered workspace as kind `tooling`, with the seven pyramid packs listed one 
 `sunsets`, `papercuts`, and `context`), `AGENTS.md`, `CLAUDE.md` (the line `@AGENTS.md`),
 `CONTEXT-MAP.md`, and `GLOSSARY.md`. It skips files that exist, and `--force` overwrites them. It
 also writes a starter `GLOSSARY.md` into each `domain` and stateful `vendor` package that has none, and
-never overwrites one.
+never overwrites one. It writes none into a package whose missing `GLOSSARY.md` an active sunset waives
+under [`starship/context`](config.md#sunsets-papercuts-and-context). `init` does not run the `command` triggers of
+the sunsets ledger.
 
 Then it copies each Starship skill, nested files included, into `.agents/skills/<name>`, and links
 `.claude/skills/<name>` to the copy:

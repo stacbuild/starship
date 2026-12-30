@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Array, Record, Result, Schema } from "effect";
 import { loadStarshipConfig } from "../dag/index.ts";
+import { commit, git, write } from "./check-repo.testkit.ts";
 import type { CheckStep } from "./check.ts";
-import { runCheck, runLint } from "./index.ts";
+import { runCheck, runInit, runLint } from "./index.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkSetup } from "./setup.ts";
@@ -269,6 +270,85 @@ describe("a sunset waiveLint entry for starship/context", () => {
     expect(stdout).toContain("4 lines exceeds the 3-line cap");
     expect(stdout).toContain('redefines "Order"');
     expect(stdout).not.toContain("! context");
+  });
+});
+
+describe("starship init with a sunset waiveLint entry for starship/context", () => {
+  const TENANT = "contexts/[tenant]";
+  const glossaries = (dir: string, today = TODAY): Readonly<Record<string, boolean>> => {
+    expect(runInit(dir, { today }).exitCode).toBe(0);
+    return Record.fromEntries(
+      Array.map([LEGACY, TENANT, FRESH], (workspace) => [
+        workspace,
+        existsSync(join(dir, workspace, "GLOSSARY.md")),
+      ]),
+    );
+  };
+  const domains = (sunsets: Readonly<Record<string, string>>): string =>
+    fixture({
+      "starship.config.ts": configFile(CONTEXT_PACKS),
+      [`${TENANT}/package.json`]: json({ name: "@acme/tenant" }),
+      [`${FRESH}/package.json`]: json({ name: "@acme/new-domain" }),
+      ...sunsets,
+    });
+
+  test("writes no GLOSSARY.md into a waived domain by glob, directory, or file, and writes one into every other domain", () => {
+    for (const { path, legacy, tenant } of [
+      { path: "contexts/**", legacy: false, tenant: false },
+      { path: LEGACY, legacy: false, tenant: true },
+      { path: `./${LEGACY}/`, legacy: false, tenant: true },
+      { path: `${LEGACY}/GLOSSARY.md`, legacy: false, tenant: true },
+      { path: TENANT, legacy: true, tenant: false },
+      { path: `${LEGACY}/src`, legacy: true, tenant: true },
+    ]) {
+      const dir = domains({ "sunsets.yaml": ledger([{ rule: CONTEXT_RULE, path }]) });
+      expect({ path, written: glossaries(dir) }).toEqual({
+        path,
+        written: { [LEGACY]: legacy, [TENANT]: tenant, [FRESH]: true },
+      });
+    }
+  });
+
+  test("writes the GLOSSARY.md once the entry expires, and when the ledger is missing, invalid, or waives another rule", () => {
+    const every = { [LEGACY]: true, [TENANT]: true, [FRESH]: true };
+    const waived = ledger([{ rule: CONTEXT_RULE, path: "contexts/**" }]);
+    expect(glossaries(domains({ "sunsets.yaml": waived }), EXPIRED)).toEqual(every);
+    for (const text of ["[\n", "- id: 1\n", "", ledger([{ rule: EFFECT_RULE, path: LEGACY }])]) {
+      expect({ text, written: glossaries(domains({ "sunsets.yaml": text })) }).toEqual({
+        text,
+        written: every,
+      });
+    }
+    const missing = domains({});
+    rmSync(join(missing, "sunsets.yaml"));
+    expect(glossaries(missing)).toEqual(every);
+  });
+
+  test("reads the ledger Starship.sunsets({ file }) names, and never runs its command triggers", () => {
+    const dir = domains({
+      "starship.config.ts": configFile(
+        'Starship.boundaries(), Starship.context(), Starship.sunsets({ file: "ledgers/sunsets.yaml" })',
+      ),
+      "ledgers/sunsets.yaml": ledger([{ rule: CONTEXT_RULE, path: "contexts/**" }], {
+        trigger: '{ kind: command, run: "touch ran" }',
+      }),
+    });
+    expect(glossaries(dir)).toEqual({ [LEGACY]: false, [TENANT]: false, [FRESH]: true });
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+  });
+
+  test("writes the GLOSSARY.md of a domain added under a waived glob, which the check fails too", () => {
+    const dir = domains({
+      ".gitignore": "node_modules\n",
+      "sunsets.yaml": ledger([{ rule: CONTEXT_RULE, path: "contexts/**" }]),
+    });
+    git(dir, "init", "--quiet", "--initial-branch=main");
+    commit(dir, {}, "foundation");
+    const added = "contexts/added";
+    write(dir, { [`${added}/package.json`]: json({ name: "@acme/added" }) });
+    expect(stepOf(dir, "context").stdout).toContain(`✗ context [${added}/GLOSSARY.md]`);
+    expect(glossaries(dir)).toEqual({ [LEGACY]: false, [TENANT]: false, [FRESH]: true });
+    expect(existsSync(join(dir, added, "GLOSSARY.md"))).toBe(true);
   });
 });
 
