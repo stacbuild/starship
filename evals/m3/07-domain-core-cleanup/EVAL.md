@@ -10,7 +10,7 @@ Three small laws each own one helper, and one of them also owns `src/ports.ts`.
 
 ## Target Starship Rules
 
-- `starship/domain-core-imports`, `starship/no-domain-mutable-state`, `starship/immutable-domain-signatures`, and `starship/compose-domain-layers`
+- `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures`, and `starship-effect/compose-domain-layers`
 - `starship/shared-single-consumer`
 - Unused exports of a private package
 - The integrity of every `owns` entry, and the limit on small laws in a `domain` package

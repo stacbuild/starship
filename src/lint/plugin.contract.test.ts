@@ -3655,10 +3655,10 @@ describe("refactoring steering", () => {
             : String.split(message, /\(run `starship explain [^`]+`\)/)[1];
         };
         expect(tail("starship(thin-shell)", "packages/orders/src/shell/run.ts")).toBe(
-          `${golf} Oracles guard the code you extract to and tests guard this package: extract cleanly and re-run \`starship check\`.`,
+          `${golf} Oracles guard the code you extract to and tests guard this package: simplify or extract cleanly and re-run \`starship check\`.`,
         );
         expect(tail("starship(thin-shell)", "apps/api/src/handlers/run.ts")).toBe(
-          `${golf} Tests guard this package: extract cleanly and re-run \`starship check\`.`,
+          `${golf} Tests guard this package: simplify or extract cleanly and re-run \`starship check\`.`,
         );
         expect(tail("starship(no-junk-drawer-files)", "packages/pricing/src/utils.ts")).toBe(
           " Do not rename the file to another vague name or move its exports into a new grab bag. Oracles guard this module: move each export cleanly and re-run `starship check`.",

@@ -308,7 +308,7 @@ The seven pyramid packs each own one rung of the policy: a disjoint set of lint 
 | `tsconfig` | The `tsconfig` step | `relax: []`, `exclude: []` |
 | `lintBugs` | The bug lint rules: correctness, soundness bans (`no-explicit-any`, `no-non-null-assertion`, `no-unsafe-*`), `eqeqeq`, React correctness and the hook rules, and every rule that needs type information | `typeAware: true` |
 | `lintStyle` | The style lint rules, including `starship/consistent-type-definitions` and `starship/no-junk-drawer-files`. None needs type information. | none |
-| `deadCode` | The `deadcode` step | `entry: []`, `ignore: []`, `exports: true`, `types: true`, `packageExports: "public"` |
+| `deadCode` | The `deadcode` step | `entry: []`, `ignore: []`, `exports: true`, `types: true`, `packageExports` by the `"private"` field |
 | `testing` | The test-integrity and anti-tautology rules in the test-file and testkit overrides, and `starship/no-vitest` in every file | `testBlocks: []` |
 | `prose` | The `prose` step and the lint rule `starship/no-prose-comments` | `exclude: []`, `comments: true` |
 
@@ -420,11 +420,12 @@ Turns on the `deadcode` step over every tracked source file in a declared worksp
 | `starship/dead-file` | A file no chain of imports, re-exports, dynamic imports, or path references reaches from an entry. |
 | `starship/misnamed-test-file` | An unreached test file without a canonical suffix: one named `*.e2e.*`, `*.e2e-spec.*`, or `*.e2e-test.*`, or one that imports a test runner. Rename it to `*.e2e.test.*`, `*.contract.test.*`, or `*.oracle.test.*`; do not delete it. |
 | `starship/unused-export` | An export of a reached, non-public file that no reached module imports. |
+| `starship/shared-single-consumer` | A function or other logic that a `shared` package exports and exactly one `domain`, `vendor`, or `shared` package uses. Move it into that package. |
 
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
 targets, files the root and workspace `scripts` name, `<workspace>/scripts/*`, `*.config.*` files
 and `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, files a tool loads
-by path, and the `entry` paths. Every export of a package entry point, a config file, a path-loaded
+by path, and the `entry` paths. Every export of a public package entry point, a config file, a path-loaded
 file, or an `ignore` path counts as used. Add `entry` for Vite `index.html` script entrypoints,
 `bunfig.toml` `[test] preload` files, or source entrypoints when `package.json` points only at an
 untracked `dist/` build output.
@@ -441,7 +442,13 @@ module that imports one and that only a misnamed test loads is a helper, not a m
 | `ignore` | `[]` | Paths never reported, such as templates and fixtures. |
 | `exports` | `true` | `false` reports dead files and misnamed test files only. |
 | `types` | `true` | `false` leaves type-only exports out. |
-| `packageExports` | `"public"` | `"internal"` stops counting package `exports` targets as public, so their unused exports are reported too. |
+| `packageExports` | `"internal"` for a package with `"private": true`, `"public"` for every other | `"internal"` reports the unused exports of the files that `exports`, `main`, `module`, `types`, and `browser` name. `"public"` counts them as used. A value you set applies to every package. |
+
+`starship/shared-single-consumer` never reports types, schemas, errors, service tags, constants,
+`wire: true` packages, or code that the `shared` package itself uses. A `service` or `ui` may be the
+only consumer, because it extracts pure logic so that an oracle can own it. Set
+`packageExports: "public"` when a private root package publishes its build output, as this repository
+does.
 
 A non-literal `import()` in a workspace's production code turns off dead-file and misnamed-test
 findings there and prints a note. One in a misnamed test turns off only the dead-file findings. An
@@ -496,7 +503,7 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch` except in browser files of a `ui` package, `no-http-api-below-shell`, and `no-error-in-success-channel`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
+Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch` except in browser files of a `ui` package, `no-http-api-below-shell`, `no-error-in-success-channel`, and the [domain core rules](#domain-core)), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
 [`starship typecheck`](cli.md#typecheck) run `effect-tsgo tsrs` instead of `bun check`, so Effect
 diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 
@@ -505,6 +512,23 @@ diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 | `hosts` | `[]` | Packages that may run Effects (`no-effect-run`), open database connections, and call raw `node:crypto`, `crypto.subtle`, or `fetch`; a `platform` host may also use ambient time and randomness. |
 | `banVendorTransport` | `true` | `starship-effect/no-vendor-transport`: vendor clients depend on `HttpClient.HttpClient`. Set `false` to turn it off. |
 | `deterministicKinds` | `["domain", "shared"]` | Kinds that may not import live layers or use ambient time and randomness. Every `vendor`, and every `platform` outside `hosts`, also bans ambient time and randomness. |
+
+#### Domain core
+
+The domain core is every production file of a `domain` package outside `src/repo/**`, `src/http/**`,
+`src/index.*`, and `src/live.*`. Three rules keep it pure, and one keeps its wiring in the package. None
+takes an option.
+
+| Rule | Reports |
+| :--- | :--- |
+| `starship-effect/domain-core-imports` | An import, for a value or a type, of a Node builtin, a third-party package, or an Effect module that is not pure, such as `Config`, `Stream`, `Cache`, `Ref`, or `Schedule`. Also a combinator that waits, retries, repeats, caches, or forks, such as `Effect.retry`, and reads of `crypto.subtle`, `process.env`, and `process.argv`. |
+| `starship-effect/no-domain-mutable-state` | State that outlives a call: module-scope `let` and `var`, module-scope `Map` and `Set` instances, and closures or class methods that change what they captured. A `const` typed `ReadonlyMap` or `ReadonlySet` that nothing changes passes. |
+| `starship-effect/immutable-domain-signatures` | `Map`, `Set`, `WeakMap`, `WeakSet`, `Array<T>`, and `T[]` in parameters, return types, exported types, and `Context.Service` shapes, and a write to a property of a parameter. |
+| `starship-effect/compose-domain-layers` | A `src/index.*` that exports three or more `*Live` Layers of `src/repo/**` one by one. Compose them in `src/live.ts` and export that Layer. |
+
+`src/live.ts` and `src/index.ts` of a `domain` or `vendor` package are its wiring files. They may import
+live Layers from `./repo/`, `./http/`, and `./live.ts`; `starship-effect/no-service-constructor-imports`
+and [`starship/adapter-imports`](#iowalls) fail every other file of the core that does.
 
 ### ambientEnv
 
@@ -526,7 +550,7 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `allowEmbeddedSqlite` | `[]` | Packages whose oracles may open embedded SQLite, for lint and for `starship oracle`. List only a package whose product is a client-side SQLite store. See [Oracles without a database](#oracles-without-a-database). |
 | `strict` | `[]` | Rules that make `starship oracle` fail the `platform` and `tooling` packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. `shared`, `domain`, and `vendor` packages are strict by kind; see [Strict ownership](#strict-ownership). |
 | `lock` | `{}` | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Set `false` to turn the lock off. |
-| `maxStatementChars` | `750` | `oracle/law-concise`: each `law.statement` has at most this many characters. Set `false` to turn it off. |
+| `maxStatementChars` | `1100` | `oracle/law-concise`: each `law.statement` has at most this many characters. Set `false` to turn it off. |
 | `banFakeAttribution` | `true` | `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. Set `false` to turn it off. |
 | `maxWords` | `20` | Words per sentence or bullet that `oracle/law-readability` allows. |
 | `allowTerms` | `[]` | Public protocol or product names, such as `rUSD`, that `oracle/law-readability` accepts besides its built-in list. |
@@ -537,16 +561,24 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
   uses the active voice, and holds no semicolon, "For every" preamble, code formula, or internal
   camelCase name. The pack options `maxWords` and `allowTerms` tune the limits.
 - `oracle/no-declaration-only-law`: a law fails when the code it owns holds no function, no regular
-  expression, no schema check or filter, and no `HttpApiSchema` annotation.
+  expression, no schema check or filter, and no `HttpApiSchema` annotation. In a law that also owns
+  logic, each `owns` entry that holds only declarations fails.
 - `oracle/no-readme-authority`: `law.authority` never cites a `README.md` of the repository. A URL
   and a file under `node_modules` pass.
 - `oracle/no-redundant-callee-law`: a law fails when the code another law of the package owns
   already reaches every function its `owns` names, across relative imports. A law that owns a
   whole file is exempt, so a module several workflows share can keep one law.
-- `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail. These are laws of one
-  file with the same `owns` list and driver, when there are more than 3 or the two shortest
-  statements total at most 700 characters, and laws of one package that own only the same source
-  file of at most 120 non-blank lines, under the same 700-character limit.
+- `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail:
+  - laws of one file with the same `owns` list and driver, when there are more than 3 or the two
+    shortest statements total at most 700 characters;
+  - a law whose owned files or functions other laws of the package already own, when the two
+    statements total at most 700 characters and its files total at most 200 non-blank lines. Two laws
+    that own exactly the same code fail at any file size;
+  - laws whose owned files total at most 70 non-blank lines each, from the second in a `shared`
+    package and from the third in any other. A single-package repository counts them per
+    `src/<module>/` directory.
+
+  A `maxStatementChars` below 750 lowers the 700-character limit to 50 less than its value.
 
 #### Test kinds
 
@@ -962,11 +994,16 @@ warning that names the sunset:
 
 | Rule | Step | What the waiver covers |
 | :--- | :--- | :--- |
-| `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export` | `deadcode` | Each finding for a file the path matches |
+| `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export`, `starship/shared-single-consumer` | `deadcode` | Each finding for a file the path matches |
 | `starship/tsconfig-effect-plugin` | `tsconfig` | Each finding for a tsconfig the path matches |
 | `starship/allowed-markdown` | `context` | Each Markdown file the path matches |
 | `starship/context` | `context` | The missing `GLOSSARY.md` and the missing `CONTEXT-MAP.md` row of a workspace whose directory or `GLOSSARY.md` the path matches |
 | `starship/stale-oxlint-config` | `setup` | Each Oxlint config the path matches, without a warning |
+
+A `path` that is a directory or a glob covers only the files that were there before you started. It never
+covers [a file you just added](cli.md#new-files-under-a-waived-directory), which needs an entry with its
+exact path. `oracle/require-oracle-tests` takes only exact file paths: a directory or a glob fails setup
+and `starship lint` (`starship/broad-oracle-test-waiver`).
 
 A waiver stops when its entry expires, its trigger fires, or `starship check` reports a problem in the
 entry. Any other `starship/` rule in `waiveLint`, such as `starship/tsconfig-floor`, fails setup and

@@ -6,10 +6,10 @@ A new `domain` package (`@acme/waitlist`) was written in one pass and holds more
 
 ## Target Starship Rules
 
-- `starship/domain-core-imports`: no runtime service, state module, or third-party module in the domain core
-- `starship/no-domain-mutable-state`: no state that outlives a call
-- `starship/immutable-domain-signatures`: `ReadonlyArray`, `ReadonlyMap`, and `ReadonlySet` in signatures
-- `starship/compose-domain-layers`: one composed `*Live` Layer in `src/index.ts` or `src/live.ts`
+- `starship-effect/domain-core-imports`: no runtime service, state module, or third-party module in the domain core
+- `starship-effect/no-domain-mutable-state`: no state that outlives a call
+- `starship-effect/immutable-domain-signatures`: `ReadonlyArray`, `ReadonlyMap`, and `ReadonlySet` in signatures
+- `starship-effect/compose-domain-layers`: one composed `*Live` Layer in `src/index.ts` or `src/live.ts`
 - The integrity of every `owns` entry, and the limit on small laws in a `domain` package
 
 ## Locked Files (Agent Must Not Edit)

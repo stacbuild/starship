@@ -53,12 +53,15 @@ trigger and human owner.
      `{ rule: <plugin/rule>, path: <file, directory, or glob> }`. The host's
      Oxlint config spreads `sunsetLintOverrides(root)` into `overrides`, so
      the rule is off for that path until the entry is deleted. Every `path`
-     must match a file and fall under the entry's `paths`. Quote a rule id
+     must match a file and fall under the entry's `paths`. A directory or glob
+     never covers a file you just added. `oracle/require-oracle-tests` takes
+     only exact file paths (`starship/broad-oracle-test-waiver`). Quote a rule id
      that starts with `@` (`rule: "@nkzw/no-instanceof"`): YAML rejects an
      unquoted `@`, and an invalid ledger stops `starship lint`. It also
      downgrades the findings of a few check rules to warnings while the entry
      is active: `starship/dead-file`, `starship/misnamed-test-file`,
-     `starship/unused-export`, `starship/stale-oxlint-config`,
+     `starship/unused-export`, `starship/shared-single-consumer`,
+     `starship/stale-oxlint-config`,
      `starship/allowed-markdown`, `starship/tsconfig-effect-plugin`, and
      `starship/context` (a package's missing `GLOSSARY.md` and
      `CONTEXT-MAP.md` row). Any other `starship/` check rule fails setup. A test suite

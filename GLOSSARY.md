@@ -38,8 +38,14 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **I/O wall:** the two-way rule pair on `domain`, `vendor`, and `shared`
   workspaces: Lock A keeps database and HTTP I/O inside `src/repo/` and
   `src/http/` (and out of `shared`), while Lock B requires every file there to
-  import real I/O and stay within branch caps. Only `src/index.ts` and the
+  import real I/O and stay within branch caps. Only the wiring files and the
   adapters import an adapter; the core imports ports.
+- **Wiring file:** `src/index.ts` or `src/live.ts` of a `domain` or `vendor`
+  package. `src/live.ts` composes the live Layers of the adapters, and
+  `src/index.ts` exports the result.
+- **Domain core:** the production files of a `domain` package outside its
+  adapters and wiring files. It is pure: no state that outlives a call, no
+  runtime service, and no mutable collection in a signature.
 - **Runtime target:** a runtime (`node`, `workerd`, `browser`, or `hermes`) that
   a `shared` or `ui` workspace declares in `targets`. Its code uses only the
   APIs every declared target has.
@@ -81,6 +87,8 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   it is not a dead file.
 - **Unused export:** an export of a reached, non-public module that no reached
   module imports.
+- **Single-consumer export:** logic that a `shared` package exports and one
+  `domain`, `vendor`, or `shared` package alone uses. It belongs in that package.
 - **Retired rule:** a lint rule Starship removed; `starship check` flags a
   config or sunset that still names it.
 
@@ -100,7 +108,8 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
   `limits`.
 - **Owns:** the `owns` entries of an oracle property: the files or
   `file#function` pairs whose mutants it must kill.
-- **Gap:** a mutant of owned code that every oracle file survives.
+- **Gap:** a mutant of owned code that every oracle file survives, or a free rider.
+- **Free rider:** an `owns` entry in which its law kills no mutant.
 - **Strict ownership:** a mode where a mutant in code no oracle owns also
   fails the run.
 - **Engine:** the compiled program with which Bun runs the gap check for
@@ -108,7 +117,8 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Refusal:** the end of a check that the engine cannot run, such as one that
   imports Vitest. It exits with 2 and prints a fix.
 - **Kept result:** the saved report of a package that passed, which
-  `starship oracle` uses again until something it depends on changes.
+  `starship oracle` uses again until something it depends on changes. When the
+  package changed, the results of its unchanged oracle files still count.
 - **Remote cache:** a server with Turborepo's Remote Cache API, where CI puts
   engines and kept results for every machine of the team.
 - **Copy:** one run of an oracle file with one mutant switched on, or with
@@ -123,5 +133,7 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Sunset:** a `sunsets.yaml` entry for planned temporary scaffolding with a
   retirement trigger and, for `state` and `command` triggers, an `expires`
   date.
+- **Broad waiver:** a sunset `waiveLint` whose path is a directory or a glob. It
+  never covers a file you just added.
 - **Papercut:** a `papercuts.yaml` entry for unplanned friction met during a
   task, kept for periodic triage.

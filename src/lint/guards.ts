@@ -54,7 +54,11 @@ const GUARD_NOTES: Readonly<
   >
 > = {
   "starship/file-size": { scope: "module", warning: NO_GOLFING, act: "split or extract cleanly" },
-  "starship/thin-shell": { scope: "package", warning: NO_GOLFING, act: "extract cleanly" },
+  "starship/thin-shell": {
+    scope: "package",
+    warning: NO_GOLFING,
+    act: "simplify or extract cleanly",
+  },
   "starship/no-pure-modules-in-shell": {
     scope: "package",
     warning: "Do not add an unused import or global to make the module look like a shell.",

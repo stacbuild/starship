@@ -259,7 +259,10 @@ tsconfig, the `starship-effect` skill, and the `starship-effect/*` lint rules:
 `no-effect-run` for `Effect.run*`, `ManagedRuntime.make`, and web handler
 builders outside services, ui packages, tooling, the effect pack's `hosts`, and tests;
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
-randomness; `no-schema-class`; `no-service-constructor-imports`;
+randomness; `domain-core-imports`, `no-domain-mutable-state`, and
+`immutable-domain-signatures` for a pure, stateless `domain` core;
+`compose-domain-layers` for one composed Layer per `domain` package;
+`no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
 `one-http-api-group`; `http-api-error-reporter-ignore`; and `no-vendor-transport`, which `banVendorTransport: false` turns off) wired into
 [`@stacbuild/starship/lint`](reference/exports.md#lint).
@@ -495,18 +498,18 @@ that cannot rename every file in one PR stages the rest with a sunset
      a statement in plain rules, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
      changes one. `oracle/law-concise` keeps each statement short enough to
-     review at a glance (750 characters, or `maxStatementChars`), and
+     review at a glance (1100 characters, or `maxStatementChars`), and
      `oracle/no-fake-attribution` rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
      cannot prove who approved a law. `oracle/no-readme-authority` rejects a
      `README.md` of the repository there, and
-     `oracle/no-declaration-only-law` rejects a law over code that decides
-     nothing, such as an event constant. `oracle/law-readability`
+     `oracle/no-declaration-only-law` rejects a law, or an entry of its
+     `owns`, over code that decides nothing, such as an event constant. `oracle/law-readability`
      holds statements to short active sentences and bullets.
      `oracle/no-redundant-callee-law` rejects a law that owns only helpers
      another law's code already calls anywhere in the package, and
      `oracle/no-sibling-law-sprawl` rejects several short laws over one
-     harness or one small module.
+     harness, over code another law owns, or over a few tiny files.
    - **The law lock:** with `Starship.oracle()`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle

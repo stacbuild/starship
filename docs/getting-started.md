@@ -275,6 +275,15 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
 - **`starship check` reports `starship/unhonored-waiver`.** A sunset `waiveLint` names a `starship/`
   rule that no waiver can switch off, such as `starship/tsconfig-floor`. The finding lists the check
   rules `waiveLint` covers. Correct the rule ID, or delete the entry and fix the finding.
+- **`starship check` reports `starship/broad-oracle-test-waiver`.** A sunset `waiveLint` for
+  `oracle/require-oracle-tests` names a directory or a glob. List each test file that still waits by
+  its exact path.
+- **A new file fails a rule that its directory waives.** A `waiveLint` for a directory or a glob
+  never covers [a file you just added](reference/cli.md#new-files-under-a-waived-directory). Fix the
+  finding in the new file.
+- **`starship check` reports `starship/unused-export` in the entry file of a private package.** No
+  other package imports the export, so delete it. When the package is published, set
+  `Starship.deadCode({ packageExports: "public" })`.
 - **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
   to `Starship.deadCode({ entry })`.
 

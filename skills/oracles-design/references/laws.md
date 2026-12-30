@@ -31,7 +31,7 @@ the prose lives in the oracle's own strings and names, never in a comment:
     never about who has not decided yet.
   - Four rules check this in every repository with `Starship.oracle()`:
     `oracle/law-readability` checks the plain rules, `oracle/law-concise` caps
-    each `statement` at 750 characters (or `maxStatementChars`),
+    each `statement` at 1100 characters (or `maxStatementChars`),
     `oracle/no-fake-attribution` rejects a person's approval stamp in
     `authority`, such as `Decision by <name> (GitHub <login>)`, and
     `oracle/no-readme-authority` rejects a `README.md` there. Where the

@@ -1776,7 +1776,7 @@ Fixes:
 Example:
 
 ```text
-finding: This law.statement has 1240 characters, over the 750-character limit.
+finding: This law.statement has 1590 characters, over the 1100-character limit.
 fixed:   statement: A refund returns the paid amount once. It never exceeds that amount.
 ```
 

@@ -51,11 +51,48 @@ export class Ledger extends Context.Service<
 In a `domain` or `vendor` package, a service that `src/repo/` or `src/http/`
 implements is always an abstract port: declare it in the core, export the live
 Layer from the adapter (`export const ledgerLive = Layer.effect(Ledger, make)`),
-and re-export that Layer from `src/index.ts`. `starship/adapter-imports` fails
-core code that imports the adapter. Oracles provide an in-memory Layer.
+and re-export that Layer from `src/index.ts`. With more than one adapter, compose
+the Layers in `src/live.ts` and re-export the composed one:
+
+```ts
+// packages/billing/src/live.ts
+import { Layer } from "effect";
+import { invoicesLive } from "./repo/invoices.ts";
+import { ledgerLive } from "./repo/ledger.ts";
+
+export const BillingLive = Layer.mergeAll(ledgerLive, invoicesLive);
+```
+
+Only `src/index.ts`, `src/live.ts`, and the adapters import an adapter or a live
+Layer: `starship/adapter-imports` and
+`starship-effect/no-service-constructor-imports` fail core code that does, also
+through `./live.ts`. Oracles provide an in-memory Layer.
 
 `starship-effect/prefer-inferred-service` flags a class that writes its shape
 as a type argument and also builds `static layer`.
+
+## Domain core: pure and stateless
+
+The core of a `domain` package is every production file outside `src/repo/`,
+`src/http/`, `src/index.ts`, and `src/live.ts`. Four rules hold it:
+
+- `starship-effect/domain-core-imports`: import only relative files, workspace
+  packages, the pure modules of `effect`, `SecureRandom`, `Hex`, and
+  `Base64Url`. Leave `Config`, `Stream`, `Cache`, `Ref`, `Schedule`, Node
+  builtins, and third-party packages, types included, to the `service` or
+  `platform` package that runs the program. The same holds for `Effect.retry`,
+  `Effect.sleep`, `Effect.timeout`, and `Effect.cached`: return the Effect, and
+  let the caller retry it.
+- `starship-effect/no-domain-mutable-state`: keep no state between calls. Type a
+  static table as `const HOSTS: ReadonlySet<string> = new Set([...])`, and put
+  real state behind a port.
+- `starship-effect/immutable-domain-signatures`: write `ReadonlyArray`,
+  `ReadonlyMap`, and `ReadonlySet` in signatures and port shapes, and return a
+  new value instead of writing to an argument.
+- `starship-effect/compose-domain-layers`: export at most two raw repository
+  Layers from `src/index.ts`. From the third on, compose them in `src/live.ts`.
+
+Move code to a package that exists. Do not create one to satisfy these rules.
 
 ## Effect 4 standard library
 
@@ -244,6 +281,10 @@ exists, its fixes ranked `[safe]`, `[care]`, and `[person]`, and an example:
 - `starship-effect/no-raw-crypto`
 - `starship-effect/no-http-api-below-shell`
 - `starship-effect/no-service-constructor-imports`
+- `starship-effect/domain-core-imports`
+- `starship-effect/no-domain-mutable-state`
+- `starship-effect/immutable-domain-signatures`
+- `starship-effect/compose-domain-layers`
 - `starship-effect/no-vendor-transport`
 - `starship-effect/prefer-effect-match`
 - `starship-effect/no-manual-effect-error-tag`

@@ -52,7 +52,7 @@ enabled step in order:
 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | Every tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace resolves and meets the strict floor |
 | `context` | `Starship.context()` | Context-plane files, line caps (with a warning from 90% of the package `GLOSSARY.md` cap), links, template placeholders, Markdown files outside the [allowed paths](config.md#allowed-markdown-files), and package glossaries that redefine a root term |
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
-| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, test files without a canonical test suffix, and exports no reached module imports |
+| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, test files without a canonical test suffix, exports no reached module imports, and `shared` exports that a single package uses |
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle()` without `lock: false` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
@@ -64,7 +64,8 @@ enabled step in order:
 `tsconfig`, `context`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
 git repository, a walk of the tree). The `context` step does not run the prose rules:
 `--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
-`waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, or `starship/unused-export`
+`waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export`, or
+`starship/shared-single-consumer`
 for a path downgrades that `deadcode` finding to a `!` warning. One that names
 `starship/tsconfig-effect-plugin` does the same for that `tsconfig` finding, and one that names
 `starship/allowed-markdown` or `starship/context` for that `context` finding: see
@@ -570,6 +571,17 @@ A mutant is also killed, by `bounded work`, when it makes more than 100 times th
 busiest unmutated test, or when its tests together make more than 10 times the calls they make
 without it. Both limits are at least 100,000 calls.
 
+### Entries that a law does not earn
+
+A law must kill a mutant in each source file that its `owns` names. An entry where it kills none is a gap,
+also when other laws kill every mutant there:
+
+```text
+free-rider owns: law "refund-rules" in src/refund.oracle.test.ts claims src/ledger.ts but reaches 0 mutants in it. Remove src/ledger.ts from its owns, or add a history whose observations depend on it
+```
+
+`--json` lists such an entry in `gaps` with the outcome `free-rider`.
+
 ### Mistakes in schemas
 
 In a schema of `effect`, a mutant is a schema that is slightly wrong. `@tanstack/oracles` alone
@@ -669,6 +681,12 @@ Any change to one of these makes the package run again:
   `patchedDependencies`), Bun, or Starship (including Starship's own engine dependencies);
 - an option that can change a verdict, such as `--seed` or `allowEmbeddedSqlite`, or a variable an oracle sees, except those
   that describe the machine, such as `PATH`, `HOME`, `LANG`, and `CI`.
+
+A package that runs again still uses the results of its unchanged oracle files, and runs only the others.
+The result of an oracle file depends on the sources it owns, everything that these and the file itself
+import, and the files that it reads. Totals and gaps equal those of a run without the cache, and the
+verdict ends with the number of files it took over, such as `2 oracle file(s) unchanged since an earlier
+run`.
 
 When a package misses the cache, `starship oracle` prints a one-line reason on stderr (such as
 `cache miss for @acme/cards: sources changed`, `dependencies changed`, `config changed`,
@@ -788,7 +806,7 @@ under `(no longer in an oracle file)`. When a law is pending, the output ends wi
 directive.
 
 ```text
-      refund-rules  [CHANGED]  114/750 chars (+23)
+      refund-rules  [CHANGED]  114/1100 chars (+23)
       rules: 1 new, 1 moved, 1 edited, 2 same
        1         A refund fails when:
        2         • the order has no payment yet.

@@ -186,6 +186,12 @@ afterEach(() => {
   }
 });
 
+const manifest = (fields: Readonly<Record<string, unknown>>): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(fields));
+
+const repositoryLayer = (name: string): string =>
+  `import { Pool } from "pg";\nexport const ${name} = Pool;\n`;
+
 describe("starship lint with @stacbuild/starship/effect", () => {
   test("no-effect-run spares apps, tests, and the effect pack's hosts, and no-vendor-transport follows banVendorTransport", () => {
     const strict = lintJson(
@@ -278,6 +284,53 @@ describe("starship lint with @stacbuild/starship/effect", () => {
     expect(codes.has("starship-effect(prefer-effect-match)")).toBe(true);
     expect(codes.has("starship-effect(no-effect-run)")).toBe(true);
     expect(codes.has("starship-effect(no-ambient-time-or-random)")).toBe(true);
+  });
+
+  test("with ioWalls, src/live.ts composes repository Layers for src/index.ts, and core code that imports it fails both wiring rules", () => {
+    const diagnostics = lintJson(
+      scratchProject({
+        "oxlint.config.ts": oxlintConfig({
+          workspaces: { packages: { "@example/orders": { kind: "domain" } } },
+          packs: [{ pack: "core" }, { pack: "ioWalls" }, { pack: "effect" }],
+        }),
+        "tsconfig.json": TSCONFIG,
+        "sunsets.yaml": "[]\n",
+        "package.json": manifest({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "packages/orders/package.json": manifest({ name: "@example/orders" }),
+        "packages/orders/src/repo/orders.ts": repositoryLayer("OrdersRepoLive"),
+        "packages/orders/src/repo/refunds.ts": repositoryLayer("RefundsRepoLive"),
+        "packages/orders/src/repo/receipts.ts": repositoryLayer("ReceiptsRepoLive"),
+        "packages/orders/src/live.ts": Array.join(
+          [
+            'import { Layer } from "effect";',
+            'import { OrdersRepoLive } from "./repo/orders.ts";',
+            'import { ReceiptsRepoLive } from "./repo/receipts.ts";',
+            'import { RefundsRepoLive } from "./repo/refunds.ts";',
+            "export const OrdersLive = Layer.mergeAll(OrdersRepoLive, ReceiptsRepoLive, RefundsRepoLive);",
+            "",
+          ],
+          "\n",
+        ),
+        "packages/orders/src/index.ts": 'export { OrdersLive } from "./live.ts";\n',
+        "packages/orders/src/checkout.ts":
+          'import { OrdersLive } from "./live.ts";\nexport const checkout = OrdersLive;\n',
+      }),
+    );
+    const wiring = new Set([
+      "starship(adapter-imports)",
+      "starship-effect(no-service-constructor-imports)",
+      "starship-effect(domain-core-imports)",
+      "starship-effect(compose-domain-layers)",
+    ]);
+    const found = Array.flatMap(diagnostics, ({ code, filename }) =>
+      wiring.has(code) ? [`${filename} ${code}`] : [],
+    );
+    expect(new Set(found)).toEqual(
+      new Set([
+        "packages/orders/src/checkout.ts starship(adapter-imports)",
+        "packages/orders/src/checkout.ts starship-effect(no-service-constructor-imports)",
+      ]),
+    );
   });
 
   test("refuses every Effect.run*With executor in a domain package", () => {

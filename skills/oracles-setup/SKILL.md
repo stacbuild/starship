@@ -221,13 +221,13 @@ one off, and only the developer decides that.
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
-| `oracle/law-concise` | oracle files | a `law.statement` longer than 750 characters, or than `maxStatementChars` |
+| `oracle/law-concise` | oracle files | a `law.statement` longer than 1100 characters, or than `maxStatementChars` |
 | `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 | `oracle/no-readme-authority` | oracle files | a `law.authority` that points at a `README.md` of the repository; a URL and a path under `node_modules` pass |
 | `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
-| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation |
+| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic |
 | `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |
-| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same file of at most 120 non-blank lines, under the same 700-character limit |
+| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 700 characters; and laws whose owned files total at most 70 non-blank lines each, from the second in a `shared` package and the third elsewhere |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
@@ -281,7 +281,8 @@ behavior becomes laws in an oracle file (`oracles-design`), after the logic
 leaves a `service` or `ui` workspace; a fixture module
 becomes a testkit. A suite that cannot move in one PR stays where it is under
 a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
-and the paths still waiting, with a trigger and an owner (the `sunsets`
+and the exact path of each file still waiting, never a directory or a glob
+(`starship/broad-oracle-test-waiver`), with a trigger and an owner (the `sunsets`
 skill). Ask the developer before adding that entry, and shrink its paths as
 files move.
 

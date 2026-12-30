@@ -80,13 +80,13 @@ what each file is:
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/deadcode` | `checkDeadCode`, the `deadcode` check step: it scans every tracked source file with `oxc-parser` (`scanModule`), resolves its imports, collects the entries (package exports, bins, scripts, configs, tests, and files a tool loads by path), and reports `starship/dead-file`, `starship/misnamed-test-file`, and `starship/unused-export` through `findDeadCode`. `repoResolver` returns the resolver it uses, which the `e2e` step shares. |
+| `@stacbuild/starship/deadcode` | `checkDeadCode`, the `deadcode` check step: it scans every tracked source file with `oxc-parser` (`scanModule`), resolves its imports, collects the entries (package exports, bins, scripts, configs, tests, and files a tool loads by path), and reports `starship/dead-file`, `starship/misnamed-test-file`, and `starship/unused-export` through `findDeadCode`, and `starship/shared-single-consumer` through `findSharedSingleConsumers`. `repoResolver` returns the resolver it uses, which the `e2e` step shares. |
 
 ## effect
 
 | Export | Purpose |
 | :--- | :--- |
-| `@stacbuild/starship/effect` | `createEffectJsPlugin`, `EFFECT_RULES`, and `EFFECT_RULE_META`. `starship lint` loads the plugin automatically when `Starship.effect()` is in `packs`. |
+| `@stacbuild/starship/effect` | `createEffectJsPlugin`, `EFFECT_RULES`, and `EFFECT_RULE_META`, with the [domain core rules](config.md#domain-core) `starship-effect/domain-core-imports`, `no-domain-mutable-state`, `immutable-domain-signatures`, and `compose-domain-layers`. `starship lint` loads the plugin automatically when `Starship.effect()` is in `packs`. |
 | `@stacbuild/starship/effect/plugin` | The Effect Oxlint JS plugin module that `createEffectJsPlugin` points at. |
 | `@stacbuild/starship/effect/tsconfig.json` | The strict Effect-native tsconfig for `service`, `domain`, `vendor`, `platform`, and `shared` packages. It extends `tsconfig.base.json` and adds nothing. |
 | `@stacbuild/starship/effect/tsconfig.base.json` | Extends `tsconfig.hybrid.json` and adds the 10 plain-JS-outside-Effect rules (`asyncFunction`, `newPromise`, `nodeBuiltinImport`, `processEnv`, `cryptoRandomUUID`, `globalConsole`, `globalDate`, `globalFetch`, `globalRandom`, `globalTimers`) as errors (149 rules total). In test and testkit files, `asyncFunction` and `strictEffectProvide` are off. |
