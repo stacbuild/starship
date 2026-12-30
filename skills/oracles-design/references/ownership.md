@@ -78,8 +78,8 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
   `Schema.TaggedStruct` or `Schema.Struct`.
 - Group cohesive promises into one law (lint `oracle/no-sibling-law-sprawl`).
   Laws in one file that share an `owns` list and a driver must stay at 3 or
-  fewer, and two of them whose statements total at most 700 characters are
-  one law. The same 700-character limit applies to a law whose owned code
+  fewer, and two of them whose statements total at most 1050 characters are
+  one law. The same 1050-character limit applies to a law whose owned code
   other laws of the package already own, when its files total at most 200
   non-blank lines. Laws whose owned files total at most 70 non-blank lines each must
   stay at 1 in a `shared` package and at 2 in any other.

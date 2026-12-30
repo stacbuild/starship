@@ -580,15 +580,18 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
   whole file is exempt, so a module several workflows share can keep one law.
 - `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail:
   - laws of one file with the same `owns` list and driver, when there are more than 3 or the two
-    shortest statements total at most 700 characters;
+    shortest statements total at most 1050 characters;
   - a law whose owned files or functions other laws of the package already own, when the two
-    statements total at most 700 characters and its files total at most 200 non-blank lines. Two laws
+    statements total at most 1050 characters and its files total at most 200 non-blank lines. Two laws
     that own exactly the same code fail at any file size;
+  - two laws that own code of one same file only, even different functions of it, when the file has
+    at most 200 non-blank lines and the two statements total at most 1050 characters;
   - laws whose owned files total at most 70 non-blank lines each, from the second in a `shared`
     package and from the third in any other. A single-package repository counts them per
     `src/<module>/` directory.
 
-  A `maxStatementChars` below 750 lowers the 700-character limit to 50 less than its value.
+  The 1050-character limit is 50 less than `maxStatementChars` (1100 by default) and moves with it.
+  With `maxStatementChars: false` it stays 1050.
 
 #### Test kinds
 
