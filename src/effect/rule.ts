@@ -92,7 +92,7 @@ export function memberAccess(
   return obj === undefined || prop === undefined ? undefined : { obj, prop };
 }
 
-export function isAstNodeArray(
+function isAstNodeArray(
   value: AstNode | ReadonlyArray<AstNode> | null | undefined,
 ): value is ReadonlyArray<AstNode> {
   return Array.isArray(value);

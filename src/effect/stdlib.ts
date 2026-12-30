@@ -1,8 +1,7 @@
 import { Array, String } from "effect";
 import { globalReads } from "./crypto.ts";
 import { effectMessage } from "./meta.ts";
-import type { AstNode, RuleDefinition } from "./rule.ts";
-import { isAstNodeArray, propertyName } from "./rule.ts";
+import type { RuleDefinition } from "./rule.ts";
 import {
   describeWorkspace,
   isUiServerFile,
@@ -95,45 +94,25 @@ export const preferEffectStdlib: RuleDefinition = {
   },
 };
 
-function importsEffect(program: AstNode): boolean {
-  const { body } = program;
-  return (
-    isAstNodeArray(body) &&
-    Array.some(body, (statement) => {
-      const source =
-        statement.type === "ImportDeclaration" && statement.importKind !== "type"
-          ? propertyName(statement.source)
-          : undefined;
-      const specifiers = statement.specifiers ?? [];
-      return (
-        (source === "effect" || (source !== undefined && String.startsWith("effect/")(source))) &&
-        (specifiers.length === 0 ||
-          Array.some(specifiers, (specifier) => specifier?.importKind !== "type"))
-      );
-    })
-  );
-}
-
 export const noRawFetch: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call it while they import nothing from effect.",
+        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call fetch; its server files (ui.serverPaths) may not.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const file = scopedProductionFile(context.options, context.filename);
-    if (file === undefined) {
+    if (
+      file === undefined ||
+      (file.workspace.kind === "ui" && !isUiServerFile(file, context.filename))
+    ) {
       return {};
     }
-    const browser = file.workspace.kind === "ui" && !isUiServerFile(file, context.filename);
     return {
       Program(program) {
-        if (browser && !importsEffect(program)) {
-          return;
-        }
         for (const read of globalReads(program, "fetch")) {
           context.report({
             node: read.node,

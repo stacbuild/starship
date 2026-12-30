@@ -496,7 +496,7 @@ Names the `platform` package that owns the one database connection and every sch
 
 ### effect
 
-Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch`, `no-http-api-below-shell`, and `no-error-in-success-channel`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
+Turns on the `starship-effect/*` rules (including Effect-first stdlib, `effect/crypto` enforcement, `HttpClient` over raw `fetch` except in browser files of a `ui` package, `no-http-api-below-shell`, and `no-error-in-success-channel`), disables `unicorn/prefer-top-level-await` (which false-positives on `Effect.catch`), automatically loads the Effect Oxlint plugin, and makes
 [`starship typecheck`](cli.md#typecheck) run `effect-tsgo tsrs` instead of `bun check`, so Effect
 diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 

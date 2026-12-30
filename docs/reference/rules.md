@@ -1522,7 +1522,7 @@ fixed:   const digest = yield* Digest.Digest; const hex = yield* digest.digestHe
 
 ### `starship-effect/no-raw-fetch`
 
-HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call it only while the file imports no value from effect, such as a service worker. Local bindings named fetch and methods such as worker.fetch(request) pass.
+HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call fetch, even when it imports effect; a server file (ui.serverPaths) may not. Local bindings named fetch and methods such as worker.fetch(request) pass.
 
 Fixes:
 

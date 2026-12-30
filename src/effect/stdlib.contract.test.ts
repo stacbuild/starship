@@ -249,21 +249,25 @@ describe("no-raw-fetch", () => {
     ).toEqual([]);
   });
 
-  test("covers ui server files always and ui browser files only when they import effect values", () => {
-    const effect = 'import { Effect } from "effect"; Effect.tryPromise(() => fetch(url));';
-    const http = 'import { HttpClient } from "effect/http"; fetch(url);';
-    const plain =
-      'self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));';
-    const typed = 'import type { Effect } from "effect"; fetch(url);';
-    for (const file of ["src/server/api.ts", "src/server/nested/x.ts", "src/routes/a/b/api.ts"]) {
-      expect(uiFetches(file, plain), file).toBe(1);
-      expect(uiFetches(file, effect), file).toBe(1);
-    }
-    for (const file of ["src/sw.ts", "src/server-data.ts", "src/routes/a/page.ts"]) {
-      expect(uiFetches(file, plain), file).toBe(0);
-      expect(uiFetches(file, typed), file).toBe(0);
-      expect(uiFetches(file, effect), file).toBe(1);
-      expect(uiFetches(file, http), file).toBe(1);
+  test("covers ui server files and passes ui browser files, with or without effect imports", () => {
+    const sources = [
+      'self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));',
+      'import { Schema, Effect } from "effect"; fetch(url);',
+      'import { Array } from "effect"; globalThis.fetch(url);',
+      'import { HttpClient } from "effect/http"; fetch(url);',
+      'import type { Effect } from "effect"; fetch(url);',
+    ];
+    for (const source of sources) {
+      for (const file of [
+        "src/server/load.ts",
+        "src/server/nested/x.ts",
+        "src/routes/a/b/api.ts",
+      ]) {
+        expect(uiFetches(file, source), `${file}: ${source}`).toBe(1);
+      }
+      for (const file of ["src/sw.ts", "src/server-data.ts", "src/routes/a/page.ts"]) {
+        expect(uiFetches(file, source), `${file}: ${source}`).toBe(0);
+      }
     }
   });
 

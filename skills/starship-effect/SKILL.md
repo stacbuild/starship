@@ -110,8 +110,9 @@ pack's `hosts`, tests, and testkits are exempt, and type-only imports pass:
 - `starship-effect/prefer-effect-stdlib` bans the third-party packages above
   and names the replacement in each finding.
 - `starship-effect/no-raw-fetch` bans the global `fetch`. A browser file of a
-  `ui` package may call it only while the file imports no value from `effect`;
-  files under `ui.serverPaths` never may. A parameter named `fetch` and a
+  `ui` package may call it, even when the file imports `effect`; files under
+  `ui.serverPaths` never may. Inside an Effect, the `globalFetchInEffect`
+  diagnostic still requires `HttpClient`. A parameter named `fetch` and a
   method such as `worker.fetch(request)` pass.
 - `starship-effect/no-raw-crypto` bans loading `node:crypto` and using
   `crypto.subtle`. Oracles keep both, so they check a service against an
