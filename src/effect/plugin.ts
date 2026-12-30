@@ -1,5 +1,9 @@
 import { Array, Option, String } from "effect";
+import { composeDomainLayers } from "./compose-domain-layers.ts";
 import { noRawCrypto } from "./crypto.ts";
+import { domainCoreImports } from "./domain-core-imports.ts";
+import { noDomainMutableState } from "./domain-mutable-state.ts";
+import { immutableDomainSignatures } from "./domain-signatures.ts";
 import { noErrorInSuccessChannel } from "./error-channel.ts";
 import { noHttpApiBelowShell } from "./http-api-boundary.ts";
 import type { EffectNames } from "./http-api-errors.ts";
@@ -14,15 +18,8 @@ import type { AmbientRead, EffectFixWay } from "./meta.ts";
 import { AMBIENT_WAYS, effectMessage, SCHEMA_ERROR_TAG_WAY } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, memberAccess, propertyName, TEST_FILE_PATTERN } from "./rule.ts";
-import {
-  DEFAULT_DETERMINISTIC_KINDS,
-  forbidsAmbient,
-  isTestOrTestkit,
-  SCOPE_OPTION_SCHEMA,
-  scopedWorkspace,
-  scopeOptions,
-  workspaceOf,
-} from "./scope.ts";
+import { forbidsAmbient, isTestOrTestkit, SCOPE_OPTION_SCHEMA, scopedWorkspace } from "./scope.ts";
+import { noServiceConstructorImports } from "./service-constructor-imports.ts";
 import { preferInferredService } from "./service.ts";
 import { noRawFetch, preferEffectStdlib } from "./stdlib.ts";
 
@@ -126,8 +123,6 @@ const AMBIENT_VERBS: Readonly<Record<AmbientRead, string>> = {
   "crypto-random": "read ambient randomness with",
   parse: "parse dates with",
 };
-
-const ORACLE_FILE_PATTERN = /\.oracle\.test\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
 const SCHEMA_CLASS_CONSTRUCTORS: ReadonlySet<string> = new Set(["Class", "TaggedClass"]);
 
@@ -371,100 +366,6 @@ const noManualTaggedConstruction: RuleDefinition = {
               "starship-effect/no-manual-tagged-construction",
             ),
           });
-        }
-      },
-    };
-  },
-};
-
-const noServiceConstructorImports: RuleDefinition = {
-  meta: {
-    type: "problem",
-    docs: {
-      description:
-        "Disallow instantiating Context.Service classes with `new`, and importing live service layers into the production files and *.oracle.test.* files of the deterministic kinds starship.config.ts names (default: domain and shared). Other tests and testkits may import live layers.",
-    },
-    schema: [SCOPE_OPTION_SCHEMA],
-  },
-  create(context) {
-    const scope = scopeOptions(context.options);
-    const workspace = scope === undefined ? undefined : workspaceOf(scope, context.filename);
-    const localServiceClasses = new Set<string>();
-    const deterministic =
-      scope !== undefined &&
-      workspace !== undefined &&
-      (ORACLE_FILE_PATTERN.test(context.filename) || !isTestOrTestkit(context.filename)) &&
-      (scope.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS).includes(workspace.kind);
-
-    return {
-      ClassDeclaration(node) {
-        const superClass = node.superClass;
-        let current = superClass ?? undefined;
-        while (current !== undefined && current.type === "CallExpression") {
-          if (
-            current.callee?.type === "MemberExpression" &&
-            current.callee.object?.type === "Identifier" &&
-            current.callee.object.name === "Context" &&
-            current.callee.property?.type === "Identifier" &&
-            (current.callee.property.name === "Service" || current.callee.property.name === "Tag")
-          ) {
-            if (node.id?.type === "Identifier" && node.id.name !== undefined) {
-              localServiceClasses.add(node.id.name);
-            }
-            return;
-          }
-          current = current.callee ?? undefined;
-        }
-      },
-      NewExpression(node) {
-        if (node.callee?.type === "Identifier" && node.callee.name !== undefined) {
-          if (localServiceClasses.has(node.callee.name)) {
-            context.report({
-              node,
-              message: effectMessage(
-                `Do not instantiate Context.Service \`${node.callee.name}\` with \`new\`.`,
-                "starship-effect/no-service-constructor-imports",
-              ),
-            });
-          }
-        }
-      },
-      ImportDeclaration(node) {
-        if (!deterministic) {
-          return;
-        }
-        const where = `${workspace.name} (${workspace.kind})`;
-        const sourceValue =
-          node.source?.type === "Literal" && typeof node.source.value === "string"
-            ? node.source.value
-            : undefined;
-        if (sourceValue !== undefined && /\.live(?:\.[cm]?[jt]s)?$/.test(sourceValue)) {
-          context.report({
-            node,
-            message: effectMessage(
-              `${where} must not import live service module "${sourceValue}".`,
-              "starship-effect/no-service-constructor-imports",
-            ),
-          });
-          return;
-        }
-        for (const specifier of node.specifiers ?? []) {
-          if (
-            specifier !== null &&
-            specifier.type === "ImportSpecifier" &&
-            specifier.imported?.type === "Identifier"
-          ) {
-            const importedName = specifier.imported.name ?? "";
-            if (/Live$/.test(importedName) && importedName.length > 4) {
-              context.report({
-                node: specifier,
-                message: effectMessage(
-                  `${where} must not import live service layer \`${importedName}\`.`,
-                  "starship-effect/no-service-constructor-imports",
-                ),
-              });
-            }
-          }
         }
       },
     };
@@ -874,6 +775,10 @@ export const effectPlugin: EffectLintPlugin = {
     "no-raw-fetch": noRawFetch,
     "prefer-effect-stdlib": preferEffectStdlib,
     "no-http-api-below-shell": noHttpApiBelowShell,
+    "domain-core-imports": domainCoreImports,
+    "no-domain-mutable-state": noDomainMutableState,
+    "immutable-domain-signatures": immutableDomainSignatures,
+    "compose-domain-layers": composeDomainLayers,
   },
 };
 

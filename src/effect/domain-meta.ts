@@ -1,0 +1,97 @@
+import type { EffectFixWay, EffectRuleMeta } from "./meta.ts";
+
+const NO_NEW_PACKAGE =
+  "Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.";
+
+export const DOMAIN_IMPORT_WAYS = {
+  move: {
+    safety: "care",
+    text: `Move the code that needs this to an existing \`platform\` or \`service\` package, and let the domain core reach it through a Context.Service port. ${NO_NEW_PACKAGE}`,
+  },
+  argument: {
+    safety: "care",
+    text: `Read the value in an existing \`platform\` or \`service\` package, and pass it to the domain core as an argument or a Context.Service port. ${NO_NEW_PACKAGE}`,
+  },
+  named: {
+    safety: "safe",
+    text: `Import each pure module by name, and move code that needs any other module to an existing \`platform\` or \`service\` package. ${NO_NEW_PACKAGE}`,
+  },
+} satisfies Readonly<Record<string, EffectFixWay>>;
+
+export const DOMAIN_STATE_WAYS = {
+  compute: {
+    safety: "care",
+    text: "Compute the value in one `const` expression, or keep a local accumulator inside the function that returns it.",
+  },
+  lookup: {
+    safety: "safe",
+    text: "Type a static table as `const NAMES: ReadonlySet<string> = new Set([...])` or `ReadonlyMap<K, V>`, and never change it.",
+  },
+  port: {
+    safety: "care",
+    text: `Pass the state in and return the next value, or put it behind a Context.Service port that an existing \`platform\` or \`service\` package implements. ${NO_NEW_PACKAGE}`,
+  },
+} satisfies Readonly<Record<string, EffectFixWay>>;
+
+export const DOMAIN_SIGNATURE_WAYS = {
+  readonly: {
+    safety: "safe",
+    text: "Write the read-only type in the signature, and keep mutable collections local to one function body.",
+  },
+  copy: {
+    safety: "care",
+    text: "Return a new value, such as `{ ...order, status }` or Array.map(items, update), instead of writing to the argument.",
+  },
+} satisfies Readonly<Record<string, EffectFixWay>>;
+
+export const DOMAIN_RULE_META = {
+  "starship-effect/domain-core-imports": {
+    id: "starship-effect/domain-core-imports",
+    why: "The domain core holds decisions that oracles replay, so everything it can reach has to be pure. The rule reads production files of domain packages outside src/repo/**, src/http/**, src/index.*, and src/live.*, and it lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv.",
+    ways: [
+      DOMAIN_IMPORT_WAYS.move,
+      DOMAIN_IMPORT_WAYS.argument,
+      DOMAIN_IMPORT_WAYS.named,
+      {
+        safety: "care",
+        text: "Declare the few fields the core reads as its own type or Schema instead of importing a third-party type.",
+      },
+    ],
+    example: {
+      finding: "charge(order).pipe(Effect.retry(policy)) in the core of @acme/orders",
+      fixed: "@acme/orders returns charge(order), and the service package retries it",
+    },
+  },
+  "starship-effect/no-domain-mutable-state": {
+    id: "starship-effect/no-domain-mutable-state",
+    why: "State that outlives a call makes a domain function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In the domain core the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.",
+    ways: [DOMAIN_STATE_WAYS.compute, DOMAIN_STATE_WAYS.lookup, DOMAIN_STATE_WAYS.port],
+    example: {
+      finding: 'const HOSTS = new Set(["acme.test"])',
+      fixed: 'const HOSTS: ReadonlySet<string> = new Set(["acme.test"])',
+    },
+  },
+  "starship-effect/immutable-domain-signatures": {
+    id: "starship-effect/immutable-domain-signatures",
+    why: "A mutable collection in a signature lets the caller and the domain function change each other's data after the call. In the domain core the rule bans Map, Set, WeakMap, WeakSet, Array<T>, and T[] at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.",
+    ways: [DOMAIN_SIGNATURE_WAYS.readonly, DOMAIN_SIGNATURE_WAYS.copy],
+    example: {
+      finding: "(lines: Line[]) => Effect.Effect<Array<Refund>>",
+      fixed: "(lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Refund>>",
+    },
+  },
+  "starship-effect/compose-domain-layers": {
+    id: "starship-effect/compose-domain-layers",
+    why: "When a domain package's src/index.* exports three or more repository Layers one by one, every service package has to list and wire them all, and a new repository breaks each caller. One composed Layer keeps that wiring in the domain package. The rule counts the `*Live` Layers that src/index.* re-exports from src/repo/**, and it passes once the file also exports a composed `*Live` Layer. Two raw Layers never fail, and src/live.* is never checked.",
+    ways: [
+      {
+        safety: "care",
+        text: "Compose the repository Layers once, `export const OrdersReposLive = Layer.mergeAll(OrdersRepoLive, RefundsRepoLive, ...)`, in src/live.ts or src/index.ts, and export that Layer with at most two raw ones for tests or overrides.",
+      },
+    ],
+    example: {
+      finding: 'export { OrdersRepoLive } from "./repo/orders.ts", and two more like it',
+      fixed: 'export { OrdersReposLive } from "./live.ts"',
+    },
+  },
+} satisfies { readonly [id: string]: EffectRuleMeta };

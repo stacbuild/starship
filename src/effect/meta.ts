@@ -1,4 +1,5 @@
 import { Function, Predicate } from "effect";
+import { DOMAIN_RULE_META } from "./domain-meta.ts";
 
 export type EffectFixSafety = "safe" | "care" | "person";
 
@@ -82,12 +83,12 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-service-constructor-imports": {
     id: "starship-effect/no-service-constructor-imports",
-    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. Oracle tests may not, and `new` on a service class stays banned everywhere.",
+    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. The wiring files src/index.* and src/live.* of a domain or vendor package may import their own Layers from ./repo/*, ./http/*, and ./live*, because they only compose and export them. Oracle tests may not, and `new` on a service class stays banned everywhere.",
     ways: [
       { safety: "safe", text: "Access the service with `yield* Service` instead of `new`." },
       {
         safety: "care",
-        text: "Import the service tag, and provide the live Layer in the service package.",
+        text: "Import the service tag, and provide the live Layer in the service package. Compose a package's own live Layers in its src/live.ts or src/index.ts.",
       },
     ],
     example: {
@@ -341,6 +342,7 @@ export const EFFECT_RULE_META = {
         'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
     },
   },
+  ...DOMAIN_RULE_META,
 } satisfies { readonly [id: string]: EffectRuleMeta };
 
 export type EffectRuleId = keyof typeof EFFECT_RULE_META;
