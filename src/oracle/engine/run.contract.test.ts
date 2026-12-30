@@ -30,6 +30,8 @@ const checksOf = (root: string, names: ReadonlyArray<string>): ReadonlyArray<Pac
     isExhaustive: false,
     isSubset: false,
     allowsSqlite: false,
+    laws: [],
+    kept: [],
   }));
 
 const replying = (check: number, code: number, text = ""): string =>

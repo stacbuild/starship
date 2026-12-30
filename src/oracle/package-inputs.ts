@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { Array, Option, Order, Record, Result, Schema, String } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
 import { digestOf, sha256 } from "./digests.ts";
 import { FRAMEWORK_OWNER, starshipKey, starshipPackageRoot } from "./engine/build.ts";
+import type { RunModules } from "./engine/installed-imports.ts";
 import { findRunModules } from "./engine/installed-imports.ts";
 import type { Environment } from "./environment.ts";
 import type { DependencyContext } from "./installed-packages.ts";
@@ -33,6 +34,7 @@ export type PackageInputs = {
   readonly packageId: string;
   readonly files: ReadonlyArray<string>;
   readonly parts: InputParts;
+  readonly run: RunModules;
 };
 
 type PackageInputsLookup =
@@ -91,8 +93,14 @@ const DeclaredManifest = Schema.fromJsonString(
 const decodeExtending = Schema.decodeUnknownOption(Extending);
 const decodeDeclaredManifest = Schema.decodeUnknownOption(DeclaredManifest);
 
-const isWithin = (path: string, directory: string): boolean =>
-  path === directory || String.startsWith(`${directory}${sep}`)(path);
+export const isWithin: {
+  (directory: string): (path: string) => boolean;
+  (path: string, directory: string): boolean;
+} = Function.dual(
+  2,
+  (path: string, directory: string): boolean =>
+    path === directory || String.startsWith(`${directory}${sep}`)(path),
+);
 
 const canonicalPath = (path: string): string => {
   try {
@@ -338,5 +346,5 @@ export const inputsOf = async ({
     PACKAGE_ID_LENGTH,
   )(sha256(declaredIn(root)?.name ?? "", declaredIn(directory)?.name ?? "", relativeDir));
 
-  return { kind: "ready", inputs: { key, packageId, files, parts } };
+  return { kind: "ready", inputs: { key, packageId, files, parts, run: runModules } };
 };

@@ -1,7 +1,7 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { Array, Option, Record, Schema, String } from "effect";
-import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement, StarshipKind } from "../core/index.ts";
+import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import {
   bare,
@@ -35,6 +35,13 @@ import type { OracleLintPlugin, RuleContext, RuleDefinition } from "./rule.ts";
 import type { SymbolicValue } from "./scope.ts";
 import { noSiblingLawSprawl } from "./sprawl.ts";
 import { normalizeLawText } from "./static-text.ts";
+import {
+  OracleWorkspace,
+  WORKSPACES_SCHEMA,
+  owningWorkspace,
+  rootRelative,
+  workspaceRelative,
+} from "./workspaces.ts";
 import {
   FAST_CHECK_MODULE,
   FUNCTION_TYPES,
@@ -1200,13 +1207,6 @@ const probeForm: RuleDefinition = {
   },
 };
 
-type OracleWorkspace = {
-  readonly name: string;
-  readonly dir: string;
-  readonly kind: StarshipKind;
-  readonly uiServerPaths?: ReadonlyArray<string>;
-};
-
 type RequireOracleTestsOption = {
   readonly root?: string;
   readonly workspaces: ReadonlyArray<OracleWorkspace>;
@@ -1214,56 +1214,9 @@ type RequireOracleTestsOption = {
   readonly harnesses: ReadonlySet<string>;
 };
 
-function canonical(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    const absolute = resolve(path);
-    const parent = dirname(absolute);
-    return parent === absolute ? absolute : join(canonical(parent), basename(absolute));
-  }
-}
-
-function canonicalFile(path: string): string {
-  return join(canonical(dirname(resolve(path))), basename(path));
-}
-
-function normalize(path: string): string {
-  return String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(path));
-}
-
-function owningWorkspace(
-  workspaces: ReadonlyArray<OracleWorkspace>,
-  rel: string,
-): OracleWorkspace | undefined {
-  let best: OracleWorkspace | undefined;
-  for (const workspace of workspaces) {
-    const inside =
-      workspace.dir === "." || rel === workspace.dir || String.startsWith(`${workspace.dir}/`)(rel);
-    if (inside && (best === undefined || depth(workspace.dir) > depth(best.dir))) {
-      best = workspace;
-    }
-  }
-  return best;
-}
-
-function depth(dir: string): number {
-  return dir === "." ? 0 : dir.length;
-}
-
-function workspaceRelative(dir: string, rel: string): string {
-  return dir === "." ? rel : String.slice(dir.length + 1)(rel);
-}
-
 const RequireOracleTestsOptions = Schema.Struct({
   root: Schema.optionalKey(Schema.String),
-  workspaces: Schema.Struct({
-    name: Schema.String,
-    dir: Schema.String,
-    kind: StarshipKind,
-    db: Schema.optionalKey(Schema.String),
-    uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  }).pipe(Schema.Array, Schema.optionalKey),
+  workspaces: OracleWorkspace.pipe(Schema.Array, Schema.optionalKey),
   e2e: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
@@ -1331,20 +1284,7 @@ const requireOracleTests: RuleDefinition = {
         type: "object",
         properties: {
           root: { type: "string" },
-          workspaces: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                name: { type: "string" },
-                dir: { type: "string" },
-                kind: { type: "string" },
-                db: { type: "string" },
-                uiServerPaths: { type: "array", items: { type: "string" } },
-              },
-              required: ["name", "dir", "kind"],
-            },
-          },
+          workspaces: WORKSPACES_SCHEMA,
           e2e: { type: "array", items: { type: "string" } },
           harnesses: HARNESSES_SCHEMA,
         },
@@ -1358,8 +1298,7 @@ const requireOracleTests: RuleDefinition = {
       return {};
     }
     const option = requireOracleTestsOption(context.options);
-    const root = canonical(option.root ?? findRepoRoot(context.filename));
-    const rel = normalize(relative(root, canonicalFile(context.filename)));
+    const rel = rootRelative(option.root ?? findRepoRoot(context.filename), context.filename);
     const workspace = owningWorkspace(option.workspaces, rel);
     if (workspace === undefined) {
       return {};
@@ -1416,8 +1355,7 @@ const lawConcise: RuleDefinition = {
   meta: {
     type: "suggestion",
     docs: {
-      description:
-        "Keep each oracleProperty law.statement within maxChars characters (750 by default), counted after collapsing whitespace, so a reviewer can read and approve the law.",
+      description: `Keep each oracleProperty law.statement within maxChars characters (${DEFAULT_MAX_STATEMENT_CHARS} by default), counted after collapsing whitespace, so a reviewer can read and approve the law.`,
     },
     schema: [
       {

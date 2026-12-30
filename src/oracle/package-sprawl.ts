@@ -1,0 +1,270 @@
+import { Array, Function, Order, String } from "effect";
+import { join } from "node:path";
+import type { OwnedCode } from "./callee-graph.ts";
+import { codeKey } from "./callee-graph.ts";
+import { logicTargets } from "./declaration-only-laws.ts";
+import type { OwnedLaw } from "./package-laws.ts";
+import { nonBlankLines } from "./package-laws.ts";
+import type { OracleWorkspace } from "./workspaces.ts";
+
+export const MAX_MODULE_LINES = 200;
+
+export const MAX_MICRO_LINES = 70;
+
+export const MAX_MICRO_LAWS = 2;
+
+export const MAX_SHARED_MICRO_LAWS = 1;
+
+type PackageSprawlOptions = {
+  readonly packageDir: string;
+  readonly maxPairChars: number;
+  readonly workspace: OracleWorkspace | undefined;
+};
+
+type MeasuredLaw = {
+  readonly law: OwnedLaw;
+  readonly targets: ReadonlyArray<OwnedCode>;
+  readonly files: ReadonlySet<string>;
+  readonly lines: number;
+};
+
+type Cover = {
+  readonly law: MeasuredLaw;
+  readonly total: number;
+  readonly isSame: boolean;
+};
+
+export function lawKey({ path, id }: Pick<OwnedLaw, "path" | "id">): string {
+  return `${path}#${id}`;
+}
+
+const quoted = (laws: ReadonlyArray<MeasuredLaw>): string =>
+  Array.join(
+    Array.map(laws, ({ law }) => `"${law.id}"`),
+    ", ",
+  );
+
+const listed = (targets: ReadonlyArray<OwnedCode>): string =>
+  Array.join(
+    Array.map(targets, ({ file, name }) => (name === undefined ? file : `${file}#${name}`)),
+    ", ",
+  );
+
+const byPlace: Order.Order<MeasuredLaw> = Order.make((a, b) => {
+  const byPath = String.localeCompare(b.law.path)(a.law.path);
+  return byPath !== 0 ? byPath : String.localeCompare(b.law.id)(a.law.id);
+});
+
+const foldFirst: Order.Order<MeasuredLaw> = Order.combineAll([
+  Order.mapInput(Order.Number, ({ targets }: MeasuredLaw) => targets.length),
+  Order.mapInput(Order.Number, ({ law }: MeasuredLaw) => law.statementLength ?? 0),
+  Order.flip(byPlace),
+]);
+
+function measured(law: OwnedLaw, packageDir: string): ReadonlyArray<MeasuredLaw> {
+  const targets = logicTargets(law.owns, packageDir);
+  if (targets === undefined || targets.length === 0) {
+    return [];
+  }
+  const files = new Set(Array.map(targets, ({ file }) => file));
+  let lines = 0;
+  for (const file of files) {
+    const count = nonBlankLines(join(packageDir, file));
+    if (count === undefined) {
+      return [];
+    }
+    lines += count;
+  }
+  return [{ law, targets, files, lines }];
+}
+
+function covers(outer: OwnedCode, inner: OwnedCode): boolean {
+  return (
+    outer.file === inner.file &&
+    (outer.name === undefined ||
+      (inner.name !== undefined && String.startsWith(`${outer.name}.`)(`${inner.name}.`)))
+  );
+}
+
+const ownsTarget = (law: MeasuredLaw, target: OwnedCode): boolean =>
+  Array.some(law.targets, (owned) => covers(owned, target));
+
+const ownsAll = (law: MeasuredLaw, targets: ReadonlyArray<OwnedCode>): boolean =>
+  Array.every(targets, (target) => ownsTarget(law, target));
+
+const isSameSet = (a: MeasuredLaw, b: MeasuredLaw): boolean => {
+  const keys = new Set(Array.map(a.targets, codeKey));
+  return (
+    a.targets.length === b.targets.length &&
+    Array.every(b.targets, (target) => keys.has(codeKey(target)))
+  );
+};
+
+function coverRank(law: MeasuredLaw, other: MeasuredLaw): number {
+  if (isSameSet(law, other)) {
+    return 0;
+  }
+  return ownsAll(other, law.targets) ? 1 : 2;
+}
+
+function coverOf(
+  law: MeasuredLaw,
+  others: ReadonlyArray<MeasuredLaw>,
+  lengths: ReadonlyMap<string, number>,
+  maxPairChars: number,
+): Cover | undefined {
+  const length = lengths.get(lawKey(law.law));
+  const owners = Array.filter(others, (other) =>
+    Array.some(law.targets, (target) => ownsTarget(other, target)),
+  );
+  if (
+    length === undefined ||
+    !Array.every(law.targets, (target) => Array.some(owners, (other) => ownsTarget(other, target)))
+  ) {
+    return undefined;
+  }
+  const fitting = Array.flatMap(owners, (other) => {
+    const total = length + (lengths.get(lawKey(other.law)) ?? Number.POSITIVE_INFINITY);
+    const isSame = isSameSet(law, other);
+    return total <= maxPairChars && (isSame || law.lines <= MAX_MODULE_LINES)
+      ? [{ law: other, total, isSame }]
+      : [];
+  });
+  return Array.sort(
+    fitting,
+    Order.combineAll([
+      Order.mapInput(Order.Number, (cover: Cover) => coverRank(law, cover.law)),
+      Order.mapInput(Order.Number, (cover: Cover) => cover.total),
+      Order.mapInput(byPlace, (cover: Cover) => cover.law),
+    ]),
+  )[0];
+}
+
+function coverDetail(
+  law: MeasuredLaw,
+  cover: Cover,
+  pool: ReadonlyArray<MeasuredLaw>,
+  maxPairChars: number,
+): string {
+  const { id } = law.law;
+  const fold = `Fold "${id}" into "${cover.law.law.id}"`;
+  const fits = `the two statements take ${cover.total} characters together, within the ${maxPairChars} one readable law holds`;
+  if (cover.isSame) {
+    const group = Array.filter(pool, (other) => isSameSet(law, other));
+    const size =
+      law.files.size === 1
+        ? `a module of ${law.lines} non-blank lines`
+        : `${law.lines} non-blank lines together`;
+    return `Laws ${quoted(group)} each own only ${listed(law.targets)}, ${size}, and ${fits}. ${fold}, so one law states what the ${law.files.size === 1 ? "module promises" : "modules promise"}.`;
+  }
+  const owners = Array.filter(
+    pool,
+    (other) => other !== law && Array.some(law.targets, (target) => ownsTarget(other, target)),
+  );
+  return `Law "${id}" owns only ${listed(law.targets)} (${law.files.size === 1 ? "a module" : "modules"} of ${law.lines} non-blank lines), which ${owners.length === 1 ? "law" : "laws"} ${quoted(owners)} already ${owners.length === 1 ? "owns" : "own"}, and ${fits}. ${fold}: write its promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
+}
+
+function coveredLaws(
+  laws: ReadonlyArray<MeasuredLaw>,
+  maxPairChars: number,
+): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  const lengths = new Map(
+    Array.flatMap(laws, ({ law }) =>
+      law.statementLength === undefined ? [] : [[lawKey(law), law.statementLength] as const],
+    ),
+  );
+  for (const law of Array.sort(laws, foldFirst)) {
+    const pool = Array.filter(laws, (other) => !found.has(lawKey(other.law)));
+    const others = Array.filter(pool, (other) => other !== law);
+    const cover = coverOf(law, others, lengths, maxPairChars);
+    if (cover !== undefined) {
+      found.set(lawKey(law.law), coverDetail(law, cover, pool, maxPairChars));
+      lengths.set(lawKey(cover.law.law), cover.total);
+    }
+  }
+  return found;
+}
+
+const WHOLE_PACKAGE = "This package";
+
+function modulesOf(
+  { files }: MeasuredLaw,
+  workspace: OracleWorkspace | undefined,
+): ReadonlyArray<string> {
+  return workspace?.dir === "."
+    ? Array.dedupe(
+        Array.map([...files], (file) => {
+          const [root = "", name, inner] = String.split(file, "/");
+          return name === undefined || inner === undefined ? root : `${root}/${name}`;
+        }),
+      )
+    : [WHOLE_PACKAGE];
+}
+
+function microDetails(
+  laws: ReadonlyArray<MeasuredLaw>,
+  module: string,
+  workspace: OracleWorkspace | undefined,
+): ReadonlyArray<readonly [string, string]> {
+  const allowed = workspace?.kind === "shared" ? MAX_SHARED_MICRO_LAWS : MAX_MICRO_LAWS;
+  const [keep, ...rest] = Array.sort(
+    laws,
+    Order.combineAll([
+      Order.flip(Order.mapInput(Order.Number, ({ lines }: MeasuredLaw) => lines)),
+      byPlace,
+    ]),
+  );
+  if (keep === undefined || rest.length < allowed) {
+    return [];
+  }
+  const sizes = Array.join(
+    Array.map([keep, ...rest], ({ law, lines }) => `"${law.id}" ${lines}`),
+    ", ",
+  );
+  const limit = workspace === undefined ? "the limit" : `the limit in ${workspace.kind} code`;
+  return Array.map(
+    rest,
+    ({ law }) =>
+      [
+        lawKey(law),
+        `${module} has ${laws.length} laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each (${sizes}), and ${limit} is ${allowed}. Fold "${law.id}" into "${keep.law.id}", or into the law of the workflow that calls this code, and keep every state, constructed history, and calibration.`,
+      ] as const,
+  );
+}
+
+function microLaws(
+  laws: ReadonlyArray<MeasuredLaw>,
+  workspace: OracleWorkspace | undefined,
+): ReadonlyMap<string, string> {
+  const micro = Array.filter(laws, ({ lines }) => lines <= MAX_MICRO_LINES);
+  const modules = Array.dedupe(Array.flatMap(micro, (law) => modulesOf(law, workspace)));
+  return new Map(
+    Array.flatMap(modules, (module) =>
+      microDetails(
+        Array.filter(micro, (law) => modulesOf(law, workspace).includes(module)),
+        module,
+        workspace,
+      ),
+    ),
+  );
+}
+
+export const packageSprawl: {
+  (options: PackageSprawlOptions): (laws: ReadonlyArray<OwnedLaw>) => ReadonlyMap<string, string>;
+  (laws: ReadonlyArray<OwnedLaw>, options: PackageSprawlOptions): ReadonlyMap<string, string>;
+} = Function.dual(
+  2,
+  (
+    laws: ReadonlyArray<OwnedLaw>,
+    { packageDir, maxPairChars, workspace }: PackageSprawlOptions,
+  ): ReadonlyMap<string, string> => {
+    const all = Array.flatMap(laws, (law) => measured(law, packageDir));
+    const covered = coveredLaws(all, maxPairChars);
+    const micro = microLaws(
+      Array.filter(all, ({ law }) => !covered.has(lawKey(law))),
+      workspace,
+    );
+    return new Map([...micro, ...covered]);
+  },
+);

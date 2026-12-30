@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
 import { nodeEntries } from "./ast.ts";
 import type { OracleWorkspaceOption } from "./lint.ts";
 import { ORACLE_PLUGIN_NAME, ORACLE_RULE_META, ORACLE_RULES, oracleRules } from "./lint.ts";
@@ -1138,14 +1139,16 @@ describe("oracle Oxlint plugin", () => {
       expect(messages[0]).toContain("(run `starship explain oracle/law-concise`)");
     });
 
-    test("defaults to 750 characters and ignores files that are not oracle files", () => {
+    test("defaults to DEFAULT_MAX_STATEMENT_CHARS and ignores files that are not oracle files", () => {
       const source = lines(
         'import { oracleProperty } from "@stacbuild/starship/oracle";',
-        `oracleProperty({ id: 'at-limit', law: { statement: "${statementOf(750)}" } });`,
-        `oracleProperty({ id: 'over', law: { statement: "${statementOf(751)}" } });`,
+        `oracleProperty({ id: 'at-limit', law: { statement: "${statementOf(DEFAULT_MAX_STATEMENT_CHARS)}" } });`,
+        `oracleProperty({ id: 'over', law: { statement: "${statementOf(DEFAULT_MAX_STATEMENT_CHARS + 1)}" } });`,
       );
       expect(lint("law-concise", ORACLE_FILE, source)).toEqual([
-        expect.stringContaining("has 751 characters, over the 750-character limit"),
+        expect.stringContaining(
+          `has ${DEFAULT_MAX_STATEMENT_CHARS + 1} characters, over the ${DEFAULT_MAX_STATEMENT_CHARS}-character limit`,
+        ),
       ]);
       expect(lint("law-concise", "/repo/src/clamp.test.ts", source)).toEqual([]);
     });

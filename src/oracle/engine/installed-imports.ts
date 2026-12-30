@@ -74,17 +74,20 @@ const oracleFilesUnder = (directory: string): ReadonlyArray<string> =>
     return isOracleFile(entry.name) ? [path] : [];
   });
 
-type RunModules = {
+export type RunModules = {
   readonly installed: ReadonlyMap<string, string>;
   readonly local: ReadonlyArray<string>;
+  readonly imports: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly isComplete: boolean;
 };
+
+type ScannedImports = ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
 
 const scanFiles = async (
   files: ReadonlyArray<string>,
   found: Map<string, string>,
   cache: Map<string, string>,
-): Promise<ReadonlyArray<string> | undefined> => {
+): Promise<ScannedImports | undefined> => {
   try {
     const built = await Bun.build({
       entrypoints: [...files],
@@ -104,7 +107,10 @@ const scanFiles = async (
       metafile: true,
     });
     return built.success && built.metafile !== undefined
-      ? Record.keys(built.metafile.inputs)
+      ? Array.map(Record.toEntries(built.metafile.inputs), ([path, { imports }]) => [
+          resolve(path),
+          Array.flatMap(imports, (each) => (each.external === true ? [] : [resolve(each.path)])),
+        ])
       : undefined;
   } catch {
     return undefined;
@@ -113,7 +119,7 @@ const scanFiles = async (
 
 export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunModules> => {
   if (files.length === 0) {
-    return { installed: new Map(), local: [], isComplete: true };
+    return { installed: new Map(), local: [], imports: new Map(), isComplete: true };
   }
   const found = new Map<string, string>();
   const cache = new Map<string, string>();
@@ -122,6 +128,10 @@ export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunM
     together !== undefined
       ? [together]
       : await Promise.all(Array.map(files, (file) => scanFiles([file], found, cache)));
+  const imports = new Map<string, ReadonlyArray<string>>();
+  for (const [path, imported] of Array.flatMap(scans, (scanned) => scanned ?? [])) {
+    imports.set(path, Array.dedupe([...(imports.get(path) ?? []), ...imported]));
+  }
   return {
     installed: new Map(
       Array.sort(
@@ -129,14 +139,8 @@ export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunM
         Order.make<readonly [string, string]>(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       ),
     ),
-    local: [
-      ...new Set(
-        Array.map(
-          Array.flatMap(scans, (inputs) => inputs ?? []),
-          (path) => resolve(path),
-        ),
-      ),
-    ],
+    local: [...imports.keys()],
+    imports,
     isComplete: Array.every(scans, (inputs) => inputs !== undefined),
   };
 };
