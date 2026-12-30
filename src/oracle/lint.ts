@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { StarshipKind } from "../core/index.ts";
+import { DEFAULT_MAX_PAIR_CHARS } from "./sprawl.ts";
 
 export type { OracleFixSafety, OracleFixWay, OracleRuleId, OracleRuleMeta } from "./meta.ts";
 export { formatOracleMessage, ORACLE_RULE_META, oracleMessage } from "./meta.ts";
@@ -144,7 +145,12 @@ export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRul
     rules["oracle/law-concise"] = ["error", { maxChars: options.maxStatementChars }];
     rules["oracle/no-sibling-law-sprawl"] = [
       "error",
-      { maxCombinedChars: Math.max(0, options.maxStatementChars - 50) },
+      {
+        maxCombinedChars: Math.min(
+          DEFAULT_MAX_PAIR_CHARS,
+          Math.max(0, options.maxStatementChars - 50),
+        ),
+      },
     ];
   }
   if (options.banFakeAttribution === false) {

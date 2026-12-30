@@ -22,7 +22,7 @@ import { OracleWorkspace, WORKSPACES_SCHEMA, owningWorkspace, rootRelative } fro
 
 const MAX_HARNESS_LAWS = 3;
 
-const DEFAULT_MAX_PAIR_CHARS = 700;
+export const DEFAULT_MAX_PAIR_CHARS = 700;
 
 const POSITION_KEYS: ReadonlySet<string> = new Set(["start", "end", "loc", "range", "parent"]);
 
@@ -178,7 +178,7 @@ export const noSiblingLawSprawl: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
-      description: `Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose files other laws of the package already own, when those files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same files, and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, from ${MAX_SHARED_MICRO_LAWS + 1} in a shared package and from ${MAX_MICRO_LAWS + 1} in any other, counted per src/<module> directory when the package is the whole repository. Files that hold only declarations never count.`,
+      description: `Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose owned files or functions other laws of the package already own, when its files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same code, and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, from ${MAX_SHARED_MICRO_LAWS + 1} in a shared package and from ${MAX_MICRO_LAWS + 1} in any other, counted per src/<module> directory when the package is the whole repository. Files that hold only declarations never count.`,
     },
     schema: [
       {

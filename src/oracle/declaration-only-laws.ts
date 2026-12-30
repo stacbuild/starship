@@ -3,7 +3,7 @@ import { basename, join, resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
 import { isValueWrapper, memberName, programStatements, single, unwrap, walk } from "./ast.ts";
 import type { OwnedCode } from "./callee-graph.ts";
-import { wholeNames } from "./callee-graph.ts";
+import { codeKey, wholeNames } from "./callee-graph.ts";
 import { importedEffectHttpApi, importedEffectModule } from "./declarative-imports.ts";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
 import { isOracleFile } from "./files.ts";
@@ -180,24 +180,24 @@ function needsNoOwner(code: OwnedCode | undefined, packageDir: string, load: Loa
   );
 }
 
-export const logicFiles: {
-  (packageDir: string): (owns: ReadonlyArray<string>) => ReadonlySet<string> | undefined;
-  (owns: ReadonlyArray<string>, packageDir: string): ReadonlySet<string> | undefined;
+export const logicTargets: {
+  (packageDir: string): (owns: ReadonlyArray<string>) => ReadonlyArray<OwnedCode> | undefined;
+  (owns: ReadonlyArray<string>, packageDir: string): ReadonlyArray<OwnedCode> | undefined;
 } = Function.dual(
   2,
-  (owns: ReadonlyArray<string>, packageDir: string): ReadonlySet<string> | undefined => {
+  (owns: ReadonlyArray<string>, packageDir: string): ReadonlyArray<OwnedCode> | undefined => {
     const load = loaderOfPackage(packageDir);
-    const files = new Set<string>();
+    const targets = new Map<string, OwnedCode>();
     for (const entry of owns) {
       const code = ownedCode(entry);
       if (code === undefined) {
         return undefined;
       }
       if (natureOf(code, packageDir, load) !== "declarations") {
-        files.add(code.file);
+        targets.set(codeKey(code), code);
       }
     }
-    return files;
+    return [...targets.values()];
   },
 );
 

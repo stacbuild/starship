@@ -1,6 +1,8 @@
 import { Array, Function, Order, String } from "effect";
 import { join } from "node:path";
-import { logicFiles } from "./declaration-only-laws.ts";
+import type { OwnedCode } from "./callee-graph.ts";
+import { codeKey } from "./callee-graph.ts";
+import { logicTargets } from "./declaration-only-laws.ts";
 import type { OwnedLaw } from "./package-laws.ts";
 import { nonBlankLines } from "./package-laws.ts";
 import type { OracleWorkspace } from "./workspaces.ts";
@@ -21,6 +23,7 @@ export type PackageSprawlOptions = {
 
 type MeasuredLaw = {
   readonly law: OwnedLaw;
+  readonly targets: ReadonlyArray<OwnedCode>;
   readonly files: ReadonlySet<string>;
   readonly lines: number;
 };
@@ -41,7 +44,11 @@ const quoted = (laws: ReadonlyArray<MeasuredLaw>): string =>
     ", ",
   );
 
-const listed = (files: ReadonlySet<string>): string => Array.join([...files], ", ");
+const listed = (targets: ReadonlyArray<OwnedCode>): string =>
+  Array.join(
+    Array.map(targets, ({ file, name }) => (name === undefined ? file : `${file}#${name}`)),
+    ", ",
+  );
 
 const byPlace: Order.Order<MeasuredLaw> = Order.make((a, b) => {
   const byPath = String.localeCompare(b.law.path)(a.law.path);
@@ -49,16 +56,17 @@ const byPlace: Order.Order<MeasuredLaw> = Order.make((a, b) => {
 });
 
 const foldFirst: Order.Order<MeasuredLaw> = Order.combineAll([
-  Order.mapInput(Order.Number, ({ files }: MeasuredLaw) => files.size),
+  Order.mapInput(Order.Number, ({ targets }: MeasuredLaw) => targets.length),
   Order.mapInput(Order.Number, ({ law }: MeasuredLaw) => law.statementLength ?? 0),
   Order.flip(byPlace),
 ]);
 
 function measured(law: OwnedLaw, packageDir: string): ReadonlyArray<MeasuredLaw> {
-  const files = logicFiles(law.owns, packageDir);
-  if (files === undefined || files.size === 0) {
+  const targets = logicTargets(law.owns, packageDir);
+  if (targets === undefined || targets.length === 0) {
     return [];
   }
+  const files = new Set(Array.map(targets, ({ file }) => file));
   let lines = 0;
   for (const file of files) {
     const count = nonBlankLines(join(packageDir, file));
@@ -67,20 +75,36 @@ function measured(law: OwnedLaw, packageDir: string): ReadonlyArray<MeasuredLaw>
     }
     lines += count;
   }
-  return [{ law, files, lines }];
+  return [{ law, targets, files, lines }];
 }
 
-const holdsAll = (outer: ReadonlySet<string>, inner: ReadonlySet<string>): boolean =>
-  Array.every([...inner], (file) => outer.has(file));
+function covers(outer: OwnedCode, inner: OwnedCode): boolean {
+  return (
+    outer.file === inner.file &&
+    (outer.name === undefined ||
+      (inner.name !== undefined && String.startsWith(`${outer.name}.`)(`${inner.name}.`)))
+  );
+}
 
-const isSameSet = (a: MeasuredLaw, b: MeasuredLaw): boolean =>
-  a.files.size === b.files.size && holdsAll(a.files, b.files);
+const ownsTarget = (law: MeasuredLaw, target: OwnedCode): boolean =>
+  Array.some(law.targets, (owned) => covers(owned, target));
+
+const ownsAll = (law: MeasuredLaw, targets: ReadonlyArray<OwnedCode>): boolean =>
+  Array.every(targets, (target) => ownsTarget(law, target));
+
+const isSameSet = (a: MeasuredLaw, b: MeasuredLaw): boolean => {
+  const keys = new Set(Array.map(a.targets, codeKey));
+  return (
+    a.targets.length === b.targets.length &&
+    Array.every(b.targets, (target) => keys.has(codeKey(target)))
+  );
+};
 
 function coverRank(law: MeasuredLaw, other: MeasuredLaw): number {
   if (isSameSet(law, other)) {
     return 0;
   }
-  return holdsAll(other.files, law.files) ? 1 : 2;
+  return ownsAll(other, law.targets) ? 1 : 2;
 }
 
 function coverOf(
@@ -91,10 +115,12 @@ function coverOf(
 ): Cover | undefined {
   const length = lengths.get(lawKey(law.law));
   const owners = Array.filter(others, (other) =>
-    Array.some([...law.files], (file) => other.files.has(file)),
+    Array.some(law.targets, (target) => ownsTarget(other, target)),
   );
-  const owned = new Set(Array.flatMap(owners, ({ files }) => [...files]));
-  if (length === undefined || !holdsAll(owned, law.files)) {
+  if (
+    length === undefined ||
+    !Array.every(law.targets, (target) => Array.some(owners, (other) => ownsTarget(other, target)))
+  ) {
     return undefined;
   }
   const fitting = Array.flatMap(owners, (other) => {
@@ -129,13 +155,13 @@ function coverDetail(
       law.files.size === 1
         ? `a module of ${law.lines} non-blank lines`
         : `${law.lines} non-blank lines together`;
-    return `Laws ${quoted(group)} each own only ${listed(law.files)}, ${size}, and ${fits}. ${fold}, so one law states what the ${law.files.size === 1 ? "module promises" : "modules promise"}.`;
+    return `Laws ${quoted(group)} each own only ${listed(law.targets)}, ${size}, and ${fits}. ${fold}, so one law states what the ${law.files.size === 1 ? "module promises" : "modules promise"}.`;
   }
   const owners = Array.filter(
     pool,
-    (other) => other !== law && Array.some([...law.files], (file) => other.files.has(file)),
+    (other) => other !== law && Array.some(law.targets, (target) => ownsTarget(other, target)),
   );
-  return `Law "${id}" owns only ${listed(law.files)} (${law.lines} non-blank lines), which ${owners.length === 1 ? "law" : "laws"} ${quoted(owners)} already ${owners.length === 1 ? "owns" : "own"}, and ${fits}. ${fold}: write its promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
+  return `Law "${id}" owns only ${listed(law.targets)} (${law.files.size === 1 ? "a module" : "modules"} of ${law.lines} non-blank lines), which ${owners.length === 1 ? "law" : "laws"} ${quoted(owners)} already ${owners.length === 1 ? "owns" : "own"}, and ${fits}. ${fold}: write its promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
 }
 
 function coveredLaws(

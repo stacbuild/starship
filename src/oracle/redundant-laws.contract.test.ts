@@ -677,6 +677,32 @@ const as = (kind: string, root: string, dir = "."): ReadonlyArray<unknown> => [
   { root, workspaces: [{ name: "@acme/worker", dir, kind }] },
 ];
 
+const halves = (length: number, first = "", second = ""): ReadonlyArray<string> =>
+  folded(
+    pkg({
+      "src/flow.ts": moduleOf(201),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        sized("first-half", { owns: [`src/flow.ts${first}`], length }),
+        sized("second-half", { owns: [`src/flow.ts${second}`], length }),
+      ),
+    }),
+    "src/laws.oracle.test.ts",
+  );
+
+const pair = (first: string, second: string): ReadonlyArray<string> =>
+  folded(
+    pkg({
+      "src/flow.ts": moduleOf(100),
+      "src/laws.oracle.test.ts": lines(
+        IMPORT,
+        sized("first", { owns: [first], length: 20 }),
+        sized("second", { owns: [second], length: 10 }),
+      ),
+    }),
+    "src/laws.oracle.test.ts",
+  );
+
 describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
@@ -734,7 +760,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
     expect(folded(small, "src/a.oracle.test.ts")).toEqual(["hash into code"]);
     expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
     expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
-      "each own only src/tokens.ts, a module of 200 non-blank lines",
+      'Law "hash" owns only src/tokens.ts#f0, src/tokens.ts#f1 (a module of 200 non-blank lines), which laws "code", "both" already own',
     );
     expect(folded(tokenLaws(200, 401), "src/a.oracle.test.ts")).toEqual([]);
     expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 650 }])).toEqual([]);
@@ -758,7 +784,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
     });
     expect(folded(subset, "src/laws.oracle.test.ts")).toEqual(["fees into flow"]);
     expect(sprawl(subset, "src/laws.oracle.test.ts")[0]).toContain(
-      'Law "fees" owns only src/fees.ts (90 non-blank lines), which law "flow" already owns',
+      'Law "fees" owns only src/fees.ts#f1 (a module of 90 non-blank lines), which law "flow" already owns',
     );
 
     const ghost = pkg({
@@ -786,17 +812,10 @@ describe("oracle/no-sibling-law-sprawl", () => {
       'which laws "flow", "rates" already own',
     );
 
-    const halves = (length: number): string =>
-      pkg({
-        "src/flow.ts": moduleOf(201),
-        "src/laws.oracle.test.ts": lines(
-          IMPORT,
-          sized("first-half", { owns: ["src/flow.ts#f1"], length }),
-          sized("second-half", { owns: ["src/flow.ts#f2"], length }),
-        ),
-      });
-    expect(folded(halves(351), "src/laws.oracle.test.ts")).toEqual([]);
-    expect(folded(halves(350), "src/laws.oracle.test.ts")).toEqual(["second-half into first-half"]);
+    expect(halves(351)).toEqual([]);
+    expect(halves(350)).toEqual(["second-half into first-half"]);
+    expect(halves(350, "#f1", "#f1")).toEqual(["second-half into first-half"]);
+    expect(halves(10, "#f1", "#f2")).toEqual([]);
 
     const large = pkg({
       "src/flow.ts": moduleOf(201),
@@ -808,6 +827,14 @@ describe("oracle/no-sibling-law-sprawl", () => {
       ),
     });
     expect(folded(large, "src/laws.oracle.test.ts")).toEqual([]);
+  });
+
+  test("compares owned functions, where a whole file covers each of them and disjoint ones stay apart", () => {
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f2")).toEqual([]);
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f10")).toEqual([]);
+    expect(pair("src/flow.ts", "src/flow.ts#f2")).toEqual(["second into first"]);
+    expect(pair("src/flow.ts#f2", "src/flow.ts")).toEqual(["first into second"]);
+    expect(pair("src/flow.ts#f2", "src/flow.ts#f2")).toEqual(["second into first"]);
   });
 
   test("never proposes folds that together exceed the statement limit", () => {
