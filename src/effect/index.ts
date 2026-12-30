@@ -35,6 +35,10 @@ export const EFFECT_RULES = {
   "starship-effect/no-raw-fetch": "error",
   "starship-effect/prefer-effect-stdlib": "error",
   "starship-effect/no-http-api-below-shell": "error",
+  "starship-effect/domain-core-imports": "error",
+  "starship-effect/no-domain-mutable-state": "error",
+  "starship-effect/immutable-domain-signatures": "error",
+  "starship-effect/compose-domain-layers": "error",
 } as const;
 
 export function createEffectJsPlugin(): EffectJsPluginDescriptor {

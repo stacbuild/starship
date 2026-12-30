@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 124 rules, grouped below by the export that reports them.
+Starship ships 128 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -13,7 +13,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 3 |
 | `@stacbuild/starship/lint` | 33 |
-| `@stacbuild/starship/effect` | 17 |
+| `@stacbuild/starship/effect` | 21 |
 | `@stacbuild/starship/oracle` | 14 |
 | `@stacbuild/starship/cli` | 16 |
 
@@ -1341,12 +1341,12 @@ fixed:   Effect.fail(Missing.make())
 
 ### `starship-effect/no-service-constructor-imports`
 
-Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. Oracle tests may not, and `new` on a service class stays banned everywhere.
+Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. The wiring files src/index.\* and src/live.\* of a domain or vendor package may import their own Layers from ./repo/\*, ./http/\*, and ./live\*, because they only compose and export them. Oracle tests may not, and `new` on a service class stays banned everywhere.
 
 Fixes:
 
 - `[safe]` Access the service with `yield* Service` instead of `new`.
-- `[care]` Import the service tag, and provide the live Layer in the service package.
+- `[care]` Import the service tag, and provide the live Layer in the service package. Compose a package's own live Layers in its src/live.ts or src/index.ts.
 
 Example:
 
@@ -1566,6 +1566,72 @@ Example:
 ```text
 finding: class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
 fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
+```
+
+### `starship-effect/domain-core-imports`
+
+The domain core holds decisions that oracles replay, so everything it can reach has to be pure. The rule reads production files of domain packages outside src/repo/\*\*, src/http/\*\*, src/index.\*, and src/live.\*, and it lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv.
+
+Fixes:
+
+- `[care]` Move the code that needs this to an existing `platform` or `service` package, and let the domain core reach it through a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Read the value in an existing `platform` or `service` package, and pass it to the domain core as an argument or a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[safe]` Import each pure module by name, and move code that needs any other module to an existing `platform` or `service` package. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Declare the few fields the core reads as its own type or Schema instead of importing a third-party type.
+
+Example:
+
+```text
+finding: charge(order).pipe(Effect.retry(policy)) in the core of @acme/orders
+fixed:   @acme/orders returns charge(order), and the service package retries it
+```
+
+### `starship-effect/no-domain-mutable-state`
+
+State that outlives a call makes a domain function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In the domain core the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.
+
+Fixes:
+
+- `[care]` Compute the value in one `const` expression, or keep a local accumulator inside the function that returns it.
+- `[safe]` Type a static table as `const NAMES: ReadonlySet<string> = new Set([...])` or `ReadonlyMap<K, V>`, and never change it.
+- `[care]` Pass the state in and return the next value, or put it behind a Context.Service port that an existing `platform` or `service` package implements. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+
+Example:
+
+```text
+finding: const HOSTS = new Set(["acme.test"])
+fixed:   const HOSTS: ReadonlySet<string> = new Set(["acme.test"])
+```
+
+### `starship-effect/immutable-domain-signatures`
+
+A mutable collection in a signature lets the caller and the domain function change each other's data after the call. In the domain core the rule bans Map, Set, WeakMap, WeakSet, Array\<T>, and T\[\] at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.
+
+Fixes:
+
+- `[safe]` Write the read-only type in the signature, and keep mutable collections local to one function body.
+- `[care]` Return a new value, such as `{ ...order, status }` or Array.map(items, update), instead of writing to the argument.
+
+Example:
+
+```text
+finding: (lines: Line[]) => Effect.Effect<Array<Refund>>
+fixed:   (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Refund>>
+```
+
+### `starship-effect/compose-domain-layers`
+
+When a domain package's src/index.\* exports three or more repository Layers one by one, every service package has to list and wire them all, and a new repository breaks each caller. One composed Layer keeps that wiring in the domain package. The rule counts the `*Live` Layers that src/index.\* re-exports from src/repo/\*\* and allows two at most, beside a composed Layer or alone. A composed Layer does not excuse a third raw one, and src/live.\* is never checked.
+
+Fixes:
+
+- `[care]` Compose the repository Layers once, `export const OrdersReposLive = Layer.mergeAll(OrdersRepoLive, RefundsRepoLive, ...)`, in src/live.ts or src/index.ts, and export that Layer with at most two raw ones for tests or overrides.
+
+Example:
+
+```text
+finding: export { OrdersRepoLive } from "./repo/orders.ts", and two more like it
+fixed:   export { OrdersReposLive } from "./live.ts"
 ```
 
 ## `@stacbuild/starship/oracle`

@@ -65,9 +65,7 @@ function canonicalDir(dir: string): string {
   return canonical;
 }
 
-export function scopeOptions(
-  options: ReadonlyArray<unknown> | undefined,
-): ScopeOptions | undefined {
+function scopeOptions(options: ReadonlyArray<unknown> | undefined): ScopeOptions | undefined {
   const first = options?.[0];
   if (!Predicate.isObject(first)) {
     return undefined;
@@ -95,7 +93,7 @@ function rootRelative(scope: ScopeOptions, filename: string): string | undefined
   return rel === ".." || String.startsWith("../")(rel) || isAbsolute(rel) ? undefined : rel;
 }
 
-export const workspaceOf: {
+const workspaceOf: {
   (filename: string): (scope: ScopeOptions) => EffectWorkspace | undefined;
   (scope: ScopeOptions, filename: string): EffectWorkspace | undefined;
 } = Function.dual(2, (scope: ScopeOptions, filename: string): EffectWorkspace | undefined => {
@@ -188,19 +186,70 @@ function startsWithSegments(pattern: ReadonlyArray<string>, path: ReadonlyArray<
   return first !== undefined && matchesSegment(head, first) && startsWithSegments(rest, tail);
 }
 
+const workspaceSegments: {
+  (filename: string): (file: ScopedFile) => ReadonlyArray<string> | undefined;
+  (file: ScopedFile, filename: string): ReadonlyArray<string> | undefined;
+} = Function.dual(
+  2,
+  ({ scope, workspace }: ScopedFile, filename: string): ReadonlyArray<string> | undefined => {
+    const rel = rootRelative(scope, filename);
+    return rel === undefined
+      ? undefined
+      : pathSegments(rel).slice(pathSegments(workspace.dir).length);
+  },
+);
+
 export const isUiServerFile: {
-  (filename: string): (arg0: ScopedFile) => boolean;
-  (arg0: ScopedFile, filename: string): boolean;
-} = Function.dual(2, ({ scope, workspace }: ScopedFile, filename: string): boolean => {
-  const rel = rootRelative(scope, filename);
-  if (rel === undefined || workspace.kind !== "ui") {
-    return false;
-  }
-  const segments = pathSegments(rel).slice(pathSegments(workspace.dir).length);
-  return Array.some(workspace.uiServerPaths ?? [], (path) =>
-    startsWithSegments(pathSegments(path), segments),
+  (filename: string): (file: ScopedFile) => boolean;
+  (file: ScopedFile, filename: string): boolean;
+} = Function.dual(2, (file: ScopedFile, filename: string): boolean => {
+  const segments = workspaceSegments(file, filename);
+  return (
+    segments !== undefined &&
+    file.workspace.kind === "ui" &&
+    Array.some(file.workspace.uiServerPaths ?? [], (path) =>
+      startsWithSegments(pathSegments(path), segments),
+    )
   );
 });
+
+const ADAPTER_PATH = /^src\/(?:repo|http)\//;
+
+const WIRING_PATH = /^src\/(?:index|live)\.[^/]+$/;
+
+const PACKAGE_CONFIG_PATH = /^[^/]+\.config\.[^/]+$/;
+
+export const productionPath: {
+  (filename: string): (file: ScopedFile) => string | undefined;
+  (file: ScopedFile, filename: string): string | undefined;
+} = Function.dual(2, (file: ScopedFile, filename: string): string | undefined => {
+  const segments = isTestOrTestkit(filename) ? undefined : workspaceSegments(file, filename);
+  return segments === undefined ? undefined : Array.join(segments, "/");
+});
+
+export const isWiringFile: {
+  (filename: string): (file: ScopedFile) => boolean;
+  (file: ScopedFile, filename: string): boolean;
+} = Function.dual(2, (file: ScopedFile, filename: string): boolean =>
+  WIRING_PATH.test(productionPath(file, filename) ?? ""),
+);
+
+export const domainCoreFile: {
+  (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
+} = Function.dual(
+  2,
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
+    const file = scopedWorkspace(options, filename);
+    const path = file?.workspace.kind === "domain" ? productionPath(file, filename) : undefined;
+    return path === undefined ||
+      ADAPTER_PATH.test(path) ||
+      WIRING_PATH.test(path) ||
+      PACKAGE_CONFIG_PATH.test(path)
+      ? undefined
+      : file;
+  },
+);
 
 export const forbidsAmbient: {
   (workspace: EffectWorkspace): (scope: ScopeOptions) => boolean;

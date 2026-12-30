@@ -2,170 +2,20 @@ import { Array, Function, String } from "effect";
 import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { propertyName } from "./rule.ts";
-import type { SyntaxNode } from "./scope.ts";
 import {
-  childNodes,
+  GLOBAL_OBJECTS,
+  runtimeChildren,
+  SCOPE_NODES,
+  scopeDeclarations,
+  valueNode,
+} from "./lexical.ts";
+import {
   describeWorkspace,
-  FUNCTION_NODES,
   moduleLoadListeners,
   SCOPE_OPTION_SCHEMA,
   scopedProductionFile,
   unwrapExpression,
 } from "./scope.ts";
-
-const RUNTIME_TS_NODES: ReadonlySet<string> = new Set([
-  "TSAsExpression",
-  "TSSatisfiesExpression",
-  "TSNonNullExpression",
-  "TSTypeAssertion",
-  "TSInstantiationExpression",
-  "TSParameterProperty",
-  "TSEnumDeclaration",
-  "TSEnumBody",
-  "TSEnumMember",
-  "TSModuleDeclaration",
-  "TSModuleBlock",
-  "TSExportAssignment",
-]);
-
-const NAME_ONLY_CHILDREN: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["ExportNamedDeclaration", new Set(["specifiers", "source"])],
-  ["LabeledStatement", new Set(["label"])],
-  ["BreakStatement", new Set(["label"])],
-  ["ContinueStatement", new Set(["label"])],
-  ["MetaProperty", new Set(["meta", "property"])],
-  ["TSEnumMember", new Set(["id"])],
-  ["TSModuleDeclaration", new Set(["id"])],
-]);
-
-const STATIC_KEYS: ReadonlyMap<string, string> = new Map([
-  ["MemberExpression", "property"],
-  ["Property", "key"],
-  ["MethodDefinition", "key"],
-  ["PropertyDefinition", "key"],
-  ["AccessorProperty", "key"],
-]);
-
-function isRuntimeNode(node: SyntaxNode): boolean {
-  return (
-    (!String.startsWith("TS")(node.type) || RUNTIME_TS_NODES.has(node.type)) &&
-    node.type !== "ImportDeclaration" &&
-    node.type !== "ExportAllDeclaration" &&
-    node.declare !== true
-  );
-}
-
-function valueNode(property: AstNode): AstNode | null | undefined {
-  return typeof property.value === "object" ? property.value : undefined;
-}
-
-function runtimeChildren(node: AstNode): ReadonlyArray<AstNode> {
-  const names = NAME_ONLY_CHILDREN.get(node.type);
-  const staticKey = node.computed === true ? undefined : STATIC_KEYS.get(node.type);
-  return Array.filter(
-    childNodes(node, (key) => key === staticKey || names?.has(key) === true),
-    isRuntimeNode,
-  );
-}
-
-function patternNames(pattern: AstNode | null | undefined): ReadonlyArray<string> {
-  if (pattern === undefined || pattern === null) {
-    return [];
-  }
-  switch (pattern.type) {
-    case "Identifier":
-      return pattern.name === undefined ? [] : [pattern.name];
-    case "Property":
-      return patternNames(valueNode(pattern));
-    case "AssignmentPattern":
-      return patternNames(pattern.left);
-    default:
-      return Array.flatMap(runtimeChildren(pattern), patternNames);
-  }
-}
-
-const VAR_SCOPE_NODES: ReadonlySet<string> = new Set([
-  ...FUNCTION_NODES,
-  "StaticBlock",
-  "TSModuleBlock",
-]);
-
-const SCOPE_NODES: ReadonlySet<string> = new Set([
-  ...VAR_SCOPE_NODES,
-  "Program",
-  "BlockStatement",
-  "SwitchStatement",
-  "ForStatement",
-  "ForInStatement",
-  "ForOfStatement",
-  "CatchClause",
-  "ClassExpression",
-]);
-
-function declaredNames(node: AstNode): ReadonlyArray<string> {
-  return Array.flatMap(node.declarations ?? [], (declarator) => patternNames(declarator.id));
-}
-
-function varNames(node: AstNode): ReadonlyArray<string> {
-  return Array.flatMap(runtimeChildren(node), (child) => {
-    if (VAR_SCOPE_NODES.has(child.type)) {
-      return [];
-    }
-    return [
-      ...(child.type === "VariableDeclaration" && child.kind === "var" ? declaredNames(child) : []),
-      ...varNames(child),
-    ];
-  });
-}
-
-function statementNames(statement: SyntaxNode): ReadonlyArray<string> {
-  switch (statement.type) {
-    case "ExportNamedDeclaration":
-    case "ExportDefaultDeclaration": {
-      const { declaration } = statement;
-      return declaration === undefined || declaration === null ? [] : statementNames(declaration);
-    }
-    case "ImportDeclaration":
-      return Array.flatMap(statement.specifiers ?? [], (specifier) =>
-        patternNames(specifier?.local),
-      );
-    case "SwitchCase":
-      return Array.flatMap(runtimeChildren(statement), statementNames);
-    case "VariableDeclaration":
-      return statement.declare === true ? [] : declaredNames(statement);
-    case "FunctionDeclaration":
-    case "ClassDeclaration":
-    case "TSEnumDeclaration":
-    case "TSModuleDeclaration":
-    case "TSImportEqualsDeclaration":
-      return statement.declare === true ? [] : patternNames(statement.id);
-    default:
-      return [];
-  }
-}
-
-function scopeNames(node: SyntaxNode): ReadonlyArray<string> {
-  if (FUNCTION_NODES.has(node.type)) {
-    return [
-      ...Array.flatMap(node.params ?? [], patternNames),
-      ...(node.type === "FunctionExpression" ? patternNames(node.id) : []),
-      ...varNames(node),
-    ];
-  }
-  if (node.type === "CatchClause") {
-    return patternNames(node.param);
-  }
-  if (node.type === "ClassExpression") {
-    return patternNames(node.id);
-  }
-  return [
-    ...Array.flatMap(
-      childNodes(node, () => false),
-      statementNames,
-    ),
-    ...(node.type === "Program" || VAR_SCOPE_NODES.has(node.type) ? varNames(node) : []),
-  ];
-}
 
 type GlobalPath = ReadonlyArray<string>;
 
@@ -178,8 +28,6 @@ type GlobalRead = {
   readonly node: AstNode;
   readonly text: string;
 };
-
-const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
 function withoutGlobalObject(path: GlobalPath): GlobalPath {
   const [root = "", ...rest] = path;
@@ -265,7 +113,10 @@ export const globalReads: {
   const visit = (node: AstNode, outer: LexicalScope | undefined): void => {
     const scope: LexicalScope =
       outer === undefined || SCOPE_NODES.has(node.type)
-        ? { names: new Map(Array.map(scopeNames(node), (name) => [name, undefined])), outer }
+        ? {
+            names: new Map(Array.map(scopeDeclarations(node), ({ name }) => [name, undefined])),
+            outer,
+          }
         : outer;
     if (
       (node.type === "Identifier" || node.type === "MemberExpression") &&
