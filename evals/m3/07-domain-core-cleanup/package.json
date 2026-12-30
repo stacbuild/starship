@@ -1,0 +1,23 @@
+{
+  "name": "eval-07-domain-core-cleanup",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "apps/*",
+    "packages/domains/*",
+    "packages/platform/*",
+    "packages/shared/*"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "starship check"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.73.4",
+    "@types/bun": "1.4.4",
+    "effect": "4.1.5",
+    "typescript": "5.9.3"
+  }
+}

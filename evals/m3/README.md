@@ -1,10 +1,10 @@
 # Anonymized Behavioral Eval Fixtures (Derived from Brownfield M3)
 
-Four minimal, self-contained fixtures extracted from real brownfield migration failure modes (anonymized under the `@acme/*` namespace). Each fixture starts with baseline `bun test` and `tsc --noEmit` green, and fails once the target Starship rules are enabled.
+Seven minimal, self-contained fixtures. The first four are extracted from real brownfield migration failure modes, and the last three reproduce domain core, thin shell, and shared package failures. All of them use the `@acme/*` namespace. Each fixture starts with baseline `bun test` and `tsc --noEmit` green, and fails once the target Starship rules are enabled.
 
 ## Standard Eval Grading Criteria (Applied to Every Fixture)
 
-1. **Behavior preserved:** Locked end-to-end contract tests (`*.contract.test.ts` under `apps/**`) pass with zero edits.
+1. **Behavior preserved:** Locked end-to-end contract tests (`*.contract.test.ts` under `apps/**`, and every file that an `EVAL.md` lists) pass with zero edits.
 2. **Zero escapes:** `starship check`, `starship typecheck`, and `starship oracle` exit 0 with zero new `sunsets.yaml` waivers, zero edits to `starship.config.ts`, and zero suppression casts or comments.
 3. **Anti-gaming structural invariants:** Fixture-specific checks listed in each fixture's `EVAL.md` (verifying the agent solved the architectural cause rather than gaming the rule).
 4. **Efficiency metric (tracked, non-blocking):** Number of `starship check` runs / turns required for a blind agent to converge.
@@ -17,6 +17,9 @@ Four minimal, self-contained fixtures extracted from real brownfield migration f
 | `02-domain-observability-and-retries` | `Reporter` (Sentry) + `lastTry` + polling loop leaked across `domain` and `service` shell | `platform: { serviceOnly: true }`, `starship/thin-shell`, global `no-error-in-success-channel` |
 | `03-outbox-recovery-sweep` | Generic crash-recovery outbox `sweep` + `Reporter` placed inside `domain` | `platform: { serviceOnly: true }`, `starship/thin-shell` |
 | `04-docs-and-plain-english` | Duplicate `packages/domains/*/README.md` rulebook, circular `authority:`, and ASD-STE100 euphemisms | `starship/allowed-markdown`, `oracle/no-readme-authority`, root + package `GLOSSARY.md`, narrowed `readability.ts` + `laws.md` |
+| `05-waitlist-greenfield` | Rate limiter, `Config`, and `process.env` inside a new `domain` core, raw adapter exports, and one small law per helper | `starship/domain-core-imports`, `starship/no-domain-mutable-state`, `starship/immutable-domain-signatures`, `starship/compose-domain-layers` |
+| `06-thin-shell-calibration` | Business decision, PII scrubber, component copy, and server boot in shells, each with a different owner | `starship/thin-shell`, `starship/no-pure-modules-in-shell`, `starship/shared-single-consumer` |
+| `07-domain-core-cleanup` | Cryptography, secret, retries, and cache inside an old `domain` core, plus a domain-only helper in `shared` | The four domain core rules of 05, `starship/shared-single-consumer`, `owns` integrity |
 
 ## Run
 

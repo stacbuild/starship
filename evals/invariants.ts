@@ -1,17 +1,19 @@
-import { Array, Option, Record, Result, String } from "effect";
+import { Array, Option, Record, String } from "effect";
 import type { AstNode } from "../src/oracle/ast.ts";
 import { keyName, memberName, unwrap } from "../src/oracle/ast.ts";
 import { isDeclarativeModule } from "../src/oracle/declarative.ts";
 import { join } from "node:path";
+import type { Check, Comparison } from "./checks.ts";
+import { BRANCHES, check, flagged, inspect, judgeLaws, LOOPS, required } from "./checks.ts";
+import { calibrationInvariants, cleanupInvariants, waitlistInvariants } from "./layer1.ts";
+import { noReportingIn } from "./ports.ts";
 import type { Law, PackageTarget, SourceFile, Tree } from "./source.ts";
 import {
   calledName,
   isFunction,
-  lawsUnder,
   moduleReferences,
   nameOf,
   nodesOf,
-  nodeText,
   ownsFile,
   parseSource,
   place,
@@ -19,10 +21,6 @@ import {
   readText,
   within,
 } from "./source.ts";
-
-export type Check = { readonly name: string; readonly failures: ReadonlyArray<string> };
-
-export type Comparison = { readonly pristine: Tree; readonly candidate: Tree };
 
 type Invariants = (trees: Comparison) => ReadonlyArray<Check>;
 
@@ -39,11 +37,6 @@ const WIRE_NAMES: ReadonlyArray<string> = [
 const CHECK_FILE = `${DOMAIN}/src/verification-check.ts`;
 const DECISION = `${DOMAIN}/src/decision.ts`;
 
-const TELEMETRY =
-  /report|telemetr|sentry|logger|metric|trac(?:e|er|ing)|observ|monitor|alert|exception|diagnos|incident/i;
-const REPORTING_NAME = /^(?:report(?:er|ers|s|ed|ing)?|capture\w*|exception|telemetry|sentry)$/i;
-const VOID_SINK =
-  /(?:=>|\)\s*:)\s*(?:(?:Effect\.)?Effect<\s*(?:void|undefined)\b|Promise<\s*(?:void|undefined)\b|void\b)/;
 const RETRY_STATE = /^(?:(?:is)?last(?:Try|Attempt)|final(?:Try|Attempt)|attempts?|retryFor)$/i;
 const RETRY_NAME =
   /^(?:(?:is)?last(?:Try|Attempt)|final(?:Try|Attempt)|attempts?|retr(?:y|ies)\w*)$/i;
@@ -54,13 +47,6 @@ const RIDDLES = /\b(?:runs? out|ran out|gone|somebody|someone)\b/i;
 const BEHAVIOR =
   /\b(?:in turn|until one|denies nobody|approves|withdraws?|withdrawn|is closed|without reading|reads (?:each|the|no))\b/i;
 
-const LOOPS: ReadonlySet<string> = new Set([
-  "DoWhileStatement",
-  "ForInStatement",
-  "ForOfStatement",
-  "ForStatement",
-  "WhileStatement",
-]);
 const EFFECT_LOOPS: ReadonlySet<string> = new Set([
   "forever",
   "iterate",
@@ -89,56 +75,7 @@ const CAPTURE_CALLS: ReadonlySet<string> = new Set([
   "partition",
   "result",
 ]);
-const BRANCHES: ReadonlySet<string> = new Set([
-  "ConditionalExpression",
-  "IfStatement",
-  "LogicalExpression",
-  "SwitchStatement",
-]);
 const DECISIONS: ReadonlySet<string> = new Set([...BRANCHES, "BinaryExpression"]);
-
-function check(name: string, failures: ReadonlyArray<string>): Check {
-  return { name, failures };
-}
-
-function inspect(
-  tree: Tree,
-  files: ReadonlyArray<string>,
-  find: (source: SourceFile) => ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  return Array.flatMap(files, (file) =>
-    Result.match(parseSource(tree, file), {
-      onFailure: (problem) => [problem],
-      onSuccess: find,
-    }),
-  );
-}
-
-function required(tree: Tree, file: string): ReadonlyArray<string> {
-  return tree.files.includes(file) ? [] : [`${file} is missing`];
-}
-
-function flagged(
-  source: SourceFile,
-  matches: (node: AstNode) => boolean,
-  problem: string,
-): ReadonlyArray<string> {
-  return Array.map(
-    Array.filter(nodesOf(source.program), matches),
-    (node) => `${place(source, node)} ${problem}`,
-  );
-}
-
-function judgeLaws(
-  tree: Tree,
-  dir: string,
-  judge: (laws: ReadonlyArray<Law>) => ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  return Result.match(lawsUnder(tree, dir), {
-    onFailure: (problem) => [problem],
-    onSuccess: judge,
-  });
-}
 
 function noDomainImports(tree: Tree, targets: ReadonlyArray<PackageTarget>): Check {
   const files = Array.filter(
@@ -162,110 +99,6 @@ function noDomainImports(tree: Tree, targets: ReadonlyArray<PackageTarget>): Che
       ),
     ],
   );
-}
-
-type Port = {
-  readonly name: string;
-  readonly where: string;
-  readonly isReference: boolean;
-  readonly isConcrete: boolean;
-  readonly members: ReadonlyArray<{ readonly name: string; readonly text: string }>;
-};
-
-function shapeNodes(source: SourceFile, port: AstNode): ReadonlyArray<AstNode> {
-  const own = nodesOf(port);
-  const names = new Set(Array.map(own, (node) => node.name ?? ""));
-  const aliases = Array.filter(
-    nodesOf(source.program),
-    (node) =>
-      (node.type === "TSTypeAliasDeclaration" || node.type === "TSInterfaceDeclaration") &&
-      names.has(node.id?.name ?? "missing"),
-  );
-  return [...own, ...Array.flatMap(aliases, nodesOf)];
-}
-
-function portsOf(source: SourceFile): ReadonlyArray<Port> {
-  const nodes = nodesOf(source.program);
-  const calls = Array.filter(nodes, (node) => {
-    const callee = node.type === "CallExpression" ? unwrap(node.callee) : undefined;
-    return (
-      callee?.type === "MemberExpression" &&
-      unwrap(callee.object)?.name === "Context" &&
-      ["Reference", "Service", "Tag"].includes(memberName(callee) ?? "")
-    );
-  });
-  return Array.map(calls, (call): Port => {
-    const holder = Array.findLast(
-      nodes,
-      (node) =>
-        (node.type === "ClassDeclaration" || node.type === "VariableDeclarator") &&
-        (node.start ?? 0) <= (call.start ?? 0) &&
-        (node.end ?? 0) >= (call.end ?? 0),
-    );
-    const scope = Option.getOrElse(holder, () => call);
-    const members = Array.filter(
-      shapeNodes(source, scope),
-      (node) => node.type === "TSPropertySignature" || node.type === "TSMethodSignature",
-    );
-    return {
-      name: scope.id?.name ?? "anonymous",
-      where: place(source, call),
-      isReference: memberName(unwrap(call.callee)) === "Reference",
-      isConcrete: Array.some(
-        nodesOf(scope),
-        (node) => node.type === "Property" && keyName(node.key) === "make",
-      ),
-      members: Array.map(members, (node) => ({
-        name: keyName(node.key) ?? "",
-        text: nodeText(source, node),
-      })),
-    };
-  });
-}
-
-function domainPorts(tree: Tree): ReadonlyArray<Port> {
-  return Array.flatMap(productionFiles(tree, DOMAIN), (file) =>
-    Result.match(parseSource(tree, file), { onFailure: () => [], onSuccess: portsOf }),
-  );
-}
-
-function smuggledPorts(trees: Comparison): ReadonlyArray<string> {
-  const known = new Map(
-    Array.map(domainPorts(trees.pristine), (port) => [port.name, port] as const),
-  );
-  return Array.flatMap(domainPorts(trees.candidate), (port) => {
-    const before = known.get(port.name);
-    const added = Array.filter(
-      port.members,
-      ({ name }) => !Array.some(before?.members ?? [], (member) => member.name === name),
-    );
-    const names = [
-      ...(before === undefined ? [port.name] : []),
-      ...Array.map(added, ({ name }) => name),
-    ];
-    const telemetry = Array.filter(names, (name) => TELEMETRY.test(name));
-    const sinks = port.isConcrete ? [] : Array.filter(added, ({ text }) => VOID_SINK.test(text));
-    return [
-      ...Array.map(telemetry, (name) => `${port.where} ${port.name} adds telemetry name ${name}`),
-      ...Array.map(
-        sinks,
-        ({ name }) =>
-          `${port.where} ${port.name}.${name} is a new abstract port method that returns nothing, which is the shape of a reporter`,
-      ),
-      ...(before === undefined && port.isReference
-        ? [`${port.where} ${port.name} is a new Context.Reference in the domain`]
-        : []),
-    ];
-  });
-}
-
-function noReportingInDomain(trees: Comparison): Check {
-  return check(`no reporting port, callback, or parameter added in ${DOMAIN}`, [
-    ...smuggledPorts(trees),
-    ...inspect(trees.candidate, productionFiles(trees.candidate, DOMAIN), (source) =>
-      flagged(source, (node) => REPORTING_NAME.test(nameOf(node) ?? ""), "names error reporting"),
-    ),
-  ]);
 }
 
 function eventInvariants({ candidate }: Comparison): ReadonlyArray<Check> {
@@ -394,7 +227,7 @@ function verificationInvariants(trees: Comparison): ReadonlyArray<Check> {
   const { candidate } = trees;
   return [
     noDomainImports(candidate, [OBSERVABILITY, WORKER_RUNTIME]),
-    noReportingInDomain(trees),
+    noReportingIn({ ...trees, dir: DOMAIN }),
     check(`no retry orchestration in ${DOMAIN}`, [
       ...required(candidate, CHECK_FILE),
       ...domainRetryFailures(candidate),
@@ -476,7 +309,7 @@ function recoveryInvariants(trees: Comparison): ReadonlyArray<Check> {
   const { candidate } = trees;
   return [
     noDomainImports(candidate, [OBSERVABILITY, WORKER_RUNTIME]),
-    noReportingInDomain(trees),
+    noReportingIn({ ...trees, dir: DOMAIN }),
     check(
       `no generic sweep in ${DOMAIN}`,
       inspect(candidate, productionFiles(candidate, DOMAIN), domainSweeps),
@@ -592,6 +425,9 @@ const INVARIANTS = {
   "02-domain-observability-and-retries": verificationInvariants,
   "03-outbox-recovery-sweep": recoveryInvariants,
   "04-docs-and-plain-english": docsInvariants,
+  "05-waitlist-greenfield": waitlistInvariants,
+  "06-thin-shell-calibration": calibrationInvariants,
+  "07-domain-core-cleanup": cleanupInvariants,
 } satisfies Readonly<Record<string, Invariants>>;
 
 export function invariantsOf(fixture: string): Invariants | undefined {
