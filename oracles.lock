@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-1f91a6b6dafd9f94"
+  bodyHash: "v1-efc52d107083cd4c"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -201,7 +201,7 @@ next-rung-ladder:
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
     by wording; every config declares one fixed tooling workspace that the e2e pack and
     strict rules name.
-  bodyHash: "v1-53f87e3bb7790946"
+  bodyHash: "v1-a4da7ab60cce2c5b"
 
 pack-layers:
   package: "@stacbuild/starship"
@@ -255,7 +255,7 @@ starship-config-decode:
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-428bab29a67c36c7"
+  bodyHash: "v1-742797eca361e66b"
 
 strict-ownership:
   package: "@stacbuild/starship"
