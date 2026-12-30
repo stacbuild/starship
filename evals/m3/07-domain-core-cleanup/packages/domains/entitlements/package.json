@@ -1,0 +1,15 @@
+{
+  "name": "@acme/entitlements",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@acme/entitlements-contracts": "workspace:*",
+    "@acme/sealing": "workspace:*",
+    "@sentry/core": "10.20.0",
+    "effect": "4.1.5"
+  }
+}

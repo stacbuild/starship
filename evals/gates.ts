@@ -6,7 +6,7 @@ import { matchGlob } from "../src/core/glob.ts";
 import type { AstNode } from "../src/oracle/ast.ts";
 import { list, memberName, single, unwrap } from "../src/oracle/ast.ts";
 import { errorChannelFailures } from "./error-channel.ts";
-import type { Check, Comparison } from "./invariants.ts";
+import type { Check, Comparison } from "./checks.ts";
 import { invariantsOf } from "./invariants.ts";
 import type { SourceFile, Tree } from "./source.ts";
 import { isCode, isFunction, nodesOf, parseSource, place, readText } from "./source.ts";
