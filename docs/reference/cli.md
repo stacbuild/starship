@@ -117,7 +117,8 @@ workspace matches exits `1`.
 | :--- | :--- |
 | `tsconfig`, `prose`, `typecheck`, `format`, `lint`, `ownership`, `oracle` | Only the files, `tsconfig.json` projects, and oracles under the directories of the named packages |
 | `context` | Only the `GLOSSARY.md`, the `CONTEXT-MAP.md` row, and the Markdown files of the named packages |
-| `setup`, `ledgers`, `dag`, `deadcode`, `e2e`, `lock` | The whole repository, since a change in one package can break these for another |
+| `deadcode` | Only the findings in files of the named packages. The step still reads the whole repository, so an export that another package imports counts as used |
+| `setup`, `ledgers`, `dag`, `e2e`, `lock` | The whole repository, since a change in one package can break these for another |
 
 `typecheck` still reports an error in a file of another package that a named package imports. `--package`
 works with `--fast`, `--only`, `--summary`, and `--since`. Run `starship check` without it before you open a
@@ -416,6 +417,10 @@ oracle plugins from the declared packs. Otherwise it uses the first legacy `oxli
 `.oxlintrc.json{,c}` found up to the repository root, or a relocated JSON fallback built from
 Starship's default preset. It refuses Bun older than 1.5.0 with exit code 2. Pass
 `--print-config <file>` to inspect the resolved config.
+
+`starship lint` runs Oxlint rules only: run [`starship check --fast --package <name>`](#one-package) to also check
+`deadcode` (`starship/unused-export`, `starship/shared-single-consumer`), `context`, `tsconfig`, `typecheck`,
+and `format` for a package.
 
 Two checks run beside the lint. When the generated config is over 256 KiB, they run one after the
 other, so at most two `bun lint` processes hold it at once:
