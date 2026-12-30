@@ -9,13 +9,25 @@ const ROOT = "/repo";
 const WORKSPACES = [
   { name: "@example/orders", dir: "packages/orders", kind: "domain" },
   { name: "@example/model", dir: "packages/model", kind: "shared" },
+  { name: "@example/wire", dir: "packages/wire", kind: "shared" },
   { name: "@example/stripe", dir: "packages/stripe", kind: "vendor" },
   { name: "@example/db", dir: "packages/db", kind: "platform" },
   { name: "@example/api", dir: "apps/api", kind: "service" },
+  { name: "@example/web", dir: "apps/web", kind: "ui" },
   { name: "@example/tools", dir: "tooling/tools", kind: "tooling" },
 ];
 
 const CORE_FILE = "packages/orders/src/price.ts";
+
+export const PURE_CORE: ReadonlyArray<readonly [file: string, subject: string]> = [
+  [CORE_FILE, "The domain core of @example/orders (domain)"],
+  ["packages/orders/src/sub/index.ts", "The domain core of @example/orders (domain)"],
+  ["packages/model/src/price.ts", "@example/model (shared)"],
+  ["packages/model/src/index.ts", "@example/model (shared)"],
+  ["packages/model/src/live.ts", "@example/model (shared)"],
+  ["packages/model/src/repo/price.ts", "@example/model (shared)"],
+  ["packages/model/src/http/price.ts", "@example/model (shared)"],
+];
 
 export const OUTSIDE_CORE: ReadonlyArray<string> = [
   "packages/orders/src/repo/orders.ts",
@@ -27,10 +39,14 @@ export const OUTSIDE_CORE: ReadonlyArray<string> = [
   "packages/orders/src/price.spec.ts",
   "packages/orders/src/price.testkit.ts",
   "packages/orders/drizzle.config.ts",
-  "packages/model/src/price.ts",
+  "packages/model/src/price.contract.test.ts",
+  "packages/model/src/price.spec.ts",
+  "packages/model/src/price.testkit.ts",
+  "packages/model/tsdown.config.ts",
   "packages/stripe/src/price.ts",
   "packages/db/src/price.ts",
   "apps/api/src/price.ts",
+  "apps/web/src/price.ts",
   "tooling/tools/src/price.ts",
 ];
 
@@ -56,6 +72,7 @@ type LintedSource = {
   readonly source: string;
   readonly file?: string;
   readonly deterministicKinds?: ReadonlyArray<string>;
+  readonly wire?: string;
 };
 
 export function lintSource({
@@ -63,6 +80,7 @@ export function lintSource({
   source,
   file = CORE_FILE,
   deterministicKinds = ["domain", "shared"],
+  wire,
 }: LintedSource): ReadonlyArray<string> {
   const parsed = parseSync(file, source, { preserveParens: false });
   const program: unknown = parsed.program;
@@ -73,7 +91,15 @@ export function lintSource({
   const listeners =
     effectPlugin.rules[rule]?.create({
       filename: join(ROOT, file),
-      options: [{ root: ROOT, workspaces: WORKSPACES, deterministicKinds }],
+      options: [
+        {
+          root: ROOT,
+          workspaces: Array.map(WORKSPACES, (workspace) =>
+            workspace.name === wire ? { ...workspace, wire: true } : workspace,
+          ),
+          deterministicKinds,
+        },
+      ],
       report: ({ message }) => {
         messages.push(message);
       },
@@ -86,11 +112,13 @@ type ExpectedCount = {
   readonly rule: string;
   readonly count: number;
   readonly sources: ReadonlyArray<string>;
+  readonly file?: string;
+  readonly wire?: string;
 };
 
-export function miscounted({ rule, count, sources }: ExpectedCount): ReadonlyArray<string> {
+export function miscounted({ sources, count, ...linted }: ExpectedCount): ReadonlyArray<string> {
   return Array.flatMap(sources, (source) => {
-    const found = lintSource({ rule, source }).length;
+    const found = lintSource({ ...linted, source }).length;
     return found === count ? [] : [`${found} finding(s): ${source}`];
   });
 }

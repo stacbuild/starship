@@ -1,16 +1,23 @@
 import type { EffectFixWay, EffectRuleMeta } from "./meta.ts";
 
+const MOVE_CLIENT =
+  "Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package";
+
 const NO_NEW_PACKAGE =
   "Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.";
 
 export const DOMAIN_IMPORT_WAYS = {
   move: {
     safety: "care",
-    text: `Move the code that needs this to an existing \`platform\` or \`service\` package, and let the domain core reach it through a Context.Service port. ${NO_NEW_PACKAGE}`,
+    text: `Move the code that needs this to an existing \`platform\` or \`service\` package, and reach it from here through a Context.Service port. ${NO_NEW_PACKAGE}`,
   },
   argument: {
     safety: "care",
-    text: `Read the value in an existing \`platform\` or \`service\` package, and pass it to the domain core as an argument or a Context.Service port. ${NO_NEW_PACKAGE}`,
+    text: `Read the value in an existing \`platform\` or \`service\` package, and take it here as an argument or through a Context.Service port. ${NO_NEW_PACKAGE}`,
+  },
+  bridge: {
+    safety: "care",
+    text: `Return an Effect or a plain value here. ${MOVE_CLIENT}, and turn its Promise into an Effect there with Effect.tryPromise. ${NO_NEW_PACKAGE}`,
   },
   named: {
     safety: "safe",
@@ -38,6 +45,10 @@ export const DOMAIN_SIGNATURE_WAYS = {
     safety: "safe",
     text: "Write the read-only type in the signature, and keep mutable collections local to one function body.",
   },
+  effect: {
+    safety: "care",
+    text: `Write \`Effect.Effect<A, E>\` or the plain value in the signature. ${MOVE_CLIENT}, and turn its Promise into an Effect there. ${NO_NEW_PACKAGE}`,
+  },
   copy: {
     safety: "care",
     text: "Return a new value, such as `{ ...order, status }` or Array.map(items, update), instead of writing to the argument.",
@@ -47,14 +58,15 @@ export const DOMAIN_SIGNATURE_WAYS = {
 export const DOMAIN_RULE_META = {
   "starship-effect/domain-core-imports": {
     id: "starship-effect/domain-core-imports",
-    why: "The domain core holds decisions that oracles replay, so everything it can reach has to be pure. The rule reads production files of domain packages outside src/repo/**, src/http/**, src/index.*, and src/live.*, and it lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv.",
+    why: "The domain core and the shared packages it imports hold decisions and models that oracles replay, so everything they can reach has to be pure. The rule reads production files of domain packages outside src/repo/**, src/http/**, src/index.*, and src/live.*, and every production file of shared packages, src/index.* included. It lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract (one with `wire: true`, or any while no package declares it) may also import HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv. A Promise starts work when it is created, hides its error type, and ignores interruption, so Effect.promise, Effect.tryPromise, Effect.callback*, Effect.async*, `new Promise`, and Promise.* belong in the adapter that calls the SDK.",
     ways: [
       DOMAIN_IMPORT_WAYS.move,
       DOMAIN_IMPORT_WAYS.argument,
+      DOMAIN_IMPORT_WAYS.bridge,
       DOMAIN_IMPORT_WAYS.named,
       {
         safety: "care",
-        text: "Declare the few fields the core reads as its own type or Schema instead of importing a third-party type.",
+        text: "Declare the few fields the code reads as its own type or Schema instead of importing a third-party type.",
       },
     ],
     example: {
@@ -64,7 +76,7 @@ export const DOMAIN_RULE_META = {
   },
   "starship-effect/no-domain-mutable-state": {
     id: "starship-effect/no-domain-mutable-state",
-    why: "State that outlives a call makes a domain function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In the domain core the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.",
+    why: "State that outlives a call makes a domain or shared function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In the domain core and in every production file of a shared package the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.",
     ways: [DOMAIN_STATE_WAYS.compute, DOMAIN_STATE_WAYS.lookup, DOMAIN_STATE_WAYS.port],
     example: {
       finding: 'const HOSTS = new Set(["acme.test"])',
@@ -73,8 +85,12 @@ export const DOMAIN_RULE_META = {
   },
   "starship-effect/immutable-domain-signatures": {
     id: "starship-effect/immutable-domain-signatures",
-    why: "A mutable collection in a signature lets the caller and the domain function change each other's data after the call. In the domain core the rule bans Map, Set, WeakMap, WeakSet, Array<T>, and T[] at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.",
-    ways: [DOMAIN_SIGNATURE_WAYS.readonly, DOMAIN_SIGNATURE_WAYS.copy],
+    why: "A mutable collection in a signature lets the caller and the function change each other's data after the call, and a raw Promise hides the error type and starts work outside Effect. In the domain core and in every production file of a shared package, src/index.* included, the rule bans Map, Set, WeakMap, WeakSet, Array<T>, T[], Promise, and PromiseLike at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.",
+    ways: [
+      DOMAIN_SIGNATURE_WAYS.readonly,
+      DOMAIN_SIGNATURE_WAYS.effect,
+      DOMAIN_SIGNATURE_WAYS.copy,
+    ],
     example: {
       finding: "(lines: Line[]) => Effect.Effect<Array<Refund>>",
       fixed: "(lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Refund>>",

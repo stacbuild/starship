@@ -141,6 +141,18 @@ export function describeWorkspace({ workspace }: ScopedFile): string {
   return `${workspace.name} (${workspace.kind})`;
 }
 
+export function describePureCore(file: ScopedFile): string {
+  const workspace = describeWorkspace(file);
+  return file.workspace.kind === "domain" ? `The domain core of ${workspace}` : workspace;
+}
+
+export function mayDeclareHttpApi({ scope, workspace }: ScopedFile): boolean {
+  return (
+    workspace.kind === "shared" &&
+    (workspace.wire === true || !Array.some(scope.workspaces, ({ wire }) => wire === true))
+  );
+}
+
 export const scopedProductionFile: {
   (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
   (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
@@ -219,6 +231,11 @@ const WIRING_PATH = /^src\/(?:index|live)\.[^/]+$/;
 
 const PACKAGE_CONFIG_PATH = /^[^/]+\.config\.[^/]+$/;
 
+const PURE_CORE_EXEMPTIONS: ReadonlyMap<string, ReadonlyArray<RegExp>> = new Map([
+  ["domain", [ADAPTER_PATH, WIRING_PATH, PACKAGE_CONFIG_PATH]],
+  ["shared", [PACKAGE_CONFIG_PATH]],
+]);
+
 export const productionPath: {
   (filename: string): (file: ScopedFile) => string | undefined;
   (file: ScopedFile, filename: string): string | undefined;
@@ -234,18 +251,18 @@ export const isWiringFile: {
   WIRING_PATH.test(productionPath(file, filename) ?? ""),
 );
 
-export const domainCoreFile: {
+export const pureCoreFile: {
   (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
   (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
 } = Function.dual(
   2,
   (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
     const file = scopedWorkspace(options, filename);
-    const path = file?.workspace.kind === "domain" ? productionPath(file, filename) : undefined;
-    return path === undefined ||
-      ADAPTER_PATH.test(path) ||
-      WIRING_PATH.test(path) ||
-      PACKAGE_CONFIG_PATH.test(path)
+    const exempt = PURE_CORE_EXEMPTIONS.get(file?.workspace.kind ?? "");
+    const path = file === undefined ? undefined : productionPath(file, filename);
+    return exempt === undefined ||
+      path === undefined ||
+      Array.some(exempt, (pattern) => pattern.test(path))
       ? undefined
       : file;
   },

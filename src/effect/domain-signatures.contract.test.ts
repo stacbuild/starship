@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lintSource, miscounted, OUTSIDE_CORE } from "./domain-core.testkit.ts";
+import { lintSource, miscounted, OUTSIDE_CORE, PURE_CORE } from "./domain-core.testkit.ts";
 
 const RULE = "immutable-domain-signatures";
 
@@ -122,6 +122,58 @@ describe("immutable-domain-signatures", () => {
     ).toEqual([]);
   });
 
+  test("refuses Promise and PromiseLike in signatures, exported types, and ports, at any depth", () => {
+    expect(
+      misjudged(1, [
+        "export const f = (id: string): Promise<Order> => load(id);",
+        "async function f(id: string): Promise<Order> { return load(id); }",
+        "const f = (order: PromiseLike<Order>) => order;",
+        "const f = (order: globalThis.Promise<Order>) => order;",
+        "const f = (order: Order | Promise<Order>) => order;",
+        "const f = (orders: ReadonlyArray<Promise<Order>>) => orders;",
+        "const f = (orders: readonly [string, Promise<Order>]) => orders;",
+        "const f = (): Effect.Effect<Promise<Order>> => x;",
+        "const f = (load: (id: string) => Promise<Order>) => load;",
+        "const f = (client: { readonly orders: { create(params: Foo): Promise<Bar> } }) => client;",
+        "export type Client = { readonly create: (params: Foo) => Promise<Bar> };",
+        "export interface Client { readonly orders: { readonly create: (params: Foo) => Promise<Bar> } }",
+        "export interface Pending extends Promise<Bar> {}",
+        "interface Client { create(params: Foo): Promise<Bar> } export const f = (client: Client) => client;",
+        "export const load: (id: string) => Promise<Order> = make;",
+        'class Orders extends Context.Service<Orders, { readonly create: (params: Foo) => Promise<Bar> }>()("Orders") {}',
+        'import { ServiceMap } from "effect"; class Orders extends ServiceMap.Service<Orders, { create(params: Foo): Promise<Bar> }>()("Orders") {}',
+        'interface Client { create(params: Foo): Promise<Bar> } class Orders extends Context.Service<Orders, { readonly client: Client }>()("Orders") {}',
+      ]),
+    ).toEqual([]);
+    expect(
+      misjudged(0, [
+        'class Orders extends Context.Service<Orders, { readonly create: (params: Foo) => Effect.Effect<Bar, Missing> }>()("Orders") {}',
+        "export type Settled<T> = T extends Promise<infer U> ? U : T;",
+        'import type { Promise } from "./promise.ts"; export const f = (): Promise<Order> => x;',
+        "export type Payment = { readonly promise: PromiseId };",
+      ]),
+    ).toEqual([]);
+  });
+
+  test("tells a Promise signature to speak Effect and where the client goes", () => {
+    const [message = ""] = lintSource({
+      rule: RULE,
+      source: "export type Client = { readonly create: (params: Foo) => Promise<Bar> };",
+    });
+    expect(message).toStartWith(
+      "The domain core of @example/orders (domain) exposes the raw `Promise` in an exported type; domain core and shared signatures speak Effect or synchronous values. [care] Write `Effect.Effect<A, E>`",
+    );
+    expect(message).toContain(
+      "into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package",
+    );
+    for (const file of OUTSIDE_CORE) {
+      expect(
+        lintSource({ rule: RULE, source: "export const f = (): Promise<string> => x;", file }),
+        file,
+      ).toEqual([]);
+    }
+  });
+
   test("refuses writes to and deletes on parameters, and allows reassigning one and changing locals", () => {
     expect(
       misjudged(1, [
@@ -160,11 +212,23 @@ describe("immutable-domain-signatures", () => {
     ).toEqual([]);
   });
 
-  test("names the type, the place, and the read-only form, and only in the domain core", () => {
+  test("names the type, the place, and the read-only form, and only in the domain core and shared packages", () => {
     const source = "export const f = (rows: Map<string, number>) => rows;";
     expect(lintSource({ rule: RULE, source })).toEqual([
       "The domain core of @example/orders (domain) exposes the mutable `Map` in a function signature; use ReadonlyMap or HashMap. [safe] Write the read-only type in the signature, and keep mutable collections local to one function body. (run `starship explain starship-effect/immutable-domain-signatures`)",
     ]);
+    for (const [file, subject] of PURE_CORE) {
+      const messages = lintSource({
+        rule: RULE,
+        source:
+          "export const f = (rows: Map<string, Set<string>>, more: Array<string>, last: string[]): Promise<void> => save(rows);",
+        file,
+      });
+      expect(messages, file).toHaveLength(5);
+      for (const message of messages) {
+        expect(message).toStartWith(`${subject} exposes the `);
+      }
+    }
     for (const file of OUTSIDE_CORE) {
       expect(lintSource({ rule: RULE, source, file }), file).toEqual([]);
     }

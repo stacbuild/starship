@@ -1,6 +1,6 @@
 import { Array, String } from "effect";
 import { describe, expect, test } from "bun:test";
-import { lintSource, miscounted, OUTSIDE_CORE } from "./domain-core.testkit.ts";
+import { lintSource, miscounted, OUTSIDE_CORE, PURE_CORE } from "./domain-core.testkit.ts";
 
 const RULE = "domain-core-imports";
 
@@ -166,6 +166,112 @@ describe("domain-core-imports", () => {
     ).toEqual([]);
   });
 
+  test("refuses the Effect combinators that bridge a Promise, however Effect is named", () => {
+    const bridges = String.split(
+      "tryPromise promise callback callbackResume async asyncOption asyncEffect",
+      " ",
+    );
+    expect(
+      misjudged(1, [
+        ...Array.map(
+          bridges,
+          (name) => `import { Effect } from "effect"; const x = Effect.${name}(load);`,
+        ),
+        ...Array.map(bridges, (name) => `import { ${name} } from "effect/Effect";`),
+        'import { Effect as Fx } from "effect"; const x = Fx["tryPromise"](load);',
+        'import * as Effect from "effect/Effect"; const x = Effect.promise(load);',
+        'import { Effect } from "effect"; const { tryPromise } = Effect;',
+      ]),
+    ).toEqual([]);
+    expect(
+      misjudged(0, [
+        'import { Effect } from "effect"; const x = [Effect.try(load), Effect.sync(load), Effect.suspend(load)];',
+        "const x = client.promise(load); const y = queue.callback(load);",
+      ]),
+    ).toEqual([]);
+  });
+
+  test("refuses the global Promise as a constructor, for its static methods, and under another name", () => {
+    expect(
+      misjudged(1, [
+        "const x = new Promise((resolve) => resolve(1));",
+        "const x = new globalThis.Promise(run);",
+        ...Array.map(
+          ["resolve", "reject", "all", "allSettled", "race", "any", "try", "withResolvers"],
+          (name) => `const f = () => Promise.${name}(x);`,
+        ),
+        "const { resolve } = Promise;",
+        "const P = Promise;",
+        "class Job extends Promise<string> {}",
+      ]),
+    ).toEqual([]);
+    expect(
+      misjudged(0, [
+        "const f = (Promise: Fake) => Promise.resolve(1);",
+        'import { Promise } from "./promise.ts"; const x = Promise.all([]);',
+        "const x = jobs.Promise.all([]);",
+        "const x = { Promise: 1 };",
+      ]),
+    ).toEqual([]);
+  });
+
+  test("sends a Promise to an adapter, vendor, or platform package", () => {
+    for (const source of [
+      'import { Effect } from "effect"; const x = Effect.tryPromise(load);',
+      "const x = Promise.resolve(1);",
+    ]) {
+      const [message = ""] = lintSource({ rule: RULE, source });
+      expect(message).toContain(
+        "into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package",
+      );
+    }
+  });
+
+  test("lets a shared package declare the HTTP contract while it may hold it, and no other HTTP module", () => {
+    const contract = [
+      'import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";',
+      'import type { HttpApiGroup } from "effect/unstable/httpapi";',
+      'import * as HttpApiSchema from "effect/http-api/HttpApiSchema";',
+      'import * as HttpApiEndpoint from "effect/unstable/httpapi/HttpApiEndpoint";',
+      'export { HttpApiGroup } from "effect/http-api";',
+    ];
+    const other = [
+      'import { HttpApiBuilder } from "effect/http-api";',
+      'import * as HttpApiClient from "effect/http-api/HttpApiClient";',
+      'import * as Api from "effect/http-api";',
+      'import { HttpClient } from "effect/http";',
+    ];
+    const file = "packages/wire/src/index.ts";
+    for (const linted of [{ file }, { file, wire: "@example/wire" }]) {
+      expect(miscounted({ rule: RULE, count: 0, sources: contract, ...linted })).toEqual([]);
+      expect(miscounted({ rule: RULE, count: 1, sources: other, ...linted })).toEqual([]);
+    }
+    const sources = [...contract.slice(1), ...other];
+    expect(
+      miscounted({
+        rule: RULE,
+        count: 1,
+        sources,
+        file: "packages/model/src/index.ts",
+        wire: "@example/wire",
+      }),
+    ).toEqual([]);
+    expect(misjudged(1, sources)).toEqual([]);
+  });
+
+  test("judges a shared HTTP contract as no-http-api-below-shell does", () => {
+    const source = 'import { HttpApiGroup } from "effect/http-api";';
+    for (const linted of [
+      { file: "packages/wire/src/index.ts" },
+      { file: "packages/wire/src/index.ts", wire: "@example/wire" },
+      { file: "packages/model/src/index.ts", wire: "@example/wire" },
+    ]) {
+      expect(lintSource({ rule: RULE, source, ...linted })).toHaveLength(
+        lintSource({ rule: "no-http-api-below-shell", source, ...linted }).length,
+      );
+    }
+  });
+
   test("steers to an existing package in repository-neutral words", () => {
     for (const source of [
       'import type * as Sentry from "@sentry/node";',
@@ -184,12 +290,16 @@ describe("domain-core-imports", () => {
   });
 
   test("leaves adapters, wiring files, tests, testkits, package config files, and other kinds alone", () => {
-    const source = 'import pg from "pg"; const url = process.env.DATABASE_URL;';
-    expect(lintSource({ rule: RULE, source })).toHaveLength(2);
-    expect(lintSource({ rule: RULE, source, file: "packages/orders/src/repo.ts" })).toHaveLength(2);
-    expect(
-      lintSource({ rule: RULE, source, file: "packages/orders/src/sub/index.ts" }),
-    ).toHaveLength(2);
+    const source =
+      'import PostalMime from "postal-mime"; import type { Template } from "liquidjs"; import { Effect } from "effect"; const url = process.env.DATABASE_URL; const x = Effect.tryPromise(() => Promise.resolve(1));';
+    expect(lintSource({ rule: RULE, source, file: "packages/orders/src/repo.ts" })).toHaveLength(5);
+    for (const [file, subject] of PURE_CORE) {
+      const messages = lintSource({ rule: RULE, source, file });
+      expect(messages, file).toHaveLength(5);
+      for (const message of messages) {
+        expect(message).toStartWith(`${subject} must not `);
+      }
+    }
     for (const file of OUTSIDE_CORE) {
       expect(lintSource({ rule: RULE, source, file }), file).toEqual([]);
     }

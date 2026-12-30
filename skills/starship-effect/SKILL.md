@@ -71,10 +71,12 @@ through `./live.ts`. Oracles provide an in-memory Layer.
 `starship-effect/prefer-inferred-service` flags a class that writes its shape
 as a type argument and also builds `static layer`.
 
-## Domain core: pure and stateless
+## Domain core and shared packages: pure and stateless
 
 The core of a `domain` package is every production file outside `src/repo/`,
-`src/http/`, `src/index.ts`, and `src/live.ts`. Four rules hold it:
+`src/http/`, `src/index.ts`, and `src/live.ts`. Four rules hold it, and the
+first three also hold every production file of a `shared` package, its
+`src/index.ts` included:
 
 - `starship-effect/domain-core-imports`: import only relative files, workspace
   packages, the pure modules of `effect`, `SecureRandom`, `Hex`, and
@@ -82,15 +84,24 @@ The core of a `domain` package is every production file outside `src/repo/`,
   builtins, and third-party packages, types included, to the `service` or
   `platform` package that runs the program. The same holds for `Effect.retry`,
   `Effect.sleep`, `Effect.timeout`, and `Effect.cached`: return the Effect, and
-  let the caller retry it.
+  let the caller retry it. Never create or bridge a Promise: no
+  `Effect.tryPromise`, `Effect.promise`, `Effect.callback`, `new Promise`, or
+  `Promise.all`. A `shared` package that may declare the HTTP contract also
+  imports `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `HttpApiError`,
+  `HttpApiSchema`, `HttpApiMiddleware`, and `HttpApiSecurity`.
 - `starship-effect/no-domain-mutable-state`: keep no state between calls. Type a
   static table as `const HOSTS: ReadonlySet<string> = new Set([...])`, and put
   real state behind a port.
 - `starship-effect/immutable-domain-signatures`: write `ReadonlyArray`,
   `ReadonlyMap`, and `ReadonlySet` in signatures and port shapes, and return a
-  new value instead of writing to an argument.
+  new value instead of writing to an argument. Return `Effect.Effect<A, E>` or
+  a plain value, never `Promise<A>`, also in a nested client method.
 - `starship-effect/compose-domain-layers`: export at most two raw repository
   Layers from `src/index.ts`. From the third on, compose them in `src/live.ts`.
+
+Put an imperative SDK client in `src/http/` or `src/repo/` of the `domain`
+package, or in a `vendor` or `platform` package, and wrap its Promise there with
+`Effect.tryPromise`. The core reaches it through a `Context.Service` port.
 
 Move code to a package that exists. Do not create one to satisfy these rules.
 

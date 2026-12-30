@@ -7,7 +7,7 @@ import { effectMessage } from "./meta.ts";
 import { nodeAt, nodesAt } from "./module-scope.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { propertyName } from "./rule.ts";
-import { childNodes, describeWorkspace, domainCoreFile, SCOPE_OPTION_SCHEMA } from "./scope.ts";
+import { childNodes, describePureCore, pureCoreFile, SCOPE_OPTION_SCHEMA } from "./scope.ts";
 
 const REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ["Array", "ReadonlyArray"],
@@ -40,6 +40,10 @@ const OPAQUE_TYPE_KEYS: ReadonlySet<string> = new Set([
   "checkType",
   "extendsType",
 ]);
+
+const PROMISES: ReadonlySet<string> = new Set(["Promise", "PromiseLike"]);
+
+const GLOBAL_TYPE_ROOT = "globalThis";
 
 type Finding = {
   readonly node: AstNode;
@@ -119,41 +123,50 @@ function typeArguments(node: AstNode): ReadonlyArray<AstNode> {
     : nodesAt(node.typeArguments ?? undefined, "params");
 }
 
-type MutableType = { readonly node: AstNode; readonly name: string };
+function globalTypeName(node: AstNode, { shadowed }: ModuleTypes): string | undefined {
+  const typeName = node.typeName ?? node.expression;
+  if (typeName?.type === "TSQualifiedName") {
+    return propertyName(typeName.left) === GLOBAL_TYPE_ROOT
+      ? propertyName(typeName.right)
+      : undefined;
+  }
+  const name = propertyName(typeName);
+  return name === undefined || shadowed.has(name) ? undefined : name;
+}
 
-function mutableTypes(types: ModuleTypes): (root: AstNode) => ReadonlyArray<MutableType> {
+type BannedType = { readonly node: AstNode; readonly name: string };
+
+function bannedTypes(types: ModuleTypes): (root: AstNode) => ReadonlyArray<BannedType> {
   const expanded = new Set<AstNode>();
   const seen = new Set<AstNode>();
 
-  const nested = (node: AstNode): ReadonlyArray<MutableType> =>
+  const nested = (node: AstNode): ReadonlyArray<BannedType> =>
     Array.flatMap(
       childNodes(node, (key) => OPAQUE_TYPE_KEYS.has(key)),
       (child) => (String.startsWith("TS")(child.type) ? visit(child) : []),
     );
 
-  const elementsOf = (node: AstNode | null | undefined): ReadonlyArray<MutableType> => {
+  const elementsOf = (node: AstNode | null | undefined): ReadonlyArray<BannedType> => {
     if (node === undefined || node === null) {
       return [];
     }
-    const name = node.type === "TSTypeReference" ? propertyName(node.typeName) : undefined;
-    return node.type === "TSArrayType" || (name === "Array" && !types.shadowed.has(name))
+    return node.type === "TSArrayType" ||
+      (node.type === "TSTypeReference" && globalTypeName(node, types) === "Array")
       ? Array.flatMap(typeArguments(node), visit)
       : visit(node);
   };
 
-  const named = (node: AstNode, name: string | undefined): ReadonlyArray<MutableType> => {
+  const named = (node: AstNode, name: string | undefined): ReadonlyArray<BannedType> => {
     const args = typeArguments(node);
-    if (name === "Readonly" && !types.shadowed.has(name)) {
+    const global = globalTypeName(node, types);
+    if (global === "Readonly") {
       return Array.flatMap(args, elementsOf);
     }
     const inner = Array.flatMap(args, visit);
-    if (name === undefined) {
-      return inner;
+    if (global !== undefined && (REPLACEMENTS.has(global) || PROMISES.has(global))) {
+      return [...report(node, global), ...inner];
     }
-    if (REPLACEMENTS.has(name) && !types.shadowed.has(name)) {
-      return [...report(node, name), ...inner];
-    }
-    const declaration = types.declared.get(name);
+    const declaration = types.declared.get(name ?? "");
     if (declaration === undefined || expanded.has(declaration)) {
       return inner;
     }
@@ -161,7 +174,7 @@ function mutableTypes(types: ModuleTypes): (root: AstNode) => ReadonlyArray<Muta
     return [...inner, ...nested(declaration)];
   };
 
-  const report = (node: AstNode, name: string): ReadonlyArray<MutableType> => {
+  const report = (node: AstNode, name: string): ReadonlyArray<BannedType> => {
     if (seen.has(node)) {
       return [];
     }
@@ -169,7 +182,7 @@ function mutableTypes(types: ModuleTypes): (root: AstNode) => ReadonlyArray<Muta
     return [{ node, name }];
   };
 
-  const visit = (node: AstNode): ReadonlyArray<MutableType> => {
+  const visit = (node: AstNode): ReadonlyArray<BannedType> => {
     switch (node.type) {
       case "TSArrayType":
         return [...report(node, "T[]"), ...Array.flatMap(typeArguments(node), visit)];
@@ -275,13 +288,21 @@ function runtimeSignatures(
 function typeFindings(program: AstNode): ReadonlyArray<Finding> {
   const statements = statementsOf(program);
   const { signatures, ports } = runtimeSignatures(program, statements);
-  const mutableIn = mutableTypes(moduleTypes(statements));
+  const bannedIn = bannedTypes(moduleTypes(statements));
   const describe = (roots: ReadonlyArray<AstNode>, place: string): ReadonlyArray<Finding> =>
-    Array.map(Array.flatMap(roots, mutableIn), ({ node, name }) => ({
-      node,
-      detail: `exposes the mutable \`${name}\` in ${place}; use ${REPLACEMENTS.get(name) ?? "readonly T[]"}`,
-      way: DOMAIN_SIGNATURE_WAYS.readonly,
-    }));
+    Array.map(Array.flatMap(roots, bannedIn), ({ node, name }) =>
+      PROMISES.has(name)
+        ? {
+            node,
+            detail: `exposes the raw \`${name}\` in ${place}; domain core and shared signatures speak Effect or synchronous values`,
+            way: DOMAIN_SIGNATURE_WAYS.effect,
+          }
+        : {
+            node,
+            detail: `exposes the mutable \`${name}\` in ${place}; use ${REPLACEMENTS.get(name) ?? "readonly T[]"}`,
+            way: DOMAIN_SIGNATURE_WAYS.readonly,
+          },
+    );
   return [
     ...describe(ports, "a service port"),
     ...describe(signatures, "a function signature"),
@@ -311,12 +332,12 @@ export const immutableDomainSignatures: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow the mutable types Map, Set, WeakMap, WeakSet, Array<T>, and T[] in the signatures of the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*): parameters, return types, exported types, interfaces, and constants, and Context.Service shapes, at any depth. Also disallow writing to or deleting a property of a parameter. ReadonlyArray, readonly T[], ReadonlyMap, ReadonlySet, HashMap, and HashSet pass, and so do method calls such as repo.delete(id).",
+        "Disallow the mutable types Map, Set, WeakMap, WeakSet, Array<T>, and T[], and the raw types Promise and PromiseLike, in the signatures of the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*) and of every production file of a shared package: parameters, return types, exported types, interfaces, and constants, and Context.Service shapes, at any depth. Also disallow writing to or deleting a property of a parameter. ReadonlyArray, readonly T[], ReadonlyMap, ReadonlySet, HashMap, and HashSet pass, and so do method calls such as repo.delete(id).",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
-    const file = domainCoreFile(context.options, context.filename);
+    const file = pureCoreFile(context.options, context.filename);
     if (file === undefined) {
       return {};
     }
@@ -329,7 +350,7 @@ export const immutableDomainSignatures: RuleDefinition = {
           context.report({
             node,
             message: effectMessage(
-              `The domain core of ${describeWorkspace(file)} ${detail}.`,
+              `${describePureCore(file)} ${detail}.`,
               "starship-effect/immutable-domain-signatures",
               way,
             ),
