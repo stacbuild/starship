@@ -206,6 +206,17 @@ describe("oracle Oxlint plugin", () => {
       "error",
       { allowTerms: ["rEUR"] },
     ]);
+    for (const [maxStatementChars, maxCombinedChars] of [
+      [1100, 1050],
+      [2000, 1950],
+      [750, 700],
+      [40, 0],
+    ] as const) {
+      expect(oracleRules({ maxStatementChars })["oracle/no-sibling-law-sprawl"]).toEqual([
+        "error",
+        { maxCombinedChars },
+      ]);
+    }
     expect(oracleRules({ envPrefix: "APP" })["oracle/replayable-seed"]).toEqual([
       "error",
       { envPrefix: "APP" },

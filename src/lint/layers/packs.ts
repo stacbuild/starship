@@ -41,8 +41,6 @@ const DEFAULT_SHELL_MAX_DEPTH = 2;
 
 export const DEFAULT_DETERMINISTIC_KINDS: ReadonlyArray<StarshipKind> = ["domain", "shared"];
 
-const MAX_COMBINED_LAW_CHARS = 700;
-
 export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/external-imports",
   "starship/no-ambient-env",
@@ -194,10 +192,7 @@ function oracleRules(
       "error",
       definedFields({
         ...scope,
-        maxCombinedChars:
-          maxChars === false
-            ? undefined
-            : Math.min(MAX_COMBINED_LAW_CHARS, Math.max(0, maxChars - 50)),
+        maxCombinedChars: maxChars === false ? undefined : Math.max(0, maxChars - 50),
       }),
     ],
     "no-unused-expressions": ["error", { allowShortCircuit: true }],

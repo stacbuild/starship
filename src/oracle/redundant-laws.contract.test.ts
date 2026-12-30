@@ -628,12 +628,12 @@ const tokenLaws = (count: number, second: number): string =>
     "src/other.ts": moduleOf(3),
     "src/a.oracle.test.ts": lines(
       IMPORT,
-      sized("hash", { owns: ["src/tokens.ts#f0", "src/tokens.ts#f1"], length: 300 }),
+      sized("hash", { owns: ["src/tokens.ts#f0", "src/tokens.ts#f1"], length: 500 }),
     ),
     "src/b.oracle.test.ts": lines(
       IMPORT,
       sized("code", { owns: ["src/tokens.ts"], length: second }),
-      sized("both", { owns: ["src/tokens.ts", "src/other.ts"], length: 700 }),
+      sized("both", { owns: ["src/tokens.ts", "src/other.ts"], length: 1050 }),
       sized("other", { owns: ["src/other.ts#f0"], length: 10 }),
     ),
   });
@@ -703,16 +703,42 @@ const pair = (first: string, second: string): ReadonlyArray<string> =>
     "src/laws.oracle.test.ts",
   );
 
+const siblings = (
+  count: number,
+  sizes: readonly [number, number],
+  extra: ReadonlyArray<string> = [],
+): string =>
+  pkg({
+    "src/team.ts": moduleOf(count),
+    "src/shared.ts": moduleOf(100),
+    "src/a.oracle.test.ts": lines(
+      IMPORT,
+      sized("invite", { owns: ["src/team.ts#f1", ...extra], length: sizes[0] }),
+    ),
+    "src/b.oracle.test.ts": lines(
+      IMPORT,
+      sized("remove", {
+        owns: ["src/team.ts#f2", "src/team.ts#f3", ...extra],
+        length: sizes[1],
+      }),
+    ),
+  });
+
+const foldsInBoth = (dir: string, options?: ReadonlyArray<unknown>): ReadonlyArray<string> => [
+  ...folded(dir, "src/a.oracle.test.ts", options),
+  ...folded(dir, "src/b.oracle.test.ts", options),
+];
+
 describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
-    expect(folded(harness([350, 700, 350]), "src/laws.oracle.test.ts")).toEqual([
+    expect(folded(harness([525, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([
       "law-2 into law-0",
     ]);
-    expect(folded(harness([700, 600, 100]), "src/laws.oracle.test.ts")).toEqual([
+    expect(folded(harness([1050, 950, 100]), "src/laws.oracle.test.ts")).toEqual([
       "law-2 into law-1",
     ]);
-    expect(folded(harness([351, 700, 350]), "src/laws.oracle.test.ts")).toEqual([]);
+    expect(folded(harness([526, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([]);
     expect(
       folded(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
     ).toEqual([]);
@@ -744,11 +770,11 @@ describe("oracle/no-sibling-law-sprawl", () => {
         IMPORT,
         "const drive = async () => undefined;",
         "const other = async () => undefined;",
-        sized("first", { owns: ["src/a.ts", "src/b.ts"], length: 400, driver: "drive" }),
-        sized("driver", { owns: ["src/a.ts", "src/b.ts"], length: 400, driver: "other" }),
-        sized("inline", { owns: ["src/a.ts", "src/b.ts"], length: 400, driver: "async () => 1" }),
-        sized("owns", { owns: ["src/a.ts"], length: 400, driver: "drive" }),
-        sized("bare", { owns: ["src/a.ts", "src/b.ts"], length: 400 }),
+        sized("first", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "drive" }),
+        sized("driver", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "other" }),
+        sized("inline", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "async () => 1" }),
+        sized("owns", { owns: ["src/a.ts"], length: 600, driver: "drive" }),
+        sized("bare", { owns: ["src/a.ts", "src/b.ts"], length: 600 }),
         'oracleProperty({ id: "opaque", owns: ["src/a.ts", "src/b.ts"], driver: drive, law: { statement: make() } });',
       ),
     });
@@ -756,14 +782,14 @@ describe("oracle/no-sibling-law-sprawl", () => {
   });
 
   test("flags laws in any oracle file of the package that own only one module of at most 200 non-blank lines", () => {
-    const small = tokenLaws(200, 400);
+    const small = tokenLaws(200, 550);
     expect(folded(small, "src/a.oracle.test.ts")).toEqual(["hash into code"]);
     expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
     expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
       'Law "hash" owns only src/tokens.ts#f0, src/tokens.ts#f1 (a module of 200 non-blank lines), which laws "code", "both" already own',
     );
-    expect(folded(tokenLaws(200, 401), "src/a.oracle.test.ts")).toEqual([]);
-    expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 650 }])).toEqual([]);
+    expect(folded(tokenLaws(200, 551), "src/a.oracle.test.ts")).toEqual([]);
+    expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 1049 }])).toEqual([]);
   });
 
   test("flags a law whose files other laws own, across subsets, exact duplicates, and several owners", () => {
@@ -812,9 +838,9 @@ describe("oracle/no-sibling-law-sprawl", () => {
       'which laws "flow", "rates" already own',
     );
 
-    expect(halves(351)).toEqual([]);
-    expect(halves(350)).toEqual(["second-half into first-half"]);
-    expect(halves(350, "#f1", "#f1")).toEqual(["second-half into first-half"]);
+    expect(halves(526)).toEqual([]);
+    expect(halves(525)).toEqual(["second-half into first-half"]);
+    expect(halves(525, "#f1", "#f1")).toEqual(["second-half into first-half"]);
     expect(halves(10, "#f1", "#f2")).toEqual([]);
 
     const large = pkg({
@@ -829,12 +855,48 @@ describe("oracle/no-sibling-law-sprawl", () => {
     expect(folded(large, "src/laws.oracle.test.ts")).toEqual([]);
   });
 
-  test("compares owned functions, where a whole file covers each of them and disjoint ones stay apart", () => {
-    expect(pair("src/flow.ts#f1", "src/flow.ts#f2")).toEqual([]);
-    expect(pair("src/flow.ts#f1", "src/flow.ts#f10")).toEqual([]);
+  test("compares owned functions, where a whole file covers each of them and disjoint ones of a small file fold", () => {
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f2")).toEqual(["second into first"]);
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f10")).toEqual(["second into first"]);
     expect(pair("src/flow.ts", "src/flow.ts#f2")).toEqual(["second into first"]);
     expect(pair("src/flow.ts#f2", "src/flow.ts")).toEqual(["first into second"]);
     expect(pair("src/flow.ts#f2", "src/flow.ts#f2")).toEqual(["second into first"]);
+  });
+
+  describe("laws over disjoint functions of one file", () => {
+    test("fold when the file has at most 200 non-blank lines and the statements fit", () => {
+      const small = siblings(123, [400, 420]);
+      expect(folded(small, "src/a.oracle.test.ts")).toEqual(["invite into remove"]);
+      expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
+      expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
+        'Laws "invite", "remove" each own only code of src/team.ts, a module of 123 non-blank lines, and the two statements take 820 characters together, within the 1050 one readable law holds',
+      );
+      expect(folded(siblings(196, [500, 502]), "src/a.oracle.test.ts")).toEqual([
+        "invite into remove",
+      ]);
+      expect(folded(siblings(200, [525, 525]), "src/a.oracle.test.ts")).toEqual([
+        "invite into remove",
+      ]);
+    });
+
+    test("stay apart in a larger file, over the character limit, or across several files", () => {
+      expect(foldsInBoth(siblings(201, [400, 420]))).toEqual([]);
+      expect(foldsInBoth(siblings(200, [525, 526]))).toEqual([]);
+      expect(foldsInBoth(siblings(123, [400, 420]), [{ maxCombinedChars: 819 }])).toEqual([]);
+      expect(foldsInBoth(siblings(123, [400, 420], ["src/shared.ts#f1"]))).toEqual([]);
+    });
+
+    test("fold into the law that owns the whole file, never the other way", () => {
+      const dir = pkg({
+        "src/team.ts": moduleOf(150),
+        "src/laws.oracle.test.ts": lines(
+          IMPORT,
+          sized("team", { owns: ["src/team.ts"], length: 300 }),
+          sized("invite", { owns: ["src/team.ts#f1", "src/team.ts#f2"], length: 500 }),
+        ),
+      });
+      expect(folded(dir, "src/laws.oracle.test.ts")).toEqual(["invite into team"]);
+    });
   });
 
   test("never proposes folds that together exceed the statement limit", () => {

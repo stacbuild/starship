@@ -28,10 +28,12 @@ type MeasuredLaw = {
   readonly lines: number;
 };
 
+type CoverKind = "same-code" | "covered" | "same-module";
+
 type Cover = {
   readonly law: MeasuredLaw;
   readonly total: number;
-  readonly isSame: boolean;
+  readonly kind: CoverKind;
 };
 
 export function lawKey({ path, id }: Pick<OwnedLaw, "path" | "id">): string {
@@ -100,9 +102,36 @@ const isSameSet = (a: MeasuredLaw, b: MeasuredLaw): boolean => {
   );
 };
 
-function coverRank(law: MeasuredLaw, other: MeasuredLaw): number {
+const isSameModule = (a: MeasuredLaw, b: MeasuredLaw): boolean =>
+  a.files.size === 1 &&
+  b.files.size === 1 &&
+  a.lines <= MAX_MODULE_LINES &&
+  Array.every([...a.files], (file) => b.files.has(file));
+
+function coverKind(
+  law: MeasuredLaw,
+  other: MeasuredLaw,
+  isCovered: boolean,
+): CoverKind | undefined {
   if (isSameSet(law, other)) {
+    return "same-code";
+  }
+  if (
+    isCovered &&
+    law.lines <= MAX_MODULE_LINES &&
+    Array.some(law.targets, (target) => ownsTarget(other, target))
+  ) {
+    return "covered";
+  }
+  return isSameModule(law, other) && !ownsAll(law, other.targets) ? "same-module" : undefined;
+}
+
+function coverRank(law: MeasuredLaw, { kind, law: other }: Cover): number {
+  if (kind === "same-code") {
     return 0;
+  }
+  if (kind === "same-module") {
+    return 3;
   }
   return ownsAll(other, law.targets) ? 1 : 2;
 }
@@ -114,26 +143,21 @@ function coverOf(
   maxPairChars: number,
 ): Cover | undefined {
   const length = lengths.get(lawKey(law.law));
-  const owners = Array.filter(others, (other) =>
-    Array.some(law.targets, (target) => ownsTarget(other, target)),
-  );
-  if (
-    length === undefined ||
-    !Array.every(law.targets, (target) => Array.some(owners, (other) => ownsTarget(other, target)))
-  ) {
+  if (length === undefined) {
     return undefined;
   }
-  const fitting = Array.flatMap(owners, (other) => {
+  const isCovered = Array.every(law.targets, (target) =>
+    Array.some(others, (other) => ownsTarget(other, target)),
+  );
+  const fitting = Array.flatMap(others, (other): ReadonlyArray<Cover> => {
     const total = length + (lengths.get(lawKey(other.law)) ?? Number.POSITIVE_INFINITY);
-    const isSame = isSameSet(law, other);
-    return total <= maxPairChars && (isSame || law.lines <= MAX_MODULE_LINES)
-      ? [{ law: other, total, isSame }]
-      : [];
+    const kind = coverKind(law, other, isCovered);
+    return kind !== undefined && total <= maxPairChars ? [{ law: other, total, kind }] : [];
   });
   return Array.sort(
     fitting,
     Order.combineAll([
-      Order.mapInput(Order.Number, (cover: Cover) => coverRank(law, cover.law)),
+      Order.mapInput(Order.Number, (cover: Cover) => coverRank(law, cover)),
       Order.mapInput(Order.Number, (cover: Cover) => cover.total),
       Order.mapInput(byPlace, (cover: Cover) => cover.law),
     ]),
@@ -149,7 +173,11 @@ function coverDetail(
   const { id } = law.law;
   const fold = `Fold "${id}" into "${cover.law.law.id}"`;
   const fits = `the two statements take ${cover.total} characters together, within the ${maxPairChars} one readable law holds`;
-  if (cover.isSame) {
+  if (cover.kind === "same-module") {
+    const group = Array.filter(pool, (other) => isSameModule(law, other));
+    return `Laws ${quoted(group)} each own only code of ${Array.join([...law.files], ", ")}, a module of ${law.lines} non-blank lines, and ${fits}. ${fold}, so one law states what the module promises: write each promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
+  }
+  if (cover.kind === "same-code") {
     const group = Array.filter(pool, (other) => isSameSet(law, other));
     const size =
       law.files.size === 1
