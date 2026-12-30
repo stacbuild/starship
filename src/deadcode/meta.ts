@@ -43,6 +43,30 @@ export const DEADCODE_RULE_META = {
       fixed: "apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts",
     },
   },
+  "starship/shared-single-consumer": {
+    id: "starship/shared-single-consumer",
+    why: "A shared package holds code that several workspaces run. A function that one domain, vendor, or shared package alone imports belongs in that package, next to the code it serves. A service or ui package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Move the declaration and its tests into the package that imports it, then delete the export from the shared package.",
+      },
+      {
+        safety: "care",
+        text: "If another workspace holds its own copy of the function, import the shared one there and delete the copy.",
+      },
+      {
+        safety: "person",
+        text: "Ask the owner for a sunset waiveLint entry while a second consumer is on its way.",
+      },
+    ],
+    example: {
+      finding:
+        "packages/money/src/round.ts exports roundCents, which @acme/orders (domain) alone uses; move it from shared package @acme/money into @acme/orders",
+      fixed:
+        "packages/orders/src/round.ts declares roundCents, and @acme/money no longer exports it",
+    },
+  },
   "starship/unused-export": {
     id: "starship/unused-export",
     why: "A module exports only what another reached module imports, so its public surface shows what callers rely on and a refactor never keeps an export alive for nobody.",

@@ -60,6 +60,7 @@ export default Starship.define({
     Starship.deadCode({
       entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts", "evals/run.ts"],
       ignore: ["actions/oracle-cache/bundle/**", "templates/**", "evals/m3/**"],
+      packageExports: "public",
     }),
     Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**", "evals/m3/**"] }),
     Starship.prose({ exclude: ["actions/oracle-cache/bundle/**", "evals/m3/**"] }),

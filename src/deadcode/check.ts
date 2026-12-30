@@ -20,10 +20,12 @@ import type { DeadCodeGraph, GraphEdge, GraphModule } from "./graph.ts";
 import type { DeadCodeRuleId } from "./meta.ts";
 import { DEADCODE_RULE_META } from "./meta.ts";
 import { findMisnamedTests, misnamedTestDetail } from "./misnamed-tests.ts";
+import { forwardedImports, movableExports } from "./movable-exports.ts";
 import type { Resolver } from "./resolve.ts";
 import { createResolver } from "./resolve.ts";
 import type { ScannedExport, ScannedModule } from "./scan.ts";
 import { scanModule } from "./scan.ts";
+import { findSharedSingleConsumers, sharedSingleConsumerDetail } from "./shared-consumers.ts";
 
 export type DeadCodeWaiver = {
   readonly path: string;
@@ -214,15 +216,11 @@ export const checkDeadCode: {
     const pack = packLayers(config).deadCode;
     const files = options.files ?? listRepoFiles(root);
     const workspaces = discoverWorkspaces(root).workspaces;
-    const declared = new Set(
-      Array.map(
-        compilePolicy(
-          config,
-          Array.map(workspaces, ({ name, dir }) => ({ name, dir })),
-        ).workspaces,
-        (workspace) => workspace.dir,
-      ),
+    const policy = compilePolicy(
+      config,
+      Array.map(workspaces, ({ name, dir }) => ({ name, dir })),
     );
+    const declared = new Set(Array.map(policy.workspaces, (workspace) => workspace.dir));
     const resolver = repoResolver(root, files, workspaces);
     const ignore = pack?.ignore ?? [];
     const reportable = (file: string): boolean => {
@@ -263,7 +261,7 @@ export const checkDeadCode: {
       options: {
         entry: pack?.entry ?? [],
         ignore,
-        packageExports: pack?.packageExports ?? "public",
+        packageExports: pack?.packageExports,
       },
     });
     const graphWith = (seeds: ReadonlyArray<string>): DeadCodeGraph =>
@@ -309,6 +307,19 @@ export const checkDeadCode: {
       pack?.exports === false
         ? []
         : Array.filter(graph.unused, (entry) => !isTestkitFile(entry.file));
+    const dead = Array.filter(graph.dead, (file) => closed(file, open));
+    const deadFiles = new Set(dead);
+    const singleConsumers =
+      pack?.exports === false
+        ? []
+        : findSharedSingleConsumers({
+            modules: Array.filter(modules, ({ file }) => !deadFiles.has(file)),
+            unused: graph.unused,
+            workspaces: policy.workspaces,
+            workspaceOf: resolver.workspaceOf,
+            movable: (file) => movableExports({ file, text: readText(root, file) }),
+            forwarded: (file) => forwardedImports({ file, text: readText(root, file) }),
+          });
     const reportableCount = Array.filter(modules, (module) => module.reportable).length;
     return {
       files: reportableCount,
@@ -319,9 +330,8 @@ export const checkDeadCode: {
           Array.filter(misnamed, (file) => closed(file, openInProduction)),
           (file) => finding("starship/misnamed-test-file", file, misnamedTestDetail(file)),
         ),
-        ...Array.map(
-          Array.filter(graph.dead, (file) => closed(file, open)),
-          (file) => finding("starship/dead-file", file, `${file} is reachable from no entry`),
+        ...Array.map(dead, (file) =>
+          finding("starship/dead-file", file, `${file} is reachable from no entry`),
         ),
         ...Array.map(unused, (entry) =>
           finding(
@@ -329,6 +339,9 @@ export const checkDeadCode: {
             entry.file,
             `${entry.file} exports ${entry.type ? "type " : ""}${entry.name}, which no reached module imports; ${hint(Array.findFirst(byFile.get(entry.file)?.exports ?? [], (candidate) => candidate.name === entry.name).pipe(Option.getOrUndefined))}`,
           ),
+        ),
+        ...Array.map(singleConsumers, (found) =>
+          finding("starship/shared-single-consumer", found.file, sharedSingleConsumerDetail(found)),
         ),
       ],
       notes: Array.map(

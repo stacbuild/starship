@@ -134,7 +134,6 @@ function makeRepo(packs: StarshipConfigInput["packs"] = BASE_PACKS): string {
     "package.json": Result.getOrThrow(
       Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
         name: APP,
-        private: true,
         exports: "./src/index.ts",
       }),
     ),
