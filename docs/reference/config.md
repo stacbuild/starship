@@ -516,15 +516,25 @@ diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 #### Domain core
 
 The domain core is every production file of a `domain` package outside `src/repo/**`, `src/http/**`,
-`src/index.*`, and `src/live.*`. Three rules keep it pure, and one keeps its wiring in the package. None
-takes an option.
+`src/index.*`, and `src/live.*`. Three rules keep it pure, and `starship-effect/compose-domain-layers`
+keeps its wiring in the package. The same three rules read every production file of a `shared` package,
+`src/index.*` included, because the domain core imports it. Tests, testkits, and `*.config.*` files at the
+package root are exempt in both kinds. None takes an option.
 
 | Rule | Reports |
 | :--- | :--- |
-| `starship-effect/domain-core-imports` | An import, for a value or a type, of a Node builtin, a third-party package, or an Effect module that is not pure, such as `Config`, `Stream`, `Cache`, `Ref`, or `Schedule`. Also a combinator that waits, retries, repeats, caches, or forks, such as `Effect.retry`, and reads of `crypto.subtle`, `process.env`, and `process.argv`. |
+| `starship-effect/domain-core-imports` | An import, for a value or a type, of a Node builtin, a third-party package, or an Effect module that is not pure, such as `Config`, `Stream`, `Cache`, `Ref`, or `Schedule`. Also a combinator that waits, retries, repeats, caches, or forks, such as `Effect.retry`; one that bridges a Promise: `Effect.promise`, `Effect.tryPromise`, `Effect.callback*`, and `Effect.async*`; `new Promise` and `Promise.*`; and reads of `crypto.subtle`, `process.env`, and `process.argv`. |
 | `starship-effect/no-domain-mutable-state` | State that outlives a call: module-scope `let` and `var`, module-scope `Map` and `Set` instances, and closures or class methods that change what they captured. A `const` typed `ReadonlyMap` or `ReadonlySet` that nothing changes passes. |
-| `starship-effect/immutable-domain-signatures` | `Map`, `Set`, `WeakMap`, `WeakSet`, `Array<T>`, and `T[]` in parameters, return types, exported types, and `Context.Service` shapes, and a write to a property of a parameter. |
+| `starship-effect/immutable-domain-signatures` | `Map`, `Set`, `WeakMap`, `WeakSet`, `Array<T>`, and `T[]` in parameters, return types, exported types, and `Context.Service` shapes, at any depth. `Promise` and `PromiseLike` in the same places: a signature speaks `Effect` or a synchronous value. Also a write to a property of a parameter. |
 | `starship-effect/compose-domain-layers` | A `src/index.*` that exports three or more `*Live` Layers of `src/repo/**` one by one. Compose them in `src/live.ts` and export that Layer. |
+
+A `shared` package may import `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `HttpApiError`,
+`HttpApiSchema`, `HttpApiMiddleware`, and `HttpApiSecurity` from `effect/http-api` or
+`effect/unstable/httpapi` when it declares `wire: true`, or while no package declares it.
+`starship-effect/no-http-api-below-shell` draws the same line.
+
+An imperative SDK client that returns a `Promise` belongs in `src/http/` or `src/repo/` of a `domain`
+package, or in a `vendor` or `platform` package. Call it there with `Effect.tryPromise`.
 
 `src/live.ts` and `src/index.ts` of a `domain` or `vendor` package are its wiring files. They may import
 live Layers from `./repo/`, `./http/`, and `./live.ts`; `starship-effect/no-service-constructor-imports`

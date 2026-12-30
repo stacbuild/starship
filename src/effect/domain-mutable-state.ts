@@ -17,8 +17,8 @@ import { effectMessage } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, propertyName } from "./rule.ts";
 import {
-  describeWorkspace,
-  domainCoreFile,
+  describePureCore,
+  pureCoreFile,
   FUNCTION_NODES,
   SCOPE_OPTION_SCHEMA,
   unwrapExpression,
@@ -331,12 +331,12 @@ export const noDomainMutableState: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow state that outlives a call in the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*): module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and closures or class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes and local accumulators inside one call pass.",
+        "Disallow state that outlives a call in the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*) and in every production file of a shared package: module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and closures or class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes and local accumulators inside one call pass.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
-    const file = domainCoreFile(context.options, context.filename);
+    const file = pureCoreFile(context.options, context.filename);
     if (file === undefined) {
       return {};
     }
@@ -346,7 +346,7 @@ export const noDomainMutableState: RuleDefinition = {
           context.report({
             node,
             message: effectMessage(
-              `The domain core of ${describeWorkspace(file)} ${detail}.`,
+              `${describePureCore(file)} ${detail}.`,
               "starship-effect/no-domain-mutable-state",
               way,
             ),

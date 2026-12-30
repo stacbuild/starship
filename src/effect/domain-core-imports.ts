@@ -10,8 +10,9 @@ import type { AstNode, RuleDefinition } from "./rule.ts";
 import { propertyName } from "./rule.ts";
 import type { ScopedFile, SyntaxNode } from "./scope.ts";
 import {
-  describeWorkspace,
-  domainCoreFile,
+  describePureCore,
+  mayDeclareHttpApi,
+  pureCoreFile,
   SCOPE_OPTION_SCHEMA,
   unwrapExpression,
 } from "./scope.ts";
@@ -83,6 +84,22 @@ const EFFECT_BARRELS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["effect/encoding", new Set(["Base64Url", "Hex"])],
 ]);
 
+const HTTP_CONTRACT: ReadonlySet<string> = new Set([
+  "HttpApi",
+  "HttpApiEndpoint",
+  "HttpApiError",
+  "HttpApiGroup",
+  "HttpApiMiddleware",
+  "HttpApiSchema",
+  "HttpApiSecurity",
+]);
+
+const HTTP_CONTRACT_BARRELS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ...EFFECT_BARRELS,
+  ["effect/http-api", HTTP_CONTRACT],
+  ["effect/unstable/httpapi", HTTP_CONTRACT],
+]);
+
 const BLOCKED_MEMBERS: ReadonlyMap<string, RegExp> = new Map([
   [
     "Effect",
@@ -93,7 +110,13 @@ const BLOCKED_MEMBERS: ReadonlyMap<string, RegExp> = new Map([
   ["SecureRandom", /Unsafe$/],
 ]);
 
-const BLOCKED_GLOBALS: ReadonlyArray<string> = ["crypto.subtle", "process.env", "process.argv"];
+const PROMISE_BRIDGE = /^(?:tryPromise|promise|(?:callback|async)(?:[A-Z]\w*)?)$/;
+
+const BLOCKED_GLOBALS: ReadonlyArray<readonly [target: string, way: EffectFixWay]> = [
+  ["crypto.subtle", DOMAIN_IMPORT_WAYS.move],
+  ["process.env", DOMAIN_IMPORT_WAYS.argument],
+  ["process.argv", DOMAIN_IMPORT_WAYS.argument],
+];
 
 const LOCAL_SOURCE = /^(?:\.{1,2}(?:\/|$)|#)/;
 
@@ -124,19 +147,28 @@ function effectModule(
     : { barrel: Array.join([root, ...rest.slice(0, -1)], "/"), name };
 }
 
-function isAllowedModule(source: string): boolean {
-  const module = effectModule(source);
-  return module !== undefined && EFFECT_BARRELS.get(module.barrel)?.has(module.name) === true;
-}
+type Barrels = ReadonlyMap<string, ReadonlySet<string>>;
 
-const isBlockedMember: {
-  (member: string | undefined): (module: string) => boolean;
-  (module: string, member: string | undefined): boolean;
-} = Function.dual(
-  2,
-  (module: string, member: string | undefined): boolean =>
-    member !== undefined && BLOCKED_MEMBERS.get(module)?.test(member) === true,
-);
+const isAllowedModule: {
+  (barrels: Barrels): (source: string) => boolean;
+  (source: string, barrels: Barrels): boolean;
+} = Function.dual(2, (source: string, barrels: Barrels): boolean => {
+  const module = effectModule(source);
+  return module !== undefined && barrels.get(module.barrel)?.has(module.name) === true;
+});
+
+function blockedMembers(
+  module: string,
+  members: ReadonlyArray<LoadedName>,
+): ReadonlyArray<Problem> {
+  return Array.flatMap(members, ({ node, name = "" }): ReadonlyArray<Problem> => {
+    const detail = `must not use \`${module}.${name}\``;
+    if (module === "Effect" && PROMISE_BRIDGE.test(name)) {
+      return [{ node, detail, way: DOMAIN_IMPORT_WAYS.bridge }];
+    }
+    return BLOCKED_MEMBERS.get(module)?.test(name) === true ? [{ node, detail }] : [];
+  });
+}
 
 function isOwnSource(source: string, { scope }: ScopedFile): boolean {
   return (
@@ -175,19 +207,15 @@ function moduleProblems(use: ModuleUse, file: ScopedFile): ReadonlyArray<Problem
   if (isOwnSource(source, file)) {
     return [];
   }
-  const allowed = EFFECT_BARRELS.get(source);
+  const barrels = mayDeclareHttpApi(file) ? HTTP_CONTRACT_BARRELS : EFFECT_BARRELS;
+  const allowed = barrels.get(source);
   if (allowed !== undefined) {
     return barrelProblems(use, allowed);
   }
-  if (!isAllowedModule(source)) {
+  if (!isAllowedModule(source, barrels)) {
     return [{ node, detail: `must not import "${source}"` }];
   }
-  const module = effectModule(source)?.name ?? "";
-  return Array.flatMap(names ?? [], ({ node: specifier, name }) =>
-    isBlockedMember(module, name)
-      ? [{ node: specifier, detail: `must not use \`${module}.${name ?? ""}\`` }]
-      : [],
-  );
+  return blockedMembers(effectModule(source)?.name ?? "", names ?? []);
 }
 
 function specifierNames(node: AstNode): ReadonlyArray<LoadedName> {
@@ -257,7 +285,7 @@ function importedModule({ node, name }: Binding): string | undefined {
     Array.findFirst(node.specifiers ?? [], (candidate) => candidate?.local?.name === name),
   );
   return specifier?.type === "ImportNamespaceSpecifier"
-    ? isAllowedModule(source)
+    ? isAllowedModule(source, EFFECT_BARRELS)
       ? effectModule(source)?.name
       : undefined
     : EFFECT_BARRELS.has(source)
@@ -278,11 +306,7 @@ function memberProblems(node: AstNode, scope: BindingScope): ReadonlyArray<Probl
       : Array.flatMap(node.id?.properties ?? [], (property) =>
           property === null ? [] : [{ node: property, name: propertyName(property.key) }],
         );
-  return Array.flatMap(members, (member) =>
-    isBlockedMember(module, member.name)
-      ? [{ node: member.node, detail: `must not use \`${module}.${member.name ?? ""}\`` }]
-      : [],
-  );
+  return blockedMembers(module, members);
 }
 
 function runtimeProblems(program: AstNode): ReadonlyArray<Problem> {
@@ -292,14 +316,19 @@ function runtimeProblems(program: AstNode): ReadonlyArray<Problem> {
       problems.push(...memberProblems(node, scope));
     }
   });
-  const globals = Array.flatMap(BLOCKED_GLOBALS, (target) =>
+  const globals = Array.flatMap(BLOCKED_GLOBALS, ([target, way]) =>
     Array.map(globalReads(program, target), ({ node, text }): Problem => ({
       node,
       detail: `must not read \`${text}\``,
-      way: target === "crypto.subtle" ? DOMAIN_IMPORT_WAYS.move : DOMAIN_IMPORT_WAYS.argument,
+      way,
     })),
   );
-  return [...problems, ...globals];
+  const promises = Array.map(globalReads(program, "Promise"), ({ node, text }): Problem => ({
+    node,
+    detail: `must not create or combine a raw \`${text}\``,
+    way: DOMAIN_IMPORT_WAYS.bridge,
+  }));
+  return [...problems, ...globals, ...promises];
 }
 
 export const domainCoreImports: RuleDefinition = {
@@ -307,12 +336,12 @@ export const domainCoreImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Allow only pure code in the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*). Value and type imports may name relative files, `#` subpaths, workspace packages, the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Every other package, Node builtin, and Effect module fails, and so do Effect.sleep, delay, timeout*, retry, repeat, schedule, cached*, fork*, makeSemaphore, makeLatch, and acquireRelease, Clock.sleep, scoped Layers, SecureRandom's *Unsafe functions, crypto.subtle, process.env, and process.argv.",
+        "Allow only pure code in the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*) and in every production file of a shared package. Value and type imports may name relative files, `#` subpaths, workspace packages, the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract may also name HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity from effect/http-api or effect/unstable/httpapi. Every other package, Node builtin, and Effect module fails, and so do Effect.sleep, delay, timeout*, retry, repeat, schedule, cached*, fork*, makeSemaphore, makeLatch, and acquireRelease, Effect.promise, tryPromise, callback*, and async*, the global Promise, Clock.sleep, scoped Layers, SecureRandom's *Unsafe functions, crypto.subtle, process.env, and process.argv.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
-    const file = domainCoreFile(context.options, context.filename);
+    const file = pureCoreFile(context.options, context.filename);
     if (file === undefined) {
       return {};
     }
@@ -321,7 +350,7 @@ export const domainCoreImports: RuleDefinition = {
         context.report({
           node,
           message: effectMessage(
-            `The domain core of ${describeWorkspace(file)} ${detail}.`,
+            `${describePureCore(file)} ${detail}.`,
             "starship-effect/domain-core-imports",
             way,
           ),
