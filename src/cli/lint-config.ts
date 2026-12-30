@@ -1,4 +1,4 @@
-import { Array, Function, Record, Result } from "effect";
+import { Array, Function, Predicate, Record, Result } from "effect";
 import type { StarshipConfig } from "../core/index.ts";
 import { createEffectJsPlugin } from "../effect/index.ts";
 import type { GeneratedLintConfig, JsPluginDescriptor } from "../lint/index.ts";
@@ -10,10 +10,12 @@ import {
   quarantinedPaths,
   sunsetImportWaivers,
   sunsetLintOverrides,
+  withoutAddedFiles,
 } from "../sunset/index.ts";
+import { addedFiles } from "./added-files.ts";
 import { declaresEffect, declaresOracle, sunsetsFileOf } from "./packs.ts";
 import { retiredLintRuleUses } from "./retired.ts";
-import { isCheckStepWaiveRule, unhonoredWaivers } from "./waiver-rules.ts";
+import { broadOracleTestWaivers, isCheckStepWaiveRule, unhonoredWaivers } from "./waiver-rules.ts";
 
 function lintOnlyOverrides(
   overrides: ReadonlyArray<SunsetLintOverride>,
@@ -27,12 +29,27 @@ function lintOnlyOverrides(
 }
 
 export const generateLintConfig: {
-  (config: StarshipConfig): (root: string) => Result.Result<GeneratedLintConfig, string>;
-  (root: string, config: StarshipConfig): Result.Result<GeneratedLintConfig, string>;
+  (
+    config: StarshipConfig,
+    since?: string,
+  ): (root: string) => Result.Result<GeneratedLintConfig, string>;
+  (
+    root: string,
+    config: StarshipConfig,
+    since?: string,
+  ): Result.Result<GeneratedLintConfig, string>;
 } = Function.dual(
-  2,
-  (root: string, config: StarshipConfig): Result.Result<GeneratedLintConfig, string> => {
-    const rejected = [...retiredLintRuleUses(root, config), ...unhonoredWaivers(root, config)];
+  (args) => Predicate.isString(args[0]),
+  (
+    root: string,
+    config: StarshipConfig,
+    since?: string,
+  ): Result.Result<GeneratedLintConfig, string> => {
+    const rejected = [
+      ...retiredLintRuleUses(root, config),
+      ...unhonoredWaivers(root, config),
+      ...broadOracleTestWaivers(root, config),
+    ];
     if (rejected.length > 0) {
       return Result.fail(
         Array.join(
@@ -50,7 +67,12 @@ export const generateLintConfig: {
       const waivers = sunsetsFile === undefined ? [] : sunsetImportWaivers(root, sunsetsFile);
       const quarantine = sunsetsFile === undefined ? [] : quarantinedPaths(root, sunsetsFile);
       const lintOverrides =
-        sunsetsFile === undefined ? [] : lintOnlyOverrides(sunsetLintOverrides(root, sunsetsFile));
+        sunsetsFile === undefined
+          ? []
+          : withoutAddedFiles(
+              lintOnlyOverrides(sunsetLintOverrides(root, sunsetsFile)),
+              addedFiles(root, since),
+            );
       const built = toOxlintConfig(config, {
         root,
         waivers,

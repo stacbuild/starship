@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 123 rules, grouped below by the export that reports them.
+Starship ships 124 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -15,7 +15,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 17 |
 | `@stacbuild/starship/oracle` | 14 |
-| `@stacbuild/starship/cli` | 15 |
+| `@stacbuild/starship/cli` | 16 |
 
 ## `@stacbuild/starship/core`
 
@@ -1927,6 +1927,22 @@ Example:
 ```text
 finding: sunset legacy-tsconfig waiveLint for contexts/** names starship/tsconfig-floor, which waiveLint cannot waive
 fixed:   the entry is gone, and contexts/orders/tsconfig.json extends @stacbuild/starship/tsconfig.json
+```
+
+### `starship/broad-oracle-test-waiver`
+
+A directory or glob waiver for oracle/require-oracle-tests also covers every test file added later, so a new unit test under it would never have to become an oracle or a contract test.
+
+Fixes:
+
+- `[safe]` Replace the directory or glob with one waiveLint entry for each test file that still waits for its migration. `git ls-files <directory>` lists them.
+- `[care]` Migrate the test files to oracle or contract tests and delete the waiveLint entry.
+
+Example:
+
+```text
+finding: sunset legacy-tests waiveLint for packages/orders/** covers more than one file: oracle/require-oracle-tests waivers must list explicit file paths
+fixed:   waiveLint: [{ rule: oracle/require-oracle-tests, path: packages/orders/src/refund.test.ts }]
 ```
 
 ### `starship/unstrict-oracles`

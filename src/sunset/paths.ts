@@ -5,6 +5,7 @@ import type { SunsetLintOverride } from "./evaluate.ts";
 
 const GLOB_META = /[*?[\]{}()!]/g;
 const BELOW = "/**";
+const GLOB_START = /[*?[{]|^!/;
 
 function escapeGlob(path: string): string {
   return String.replace(GLOB_META, globalThis.String.raw`\$&`)(path);
@@ -13,6 +14,23 @@ function escapeGlob(path: string): string {
 function isFile(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 }
+
+function isDirectory(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+export const isBroadPath: {
+  (path: string): (root: string) => boolean;
+  (root: string, path: string): boolean;
+} = Function.dual(2, (root: string, path: string): boolean => {
+  const pattern = String.replaceAll("\\", "/")(path);
+  const full = join(root, pattern);
+  return (
+    String.endsWith("/")(pattern) ||
+    isDirectory(full) ||
+    (GLOB_START.test(pattern) && !isFile(full))
+  );
+});
 
 function escapeExistingPath(root: string, pattern: string): string {
   if (escapeGlob(pattern) === pattern) {
@@ -100,3 +118,34 @@ export function groupLintOverrides(
     rules: Record.fromEntries(Array.map(rules, (rule) => [rule, "off" as const])),
   }));
 }
+
+export const withoutAddedFiles: {
+  (
+    added: () => ReadonlySet<string>,
+  ): (overrides: ReadonlyArray<SunsetLintOverride>) => ReadonlyArray<SunsetLintOverride>;
+  (
+    overrides: ReadonlyArray<SunsetLintOverride>,
+    added: () => ReadonlySet<string>,
+  ): ReadonlyArray<SunsetLintOverride>;
+} = Function.dual(
+  2,
+  (
+    overrides: ReadonlyArray<SunsetLintOverride>,
+    added: () => ReadonlySet<string>,
+  ): ReadonlyArray<SunsetLintOverride> => {
+    const paths = Array.map(overrides.length === 0 ? [] : [...added()], (file) => ({
+      file,
+      literal: escapeGlob(file),
+    }));
+    return paths.length === 0
+      ? overrides
+      : Array.map(overrides, (override) => {
+          const named = new Set(override.files);
+          const globs = Array.map(override.files, (pattern) => new Bun.Glob(pattern));
+          const excludeFiles = Array.flatMap(paths, ({ file, literal }) =>
+            !named.has(literal) && Array.some(globs, (glob) => glob.match(file)) ? [literal] : [],
+          );
+          return excludeFiles.length === 0 ? override : { ...override, excludeFiles };
+        });
+  },
+);

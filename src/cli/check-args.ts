@@ -1,4 +1,5 @@
 import { Array, Option, Result, String } from "effect";
+import { takePackageArgs } from "./package-scope.ts";
 
 export const CHECK_STEPS = [
   "setup",
@@ -47,6 +48,7 @@ export type ParsedCheckArgs = {
   readonly warnDue: boolean;
   readonly since: string | undefined;
   readonly summary: boolean;
+  readonly packages: ReadonlyArray<string>;
 };
 
 export function shouldWarnDue(warnFlag: boolean): boolean {
@@ -58,8 +60,13 @@ export function shouldWarnDue(warnFlag: boolean): boolean {
 }
 
 export function parseCheckArgs(
-  args: ReadonlyArray<string>,
+  input: ReadonlyArray<string>,
 ): Result.Result<ParsedCheckArgs, string> {
+  const taken = takePackageArgs(input);
+  if (Result.isFailure(taken)) {
+    return Result.fail(taken.failure);
+  }
+  const { rest: args, packages } = taken.success;
   let help = false;
   let fast = false;
   let skipCommands = false;
@@ -124,5 +131,15 @@ export function parseCheckArgs(
   if (fast && only !== undefined) {
     return Result.fail("Pass either --fast or --only, not both");
   }
-  return Result.succeed({ help, fast, only, skipCommands, keepGoing, warnDue, since, summary });
+  return Result.succeed({
+    help,
+    fast,
+    only,
+    skipCommands,
+    keepGoing,
+    warnDue,
+    since,
+    summary,
+    packages,
+  });
 }

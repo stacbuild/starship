@@ -1,12 +1,14 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
-import { Array, Function, Option, Order, Result, Schema, String } from "effect";
+import { Array, Function, Option, Order, Predicate, Result, Schema, String } from "effect";
 import type { RuleMeta, StarshipConfig } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
 import { bunVersionProblem } from "../lint/index.ts";
 import type { OracleIo } from "../oracle/runner.ts";
 import { typecheckProjects } from "../tsconfig/index.ts";
+import type { PackageScope } from "./package-scope.ts";
+import { inDirs, scopeDirs } from "./package-scope.ts";
 import { declaresEffect } from "./packs.ts";
 
 export const TYPECHECK_RULE_META = {
@@ -198,43 +200,50 @@ async function checkProject(cwd: string, checker: Checker, project: string): Pro
 }
 
 export const checkTypes: {
-  (config: StarshipConfig): (root: string) => Promise<TypecheckRun>;
-  (root: string, config: StarshipConfig): Promise<TypecheckRun>;
-} = Function.dual(2, async (root: string, config: StarshipConfig): Promise<TypecheckRun> => {
-  const unsupported = bunVersionProblem(Bun.version);
-  if (unsupported !== undefined) {
-    return { status: "refused", problem: unsupported };
-  }
-  const projects = typecheckProjects(root, config);
-  if (projects.length === 0) {
-    return { status: "checked", checker: "no checker", projects: [] };
-  }
-  const checker = checkerOf(root, config, projects);
-  if (Result.isFailure(checker)) {
-    return { status: "refused", problem: checker.failure };
-  }
-  const cwd = realpathSync(root);
-  const pending = [...projects];
-  const checked: Array<ProjectTypes> = [];
-  const work = async (): Promise<void> => {
-    for (let project = pending.shift(); project !== undefined; project = pending.shift()) {
-      checked.push(await checkProject(cwd, checker.success, project));
+  (config: StarshipConfig, packages?: PackageScope): (root: string) => Promise<TypecheckRun>;
+  (root: string, config: StarshipConfig, packages?: PackageScope): Promise<TypecheckRun>;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  async (root: string, config: StarshipConfig, packages?: PackageScope): Promise<TypecheckRun> => {
+    const unsupported = bunVersionProblem(Bun.version);
+    if (unsupported !== undefined) {
+      return { status: "refused", problem: unsupported };
     }
-  };
-  const width = Math.min(MAX_CHECKERS, Math.ceil(availableParallelism() / 2));
-  await Promise.all(globalThis.Array.from({ length: width }, work));
-  return {
-    status: "checked",
-    checker: checker.success.name,
-    projects: Array.sort(
-      checked,
-      Order.make<ProjectTypes>((a, b) => {
-        const diff = projects.indexOf(a.project) - projects.indexOf(b.project);
-        return diff < 0 ? -1 : diff > 0 ? 1 : 0;
-      }),
-    ),
-  };
-});
+    const dirs = packages === undefined ? undefined : scopeDirs(root, packages);
+    const projects = Array.filter(
+      typecheckProjects(root, config),
+      (project) => dirs === undefined || inDirs(dirs, project),
+    );
+    if (projects.length === 0) {
+      return { status: "checked", checker: "no checker", projects: [] };
+    }
+    const checker = checkerOf(root, config, projects);
+    if (Result.isFailure(checker)) {
+      return { status: "refused", problem: checker.failure };
+    }
+    const cwd = realpathSync(root);
+    const pending = [...projects];
+    const checked: Array<ProjectTypes> = [];
+    const work = async (): Promise<void> => {
+      for (let project = pending.shift(); project !== undefined; project = pending.shift()) {
+        checked.push(await checkProject(cwd, checker.success, project));
+      }
+    };
+    const width = Math.min(MAX_CHECKERS, Math.ceil(availableParallelism() / 2));
+    await Promise.all(globalThis.Array.from({ length: width }, work));
+    return {
+      status: "checked",
+      checker: checker.success.name,
+      projects: Array.sort(
+        checked,
+        Order.make<ProjectTypes>((a, b) => {
+          const diff = projects.indexOf(a.project) - projects.indexOf(b.project);
+          return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+        }),
+      ),
+    };
+  },
+);
 
 export function typecheckExitCode(run: TypecheckRun): number {
   if (run.status === "refused") {
@@ -255,7 +264,7 @@ function reportTypes(run: TypecheckRun, io: OracleIo): void {
   }
   const { projects, checker } = run;
   if (projects.length === 0) {
-    io.stdout("✓ typecheck: no declared workspace holds a tsconfig.json\n");
+    io.stdout("✓ typecheck: no checked workspace holds a tsconfig.json\n");
     return;
   }
   const failed = Array.filter(projects, (project) => project.exitCode !== 0);
@@ -278,11 +287,25 @@ function reportTypes(run: TypecheckRun, io: OracleIo): void {
 }
 
 export const runTypecheck: {
-  (root: string, io: OracleIo): (args: ReadonlyArray<string>) => Promise<number>;
-  (args: ReadonlyArray<string>, root: string, io: OracleIo): Promise<number>;
+  (
+    root: string,
+    io: OracleIo,
+    packages?: PackageScope,
+  ): (args: ReadonlyArray<string>) => Promise<number>;
+  (
+    args: ReadonlyArray<string>,
+    root: string,
+    io: OracleIo,
+    packages?: PackageScope,
+  ): Promise<number>;
 } = Function.dual(
-  3,
-  async (args: ReadonlyArray<string>, root: string, io: OracleIo): Promise<number> => {
+  (args) => Array.isArray(args[0]),
+  async (
+    args: ReadonlyArray<string>,
+    root: string,
+    io: OracleIo,
+    packages?: PackageScope,
+  ): Promise<number> => {
     const [first] = args;
     if (first === "--help" || first === "-h") {
       io.stdout(`${TYPECHECK_USAGE}\n`);
@@ -297,7 +320,7 @@ export const runTypecheck: {
       io.stderr(`starship typecheck: ${loaded.failure}\n`);
       return 2;
     }
-    const run = await checkTypes(root, loaded.success);
+    const run = await checkTypes(root, loaded.success, packages);
     reportTypes(run, io);
     return typecheckExitCode(run);
   },

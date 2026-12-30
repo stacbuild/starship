@@ -45,22 +45,22 @@ import {
 } from "./check.ts";
 import { runCheckSince } from "./check-since.ts";
 import { runCheckSummary } from "./check-summary.ts";
+import { checkTools } from "./check-tools.ts";
 import { E2E_RULE_META } from "./e2e.ts";
 import { runExplainKinds } from "./explain-kinds.ts";
-import { checkFormat, FORMAT_RULE_META, runFormatCheck } from "./format.ts";
+import { FORMAT_RULE_META, runFormatCheck } from "./format.ts";
 import { runInit } from "./init.ts";
 import { runLaws } from "./laws.ts";
 import { generateLintConfig } from "./lint-config.ts";
 import { runLintSummary, wantsSummary } from "./lint-summary.ts";
 import { SCHEMAS_DIR, starshipVersion } from "./package-root.ts";
+import { lintArgsOf, lintPackageArgs, selectPackages } from "./package-scope.ts";
 import { oracleLockOf, sqlitePackagesOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { didYouMean } from "./rule-suggestions.ts";
 import { SETUP_RULE_META } from "./setup.ts";
 import { strictPackagesOf } from "./strict-ownership.ts";
-import type { StepTools } from "./step-findings.ts";
-import { lintReportOf, oracleReportOf } from "./tool-reports.ts";
-import { checkTypes, runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
+import { runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
 import type { UsageCommand } from "./usage.ts";
 import { COMMAND_USAGE, USAGE, wantsHelp } from "./usage.ts";
 
@@ -231,43 +231,52 @@ export function runSchemas(options: { readonly check?: boolean } = {}): CliResul
 }
 
 export const runLint: {
-  (cwd: string): (args: ReadonlyArray<string>) => Promise<number>;
-  (args: ReadonlyArray<string>, cwd: string): Promise<number>;
-} = Function.dual(2, (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
-  if (wantsHelp(args)) {
-    process.stdout.write(`${COMMAND_USAGE.lint}\n`);
-    return Promise.resolve(0);
-  }
-  const root = findRepoRoot(cwd);
-  const hasConfig = existsSync(join(root, STARSHIP_CONFIG_FILE));
-  if (wantsSummary(args)) {
-    return runLintSummary({ args, cwd, root, hasConfig, run: runLint, io: processIo });
-  }
-  if (!hasConfig) {
-    return runStarshipLint(args, cwd);
-  }
-  const loaded = loadStarshipConfig(root);
-  if (Result.isFailure(loaded)) {
-    process.stderr.write(
-      `✗ ${formatCliFinding({
-        rule: "starship/config",
-        file: STARSHIP_CONFIG_FILE,
-        detail: loaded.failure,
-        meta: DAG_RULE_META["starship/config"],
-      })}\n`,
-    );
-    return Promise.resolve(2);
-  }
-  if (hasExplicitConfig(args)) {
-    return runStarshipLint(args, cwd);
-  }
-  const generated = generateLintConfig(root, loaded.success);
-  if (Result.isFailure(generated)) {
-    process.stderr.write(`starship lint: ${generated.failure}\n`);
-    return Promise.resolve(2);
-  }
-  return runStarshipLint(args, cwd, process.execPath, generated.success);
-});
+  (cwd: string, since?: string): (args: ReadonlyArray<string>) => Promise<number>;
+  (args: ReadonlyArray<string>, cwd: string, since?: string): Promise<number>;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  (given: ReadonlyArray<string>, cwd: string, since?: string): Promise<number> => {
+    if (wantsHelp(given)) {
+      process.stdout.write(`${COMMAND_USAGE.lint}\n`);
+      return Promise.resolve(0);
+    }
+    const root = findRepoRoot(cwd);
+    const scoped = lintArgsOf(given, root, cwd);
+    if (Result.isFailure(scoped)) {
+      process.stderr.write(`starship lint: ${scoped.failure}\n`);
+      return Promise.resolve(1);
+    }
+    const args = scoped.success;
+    const hasConfig = existsSync(join(root, STARSHIP_CONFIG_FILE));
+    if (wantsSummary(args)) {
+      return runLintSummary({ args, cwd, root, hasConfig, run: runLint, io: processIo });
+    }
+    if (!hasConfig) {
+      return runStarshipLint(args, cwd);
+    }
+    const loaded = loadStarshipConfig(root);
+    if (Result.isFailure(loaded)) {
+      process.stderr.write(
+        `✗ ${formatCliFinding({
+          rule: "starship/config",
+          file: STARSHIP_CONFIG_FILE,
+          detail: loaded.failure,
+          meta: DAG_RULE_META["starship/config"],
+        })}\n`,
+      );
+      return Promise.resolve(2);
+    }
+    if (hasExplicitConfig(args)) {
+      return runStarshipLint(args, cwd);
+    }
+    const generated = generateLintConfig(root, loaded.success, since);
+    if (Result.isFailure(generated)) {
+      process.stderr.write(`starship lint: ${generated.failure}\n`);
+      return Promise.resolve(2);
+    }
+    return runStarshipLint(args, cwd, process.execPath, generated.success);
+  },
+);
 
 type OracleSettings = {
   readonly strictPackages: ReadonlyMap<string, StrictOwnership>;
@@ -397,10 +406,17 @@ export const runCheckCommand: {
       keepGoing,
       since,
       summary,
+      packages: filters,
       warnDue: warnFlag,
     } = parsed.success;
     const warnDue = shouldWarnDue(warnFlag);
     const root = findRepoRoot(cwd);
+    const chosen = filters.length === 0 ? undefined : selectPackages(root, filters);
+    if (chosen !== undefined && Result.isFailure(chosen)) {
+      io.stderr(`starship check: ${chosen.failure}\n`);
+      return 1;
+    }
+    const packages = chosen?.success;
     const commit = since === undefined ? undefined : resolveCommit(root, since);
     if (commit !== undefined && Result.isFailure(commit)) {
       io.stderr(`starship check: ${commit.failure}\n`);
@@ -424,17 +440,17 @@ export const runCheckCommand: {
       checkLint: wantsBunTools || explicitSetup,
       checkSkills: deps.checkSkills,
       bunVersion: deps.bunVersion,
+      since: commit?.success.sha,
+      packages,
     };
     const fastResult = runFastCheck(root, options);
     const { config, evaluated } = fastResult;
-    const tools: StepTools = {
-      checkTypes,
-      checkFormat,
-      runLintReport: (dir) => lintReportOf(runLint, dir),
-      runOwnershipReport: (dir) =>
-        oracleReportOf(runOracleCommand, ["--ownership-only"], dir, io.stderr),
-      runOracleReport: (dir) => oracleReportOf(runOracleCommand, [], dir, io.stderr),
-    };
+    const tools = checkTools({
+      ...options,
+      runLint,
+      runOracle: runOracleCommand,
+      stderr: io.stderr,
+    });
     if (commit !== undefined && config !== undefined && evaluated !== undefined) {
       const enabled = enabledCheckSteps(config);
       const rules = new Set(
@@ -477,12 +493,19 @@ export const runCheckCommand: {
 
     const enabled = enabledCheckSteps(fastResult.config);
     const runs = (step: CheckStep): boolean => selected.includes(step) && enabled.has(step);
-    const runTypecheckStep = deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io));
-    const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io));
-    const runLintStep = deps.runLintStep ?? ((dir) => runLint([], dir));
+    const targets = Array.map(packages ?? [], ({ dir }) => dir);
+    const shown = Array.join(
+      Array.map(targets, (dir) => ` ${dir}`),
+      "",
+    );
+    const runTypecheckStep =
+      deps.runTypecheckStep ?? ((dir) => runTypecheck([], dir, io, packages));
+    const runFormatStep = deps.runFormatStep ?? ((dir) => runFormatCheck(dir, io, packages));
+    const runLintStep = deps.runLintStep ?? ((dir) => runLint(lintPackageArgs(targets), dir));
     const runOwnershipStep =
-      deps.runOwnershipStep ?? ((dir) => runOracleCommand(["--ownership-only"], dir, io));
-    const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand([], dir, io));
+      deps.runOwnershipStep ??
+      ((dir) => runOracleCommand(["--ownership-only", ...targets], dir, io));
+    const runOracleStep = deps.runOracleStep ?? ((dir) => runOracleCommand(targets, dir, io));
 
     let maxExit = fastResult.exitCode;
     let streamed = false;
@@ -505,7 +528,7 @@ export const runCheckCommand: {
       if (fastResult.blocksLint) {
         io.stdout("- skipped lint (setup failed)\n");
       } else {
-        io.stdout("\n$ starship lint\n");
+        io.stdout(`\n$ starship lint${shown}\n`);
         record("lint", await runLintStep(root));
       }
     }
@@ -513,7 +536,7 @@ export const runCheckCommand: {
       if (fastResult.blocksLint) {
         io.stdout("- skipped ownership (setup failed)\n");
       } else {
-        io.stdout("\n$ starship oracle --ownership-only\n");
+        io.stdout(`\n$ starship oracle --ownership-only${shown}\n`);
         record("ownership", await runOwnershipStep(root));
       }
     }
@@ -524,7 +547,7 @@ export const runCheckCommand: {
           `- skipped oracle (${Array.join([...failedSteps], ", ")} failed; pass --keep-going to run it anyway)\n`,
         );
       } else {
-        io.stdout("\n$ starship oracle\n");
+        io.stdout(`\n$ starship oracle${shown}\n`);
         record("oracle", await runOracleStep(root));
       }
     }
@@ -596,12 +619,18 @@ export const runCli: {
       if (parsed.success.help) {
         return { exitCode: 0, stdout: `${COMMAND_USAGE.check}\n`, stderr: "" };
       }
-      const { only, since, skipCommands, summary, warnDue: warnFlag } = parsed.success;
+      const { only, packages, since, skipCommands, summary, warnDue: warnFlag } = parsed.success;
       if (since !== undefined || summary) {
         const flag = summary ? "--summary" : "--since";
         return usageError(`runCli cannot run ${flag}; call runCheckCommand`, COMMAND_USAGE.check);
       }
-      return runCheck(findRepoRoot(cwd), {
+      const root = findRepoRoot(cwd);
+      const chosen = packages.length === 0 ? undefined : selectPackages(root, packages);
+      if (chosen !== undefined && Result.isFailure(chosen)) {
+        return { exitCode: 1, stdout: "", stderr: `starship check: ${chosen.failure}\n` };
+      }
+      return runCheck(root, {
+        packages: chosen?.success,
         runCommands: !skipCommands,
         warnDue: shouldWarnDue(warnFlag),
         steps: only ?? SYNC_CHECK_STEPS,

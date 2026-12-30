@@ -163,6 +163,11 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship-effect/no-raw-fetch",
       "starship-effect/prefer-effect-stdlib",
       "starship-effect/no-http-api-below-shell",
+      "starship-effect/domain-core-imports",
+      "starship-effect/no-domain-mutable-state",
+      "starship-effect/immutable-domain-signatures",
+      "starship-effect/compose-domain-layers",
+      "starship/shared-single-consumer",
     ],
   ],
   ["static", "blocking", ["starship/lint-run", "starship/type-error", "starship/typecheck-run"]],
@@ -1284,7 +1289,7 @@ const oracleOptions = ({ strict, lock, maxChars, banFake }: Scenario): Omit<Orac
     options.lock = lock === OFF ? false : {};
   }
   if (maxChars !== UNSET) {
-    options.maxStatementChars = maxChars === OFF ? false : 750;
+    options.maxStatementChars = maxChars === OFF ? false : 1100;
   }
   if (banFake !== UNSET) {
     options.banFakeAttribution = banFake !== OFF;
@@ -1596,7 +1601,7 @@ const modelRungs = (scenario: Scenario, signals: RepoSignals): ReadonlyArray<Mod
       "oracles-design",
       LINT,
       { on: packs.oracle && scenario.maxChars !== OFF && scenario.banFake !== OFF },
-      inOptions("oracle", "maxStatementChars: 750, banFakeAttribution: true,"),
+      inOptions("oracle", "maxStatementChars: 1100, banFakeAttribution: true,"),
     ),
     rung(
       "e2e",

@@ -10,6 +10,7 @@ import { renderLawsJson, renderLawsText } from "../oracle/laws.ts";
 import type { LockedLaw } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE, extractOracleLaws, parseOracleLock } from "../oracle/lock.ts";
 import { lockWorkspaces } from "./check-reports.ts";
+import { packageValues } from "./package-scope.ts";
 import { maxStatementCharsOf, oracleLockOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 
@@ -61,16 +62,6 @@ const FLAGS: ReadonlySet<string> = new Set([
   "--help",
   "-h",
 ]);
-
-function packageValues(value: string | undefined): Result.Result<ReadonlyArray<string>, string> {
-  const names = Array.filter(
-    Array.map(String.split(value ?? "", ","), (name) => String.trim(name)),
-    (name) => name.length > 0,
-  );
-  return value === undefined || String.startsWith("-")(value) || names.length === 0
-    ? Result.fail("--package needs a package name")
-    : Result.succeed(names);
-}
 
 const CONFLICTS: ReadonlyArray<readonly [string, ReadonlyArray<string>, string]> = [
   ["--brief", ["--full"], "Pass at most one of --brief or --full"],

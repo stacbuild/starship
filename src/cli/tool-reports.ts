@@ -11,7 +11,7 @@ export type ToolRun = { readonly exitCode: number; readonly report: string };
 
 export type RunLint = (args: ReadonlyArray<string>, cwd: string) => Promise<number>;
 
-type RunOracle = (args: ReadonlyArray<string>, cwd: string, io: OracleIo) => Promise<number>;
+export type RunOracle = (args: ReadonlyArray<string>, cwd: string, io: OracleIo) => Promise<number>;
 
 const EMPTY_LINT: LintReport = { diagnostics: [] };
 

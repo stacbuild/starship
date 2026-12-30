@@ -594,6 +594,7 @@ describe("setup self-check and unified check command", () => {
       warnDue: false,
       since: undefined,
       summary: false,
+      packages: [],
     });
     expect(
       parseCheckArgs(["--only", "dag,lint", "--warn-due"]).pipe(Result.getOrUndefined),
@@ -606,6 +607,7 @@ describe("setup self-check and unified check command", () => {
       warnDue: true,
       since: undefined,
       summary: false,
+      packages: [],
     });
     expect(Result.getOrUndefined(parseCheckArgs(["--only=setup,context"]))?.only).toEqual([
       "setup",

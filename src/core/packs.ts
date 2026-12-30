@@ -65,7 +65,7 @@ export const OracleLock = Schema.Struct({
 
 export type OracleLock = typeof OracleLock.Type;
 
-export const DEFAULT_MAX_STATEMENT_CHARS = 750;
+export const DEFAULT_MAX_STATEMENT_CHARS = 1100;
 
 export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),

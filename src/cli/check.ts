@@ -12,6 +12,7 @@ import type { StepReports } from "./check-reports.ts";
 import { collectCheckReports, judgeDagFindings, NO_SUNSETS } from "./check-reports.ts";
 import { e2eSection } from "./e2e.ts";
 import { checkPlan } from "./packs.ts";
+import type { PackageScope } from "./package-scope.ts";
 import type { CliResult } from "./result.ts";
 import type { Section } from "./sections.ts";
 import type { SetupReport } from "./setup.ts";
@@ -49,6 +50,8 @@ export type RunCheckOptions = {
   readonly checkLint?: boolean | undefined;
   readonly checkSkills?: boolean | undefined;
   readonly bunVersion?: string | undefined;
+  readonly since?: string | undefined;
+  readonly packages?: PackageScope | undefined;
 };
 
 type RunDagOptions = {
@@ -160,6 +163,8 @@ export const runFastCheck: {
       checkLint: options.checkLint ?? wants.has("lint"),
       checkSkills: options.checkSkills,
       bunVersion: options.bunVersion,
+      since: options.since,
+      packages: options.packages,
     });
 
     if (notEnabled !== undefined && !setup.blocksAll) {

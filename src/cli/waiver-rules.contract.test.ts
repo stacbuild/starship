@@ -16,6 +16,7 @@ const TODAY = "2026-06-01";
 const EXPIRED = "2026-07-02";
 const EFFECT_RULE = "starship/tsconfig-effect-plugin";
 const CONTEXT_RULE = "starship/context";
+const ORACLE_TEST_RULE = "oracle/require-oracle-tests";
 const LEGACY = "contexts/legacy-foo";
 const FRESH = "packages/domains/new-domain";
 
@@ -313,12 +314,72 @@ describe("waiveLint rule ids", () => {
     }
   });
 
+  test("rejects a directory or glob waiver for oracle/require-oracle-tests, in setup and in starship lint", () => {
+    const reason =
+      "oracle/require-oracle-tests waivers must list explicit file paths (not directories or globs) so newly created tests cannot hide under a legacy waiver.";
+    for (const path of [
+      LEGACY,
+      `./${LEGACY}/`,
+      `${LEGACY}/**`,
+      `${LEGACY}/src/*.test.ts`,
+      `${LEGACY}/src/inde?.test.ts`,
+      `${LEGACY}/src/[ab].test.ts`,
+      `${LEGACY}/src/{a,b}.test.ts`,
+      `${LEGACY}/src/a.test.ts/`,
+      "contexts/[tenant]",
+      "!contexts/none.test.ts",
+    ]) {
+      const dir = fixture({
+        "starship.config.ts": configFile(EFFECT_PACKS),
+        [`${LEGACY}/src/a.test.ts`]: "export {};\n",
+        "contexts/[tenant]/package.json": json({ name: "@acme/tenant" }),
+        "sunsets.yaml": ledger([{ rule: ORACLE_TEST_RULE, path }]),
+      });
+      const report = checkSetup(dir, { today: TODAY, checkSkills: false });
+      expect({ path, report }).toMatchObject({
+        path,
+        report: {
+          blocksAll: false,
+          blocksLint: true,
+          findings: [{ rule: "starship/broad-oracle-test-waiver", file: "sunsets.yaml" }],
+        },
+      });
+      expect(report.findings[0]?.detail).toStartWith(
+        `sunset legacy-contexts waiveLint for ${path} covers more than one file: `,
+      );
+      expect(report.findings[0]?.detail).toEndWith(reason);
+      const generated = generateLintConfig(dir, loadStarshipConfig(dir).pipe(Result.getOrThrow));
+      expect(Result.isFailure(generated) ? generated.failure : "").toContain(reason);
+    }
+  });
+
+  test("accepts explicit files for oracle/require-oracle-tests, with literal brackets in the name or a directory", () => {
+    const files = [
+      `${LEGACY}/src/index.ts`,
+      `${LEGACY}/src/[id].test.ts`,
+      `${LEGACY}/src/[...slug]/{a}.test.ts`,
+    ];
+    const dir = fixture({
+      "starship.config.ts": configFile(EFFECT_PACKS),
+      ...Record.fromEntries(Array.map(files, (file) => [file, "export {};\n"] as const)),
+      "sunsets.yaml": ledger(
+        Array.map([...files, `./${LEGACY}/src/index.ts`], (path) => ({
+          rule: ORACLE_TEST_RULE,
+          path,
+        })),
+      ),
+    });
+    expect(checkSetup(dir, { today: TODAY, checkSkills: false }).findings).toEqual([]);
+    const config = loadStarshipConfig(dir).pipe(Result.getOrThrow);
+    expect(generateLintConfig(dir, config).pipe(Result.isSuccess)).toBe(true);
+  });
+
   test("accepts Oxlint rules of every plugin and each check rule it covers", () => {
     const rules = [
       "no-console",
       "starship/io-imports",
       "starship-effect/no-raw-fetch",
-      "oracle/require-oracle-tests",
+      ORACLE_TEST_RULE,
       "starship/dead-file",
       "starship/misnamed-test-file",
       "starship/unused-export",
@@ -329,7 +390,12 @@ describe("waiveLint rule ids", () => {
     ];
     const dir = fixture({
       "starship.config.ts": configFile(EFFECT_PACKS),
-      "sunsets.yaml": ledger(Array.map(rules, (rule) => ({ rule, path: LEGACY }))),
+      "sunsets.yaml": ledger(
+        Array.map(rules, (rule) => ({
+          rule,
+          path: rule === ORACLE_TEST_RULE ? `${LEGACY}/src/index.ts` : LEGACY,
+        })),
+      ),
     });
     expect(checkSetup(dir, { today: TODAY, checkSkills: false }).findings).toEqual([]);
   });

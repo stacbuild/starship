@@ -17,6 +17,7 @@ import {
 } from "../lint/index.ts";
 import type { Sunset } from "../sunset/index.ts";
 import { checkSunsets, sunsetPathMatcher, sunsetWaivers } from "../sunset/index.ts";
+import { addedFiles } from "./added-files.ts";
 import { agentsImportProblem, CLAUDE_FILE } from "./agents-import.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { checkPlan, sunsetsFileOf } from "./packs.ts";
@@ -25,7 +26,7 @@ import type { SetupRuleId } from "./setup-meta.ts";
 import { SETUP_RULE_META, STALE_OXLINT_RULE } from "./setup-meta.ts";
 import { skillProblems } from "./skills.ts";
 import { unstrictOraclePackages } from "./strict-ownership.ts";
-import { unhonoredWaivers } from "./waiver-rules.ts";
+import { broadOracleTestWaivers, unhonoredWaivers } from "./waiver-rules.ts";
 
 export { SETUP_RULE_META } from "./setup-meta.ts";
 export type { SetupRuleId } from "./setup-meta.ts";
@@ -59,6 +60,7 @@ export type CheckSetupOptions = {
   readonly today?: string | undefined;
   readonly runCommands?: boolean | undefined;
   readonly warnDue?: boolean | undefined;
+  readonly since?: string | undefined;
 };
 
 export function todayIsoDate(): string {
@@ -93,12 +95,15 @@ function enablesLint(config: StarshipConfig): boolean {
   );
 }
 
-function waivesStaleOxlint(root: string, entry: Sunset, file: string): boolean {
+type AddedFiles = () => ReadonlySet<string>;
+
+function waivesStaleOxlint(root: string, entry: Sunset, file: string, added: AddedFiles): boolean {
   return Array.some(
     sunsetWaivers([entry]).lintOverrides,
     ({ files, rules }) =>
       STALE_OXLINT_RULE in rules &&
-      Array.some(files, (pattern) => sunsetPathMatcher(root, pattern)(file)),
+      Array.some(files, (pattern) => sunsetPathMatcher(root, pattern)(file)) &&
+      (files.includes(file) || !added().has(file)),
   );
 }
 
@@ -123,15 +128,16 @@ function staleOxlintJudge(
   const unreadable = Array.some(failures, ({ id }) => id === sunsetsFile)
     ? `; ${sunsetsFile} is invalid, so it waives nothing`
     : "";
+  const added = addedFiles(root, options.since);
   return (file) => {
     const blocked = Option.getOrUndefined(
-      Array.findFirst(entries, (entry) => waivesStaleOxlint(root, entry, file)),
+      Array.findFirst(entries, (entry) => waivesStaleOxlint(root, entry, file, added)),
     );
     const failure = Option.getOrUndefined(
       Array.findFirst(failures, ({ id }) => id === blocked?.id),
     );
     return {
-      waived: Array.some(active, (entry) => waivesStaleOxlint(root, entry, file)),
+      waived: Array.some(active, (entry) => waivesStaleOxlint(root, entry, file, added)),
       inactive:
         failure === undefined
           ? unreadable
@@ -390,6 +396,12 @@ export const checkSetup: {
         ...waiver,
         blocks: "lint",
         meta: SETUP_RULE_META["starship/unhonored-waiver"],
+      })),
+      ...Array.map(broadOracleTestWaivers(root, config), (waiver): SetupFinding => ({
+        rule: "starship/broad-oracle-test-waiver",
+        ...waiver,
+        blocks: "lint",
+        meta: SETUP_RULE_META["starship/broad-oracle-test-waiver"],
       })),
       ...unstrictOracleFindings(root, config),
     );

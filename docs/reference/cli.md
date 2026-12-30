@@ -34,13 +34,14 @@ An unknown command or flag prints the usage and exits 1; `next` exits 2.
 ## check
 
 ```text
-starship check [--only <steps> | --fast] [--since <commit>] [--summary] [--keep-going] [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--package <name>]... [--since <commit>] [--summary] [--keep-going] [--skip-commands] [--warn-due]
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
 stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, no retired lint rule
 such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, no `starship/` rule in `waiveLint`
-that neither lint nor a check reads from it, and a `strict` rule for each
+that neither lint nor a check reads from it, no directory or glob in a `waiveLint` for
+`oracle/require-oracle-tests`, and a `strict` rule for each
 `platform` or `tooling` package that holds oracle files), then runs every
 enabled step in order:
 
@@ -67,7 +68,8 @@ git repository, a walk of the tree). The `context` step does not run the prose r
 for a path downgrades that `deadcode` finding to a `!` warning. One that names
 `starship/tsconfig-effect-plugin` does the same for that `tsconfig` finding, and one that names
 `starship/allowed-markdown` or `starship/context` for that `context` finding: see
-[sunsets](config.md#sunsets-papercuts-and-context).
+[sunsets](config.md#sunsets-papercuts-and-context). A directory or glob waiver
+[never covers a file you just added](#new-files-under-a-waived-directory).
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
@@ -86,6 +88,7 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 | :--- | :--- |
 | `--fast` | Run every step but `oracle`, with `ownership` in it, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
 | `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `ownership`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--package <name>` | Check one package in the steps that work per package: see [One package](#one-package). |
 | `--since <commit>` | Label each finding `[new]` or `[inherited]` by the findings of this commit: see [New and inherited findings](#new-and-inherited-findings). |
 | `--summary` | Print counts by rule and by workspace instead of each finding, with the same steps and exit codes: see [Counts by rule and workspace](#counts-by-rule-and-workspace). |
 | `--keep-going` | Run the `oracle` step even when an earlier step failed. |
@@ -95,6 +98,48 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 `starship check` also behaves as if `--warn-due` were passed when `STARSHIP_WARN_DUE_SUNSETS=1`,
 or when `GITHUB_REF` is `refs/heads/main` and `GITHUB_EVENT_NAME` is `push` or
 `workflow_dispatch`, so a sunset that falls due never blocks a hotfix deploy from `main`.
+
+### One package
+
+`starship check --package <name>` checks the package you work on:
+
+```text
+starship check --fast --package @acme/orders
+starship check --only=lint,typecheck --package packages/orders,packages/model
+```
+
+Name a package in full (`@acme/orders`), by the part after its scope (`orders`), or by its directory from the
+repository root (`packages/orders`). Repeat the flag or separate names with commas. A name that no
+workspace matches exits `1`.
+
+| Steps | With `--package` |
+| :--- | :--- |
+| `tsconfig`, `prose`, `typecheck`, `format`, `lint`, `ownership`, `oracle` | Only the files, `tsconfig.json` projects, and oracles under the directories of the named packages |
+| `context` | Only the `GLOSSARY.md`, the `CONTEXT-MAP.md` row, and the Markdown files of the named packages |
+| `setup`, `ledgers`, `dag`, `deadcode`, `e2e`, `lock` | The whole repository, since a change in one package can break these for another |
+
+`typecheck` still reports an error in a file of another package that a named package imports. `--package`
+works with `--fast`, `--only`, `--summary`, and `--since`. Run `starship check` without it before you open a
+pull request.
+
+### New files under a waived directory
+
+A sunset `waiveLint` entry for a directory or a glob, such as `packages/orders/**`, covers the files that were there
+before you started. It does not cover a file you add, in `starship lint` and in each check step
+that reads waivers. A file counts as added in either case:
+
+- `git status` lists it as untracked or added. A file that git reports as renamed is not added.
+- You pass `--since <commit>`, and the file does not exist in that commit.
+
+Once the file is committed, a check without `--since` cannot tell it from an old one, and Starship never
+guesses a base commit. To catch such files in CI, run
+`starship check --since "$(git merge-base origin/<target branch> HEAD)"`. For `starship/context`, a workspace is
+new when its `package.json` is.
+
+An entry whose `path` is the file itself, such as `packages/orders/src/refund.ts`, waives it also when it is
+new. `oracle/require-oracle-tests` accepts only such entries: a directory or a glob there fails setup
+and `starship lint` with `starship/broad-oracle-test-waiver`. A path such as `src/[id].test.ts` counts as a file
+when that file exists.
 
 ### Counts by rule and workspace
 
@@ -355,7 +400,7 @@ compiler; 2 when `starship.config.ts` does not load, `@effect/tsgo` is missing w
 ## lint
 
 ```text
-starship lint [--summary] [bun lint arguments...]
+starship lint [--package <name>]... [--summary] [bun lint arguments...]
 ```
 
 Runs the `bun lint` built into the Bun that runs Starship, with
@@ -384,6 +429,10 @@ A passing run ends with `✓ starship lint: 345 file(s) linted, no errors`. A ru
 such as `--format=json`, or with a flag that prints information, such as `--list-files`, leaves that line out.
 `--no-inline-config` makes Oxlint ignore every `oxlint-disable` comment: turn a rule off only
 through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset `waiveLint` entry.
+
+`starship lint --package <name>` lints the directory of a package, from any directory in the repository. It takes
+the names that [`starship check --package`](#one-package) takes, and it adds the directory to any files you also
+pass. A package without a file to lint passes.
 
 `starship lint --summary` prints the errors as counts by rule and by workspace, in the form
 [`starship check --summary`](#counts-by-rule-and-workspace) uses, and exits with the code of a run without it.
