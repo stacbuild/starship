@@ -15,6 +15,7 @@ type SharedConsumersInput = {
   readonly workspaces: ReadonlyArray<CompiledWorkspace>;
   readonly workspaceOf: (file: string) => string | undefined;
   readonly movable: (file: string) => ReadonlySet<string>;
+  readonly forwarded: (file: string) => ReadonlySet<string>;
 };
 
 type SharedSingleConsumer = Declared & {
@@ -101,12 +102,21 @@ function usersByExport(input: SharedConsumersInput): ReadonlyMap<string, Readonl
     const user = input.workspaceOf(module.file) ?? NO_WORKSPACE;
     const external = (declared: Declared): boolean => input.workspaceOf(declared.file) !== user;
     const isSupport = isTestSupportFile(module.file);
-    for (const declared of Array.flatMap(importsOf(module), trace)) {
-      if (!isSupport || external(declared)) {
-        record(user, declared);
+    const imports = importsOf(module);
+    const reexports = reexportsOf(module);
+    const passed = new Set(Array.map(reexports, keyOf));
+    const forwarded = Array.some(imports, (target) => passed.has(keyOf(target)))
+      ? input.forwarded(module.file)
+      : new Set<string>();
+    for (const target of imports) {
+      const runsHere = !isSupport && !(passed.has(keyOf(target)) && forwarded.has(target.name));
+      for (const declared of trace(target)) {
+        if (runsHere || external(declared)) {
+          record(user, declared);
+        }
       }
     }
-    for (const declared of Array.flatMap(reexportsOf(module), trace)) {
+    for (const declared of Array.flatMap(reexports, trace)) {
       if (external(declared)) {
         record(user, declared);
       }

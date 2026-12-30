@@ -46,7 +46,7 @@ const DECLARATION_EXPORT =
 
 const IDENTIFIER_SPECIAL = /[$]/g;
 
-function importedName(entry: StaticImportEntry): string {
+export function importedName(entry: StaticImportEntry): string {
   const kind: string = entry.importName.kind;
   return kind === "NamespaceObject"
     ? ALL_NAMES

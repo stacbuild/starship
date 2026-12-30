@@ -229,6 +229,50 @@ describe("starship/shared-single-consumer", () => {
     expect(findingsOf({ files })).toEqual([]);
   });
 
+  test.each([
+    ["a named import", 'import { round } from "./round.ts";', "export { round };", ["round"]],
+    [
+      "a renamed import",
+      'import { round as r } from "./round.ts";',
+      "export { r as round };",
+      ["round"],
+    ],
+    [
+      "an import the barrel calls",
+      'import { round } from "./round.ts";',
+      "round(1);\nexport { round };",
+      [],
+    ],
+    [
+      "a re-export beside a dynamic import",
+      'export { round } from "./round.ts";',
+      'void import("./round.ts");',
+      [],
+    ],
+  ])(
+    "reads %s in a barrel as internal use only when the barrel runs it",
+    (_form, load, rest, moved) => {
+      const files = {
+        ...MONEY,
+        "packages/money/src/index.ts": lines(load, rest),
+        "packages/orders/src/index.ts": 'import * as Money from "@x/money";\nMoney.round(1);\n',
+      };
+      expect(movedNames(findingsOf({ files }))).toEqual(moved);
+    },
+  );
+
+  test("reports a function a barrel imports and exports for one domain, and passes it for two", () => {
+    const files = {
+      ...MONEY,
+      "packages/money/src/index.ts": 'import { round } from "./round.ts";\nexport { round };\n',
+      "packages/orders/src/index.ts": USE_ROUND,
+    };
+    expect(summary(findingsOf({ files }))).toEqual([alone("orders", "domain")]);
+    expect(findingsOf({ files: { ...files, "packages/refunds/src/index.ts": USE_ROUND } })).toEqual(
+      [],
+    );
+  });
+
   test("skips a function the shared package runs itself, and ignores its tests and its own recursion", () => {
     const files = {
       "packages/money/src/index.ts": lines(

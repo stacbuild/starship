@@ -1,6 +1,7 @@
 import { Array, Predicate, Record } from "effect";
 import type { Node, Program, StaticImport } from "oxc-parser";
 import { parseSync } from "oxc-parser";
+import { importedName } from "./scan.ts";
 
 type Declaration = {
   readonly name: string | undefined;
@@ -166,6 +167,19 @@ function mentions(node: Node, name: string): boolean {
   return (
     ((node.type === "Identifier" || node.type === "JSXIdentifier") && node.name === name) ||
     Array.some(namedNodes(node), (child) => mentions(child, name))
+  );
+}
+
+export function forwardedImports({ file, text }: ModuleText): ReadonlySet<string> {
+  const { program, module } = parseSync(file, text);
+  const declarations = Array.flatMap(program.body, declarationsOf);
+  const entries = Array.flatMap(module.staticImports, (statement) => statement.entries);
+  return new Set(
+    Array.flatMap(entries, (entry) =>
+      Array.some(declarations, ({ node }) => mentions(node, entry.localName.value))
+        ? []
+        : [importedName(entry)],
+    ),
   );
 }
 

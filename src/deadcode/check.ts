@@ -20,7 +20,7 @@ import type { DeadCodeGraph, GraphEdge, GraphModule } from "./graph.ts";
 import type { DeadCodeRuleId } from "./meta.ts";
 import { DEADCODE_RULE_META } from "./meta.ts";
 import { findMisnamedTests, misnamedTestDetail } from "./misnamed-tests.ts";
-import { movableExports } from "./movable-exports.ts";
+import { forwardedImports, movableExports } from "./movable-exports.ts";
 import type { Resolver } from "./resolve.ts";
 import { createResolver } from "./resolve.ts";
 import type { ScannedExport, ScannedModule } from "./scan.ts";
@@ -318,6 +318,7 @@ export const checkDeadCode: {
             workspaces: policy.workspaces,
             workspaceOf: resolver.workspaceOf,
             movable: (file) => movableExports({ file, text: readText(root, file) }),
+            forwarded: (file) => forwardedImports({ file, text: readText(root, file) }),
           });
     const reportableCount = Array.filter(modules, (module) => module.reportable).length;
     return {
