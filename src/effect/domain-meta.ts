@@ -47,7 +47,7 @@ export const DOMAIN_SIGNATURE_WAYS = {
 export const DOMAIN_RULE_META = {
   "starship-effect/domain-core-imports": {
     id: "starship-effect/domain-core-imports",
-    why: "The domain core holds decisions that oracles replay, so everything it can reach has to be pure. The rule reads production files of domain packages outside src/repo/**, src/http/**, src/index.*, and src/live.*, and it lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv.",
+    why: "The domain core holds decisions that oracles replay, so everything it can reach has to be pure. The rule reads production files of domain packages outside src/repo/**, src/http/**, src/index.*, and src/live.*, and it lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv.",
     ways: [
       DOMAIN_IMPORT_WAYS.move,
       DOMAIN_IMPORT_WAYS.argument,
@@ -82,7 +82,7 @@ export const DOMAIN_RULE_META = {
   },
   "starship-effect/compose-domain-layers": {
     id: "starship-effect/compose-domain-layers",
-    why: "When a domain package's src/index.* exports three or more repository Layers one by one, every service package has to list and wire them all, and a new repository breaks each caller. One composed Layer keeps that wiring in the domain package. The rule counts the `*Live` Layers that src/index.* re-exports from src/repo/**, and it passes once the file also exports a composed `*Live` Layer. Two raw Layers never fail, and src/live.* is never checked.",
+    why: "When a domain package's src/index.* exports three or more repository Layers one by one, every service package has to list and wire them all, and a new repository breaks each caller. One composed Layer keeps that wiring in the domain package. The rule counts the `*Live` Layers that src/index.* re-exports from src/repo/** and allows two at most, beside a composed Layer or alone. A composed Layer does not excuse a third raw one, and src/live.* is never checked.",
     ways: [
       {
         safety: "care",

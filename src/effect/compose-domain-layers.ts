@@ -2,9 +2,8 @@ import { Array } from "effect";
 import { effectMessage } from "./meta.ts";
 import { nodeAt, nodesAt } from "./module-scope.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
-import { memberAccess, propertyName } from "./rule.ts";
+import { propertyName } from "./rule.ts";
 import {
-  childNodes,
   describeWorkspace,
   productionPath,
   SCOPE_OPTION_SCHEMA,
@@ -18,46 +17,17 @@ const INDEX_PATH = /^src\/index\.[^/]+$/;
 
 const REPOSITORY_SOURCE = /^\.\/repo\//;
 
-const LIVE_SOURCE = /^\.\/live(?:\.[cm]?[jt]sx?)?$/;
-
 const LIVE_NAME = /Live$/;
 
-const COMPOSERS: ReadonlySet<string> = new Set(["merge", "mergeAll", "provide", "provideMerge"]);
+type LayerSource = { readonly file: string; readonly name: string };
 
 type RawLayer = { readonly node: AstNode; readonly name: string };
 
-type IndexExports = {
-  readonly raw: ReadonlyArray<RawLayer>;
-  readonly composed: boolean;
-};
-
 const isLive = (name: string | undefined): boolean => name !== undefined && LIVE_NAME.test(name);
 
-function identifiers(node: AstNode): ReadonlyArray<string> {
-  return [
-    ...(node.type === "Identifier" && node.name !== undefined ? [node.name] : []),
-    ...Array.flatMap(
-      childNodes(node, (key) => key === "typeAnnotation"),
-      identifiers,
-    ),
-  ];
-}
-
-function composes(node: AstNode): boolean {
-  const access = memberAccess(node);
-  return (
-    (access?.obj === "Layer" && COMPOSERS.has(access.prop)) ||
-    Array.some(
-      childNodes(node, () => false),
-      composes,
-    )
-  );
-}
-
-function indexExports(program: AstNode): IndexExports {
+function rawLayers(program: AstNode): ReadonlyArray<RawLayer> {
   const statements = nodesAt(program, "body");
-  const repositories = new Map<string, string>();
-  const live = new Set<string>();
+  const repositories = new Map<string, LayerSource>();
   const constants = new Map<string, AstNode>();
   for (const statement of statements) {
     const source = propertyName(statement.source) ?? "";
@@ -66,9 +36,10 @@ function indexExports(program: AstNode): IndexExports {
       : []) {
       const local = specifier?.local?.name;
       if (local !== undefined && REPOSITORY_SOURCE.test(source)) {
-        repositories.set(local, propertyName(specifier?.imported) ?? local);
-      } else if (local !== undefined && LIVE_SOURCE.test(source)) {
-        live.add(local);
+        repositories.set(local, {
+          file: source,
+          name: propertyName(specifier?.imported) ?? local,
+        });
       }
     }
     const declaration = nodeAt(statement, "declaration") ?? statement;
@@ -80,27 +51,11 @@ function indexExports(program: AstNode): IndexExports {
     }
   }
 
-  const rawSource = (name: string): string | undefined => {
+  const rawSource = (name: string, seen: ReadonlyArray<string> = []): LayerSource | undefined => {
     const init = unwrapExpression(constants.get(name));
-    return init?.type === "Identifier" && init.name !== undefined && init.name !== name
-      ? rawSource(init.name)
+    return init?.type === "Identifier" && init.name !== undefined && !seen.includes(name)
+      ? rawSource(init.name, [...seen, name])
       : repositories.get(name);
-  };
-
-  const reachesLayer = (name: string, seen: ReadonlyArray<string>): boolean => {
-    const init = constants.get(name);
-    return (
-      repositories.has(name) ||
-      live.has(name) ||
-      (init !== undefined &&
-        !seen.includes(name) &&
-        Array.some(identifiers(init), (next) => reachesLayer(next, [...seen, name])))
-    );
-  };
-
-  const isFacade = (name: string): boolean => {
-    const init = constants.get(name);
-    return live.has(name) || (init !== undefined && composes(init) && reachesLayer(name, []));
   };
 
   const exported = Array.flatMap(
@@ -139,24 +94,20 @@ function indexExports(program: AstNode): IndexExports {
     },
   );
 
-  const raw = Array.flatMap(exported, ({ node, local = "", name = "", source }) => {
+  const raw = new Map<string, RawLayer>();
+  for (const { node, local = "", name = "", source } of exported) {
     const origin =
-      source === undefined ? rawSource(local) : REPOSITORY_SOURCE.test(source) ? local : undefined;
-    return origin !== undefined && (isLive(origin) || isLive(name)) ? [{ node, name }] : [];
-  });
-  const composed =
-    Array.some(
-      exported,
-      ({ local, name, source }) =>
-        isLive(name) &&
-        (source === undefined ? local !== undefined && isFacade(local) : LIVE_SOURCE.test(source)),
-    ) ||
-    Array.some(
-      statements,
-      ({ type, source }) =>
-        type === "ExportAllDeclaration" && LIVE_SOURCE.test(propertyName(source) ?? ""),
-    );
-  return { raw, composed };
+      source === undefined
+        ? rawSource(local)
+        : REPOSITORY_SOURCE.test(source)
+          ? { file: source, name: local }
+          : undefined;
+    const key = `${origin?.file ?? ""}#${origin?.name ?? ""}`;
+    if (origin !== undefined && (isLive(origin.name) || isLive(name)) && !raw.has(key)) {
+      raw.set(key, { node, name });
+    }
+  }
+  return [...raw.values()];
 }
 
 export const composeDomainLayers: RuleDefinition = {
@@ -164,7 +115,7 @@ export const composeDomainLayers: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Flag a domain package's src/index.* that re-exports three or more `*Live` Layers from src/repo/** one by one and exports no composed `*Live` Layer. One or two raw Layers pass, and src/live.* is never checked.",
+        "Flag a domain package's src/index.* that re-exports three or more `*Live` Layers from src/repo/** one by one, with or without a composed `*Live` Layer beside them. One or two raw Layers pass, and src/live.* is never checked.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -178,9 +129,9 @@ export const composeDomainLayers: RuleDefinition = {
     }
     return {
       Program(program) {
-        const { raw, composed } = indexExports(program);
+        const raw = rawLayers(program);
         const [first] = raw;
-        if (first === undefined || raw.length <= MAX_RAW_LAYERS || composed) {
+        if (first === undefined || raw.length <= MAX_RAW_LAYERS) {
           return;
         }
         context.report({

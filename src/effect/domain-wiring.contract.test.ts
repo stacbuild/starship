@@ -126,37 +126,34 @@ describe("compose-domain-layers", () => {
     ).toBe(0);
   });
 
-  test("accepts a composed Layer from src/live.* or built in the index, and nothing less", () => {
+  test("flags three raw Layers even when the index also exports a composed Layer", () => {
     for (const facade of [
       ['export { OrdersReposLive } from "./live.ts";'],
       ['import { OrdersReposLive } from "./live.ts";', "export { OrdersReposLive };"],
       ['export * from "./live.ts";'],
       [
         ...RAW_IMPORTS,
-        "const repos = Layer.mergeAll(OrdersRepoLive, RefundsRepoLive, TaxesRepoLive);",
-        "export { repos as OrdersReposLive };",
-      ],
-      [
-        ...RAW_IMPORTS,
-        "const repos = [OrdersRepoLive, RefundsRepoLive] as const;",
-        "export const OrdersReposLive = Layer.mergeAll(...repos);",
-      ],
-      [
-        ...RAW_IMPORTS,
-        "export const OrdersLive = OrdersRepoLive.pipe(Layer.provideMerge(RefundsRepoLive));",
+        "export const OrdersReposLive = Layer.mergeAll(OrdersRepoLive, RefundsRepoLive, TaxesRepoLive);",
       ],
     ]) {
-      expect(indexCount([...RAW, ...facade]), Array.join(facade, " ")).toBe(0);
+      const label = Array.join(facade, " ");
+      expect(indexCount([...RAW, ...facade]), label).toBe(1);
+      expect(indexCount([...RAW.slice(0, 2), ...facade]), label).toBe(0);
+      expect(indexCount(facade), label).toBe(0);
     }
-    for (const other of [
-      ['export { Orders } from "./live.ts";'],
-      ['export type { OrdersReposLive } from "./live.ts";'],
-      ["export const ClockLive = Layer.mergeAll(clock, random);"],
-      [...RAW_IMPORTS, "const ReposLive = Layer.mergeAll(OrdersRepoLive, TaxesRepoLive);"],
-      [...RAW_IMPORTS, "export const all = Layer.mergeAll(OrdersRepoLive, TaxesRepoLive);"],
-    ]) {
-      expect(indexCount([...RAW, ...other]), Array.join(other, " ")).toBe(1);
-    }
+  });
+
+  test("counts a Layer once when the index exports it under two names, and survives a const cycle", () => {
+    expect(
+      indexCount([
+        ...RAW.slice(0, 2),
+        'import { OrdersRepoLive } from "./repo/orders.ts";',
+        "export const OrdersLive = OrdersRepoLive;",
+      ]),
+    ).toBe(0);
+    expect(indexCount([...RAW, "export const ALive = BLive;", "export const BLive = ALive;"])).toBe(
+      1,
+    );
   });
 
   test("ignores types, other names, other sources, other files, and other kinds", () => {

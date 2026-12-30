@@ -5,7 +5,7 @@ import { lintSource, miscounted, OUTSIDE_CORE } from "./domain-core.testkit.ts";
 const RULE = "domain-core-imports";
 
 const PURE_MODULES = String.split(
-  "Array BigDecimal BigInt Boolean Brand Cause Chunk Clock Context Data DateTime Duration Effect Either Equal Equivalence Exit Formatter Function Hash HashMap HashSet Iterable JSONSchema Layer Match NonEmptyArray Number Option Order ParseResult Pipe Pipeable Predicate Random Record Redacted RegExp Result Schema SchemaAST ServiceMap String Struct Tuple Types UnknownException absurd dual flow identity pipe",
+  "Array BigDecimal BigInt Boolean Brand Cause Chunk Clock Context Data DateTime Duration Effect Either Equal Equivalence Exit Formatter Function Hash HashMap HashSet Iterable JSONSchema JsonSchema Layer Match NonEmptyArray Number Option Order Ordering ParseResult Pipe Pipeable Predicate Random Record Redacted RegExp Result Schema SchemaAST SchemaGetter SchemaIssue SchemaTransformation ServiceMap String Struct Symbol Tuple Types UnknownException absurd dual flow identity pipe",
   " ",
 );
 
@@ -121,7 +121,7 @@ describe("domain-core-imports", () => {
 
   test("refuses every combinator that waits, retries, repeats, caches, forks, or holds a resource, however Effect is named", () => {
     const effects = String.split(
-      "sleep retry retryOrElse repeat repeatOrElse schedule scheduleFrom cached cachedWithTTL cachedFunction cachedInvalidateWithTTL fork forkChild forkDaemon forkDetach forkScoped forkIn makeSemaphore makeLatch acquireRelease",
+      "sleep delay timeout timeoutOption timeoutOrElse retry retryOrElse repeat repeatOrElse schedule scheduleFrom cached cachedWithTTL cachedFunction cachedInvalidateWithTTL fork forkChild forkDaemon forkDetach forkScoped forkIn makeSemaphore makeLatch acquireRelease",
       " ",
     );
     const layers = ["scoped", "scopedDiscard", "unwrapScoped", "effectDiscard"];
