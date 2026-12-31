@@ -17,6 +17,7 @@ export type SunsetsReport = {
   readonly count: number;
   readonly entries: ReadonlyArray<Sunset>;
   readonly findings: ReadonlyArray<SunsetFinding>;
+  readonly stale?: ReadonlyArray<string>;
 };
 
 export type SunsetImportWaiver = {
@@ -67,6 +68,10 @@ export type SunsetFacts = {
   readonly runCommand: ((run: string) => CommandRun) | undefined;
 };
 
+type TrackedFacts = Pick<SunsetFacts, "trackedFiles" | "glob">;
+
+type EntryFacts = SunsetFacts & { readonly stale: ReadonlySet<string> };
+
 const SEMVER_COMPARATOR =
   /^(?:>=|<=|>|<|=|\^|~)?(?:\d+|\*)(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?)?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -111,7 +116,7 @@ function isSafeRepoPattern(pattern: string): boolean {
   );
 }
 
-function patternMatcher(facts: SunsetFacts, pattern: string): (path: string) => boolean {
+function patternMatcher(facts: TrackedFacts, pattern: string): (path: string) => boolean {
   if (!isSafeRepoPattern(pattern)) {
     return () => false;
   }
@@ -120,7 +125,7 @@ function patternMatcher(facts: SunsetFacts, pattern: string): (path: string) => 
   return (path) => Array.some(matchers, (matches) => matches(path));
 }
 
-function matchesAnyRepoFile(facts: SunsetFacts, pattern: string): boolean {
+function matchesAnyRepoFile(facts: TrackedFacts, pattern: string): boolean {
   const matches = patternMatcher(facts, pattern);
   return Array.some(facts.trackedFiles, matches);
 }
@@ -136,7 +141,7 @@ type PathWaiverProblem = {
 };
 
 function pathWaiverProblems(
-  facts: SunsetFacts,
+  facts: EntryFacts,
   entry: Sunset,
   label: string,
   path: string,
@@ -145,23 +150,23 @@ function pathWaiverProblems(
     return [{ kind: "schema", detail: `${label} must stay a repo-relative path` }];
   }
   return [
-    ...(matchesAnyRepoFile(facts, path)
-      ? []
-      : [{ kind: "orphan" as const, detail: `${label} matches no tracked repository file` }]),
+    ...(facts.stale.has(path)
+      ? [{ kind: "orphan" as const, detail: `${label} matches no tracked repository file` }]
+      : []),
     ...(coveredByPaths(facts, entry, path)
       ? []
       : [{ kind: "schema" as const, detail: `${label} is not covered by this entry's paths` }]),
   ];
 }
 
-function lintWaiverProblems(facts: SunsetFacts, entry: Sunset): ReadonlyArray<PathWaiverProblem> {
+function lintWaiverProblems(facts: EntryFacts, entry: Sunset): ReadonlyArray<PathWaiverProblem> {
   return Array.flatMap(entry.waiveLint ?? [], (waiver) =>
     pathWaiverProblems(facts, entry, `lint waiver ${waiver.rule} at ${waiver.path}`, waiver.path),
   );
 }
 
 function ownershipWaiverProblems(
-  facts: SunsetFacts,
+  facts: EntryFacts,
   entry: Sunset,
 ): ReadonlyArray<PathWaiverProblem> {
   return Array.flatMap(entry.waiveOwnership ?? [], (waiver) =>
@@ -176,6 +181,38 @@ function waiverManifests(entry: Sunset): ReadonlyArray<string> {
       ...Array.map(entry.waiveImports ?? [], (waiver) => waiver.manifest),
     ]),
   ];
+}
+
+export const stalePaths: {
+  (facts: TrackedFacts): (entries: ReadonlyArray<Sunset>) => ReadonlyArray<string>;
+  (entries: ReadonlyArray<Sunset>, facts: TrackedFacts): ReadonlyArray<string>;
+} = Function.dual(
+  2,
+  (entries: ReadonlyArray<Sunset>, facts: TrackedFacts): ReadonlyArray<string> => {
+    const paths = new Set(
+      Array.flatMap(entries, (entry) => [
+        ...entry.paths,
+        ...Array.map(entry.waiveLint ?? [], (waiver) => waiver.path),
+        ...Array.map(entry.waiveOwnership ?? [], (waiver) => waiver.path),
+        ...waiverManifests(entry),
+      ]),
+    );
+    return Array.filter([...paths], (path) => !matchesAnyRepoFile(facts, path));
+  },
+);
+
+function livePart(entry: Sunset, stale: ReadonlySet<string>): Sunset {
+  const atLivePath = ({ path }: { readonly path: string }): boolean => !stale.has(path);
+  const withLiveManifest = ({ manifest }: { readonly manifest: string }): boolean =>
+    !stale.has(manifest);
+  return {
+    ...entry,
+    paths: Array.filter(entry.paths, (path) => !stale.has(path)),
+    waiveDagEdges: Array.filter(entry.waiveDagEdges ?? [], withLiveManifest),
+    waiveImports: Array.filter(entry.waiveImports ?? [], withLiveManifest),
+    waiveLint: Array.filter(entry.waiveLint ?? [], atLivePath),
+    waiveOwnership: Array.filter(entry.waiveOwnership ?? [], atLivePath),
+  };
 }
 
 const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
@@ -235,13 +272,23 @@ export function sunsetWaivers(entries: ReadonlyArray<Sunset>): SunsetWaivers {
 }
 
 export function activeSunsets(report: SunsetsReport): ReadonlyArray<Sunset> {
-  const blocked = new Set(
+  const revoked = new Set(
     Array.map(
-      Array.filter(report.findings, (finding) => finding.level === "fail"),
+      Array.filter(
+        report.findings,
+        (finding) => finding.level === "fail" && finding.kind !== "orphan",
+      ),
       (finding) => finding.id,
     ),
   );
-  return Array.filter(report.entries, (entry) => !blocked.has(entry.id));
+  const stale = new Set(report.stale);
+  return Array.filter(
+    Array.map(
+      Array.filter(report.entries, (entry) => !revoked.has(entry.id)),
+      (entry) => livePart(entry, stale),
+    ),
+    (entry) => entry.paths.length > 0,
+  );
 }
 
 function semverFindings(
@@ -343,7 +390,7 @@ function commandFindings(
 }
 
 function entryFindings(
-  facts: SunsetFacts,
+  facts: EntryFacts,
   entry: Sunset,
   due: SunsetFinding["level"],
 ): ReadonlyArray<SunsetFinding> {
@@ -393,9 +440,8 @@ function entryFindings(
         "Point each `waiveOwnership` path at files this entry lists in `paths`, or remove the waiver once oracles own those files.",
     })),
     ...Array.flatMap(entry.paths, (pattern) =>
-      matchesAnyRepoFile(facts, pattern)
-        ? []
-        : [
+      facts.stale.has(pattern)
+        ? [
             {
               level: "fail" as const,
               kind: "orphan" as const,
@@ -405,7 +451,8 @@ function entryFindings(
               handoff:
                 "If the workaround was deleted, remove this entry from sunsets.yaml in the same PR.",
             },
-          ],
+          ]
+        : [],
     ),
     ...semverFindings(facts, entry, due),
     ...commandFindings(facts, entry, due),
@@ -447,15 +494,17 @@ export const evaluateSunsets: {
     };
   }
   const due = facts.warnDue ? "warn" : "fail";
+  const stale = stalePaths(entries, facts);
+  const entryFacts = { ...facts, stale: new Set(stale) };
   const seen = new Set<string>();
   const findings = Array.flatMap(entries, (entry): ReadonlyArray<SunsetFinding> => {
     if (seen.has(entry.id)) {
       return [{ level: "fail", kind: "schema", id: entry.id, detail: "duplicate sunset id" }];
     }
     seen.add(entry.id);
-    return entryFindings(facts, entry, due);
+    return entryFindings(entryFacts, entry, due);
   });
-  const report = { count: entries.length, entries, findings };
+  const report = { count: entries.length, entries, findings, stale };
   const active = activeSunsets(report);
   return { ...report, active, waivers: sunsetWaivers(active) };
 });

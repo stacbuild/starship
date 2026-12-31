@@ -12,6 +12,7 @@ import {
   sunsetOwnershipWaivers,
   sunsetsJsonSchema,
 } from "./index.ts";
+import type { SunsetFinding } from "./index.ts";
 
 const SCHEMA_FILE = resolve(import.meta.dir, "../../schemas/sunsets.schema.json");
 const dirs: Array<string> = [];
@@ -119,6 +120,172 @@ function waiverEntry(
     `    - { manifest: ${manifest}, specifier: "@x/api/client" }`,
   ];
 }
+
+type MovedEntry = {
+  readonly paths: string;
+  readonly expires?: string;
+  readonly trigger?: string;
+  readonly lintPaths?: ReadonlyArray<string>;
+};
+
+const LIVE = "packages/billing/src/live.ts";
+const MOVED = "packages/billing/src/moved.ts";
+const MANIFEST = "packages/billing/package.json";
+const GONE_MANIFEST = "packages/gone/package.json";
+
+const movedRepo = ({
+  paths,
+  expires = "2026-07-01",
+  trigger = "{ kind: state, check: Billing split }",
+  lintPaths = [LIVE, MOVED],
+}: MovedEntry): string =>
+  makeRepo({
+    [LIVE]: "",
+    [MANIFEST]: "{}",
+    "apps/web/src/legacy.ts": "",
+    "sunsets.yaml": Array.join(
+      [
+        "- id: billing",
+        `  paths: [${paths}]`,
+        "  reason: Billing predates the rules.",
+        `  trigger: ${trigger}`,
+        `  expires: "${expires}"`,
+        "  remove: Split billing.",
+        "  owner: alice",
+        "  quarantine: true",
+        "  waiveLint:",
+        ...Array.map(lintPaths, (path) => `    - { rule: no-console, path: ${path} }`),
+        "  waiveOwnership:",
+        ...Array.map(lintPaths, (path) => `    - { path: ${path} }`),
+        "  waiveImports:",
+        `    - { manifest: ${MANIFEST}, specifier: "@x/api/client" }`,
+        `    - { manifest: ${GONE_MANIFEST}, specifier: "@x/api/client" }`,
+        "  waiveDagEdges:",
+        `    - { manifest: ${MANIFEST}, dependency: "@x/api", field: dependencies }`,
+        `    - { manifest: ${GONE_MANIFEST}, dependency: "@x/api", field: dependencies }`,
+      ],
+      "\n",
+    ),
+  });
+
+const ALL_PATHS = Array.join([LIVE, MOVED, MANIFEST, GONE_MANIFEST], ", ");
+
+const NO_WAIVERS = {
+  quarantinedPaths: [],
+  imports: [],
+  dagEdges: [],
+  lintOverrides: [],
+  ownershipPaths: [],
+};
+
+const LIVE_WAIVERS = {
+  quarantinedPaths: [LIVE, MANIFEST],
+  imports: [{ sunset: "billing", manifest: MANIFEST, specifier: "@x/api/client" }],
+  dagEdges: [
+    { sunset: "billing", manifest: MANIFEST, dependency: "@x/api", field: "dependencies" },
+  ],
+  lintOverrides: [{ files: [LIVE, `${LIVE}/**`], rules: { "no-console": "off" } }],
+  ownershipPaths: [LIVE],
+} as const;
+
+const STALE_DETAILS = [
+  `lint waiver no-console at ${MOVED} matches no tracked repository file`,
+  `ownership waiver at ${MOVED} matches no tracked repository file`,
+  `path matches no tracked repository file (${MOVED})`,
+  `path matches no tracked repository file (${GONE_MANIFEST})`,
+];
+
+describe("a sunset with a stale path", () => {
+  test("fails on each stale path and keeps every waiver at a live path, in the report and in every reader", () => {
+    const repo = movedRepo({ paths: ALL_PATHS });
+    const report = checkSunsets(repo, { today: "2026-06-01" });
+    expect(
+      Array.map(report.findings, ({ level, kind, detail }) => `${level} ${kind} ${detail}`),
+    ).toEqual(Array.map(STALE_DETAILS, (detail) => `fail orphan ${detail}`));
+    expect(report.waivers).toEqual(LIVE_WAIVERS);
+    expect(activeSunsets(report)).toEqual(report.active);
+    expect(Array.map(report.active, ({ id, paths }) => [id, paths])).toEqual([
+      ["billing", [LIVE, MANIFEST]],
+    ]);
+    expect(quarantinedPaths(repo)).toEqual(LIVE_WAIVERS.quarantinedPaths);
+    expect(sunsetImportWaivers(repo)).toEqual(LIVE_WAIVERS.imports);
+    expect(sunsetLintOverrides(repo)).toEqual([{ files: [LIVE], rules: { "no-console": "off" } }]);
+    expect(sunsetOwnershipWaivers(repo)).toEqual(LIVE_WAIVERS.ownershipPaths);
+  });
+
+  test("waives nothing when every path is stale", () => {
+    const repo = makeRepo({
+      [LIVE]: "",
+      "sunsets.yaml": Array.join(
+        [
+          ...lintEntry("moved", MOVED, [`{ rule: no-console, path: ${MOVED} }`]),
+          "  quarantine: true",
+          ...ownershipEntry("moved-owner", MOVED, [MOVED]),
+          ...waiverEntry("gone", "packages/gone", GONE_MANIFEST, "2026-07-01"),
+        ],
+        "\n",
+      ),
+    });
+    const report = checkSunsets(repo, { today: "2026-06-01" });
+    expect(Array.map(report.findings, ({ id, level, kind }) => [id, level, kind])).toEqual([
+      ["moved", "fail", "orphan"],
+      ["moved", "fail", "orphan"],
+      ["moved-owner", "fail", "orphan"],
+      ["moved-owner", "fail", "orphan"],
+      ["gone", "fail", "orphan"],
+    ]);
+    expect(report.active).toEqual([]);
+    expect(report.waivers).toEqual(NO_WAIVERS);
+    expect(quarantinedPaths(repo)).toEqual([]);
+    expect(sunsetImportWaivers(repo)).toEqual([]);
+    expect(sunsetLintOverrides(repo)).toEqual([]);
+    expect(sunsetOwnershipWaivers(repo)).toEqual([]);
+  });
+
+  test("revokes every waiver when the entry is also expired, due, broken, or invalid", () => {
+    const failures: ReadonlyArray<readonly [SunsetFinding["kind"], MovedEntry]> = [
+      ["expired", { paths: ALL_PATHS, expires: "2026-06-01" }],
+      ["schema", { paths: ALL_PATHS, expires: "2026-02-30" }],
+      ["schema", { paths: ALL_PATHS, lintPaths: [LIVE, "apps/web/src/legacy.ts"] }],
+      ["command", { paths: ALL_PATHS, trigger: "{ kind: command, run: 'exit 0' }" }],
+      ["command-error", { paths: ALL_PATHS, trigger: "{ kind: command, run: 'exit 3' }" }],
+      [
+        "schema",
+        {
+          paths: ALL_PATHS,
+          trigger: "{ kind: semver, package: does-not-exist, condition: '>=1.0.0' }",
+        },
+      ],
+    ];
+    for (const [kind, entry] of failures) {
+      const report = checkSunsets(movedRepo(entry), { today: "2026-06-01" });
+      const kinds = Array.map(report.findings, (finding) => finding.kind);
+      expect(kinds).toContain("orphan");
+      expect(kinds).toContain(kind);
+      expect(report.active).toEqual([]);
+      expect(report.waivers).toEqual(NO_WAIVERS);
+    }
+
+    const due = movedRepo({
+      paths: ALL_PATHS,
+      trigger: "{ kind: semver, package: cool-lib, condition: '>=2.0.0' }",
+    });
+    writeFileSync(join(due, "package.json"), '{ "dependencies": { "cool-lib": "2.1.0" } }');
+    const report = checkSunsets(due, { today: "2026-06-01" });
+    expect(Array.map(report.findings, (finding) => finding.kind)).toContain("semver");
+    expect(report.waivers).toEqual(NO_WAIVERS);
+  });
+
+  test("keeps the live waivers of an expired entry when due entries only warn, and still fails the stale path", () => {
+    const repo = movedRepo({ paths: ALL_PATHS, expires: "2026-06-01" });
+    const report = checkSunsets(repo, { today: "2026-06-01", warnDue: true });
+    expect(Array.map(report.findings, ({ level, kind }) => `${level} ${kind}`)).toEqual([
+      ...Array.map(STALE_DETAILS, () => "fail orphan"),
+      "warn expired",
+    ]);
+    expect(report.waivers).toEqual(LIVE_WAIVERS);
+  });
+});
 
 describe("@stacbuild/starship/sunset", () => {
   test("committed sunsets.schema.json matches sunsetsJsonSchema() byte-for-byte", () => {
@@ -384,8 +551,6 @@ describe("@stacbuild/starship/sunset", () => {
     ]);
     const raw = globalThis.String.raw;
     expect(sunsetLintOverrides(repo)[0]?.files).toEqual([
-      "app/[gone]/page.ts",
-      "app/[gone]/page.ts/**",
       raw`app/\(shop\)/\[...slug\]`,
       raw`app/\(shop\)/\[...slug\]/**`,
       raw`app/\(shop\)/\[...slug\]/page.ts`,
@@ -478,10 +643,7 @@ describe("@stacbuild/starship/sunset", () => {
       ["schema", "ownership waiver at ../outside.ts must stay a repo-relative path"],
     ]);
     expect(activeSunsets(report)).toEqual([]);
-    expect(sunsetOwnershipWaivers(broken, "ops/sunsets.yaml")).toEqual([
-      "packages/x/src/missing.ts",
-      "apps/web/src/legacy.ts",
-    ]);
+    expect(sunsetOwnershipWaivers(broken, "ops/sunsets.yaml")).toEqual(["apps/web/src/legacy.ts"]);
     expect(sunsetOwnershipWaivers(broken)).toEqual([]);
   });
 

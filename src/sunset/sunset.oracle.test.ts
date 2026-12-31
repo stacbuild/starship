@@ -1,7 +1,6 @@
 import { differs, fc, oracleProperty, pass, violation } from "@stacbuild/starship/oracle";
 import type { Observation, OracleLaw, Verdict } from "@stacbuild/starship/oracle";
-import { Array, Option, Record, Result, Schema, String } from "effect";
-import type { Order } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { evaluateSunsets, sunsetWaivers } from "./evaluate.ts";
 import type { CommandRun, SunsetFinding, SunsetWaivers } from "./evaluate.ts";
 import type { Sunset } from "./schema.ts";
@@ -371,11 +370,16 @@ const summarizeWaivers = (waivers: SunsetWaivers): WaiverSummary => ({
   ownershipPaths: waivers.ownershipPaths,
 });
 
+type ActiveSummary = { readonly id: string; readonly paths: ReadonlyArray<string> };
+
+const summarizeActive = ({ id, paths }: ActiveSummary): ActiveSummary => ({ id, paths });
+
 type Outcome = {
   readonly count: number;
   readonly ids: ReadonlyArray<string>;
   readonly findings: ReadonlyArray<ObservedFinding>;
-  readonly active: ReadonlyArray<string>;
+  readonly stale: ReadonlyArray<string>;
+  readonly active: ReadonlyArray<ActiveSummary>;
   readonly waivers: WaiverSummary;
   readonly declared: WaiverSummary;
 };
@@ -398,6 +402,58 @@ const covers = (plan: EntryPlan, file: string): boolean =>
     const normal = normalOf(ENTRY_PATHS, path);
     return normal !== null && holds(normal, file);
   });
+
+const manifestsOf = (plan: EntryPlan): ReadonlyArray<string> =>
+  Array.map([...plan.dagEdges, ...plan.imports], (waiver) => waiver.manifest);
+
+const staleOf = (history: SunsetHistory): ReadonlyArray<string> => {
+  const untracked = (
+    table: ReadonlyMap<string, string | null>,
+    texts: ReadonlyArray<string>,
+  ): ReadonlyArray<string> =>
+    Array.filter(texts, (text) => !tracks(history, normalOf(table, text)));
+  const stale = Array.flatMap(history.entries, (plan) => [
+    ...untracked(ENTRY_PATHS, plan.paths),
+    ...untracked(LINT_PATHS, [...Array.map(plan.lint, ({ path }) => path), ...plan.ownership]),
+    ...untracked(MANIFESTS, manifestsOf(plan)),
+  ]);
+  return Array.sort([...new Set(stale)], Order.String);
+};
+
+const livePart = (history: SunsetHistory, plan: EntryPlan): EntryPlan => {
+  const hasManifest = ({ manifest }: { readonly manifest: string }): boolean =>
+    tracks(history, normalOf(MANIFESTS, manifest));
+  return {
+    ...plan,
+    paths: Array.filter(plan.paths, (path) => tracks(history, normalOf(ENTRY_PATHS, path))),
+    dagEdges: Array.filter(plan.dagEdges, hasManifest),
+    imports: Array.filter(plan.imports, hasManifest),
+    lint: Array.filter(plan.lint, ({ path }) => tracks(history, normalOf(LINT_PATHS, path))),
+    ownership: Array.filter(plan.ownership, (path) => tracks(history, normalOf(LINT_PATHS, path))),
+  };
+};
+
+const revokedIds = (findings: ReadonlyArray<ObservedFinding>): ReadonlySet<string> =>
+  new Set(
+    Array.map(
+      Array.filter(findings, ({ level, kind }) => level === "fail" && kind !== "orphan"),
+      ({ id }) => id,
+    ),
+  );
+
+const activePlans = (
+  history: SunsetHistory,
+  findings: ReadonlyArray<ObservedFinding>,
+): ReadonlyArray<EntryPlan> => {
+  const revoked = revokedIds(findings);
+  return Array.filter(
+    Array.map(
+      Array.filter(history.entries, (plan) => !revoked.has(plan.id)),
+      (plan) => livePart(history, plan),
+    ),
+    (plan) => plan.paths.length > 0,
+  );
+};
 
 const NO_WAIVERS: WaiverSummary = {
   quarantinedPaths: [],
@@ -655,6 +711,7 @@ const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
           detail: `invalid today date passed to checkSunsets: ${history.today}`,
         },
       ],
+      stale: [],
       active: [],
       waivers: NO_WAIVERS,
       declared,
@@ -670,13 +727,7 @@ const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
       ? [bareFailure(plan, "duplicate sunset id")]
       : entryVerdicts(history, plan, index, due),
   );
-  const failing = new Set(
-    Array.map(
-      Array.filter(findings, (finding) => finding.level === "fail"),
-      (finding) => finding.id,
-    ),
-  );
-  const active = Array.filter(history.entries, (plan) => !failing.has(plan.id));
+  const active = activePlans(history, findings);
   const ran = history.runCommands
     ? Array.flatMap(history.entries, (plan, index) =>
         plan.trigger.kind === "command" &&
@@ -692,7 +743,8 @@ const expectedOutcome = (history: SunsetHistory): SunsetExpectation => {
     count: history.entries.length,
     ids: Array.map(history.entries, (plan) => plan.id),
     findings,
-    active: Array.map(active, (plan) => plan.id),
+    stale: staleOf(history),
+    active: Array.map(active, summarizeActive),
     waivers: declaredOf(active),
     declared,
     ran,
@@ -728,7 +780,8 @@ const drive = (history: SunsetHistory, observe: (checkpoint: string, value: unkn
         count: evaluation.count,
         ids: Array.map(evaluation.entries, (entry) => entry.id),
         findings: Array.map(evaluation.findings, summarizeFinding),
-        active: Array.map(evaluation.active, (entry) => entry.id),
+        stale: Array.sort(evaluation.stale ?? [], Order.String),
+        active: Array.map(evaluation.active, summarizeActive),
         waivers: summarizeWaivers(evaluation.waivers),
         declared: summarizeWaivers(sunsetWaivers(entries)),
       };
@@ -774,7 +827,8 @@ const ObservedOutcome = Schema.Struct({
   count: Schema.Finite,
   ids: Schema.Array(Schema.String),
   findings: Schema.Array(ObservedFindingSchema),
-  active: Schema.Array(Schema.String),
+  stale: Schema.Array(Schema.String),
+  active: Schema.Array(Schema.Struct({ id: Schema.String, paths: Schema.Array(Schema.String) })),
   waivers: ObservedWaivers,
   declared: ObservedWaivers,
 });
@@ -823,20 +877,24 @@ const VERDICTS_LAW = {
 const REVOCATION_LAW = {
   statement: Array.join(
     [
-      "An entry stays active exactly when no failing finding carries its id.",
-      "- A schema error, an orphan, or a broken command revokes every waiver of that id.",
+      "An entry stays active while no failure other than an orphan carries its id.",
+      "- A schema error or a broken command revokes every waiver of that id.",
       "- A due trigger or expiry revokes them too, unless due entries only warn.",
+      "A path or manifest is stale when it matches no tracked file.",
+      "- The report lists each stale path and manifest once.",
+      "- An active entry drops its stale paths and their waivers, and keeps the others.",
+      "- An entry with only stale paths waives nothing.",
       "Active waivers keep entry order:",
       "- Manifests come in normal form.",
       "- Each path inside the repository gets sorted lint rules, for itself and everything below it.",
       "- Each owned path inside the repository appears once, in normal form.",
       "The waiver list applies these rules across all entries.",
-      "It never widens a waiver beyond the clean entries.",
+      "It never widens a waiver beyond the active entries.",
     ],
     "\n",
   ),
   authority:
-    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active).",
+    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active). Issue #217 (stacbuild/starship): a stale path still fails the check, and the other live paths and waivers of its valid, unexpired entry stay active.",
   limits:
     "Same pools and injected facts as the verdicts law. The law covers what evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the Oxlint config apply the waivers.",
 } satisfies OracleLaw;
@@ -1262,52 +1320,92 @@ const R_QUARANTINE_REVOKED = "quarantine-revoked";
 const R_OWNERSHIP_ACTIVE = "ownership-waived-once-per-path";
 const R_OWNERSHIP_REVOKED = "ownership-waiver-revoked";
 const R_OWNERSHIP_ESCAPING_DROPPED = "escaping-ownership-path-dropped";
+const R_STALE_PATH = "stale-path-beside-live-path";
+const R_STALE_LINT = "stale-lint-path-beside-live-one";
+const R_STALE_OWNERSHIP = "stale-ownership-path-beside-live-one";
+const R_STALE_IMPORT = "stale-import-manifest-beside-live-one";
+const R_STALE_EDGE = "stale-edge-manifest-beside-live-one";
+const R_STALE_REPEATED = "stale-path-listed-once";
+const R_ALL_STALE = "only-stale-paths-revoked";
+const R_STALE_WARN_DUE = "warn-due-keeps-live-waivers-beside-stale-path";
+const R_STALE_EXPIRED = "expiry-beside-stale-path-revoked";
+const R_STALE_SCHEMA = "schema-error-beside-stale-path-revoked";
+const R_STALE_COMMAND = "broken-command-beside-stale-path-revoked";
 
 const declares = (plan: EntryPlan): boolean =>
   plan.quarantine === true ||
   plan.dagEdges.length + plan.imports.length + plan.lint.length + plan.ownership.length > 0;
 
+const isPart = (part: number, whole: number): boolean => part > 0 && part < whole;
+
+const staleStates = (
+  entry: EntryPlan,
+  live: EntryPlan,
+  own: ReadonlyArray<ObservedFinding>,
+): ReadonlyArray<string> => {
+  if (live.paths.length === 0) {
+    return [R_ALL_STALE];
+  }
+  if (live.paths.length === entry.paths.length) {
+    return [];
+  }
+  const failsWith = (kind: string): boolean =>
+    Array.some(own, (finding) => finding.level === "fail" && finding.kind === kind);
+  const revoked = revokedIds(own).size > 0;
+  const reached: ReadonlyArray<readonly [string, boolean]> = [
+    [R_STALE_PATH, !revoked],
+    [R_STALE_LINT, !revoked && isPart(live.lint.length, entry.lint.length)],
+    [R_STALE_OWNERSHIP, !revoked && isPart(live.ownership.length, entry.ownership.length)],
+    [R_STALE_IMPORT, !revoked && isPart(live.imports.length, entry.imports.length)],
+    [R_STALE_EDGE, !revoked && isPart(live.dagEdges.length, entry.dagEdges.length)],
+    [
+      R_STALE_WARN_DUE,
+      !revoked && declares(live) && Array.some(own, (finding) => finding.level === "warn"),
+    ],
+    [R_STALE_EXPIRED, failsWith("expired")],
+    [R_STALE_SCHEMA, failsWith("schema")],
+    [R_STALE_COMMAND, failsWith("command-error")],
+  ];
+  return Array.flatMap(reached, ([state, entered]) => (entered ? [state] : []));
+};
+
 const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): Array<string> => {
-  const failing = new Set(
-    Array.map(
-      Array.filter(expected.findings, (finding) => finding.level === "fail"),
-      (finding) => finding.id,
-    ),
-  );
+  if (TODAYS.get(history.today) !== true) {
+    return [];
+  }
+  const active = activePlans(history, expected.findings);
   const hit = Array.flatMap(history.entries, (entry, index) => {
     const own = Array.filter(expected.findings, (finding) => finding.id === entry.id);
-    const revoked = failing.has(entry.id) || TODAYS.get(history.today) !== true;
+    const live = livePart(history, entry);
+    const revoked = !Array.some(active, (plan) => plan.id === entry.id);
     return Array.filter(
       [
-        ...(declares(entry)
-          ? revoked
-            ? [
-                R_REVOKED,
-                ...(!history.warnDue && Array.some(own, (finding) => finding.kind === "expired")
-                  ? [R_EXPIRED_REVOKED]
-                  : []),
-                ...(isFirst(history, entry, index) &&
-                Array.some(own, (finding) => finding.detail === "duplicate sunset id")
-                  ? [R_DUPLICATE_REVOKES]
-                  : []),
-              ]
-            : [
-                R_ACTIVE,
-                ...(Array.some(own, (finding) => finding.level === "warn")
-                  ? [R_WARN_DUE_KEEPS]
-                  : []),
-              ]
+        ...staleStates(entry, live, own),
+        ...(declares(entry) && revoked
+          ? [
+              R_REVOKED,
+              ...(!history.warnDue && Array.some(own, (finding) => finding.kind === "expired")
+                ? [R_EXPIRED_REVOKED]
+                : []),
+              ...(isFirst(history, entry, index) &&
+              Array.some(own, (finding) => finding.detail === "duplicate sunset id")
+                ? [R_DUPLICATE_REVOKES]
+                : []),
+            ]
+          : []),
+        ...(declares(live) && !revoked
+          ? [
+              R_ACTIVE,
+              ...(Array.some(own, (finding) => finding.level === "warn") ? [R_WARN_DUE_KEEPS] : []),
+            ]
           : []),
         ...(entry.quarantine === true
           ? [revoked ? R_QUARANTINE_REVOKED : R_QUARANTINE_ACTIVE]
           : []),
         ...(!revoked &&
-        (Array.some(
-          [...entry.dagEdges, ...entry.imports],
-          (waiver) => MANIFESTS.get(waiver.manifest) !== waiver.manifest,
-        ) ||
+        (Array.some(manifestsOf(live), (manifest) => MANIFESTS.get(manifest) !== manifest) ||
           Array.some(
-            [...Array.map(entry.lint, (waiver) => waiver.path), ...entry.ownership],
+            [...Array.map(live.lint, (waiver) => waiver.path), ...live.ownership],
             (path) => normalOf(LINT_PATHS, path) !== path,
           ))
           ? [R_NORMALIZED]
@@ -1325,11 +1423,15 @@ const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): 
   });
   if (
     expected.waivers.ownershipPaths.length <
-    Array.flatMap(history.entries, (entry) =>
-      expected.active.includes(entry.id) ? entry.ownership : [],
-    ).length
+    Array.flatMap(active, (entry) => entry.ownership).length
   ) {
     hit.push(R_OWNERSHIP_ACTIVE);
+  }
+  const stalePaths = Array.flatMap(history.entries, (entry) =>
+    Array.filter(entry.paths, (path) => expected.stale.includes(path)),
+  );
+  if (new Set(stalePaths).size < stalePaths.length) {
+    hit.push(R_STALE_REPEATED);
   }
   if (Array.some(expected.waivers.lintOverrides, (override) => override.rules.length > 1)) {
     hit.push(R_LINT_MERGED);
@@ -1338,14 +1440,14 @@ const revocationStates = (history: SunsetHistory, expected: SunsetExpectation): 
 };
 
 const declaredBy = (
-  clean: ReadonlyArray<EntryPlan>,
+  active: ReadonlyArray<EntryPlan>,
   outcome: ObservedOutcome,
 ): string | undefined => {
   const waivers = outcome.waivers;
   for (const waiver of waivers.imports) {
     if (
       !Array.some(
-        clean,
+        active,
         (entry) =>
           entry.id === waiver.sunset &&
           Array.some(
@@ -1362,7 +1464,7 @@ const declaredBy = (
   for (const waiver of waivers.dagEdges) {
     if (
       !Array.some(
-        clean,
+        active,
         (entry) =>
           entry.id === waiver.sunset &&
           Array.some(
@@ -1380,7 +1482,7 @@ const declaredBy = (
   for (const override of waivers.lintOverrides) {
     for (const [rule] of override.rules) {
       if (
-        !Array.some(clean, (entry) =>
+        !Array.some(active, (entry) =>
           Array.some(
             entry.lint,
             (declared) =>
@@ -1396,7 +1498,7 @@ const declaredBy = (
     Array.findFirst(
       waivers.ownershipPaths,
       (path) =>
-        !Array.some(clean, (entry) =>
+        !Array.some(active, (entry) =>
           Array.some(entry.ownership, (declared) => normalOf(LINT_PATHS, declared) === path),
         ),
     ),
@@ -1408,26 +1510,19 @@ const declaredBy = (
     Array.filter(
       waivers.quarantinedPaths,
       (path) =>
-        !Array.some(clean, (entry) => entry.quarantine === true && entry.paths.includes(path)),
+        !Array.some(active, (entry) => entry.quarantine === true && entry.paths.includes(path)),
     ),
     (path) => `quarantine of ${path}`,
   )[0];
 };
 
 const revocation = (history: SunsetHistory, outcome: ObservedOutcome): Verdict | undefined => {
-  const failing = new Set(
-    Array.map(
-      Array.filter(outcome.findings, (finding) => finding.level === "fail"),
-      (finding) => finding.id,
-    ),
-  );
-  const clean = Array.filter(history.entries, (entry) => !failing.has(entry.id));
-  const widened = declaredBy(clean, outcome);
+  const widened = declaredBy(activePlans(history, outcome.findings), outcome);
   return widened === undefined
     ? undefined
     : violation(
         "evaluation",
-        `${widened} is active, but no entry without a failing finding declares it`,
+        `${widened} is active, but no active entry declares it at a live path`,
         "revocation",
       );
 };
@@ -1454,8 +1549,65 @@ oracleProperty({
       R_OWNERSHIP_ACTIVE,
       R_OWNERSHIP_REVOKED,
       R_OWNERSHIP_ESCAPING_DROPPED,
+      R_STALE_PATH,
+      R_STALE_LINT,
+      R_STALE_OWNERSHIP,
+      R_STALE_IMPORT,
+      R_STALE_EDGE,
+      R_STALE_REPEATED,
+      R_ALL_STALE,
+      R_STALE_WARN_DUE,
+      R_STALE_EXPIRED,
+      R_STALE_SCHEMA,
+      R_STALE_COMMAND,
     ],
     constructed: [
+      {
+        name: "a stale path drops only its own waivers",
+        enters: [
+          R_ACTIVE,
+          R_STALE_PATH,
+          R_STALE_LINT,
+          R_STALE_OWNERSHIP,
+          R_STALE_IMPORT,
+          R_STALE_EDGE,
+          R_STALE_REPEATED,
+          R_QUARANTINE_ACTIVE,
+        ],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["apps/web", API_MANIFEST_BACKSLASHED, "gone/c.ts"], STATE_LATER, {
+                quarantine: true,
+                dagEdges: [
+                  {
+                    manifest: "apps/web/package.json",
+                    dependency: "@x/api",
+                    field: "dependencies",
+                  },
+                  {
+                    manifest: "apps/api/package.json",
+                    dependency: "@x/web",
+                    field: "dependencies",
+                  },
+                ],
+                imports: [
+                  { manifest: "apps/web/package.json", specifier: "@x/api/client" },
+                  { manifest: "apps/api/package.json", specifier: "@x/api" },
+                ],
+                lint: [
+                  { rule: "no-console", path: "apps/web/src/a.ts" },
+                  { rule: "no-console", path: "gone/c.ts" },
+                ],
+                ownership: ["apps/web/src/a.ts", "gone/c.ts"],
+              }),
+              plan("s1", ["gone/c.ts", "lib/b.ts"], STATE_LATER, {
+                lint: [{ rule: "no-console", path: LIB_BACKSLASHED }],
+              }),
+            ],
+            { tracked: ["apps/web/package.json", "apps/web/src/a.ts", "lib/b.ts"] },
+          ),
+      },
       {
         name: "a clean entry keeps every declared waiver",
         enters: [R_ACTIVE, R_LINT_MERGED, R_NORMALIZED, R_QUARANTINE_ACTIVE, R_OWNERSHIP_ACTIVE],
@@ -1481,8 +1633,14 @@ oracleProperty({
           ]),
       },
       {
-        name: "an expired entry and an orphaned entry waive nothing",
-        enters: [R_REVOKED, R_EXPIRED_REVOKED, R_QUARANTINE_REVOKED, R_OWNERSHIP_REVOKED],
+        name: "an expired entry and an entry with only stale paths waive nothing",
+        enters: [
+          R_REVOKED,
+          R_EXPIRED_REVOKED,
+          R_QUARANTINE_REVOKED,
+          R_OWNERSHIP_REVOKED,
+          R_ALL_STALE,
+        ],
         build: () =>
           scene([
             plan("s0", ["apps/web"], expiring("2026-05-31"), {
@@ -1491,23 +1649,44 @@ oracleProperty({
                 { manifest: "apps/web/package.json", dependency: "@x/api", field: "dependencies" },
               ],
             }),
-            plan("s1", ["apps/web", "gone/c.ts"], STATE_LATER, {
+            plan("s1", ["gone/c.ts"], STATE_LATER, {
+              quarantine: true,
+              lint: [{ rule: "no-console", path: "gone/c.ts" }],
+              ownership: ["gone/c.ts"],
+            }),
+          ]),
+      },
+      {
+        name: "an expiry, a schema error, or a broken command beside a stale path revokes the entry",
+        enters: [R_REVOKED, R_STALE_EXPIRED, R_STALE_SCHEMA, R_STALE_COMMAND],
+        build: () =>
+          scene([
+            plan("s0", ["apps/web", "gone/c.ts"], expiring("2026-05-31"), {
               imports: [{ manifest: "apps/web/package.json", specifier: "@x/api" }],
               lint: [{ rule: "no-console", path: "apps/web/src/a.ts" }],
+            }),
+            plan("s1", ["apps/web", "gone/c.ts"], STATE_LATER, {
+              quarantine: true,
+              lint: [
+                { rule: "no-console", path: "apps/web/src/a.ts" },
+                { rule: "no-console", path: LIB_BACKSLASHED },
+              ],
+            }),
+            plan("s2", ["apps/web", "gone/c.ts"], command("broken"), {
               ownership: ["apps/web/src/a.ts"],
             }),
           ]),
       },
       {
-        name: "warn-due keeps a due entry's waivers but not an orphan's",
-        enters: [R_WARN_DUE_KEEPS, R_ACTIVE, R_REVOKED],
+        name: "warn-due keeps the live waivers of due entries, with or without a stale path",
+        enters: [R_WARN_DUE_KEEPS, R_ACTIVE, R_STALE_WARN_DUE],
         build: () =>
           scene(
             [
               plan("s0", ["apps/web"], expiring("2026-06-01"), {
                 imports: [{ manifest: "apps/web/package.json", specifier: "@x/api/client" }],
               }),
-              plan("s1", ["gone/c.ts", "apps/web"], STATE_LATER, {
+              plan("s1", ["gone/c.ts", "apps/web"], expiring("2026-05-31"), {
                 imports: [{ manifest: "apps/web/package.json", specifier: "@x/api" }],
               }),
             ],
@@ -1555,6 +1734,7 @@ oracleProperty({
         outcome === undefined ? raw : { active: outcome.active, waivers: outcome.waivers },
         { active: expected.active, waivers: expected.waivers },
       ) ??
+      differs("evaluation", "stale paths", outcome?.stale ?? raw, expected.stale) ??
       differs("evaluation", "declared waivers", outcome?.declared ?? raw, expected.declared) ??
       pass
     );
@@ -1562,9 +1742,27 @@ oracleProperty({
   reached: (history, _observations, expected) => revocationStates(history, expected),
   calibrations: [
     {
+      name: "revoking the live waivers beside a stale path fails",
+      law: "revocation",
+      history: { constructed: "a stale path drops only its own waivers" },
+      corrupt: withOutcome((outcome) => ({ ...outcome, active: [], waivers: NO_WAIVERS })),
+    },
+    {
+      name: "keeping the waivers of a stale path fails",
+      law: "revocation",
+      history: { constructed: "a stale path drops only its own waivers" },
+      corrupt: withOutcome((outcome) => ({ ...outcome, waivers: outcome.declared })),
+    },
+    {
+      name: "leaving a stale path out of the report fails",
+      law: "stale paths",
+      history: { constructed: "a stale path drops only its own waivers" },
+      corrupt: withOutcome((outcome) => ({ ...outcome, stale: Array.drop(outcome.stale, 1) })),
+    },
+    {
       name: "keeping the waivers of expired and orphaned entries fails",
       law: "revocation",
-      history: { constructed: "an expired entry and an orphaned entry waive nothing" },
+      history: { constructed: "an expired entry and an entry with only stale paths waive nothing" },
       corrupt: withOutcome((outcome) => ({ ...outcome, waivers: outcome.declared })),
     },
     {
