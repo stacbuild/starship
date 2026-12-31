@@ -36,6 +36,7 @@ export type CheckContextOptions = {
   readonly markdownWaivers?: ReadonlyArray<MarkdownWaiver> | undefined;
   readonly workspaceWaivers?: ReadonlyArray<WorkspaceWaiver> | undefined;
   readonly files?: ReadonlyArray<string> | undefined;
+  readonly markdownWorkspaces?: ReadonlyArray<CompiledWorkspace> | undefined;
 };
 
 const DEFAULT_AGENTS_MAX_LINES = 150;
@@ -512,7 +513,7 @@ export const checkContext: {
 
     findings.push(
       ...redefinitionFindings(root, policy.workspaces, rootGlossary ?? ""),
-      ...strayMarkdownFindings(root, policy.workspaces, options),
+      ...strayMarkdownFindings(root, options.markdownWorkspaces ?? policy.workspaces, options),
     );
 
     for (const doc of linkedDocs(root)) {

@@ -619,10 +619,11 @@ type SprawlLaw = {
   readonly owns: ReadonlyArray<string>;
   readonly length: number;
   readonly driver?: string;
+  readonly feature?: string;
 };
 
-const sized = (id: string, { owns, length, driver }: SprawlLaw): string =>
-  `oracleProperty({ id: "${id}", owns: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(owns))}, ${driver === undefined ? "" : `driver: ${driver}, `}law: { statement: "${String.repeat(length)("s")}" } });`;
+const sized = (id: string, { owns, length, driver, feature }: SprawlLaw): string =>
+  `oracleProperty({ id: "${id}", owns: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(owns))}, ${driver === undefined ? "" : `driver: ${driver}, `}law: { statement: "${String.repeat(length)("s")}"${feature === undefined ? "" : `, feature: "${feature}"`} } });`;
 
 const moduleOf = (count: number): string =>
   lines(
@@ -739,6 +740,24 @@ const flaggedInBoth = (dir: string, options?: ReadonlyArray<unknown>): ReadonlyA
   ...flagged(dir, "src/b.oracle.test.ts", options),
 ];
 
+const flaggedPair = (
+  [first, second]: readonly [string, string],
+  owns: readonly [string, string],
+): ReadonlyArray<string> =>
+  flaggedInBoth(
+    pkg({
+      "src/team.ts": moduleOf(100),
+      "src/a.oracle.test.ts": lines(
+        IMPORT,
+        sized("invite", { owns: [owns[0]], length: 20, feature: first }),
+      ),
+      "src/b.oracle.test.ts": lines(
+        IMPORT,
+        sized("remove", { owns: [owns[1]], length: 10, feature: second }),
+      ),
+    }),
+  );
+
 describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
@@ -792,6 +811,17 @@ describe("oracle/no-sibling-law-sprawl", () => {
     );
     expect(flagged(tokenLaws(200, 551), "src/a.oracle.test.ts")).toEqual([]);
     expect(flagged(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 1049 }])).toEqual([]);
+  });
+
+  test("compares laws of sibling files only inside one law.feature", () => {
+    for (const owns of [
+      ["src/team.ts", "src/team.ts"],
+      ["src/team.ts", "src/team.ts#f2"],
+      ["src/team.ts#f1", "src/team.ts#f2"],
+    ] as const) {
+      expect(flaggedPair(["invites", "invites"], owns)).toEqual(["remove"]);
+      expect(flaggedPair(["invites", "removals"], owns)).toEqual([]);
+    }
   });
 
   test("flags a law whose files other laws own, across subsets, exact duplicates, and several owners", () => {

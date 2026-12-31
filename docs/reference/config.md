@@ -537,6 +537,8 @@ A `shared` package may import `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `Htt
 
 An imperative SDK client that returns a `Promise` belongs in `src/http/` or `src/repo/` of a `domain`
 package, or in a `vendor` or `platform` package. Call it there with `Effect.tryPromise`.
+When a `src/http/` file calls neither `fetch` nor `HttpClient` itself, list the SDK in
+[`Starship.ioWalls({ httpPackages })`](#iowalls), or `starship/adapter-io` reports the file as pure code.
 
 `src/live.ts` and `src/index.ts` of a `domain` or `vendor` package are its wiring files. They may import
 live Layers from `./repo/`, `./http/`, and `./live.ts`; `starship-effect/no-service-constructor-imports`
@@ -611,8 +613,9 @@ package by the features its `GLOSSARY.md` lists. It is off by default. Each `###
 A member proves that they own a social account by adding a code to its bio.
 ```
 
-The slug of a feature is its heading in lowercase kebab-case, here `bio-verification`. It starts with
-a letter, and no two headings of one file share a slug. A law names the slug in `law.feature`:
+The slug of a feature is its heading in lowercase kebab-case, here `bio-verification`. Accents and
+quotation marks drop out, so `Buyer's café` gives `buyers-cafe`. A slug starts with a letter, and no
+two headings of one file share one. A law names the slug in `law.feature`:
 
 ```ts
 oracleProperty({

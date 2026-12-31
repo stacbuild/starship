@@ -324,6 +324,7 @@ export const collectStepReports: {
                 {
                   ...plan.context,
                   files,
+                  markdownWorkspaces: dag.policy?.workspaces,
                   markdownWaivers: Array.filter(waivers, ({ rule }) => rule === MARKDOWN_RULE),
                   workspaceWaivers: pathWaivers(root, active, CONTEXT_RULE, added),
                 },

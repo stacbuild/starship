@@ -182,6 +182,38 @@ describe("starship check --package", () => {
     expect(kit.stdout).not.toContain(APP);
   });
 
+  test("allows the GLOSSARY.md that a workspace outside the scope names in featuresFrom, and judges a nested package's own", async () => {
+    const root = repo({
+      "starship.config.ts": `export default ${json({
+        workspaces: {
+          packages: {
+            "@acme/kit": { kind: "tooling" },
+            "@acme/web": { kind: "tooling" },
+            "@acme/app": { kind: "tooling", featuresFrom: "@acme/kit" },
+          },
+        },
+        packs: [{ pack: "boundaries" }, { pack: "context" }],
+      })};\n`,
+      "package.json": json({ name: "acme", private: true, workspaces: ["packages/*", `${APP}/*`] }),
+      "AGENTS.md": "# Repo\n",
+      "CONTEXT-MAP.md": "# Map\n",
+      "GLOSSARY.md": "# Glossary\n",
+      [`${KIT}/GLOSSARY.md`]: "# Kit\n",
+      [`${APP}/web/package.json`]: json({ name: "@acme/web", private: true }),
+      [`${APP}/web/src/web.oracle.test.ts`]: "export {};\n",
+      [`${APP}/web/GLOSSARY.md`]: "# Web\n",
+      [`${APP}/GLOSSARY.md`]: "# App\n",
+    });
+    const kit = await check(root, "--only=context", "--package", "@acme/kit");
+    expect(kit.stdout).not.toContain("starship/allowed-markdown");
+    expect(kit.exitCode).toBe(0);
+    const app = await check(root, "--only=context", "--package", "@acme/app");
+    expect(app.exitCode).toBe(1);
+    expect(app.stdout).toContain(`✗ context [${APP}/GLOSSARY.md] (starship/allowed-markdown)`);
+    expect(app.stdout).not.toContain(`${APP}/web`);
+    expect(app.stdout).not.toContain(KIT);
+  });
+
   const A = "packages/a";
   const B = "packages/b";
   const manifest = (name: string, dependencies: Readonly<Record<string, string>> = {}): string =>

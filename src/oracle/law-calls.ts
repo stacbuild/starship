@@ -277,21 +277,23 @@ export const lawFields: {
   if (statement === undefined) {
     return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law.statement\``);
   }
-  const feature = lawFeatureOf(call, lookup);
-  if (feature.kind === "unknown") {
+  const featureProperty = findStaticProperty(law.value, "feature", lookup);
+  const feature =
+    featureProperty.kind === "found" ? staticText(featureProperty.value, lookup) : undefined;
+  if (featureProperty.kind === "found" && feature === undefined) {
     return Result.fail(
       `oracleProperty "${id}" has a \`law.feature\` that is not statically resolvable`,
     );
   }
   const limitsProperty = findStaticProperty(law.value, "limits", lookup);
   if (limitsProperty.kind === "absent") {
-    return Result.succeed({ id, statement, limits: undefined, feature: featureText(feature) });
+    return Result.succeed({ id, statement, limits: undefined, feature });
   }
   const limits =
     limitsProperty.kind === "found" ? staticText(limitsProperty.value, lookup) : undefined;
   return limits === undefined
     ? Result.fail(`oracleProperty "${id}" has a \`law.limits\` that is not statically resolvable`)
-    : Result.succeed({ id, statement, limits, feature: featureText(feature) });
+    : Result.succeed({ id, statement, limits, feature });
 });
 
 export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {

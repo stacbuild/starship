@@ -848,10 +848,10 @@ package by feature slug, in the text and in the `--html` page:
       A person proves that they own a profile by placing a code in its bio.
 ```
 
-The name and the summary come from the `## Features` section of the package's `GLOSSARY.md`: a
-`### <Name>` heading and the first paragraph under it. The slug is the name in lower case with `-`
-between words. A slug with no heading there prints alone, as `bio-verification (3 laws)`. The count
-covers the laws printed under the heading, so with `--diff` it counts pending laws. Laws without a
+The name and the summary come from the `## Features` section of the package's `GLOSSARY.md`, or of the
+workspace its `featuresFrom` names: a `### <Name>` heading and the first paragraph under it.
+[Law features](config.md#law-features) gives the slug of a heading. A slug with no heading there
+prints alone, as `bio-verification (3 laws)`. The count covers the laws printed under the heading, so with `--diff` it counts pending laws. Laws without a
 feature come last, under `(unassigned)`, or `(no longer in an oracle file)` once removed.
 
 `oracles.lock` stores the slug as `feature` and sorts each package by feature, then `id`. A law whose

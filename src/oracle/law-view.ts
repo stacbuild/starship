@@ -8,7 +8,7 @@ import { diffOracleLock, lawBodyDrift, NO_FEATURE } from "./lock.ts";
 
 export type LawStatus = "locked" | "added" | "changed" | "removed" | "unlocked";
 
-export type FeatureInfo = {
+type FeatureInfo = {
   readonly slug: string;
   readonly name: string;
   readonly summary: string;
@@ -251,6 +251,7 @@ export function lawSections(views: ReadonlyArray<LawView>): ReadonlyArray<LawSec
     Array.groupWith(views, (a, b) => a.package === b.package && sectionKey(a) === sectionKey(b)),
     (group): LawSection => {
       const [{ feature, featureInfo }] = group;
+      const summary = visibleText(featureInfo?.summary ?? "");
       const title = visibleText(featureInfo?.name ?? sectionKey(group[0]));
       if (feature === undefined) {
         return { title, slug: undefined, count: undefined, summary: undefined, views: group };
@@ -259,7 +260,7 @@ export function lawSections(views: ReadonlyArray<LawView>): ReadonlyArray<LawSec
         title,
         slug: featureInfo === undefined ? undefined : visibleText(feature),
         count: `${group.length} law${group.length === 1 ? "" : "s"}`,
-        summary: featureInfo === undefined ? undefined : visibleText(featureInfo.summary),
+        summary: String.isEmpty(summary) ? undefined : summary,
         views: group,
       };
     },

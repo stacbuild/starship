@@ -79,6 +79,13 @@ file that workflow uses.
 - Move code that is not domain behavior out before you write a law for it.
   Retries, polling, and observability scrubbing go to a `platform` package (the
   `starship-architecture` skill), so no domain law mentions them.
+- With `Starship.oracle({ features: true })`, each law belongs to one feature of
+  the `## Features` section in the package's `GLOSSARY.md`, or in that of the
+  workspace its `featuresFrom` names. Set `law.feature` to the slug of the
+  `### <Feature Name>` heading, start the `id` with it, and keep one feature per
+  file: `bio-verification` holds `bio-verification.check-and-expire` in
+  `bio-verification.oracle.test.ts` or `bio-verification.expiry.oracle.test.ts`.
+  For a new feature, add its heading and a one-sentence summary first.
 - Delete a sweep law, one that owns leftover files to clear a gap, when another
   law covers those files. Deleting an adopted law shows in the lock diff.
 

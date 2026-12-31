@@ -202,14 +202,35 @@ while the entry exists. Ask the developer before adding one, and shrink its
 paths as oracles take the code over.
 
 **Law lock.** `Starship.oracle()` turns on the lock. `starship check` compares every law (its `id`, package,
-`statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
+`feature`, `statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
 with a word diff while they differ. `lock.exclude` takes package-name globs
 whose laws stay out of the lock. Do not write the lock now: step 7 writes it
 once a person approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
-The rules. With `Starship.oracle()` and the plugin, all of these are errors.
-Leave `lock`, `maxStatementChars`, and `banFakeAttribution` unset: `false` turns
+**Law features.** `Starship.oracle({ features: true })` is opt-in. It turns on
+`oracle/law-feature`, so a person reviews `oracles.lock` one feature at a time.
+Ask the developer before you turn it on in a repository with adopted laws: law
+ids and file names change, and the lock diff shows each one.
+
+1. List the features in the `GLOSSARY.md` of each package that holds laws, each
+   with a one-sentence summary:
+
+   ```md
+   ## Features
+
+   ### Bio verification
+
+   A member proves that they own a social account by adding a code to its bio.
+   ```
+
+2. When a package holds laws for the features of another one, such as a `shared`
+   contract package, name that package instead of listing features twice:
+   `"@your/social-ids": { kind: "shared", featuresFrom: "@your/accounts" }`.
+3. Name the feature's slug in each law (`oracles-design` step 1).
+
+The rules. With `Starship.oracle()` and the plugin, all of these are errors,
+except `oracle/law-feature`, which needs `features: true`. Leave `lock`, `maxStatementChars`, and `banFakeAttribution` unset: `false` turns
 one off, and only the developer decides that.
 
 | Rule | Applies to | Rejects |
@@ -224,6 +245,7 @@ one off, and only the developer decides that.
 | `oracle/law-concise` | oracle files | a `law.statement` longer than 1100 characters, or than `maxStatementChars` |
 | `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 | `oracle/no-readme-authority` | oracle files | a `law.authority` that points at a `README.md` of the repository; a URL and a path under `node_modules` pass |
+| `oracle/law-feature` | oracle files, with `features: true` | a `law.feature` that is missing or names no feature of the package, an `id` other than `<feature>.<slug>`, a file name other than `<feature>[.<part>].oracle.test.ts`, a file with laws of two features, and a listed feature without a law |
 | `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
 | `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic |
 | `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |

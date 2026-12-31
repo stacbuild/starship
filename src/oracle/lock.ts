@@ -2,7 +2,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Array, Function, Order, Record, Result, Schema, String } from "effect";
 import { parseSync } from "oxc-parser";
-import type { AstNode } from "./ast.ts";
 import { isAstNode } from "./ast.ts";
 import type { LawBodies } from "./law-body.ts";
 import { isBodyChanged, lawBodies } from "./law-body.ts";
@@ -14,8 +13,7 @@ import { rowLines } from "./law-rows.ts";
 import { wrapWords } from "./law-wrap.ts";
 import { programLoader } from "./module-links.ts";
 import { discoverOracleFiles } from "./package-files.ts";
-import type { StaticLookup } from "./static-text.ts";
-import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
+import { normalizeLawText } from "./static-text.ts";
 
 export { wrapLawText, wrapWords } from "./law-wrap.ts";
 
@@ -124,8 +122,6 @@ const LockFile = Schema.Record(Schema.String, LockEntry);
 
 const decodeLockFile = Schema.decodeUnknownResult(LockFile, { onExcessProperty: "error" });
 
-type LawText = LawFields & { readonly feature: string | undefined };
-
 type PlainLaw = {
   readonly id: string;
   readonly package: string;
@@ -134,7 +130,7 @@ type PlainLaw = {
   limits?: string;
 };
 
-function plainLaw(law: LawText | LockedLaw, pkg: string): LockedLaw {
+function plainLaw(law: LawFields | LockedLaw, pkg: string): LockedLaw {
   const feature = normalizeLawText(law.feature ?? "");
   const limits = normalizeLawText(law.limits ?? "");
   const plain: PlainLaw = {
@@ -149,28 +145,6 @@ function plainLaw(law: LawText | LockedLaw, pkg: string): LockedLaw {
     plain.limits = limits;
   }
   return plain;
-}
-
-function featureOf(
-  call: AstNode,
-  id: string,
-  lookup: StaticLookup,
-): Result.Result<string | undefined, string> {
-  const law = findStaticProperty(call.arguments?.[0], "law", lookup);
-  const found = law.kind === "found" ? findStaticProperty(law.value, "feature", lookup) : law;
-  if (found.kind !== "found") {
-    return Result.succeed(undefined);
-  }
-  const feature = staticText(found.value, lookup);
-  return feature === undefined
-    ? Result.fail(`oracleProperty "${id}" has a \`law.feature\` that is not statically resolvable`)
-    : Result.succeed(feature);
-}
-
-function lawTextOf(call: AstNode, lookup: StaticLookup): Result.Result<LawText, string> {
-  return Result.flatMap(lawFields(call, lookup), (fields) =>
-    Result.map(featureOf(call, fields.id, lookup), (feature) => ({ ...fields, feature })),
-  );
 }
 
 function lawsInFile(
@@ -194,7 +168,7 @@ function lawsInFile(
   const problems: Array<string> = [];
   for (const call of oraclePropertyCalls(program)) {
     const line = lineOf(text, call);
-    const fields = lawTextOf(call, lookup);
+    const fields = lawFields(call, lookup);
     if (Result.isFailure(fields)) {
       problems.push(
         `${file}:${line}: ${fields.failure}. Write it as a string, a template, a + concatenation, an array .join(), or a top-level const of those.`,

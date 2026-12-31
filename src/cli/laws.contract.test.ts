@@ -733,6 +733,58 @@ describe("starship laws by feature", () => {
     expect(laws(repo(CONFIG, LOCK), "--diff", "--html").stdout).not.toContain('class="feature"');
   });
 
+  test("shows a shared package the features of the workspace its featuresFrom names, by the slugs that lint accepts", () => {
+    const dir = repo(
+      {
+        ...CONFIG,
+        workspaces: {
+          packages: {
+            ...CONFIG.workspaces.packages,
+            "@acme/order-ids": { kind: "shared", featuresFrom: "@acme/orders" },
+          },
+        },
+      },
+      "",
+    );
+    const files = {
+      "packages/orders/GLOSSARY.md":
+        "# Orders\n\n## Features\n\n### Buyer's café\n\nA buyer picks up an order at the café.\n\n### Bare\n",
+      "packages/order-ids/package.json": '{ "name": "@acme/order-ids" }',
+      "packages/order-ids/GLOSSARY.md":
+        "# Order ids\n\n## Features\n\n### Buyers cafe\n\nNever read.\n",
+      "packages/order-ids/src/ids.oracle.test.ts": Array.join(
+        [
+          IMPORT,
+          featureLaw("buyers-cafe.pickup-code", "A pickup code is unique.", "buyers-cafe"),
+          featureLaw("bare.code", "A code has six digits.", "bare"),
+          "",
+        ],
+        "\n",
+      ),
+    };
+    for (const [file, content] of Record.toEntries(files)) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), content);
+    }
+    const summary = "A buyer picks up an order at the café.";
+    const heading = `    Buyer's café (buyers-cafe, 1 law)\n      ${summary}\n`;
+    for (const args of [[], ["--diff"], ["--brief"]]) {
+      expect(laws(dir, ...args, "--package", "order-ids").stdout).toContain(heading);
+    }
+    expect(laws(dir, "--brief", "--package", "order-ids").stdout).toContain(
+      "SHARED\n  @acme/order-ids\n    Bare (bare, 1 law)\n      • bare.code",
+    );
+    const json = laws(dir, "--json", "--package", "order-ids").stdout;
+    expect(json).toContain('"featureName": "Buyer\'s café"');
+    expect(json).toContain(`"featureSummary": "${summary}"`);
+    const page = laws(dir, "--diff", "--html").stdout;
+    expect(page).toContain('<h2 class="group">SHARED · @acme/order-ids</h2>');
+    expect(page).toContain(
+      `café <code class="slug">buyers-cafe</code> <span class="dim">1 law</span></h3><p>${summary}</p>`,
+    );
+    expect(page).not.toContain("Never read.");
+  });
+
   test("keeps the oracle file groups of a package whose laws have no feature, also when its glossary lists features", () => {
     const dir = repo(CONFIG, LOCK);
     const views = [["--brief"], ["--diff"], ["--json"], ["--diff", "--html"]];

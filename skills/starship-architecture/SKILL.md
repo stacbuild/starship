@@ -410,6 +410,14 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | `<name>.e2e.test.ts` | a running stack, driven from outside with `e2e` (`@e2e-dev/web`) | only an E2E workspace `Starship.e2e` lists (set `tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`) |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
+With `Starship.oracle({ features: true })`, an oracle file is named after a
+feature, `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, and
+holds laws of that feature only (`oracle/law-feature`). The `## Features`
+section of the package's `GLOSSARY.md` lists each one as `### <Feature Name>`
+with a one-sentence summary. A `shared` contract package whose laws serve a
+`domain` declares `featuresFrom: "@acme/orders"` and uses the features of that
+package (`starship/features-from`).
+
 A generic name such as `orders.test.ts` fails. In `domain`, `vendor`,
 `shared`, `service`, and `ui` workspaces, a contract test reaches a real boundary itself
 or through one testkit it imports (`starship/contract-boundary`); one that
@@ -455,6 +463,6 @@ id lists every rule, and `starship explain kinds` prints the kind matrix.
 - `starship/runtime-targets` (APIs a declared runtime lacks)
 - `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`,
   `starship/adapter-branches`
-- `oracle/require-oracle-tests`, `starship/no-test-imports`,
-  `starship/contract-boundary`, `starship/oracle-purity`
+- `oracle/require-oracle-tests`, `oracle/law-feature`, `starship/features-from`,
+  `starship/no-test-imports`, `starship/contract-boundary`, `starship/oracle-purity`
 - `starship/consistent-type-definitions`
