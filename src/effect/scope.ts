@@ -232,7 +232,7 @@ const WIRING_PATH = /^src\/(?:index|live)\.[^/]+$/;
 const PACKAGE_CONFIG_PATH = /^[^/]+\.config\.[^/]+$/;
 
 const PURE_CORE_EXEMPTIONS: ReadonlyMap<string, ReadonlyArray<RegExp>> = new Map([
-  ["domain", [ADAPTER_PATH, WIRING_PATH, PACKAGE_CONFIG_PATH]],
+  ["domain", [ADAPTER_PATH, PACKAGE_CONFIG_PATH]],
   ["shared", [PACKAGE_CONFIG_PATH]],
 ]);
 

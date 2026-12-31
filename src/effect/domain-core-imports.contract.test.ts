@@ -289,7 +289,7 @@ describe("domain-core-imports", () => {
     }
   });
 
-  test("leaves adapters, wiring files, tests, testkits, package config files, and other kinds alone", () => {
+  test("reads wiring files, and leaves adapters, tests, testkits, package config files, and other kinds alone", () => {
     const source =
       'import PostalMime from "postal-mime"; import type { Template } from "liquidjs"; import { Effect } from "effect"; const url = process.env.DATABASE_URL; const x = Effect.tryPromise(() => Promise.resolve(1));';
     expect(lintSource({ rule: RULE, source, file: "packages/orders/src/repo.ts" })).toHaveLength(5);

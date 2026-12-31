@@ -332,7 +332,7 @@ export const immutableDomainSignatures: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow the mutable types Map, Set, WeakMap, WeakSet, Array<T>, and T[], and the raw types Promise and PromiseLike, in the signatures of the domain core (production files of a domain package outside src/repo/**, src/http/**, src/index.*, and src/live.*) and of every production file of a shared package: parameters, return types, exported types, interfaces, and constants, and Context.Service shapes, at any depth. Also disallow writing to or deleting a property of a parameter. ReadonlyArray, readonly T[], ReadonlyMap, ReadonlySet, HashMap, and HashSet pass, and so do method calls such as repo.delete(id).",
+        "Disallow the mutable types Map, Set, WeakMap, WeakSet, Array<T>, and T[], and the raw types Promise and PromiseLike, in the signatures of the domain core (production files of a domain package outside src/repo/** and src/http/**, src/index.* and src/live.* included) and of every production file of a shared package: parameters, return types, exported types, interfaces, and constants, and Context.Service shapes, at any depth. Also disallow writing to or deleting a property of a parameter. ReadonlyArray, readonly T[], ReadonlyMap, ReadonlySet, HashMap, and HashSet pass, and so do method calls such as repo.delete(id).",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
