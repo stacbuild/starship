@@ -256,7 +256,7 @@ index 3417f5e066e7e831089f9455a25e7c95bd148e46..40c0f9c5123402d2993d3691de632c9b
                  escapeControls(replayPattern(gap.cut.names)),
                ],
 diff --git a/oracle-gaps/schemata.mjs b/oracle-gaps/schemata.mjs
-index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf616c6a1a 100644
+index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..0211807e2ce58377fe0851b3c2ba72a196a65d23 100644
 --- a/oracle-gaps/schemata.mjs
 +++ b/oracle-gaps/schemata.mjs
 @@ -1,3 +1,5 @@
@@ -265,7 +265,14 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
  import { nativeSourceOf } from './native-source.mjs'
  // Mutant switching: compile every mutant of a source file into one copy.
  //
-@@ -25,6 +27,10 @@ import { nativeSourceOf } from './native-source.mjs'
+@@ -20,11 +22,16 @@ import { nativeSourceOf } from './native-source.mjs'
+ //   (so `count + 1`, not string concatenation of two values).
+ // - `field-drop`: a property of an object literal is left out, and its value
+ //   is not evaluated. Not a spread, method, or accessor, not `__proto__`,
+-//   and not a destructuring pattern.
++//   and not a destructuring pattern. Not a property the host lists in
++//   `skipFields`, because its value is the default of the call it goes to.
+ // - `value-undefined`: a call whose value is used → `undefined`, and the
  //   call does not run. Not a call statement (`delete-call`), and not a
  //   callee or the object of a property or element access, where
  //   `undefined` would only throw.
@@ -276,31 +283,32 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
  // - `if-true` / `if-false`: force an `if` condition.
  // - `loop-false`: force the condition of a `for`, `while`, or `do` loop to
  //   `false` (a `for` with no condition, `for...of`, and `for...in` have none).
-@@ -123,6 +129,19 @@ function anchorOf(ts, file, node) {
+@@ -123,6 +130,19 @@ function anchorOf(ts, file, node) {
  // keys and ownership read one source.
  import { posix } from './paths.mjs'
  
 +const MISTAKES = `node_modules/.starship-oracle/schema-mistakes.json`
 +
-+/** The listed calls of a source; none when its text is not the listed one. */
++/** The listed places of a source; none when its text is not the listed one. */
 +function listedMistakes(path, text, source) {
 +  const name = posix(path)
 +  const file = name.slice(0, name.length - source.length) + MISTAKES
-+  if (!name.endsWith(`/${source}`) || !existsSync(file)) return []
++  if (!name.endsWith(`/${source}`) || !existsSync(file)) return { sites: [] }
 +  const listed = JSON.parse(readFileSync(file, `utf8`))[source]
 +  return listed?.hash === createHash(`sha1`).update(text).digest(`hex`)
-+    ? listed.sites
-+    : []
++    ? listed
++    : { sites: [] }
 +}
 +
  const placedRune =
    /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
  
-@@ -172,6 +191,14 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -172,6 +192,15 @@ export function instrument(ts, path, text, source, offset = 0) {
      )
    }
    const mutants = []
-+  const listed = listedMistakes(path, text, source)
++  const { sites: listed, skipFields = [] } = listedMistakes(path, text, source)
++  const skipped = new Set(skipFields.map(({ start, end }) => `${start}:${end}`))
 +  const mistakesAt = new Map(
 +    listed.map((site) => [`${site.start}:${site.end}`, site.mistakes]),
 +  )
@@ -311,7 +319,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
    // Whether a node is a `super(...)` call.
    const isSuperCall = (node) =>
      ts.isCallExpression(node) &&
-@@ -234,6 +261,10 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -234,6 +263,10 @@ export function instrument(ts, path, text, source, offset = 0) {
        replacement,
        anchor: anchorOf(ts, file, at),
        ...(probeGuard ? { probeGuard: true } : {}),
@@ -322,7 +330,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
        ...(evidence ? { evidence } : {}),
        ...(outside ? { outside } : {}),
      })
-@@ -970,6 +1001,15 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -970,6 +1003,15 @@ export function instrument(ts, path, text, source, offset = 0) {
    }
    scan(file)
    const staticScopes = () => !dynamicScope.eval && !dynamicScope.with
@@ -338,7 +346,17 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
    const undefinedAlready = (expression) => {
      const inner = bare(expression)
      if (ts.isVoidExpression(inner)) return true
-@@ -1126,8 +1166,21 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1098,7 +1140,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+         ts.isShorthandPropertyAssignment(node)) &&
+       ts.isObjectLiteralExpression(node.parent) &&
+       !inPattern(node.parent) &&
+-      node.name.getText(file).replace(/^['"`]|['"`]$/g, ``) !== `__proto__`
++      node.name.getText(file).replace(/^['"`]|['"`]$/g, ``) !== `__proto__` &&
++      !skipped.has(`${node.getStart(file)}:${node.end}`)
+     )
+       ids.drop = add(node, `field-drop`, node.getText(file), ``)
+     if (
+@@ -1126,8 +1169,21 @@ export function instrument(ts, path, text, source, offset = 0) {
        !isSuperCall(node) &&
        node.expression.kind !== ts.SyntaxKind.ImportKeyword &&
        !isRune(node)
@@ -362,7 +380,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
      // The loop's condition: a `for`'s may be absent.
      const loopCondition = ts.isForStatement(node)
        ? node.condition
-@@ -1245,6 +1298,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1245,6 +1301,8 @@ export function instrument(ts, path, text, source, offset = 0) {
        return `${G}.b(${ids.bool}, ${node.getText(file)})`
      if (ids.value !== undefined)
        return `${G}.v(${G}.m(${ids.value}) ? void 0 : ${out})`
@@ -371,7 +389,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
      if (ids.loop !== undefined) {
        const { text: condition, at } = emitted.get(loopCondition)
        return `${out.slice(0, at)}${G}.v(${G}.m(${ids.loop}) ? false : ${condition})${out.slice(at + condition.length)}`
-@@ -1261,9 +1316,11 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1261,9 +1319,11 @@ export function instrument(ts, path, text, source, offset = 0) {
        const { text: value, at } = emitted.get(node.expression)
        const replaced =
          ids.returned !== undefined

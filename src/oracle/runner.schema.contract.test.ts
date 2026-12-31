@@ -1,6 +1,6 @@
-import { Result, Schema } from "effect";
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -95,18 +95,92 @@ const CARD_ORACLE = lines(
   "});",
 );
 
+const NAMES = lines(
+  'import { Effect, Schema } from "effect";',
+  "const Name = Schema.fromJsonString(Schema.String);",
+  "const readJson = Schema.decodeUnknownEffect(Name);",
+  "export const readName = (raw: string) => Schema.decodeUnknownEffect(Name)(raw).pipe(Effect.orDie);",
+  "export const readAgain = (raw: string) => readJson(raw).pipe(Effect.orDie);",
+  "export const visit = (raws: ReadonlyArray<string>) =>",
+  "  Effect.forEach(raws, readName, { concurrency: 1, discard: true });",
+  "export const readAll = (raws: ReadonlyArray<string>) =>",
+  "  Effect.forEach(raws, readAgain, { concurrency: 2 });",
+);
+
+const NAMES_ORACLE = lines(
+  'import { Effect, Exit } from "effect";',
+  'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+  'import { readAll, visit } from "./names.ts";',
+  "",
+  "const told = (run: () => Effect.Effect<unknown>): unknown => {",
+  "  const exit = Effect.runSyncExit(Effect.suspend(run));",
+  '  return Exit.isSuccess(exit) ? (exit.value ?? "nothing") : "crash";',
+  "};",
+  "",
+  "oracleProperty({",
+  '  id: "names-read",',
+  "  law: {",
+  '    statement: "Every name is read in order, and a visit returns nothing.",',
+  '    authority: "Fixture contract.",',
+  '    limits: "One or two names.",',
+  "  },",
+  '  owns: ["src/names.ts"],',
+  '  model: (names: ReadonlyArray<string>) => ({ names, visited: "nothing" }),',
+  '  reached: (names) => [names.length === 1 ? "one" : "two"],',
+  "  histories: {",
+  '    arbitrary: fc.array(fc.constantFrom("Ada", "Lin"), { minLength: 1, maxLength: 2 }),',
+  "    runs: 5,",
+  "    fixedSeeds: [1],",
+  '    states: ["one", "two"],',
+  "    constructed: [",
+  '      { name: "one name", enters: ["one"], build: () => ["Ada"] },',
+  '      { name: "two names", enters: ["two"], build: () => ["Ada", "Lin"] },',
+  "    ],",
+  "  },",
+  "  driver: (names, observe) => {",
+  "    const raws = names.map((name) => JSON.stringify(name));",
+  '    observe("names", { names: told(() => readAll(raws)), visited: told(() => visit(raws)) });',
+  "  },",
+  "  check: (_names, observations, expected) =>",
+  '    differs("names", "names-read", observations[0]?.value, expected) ?? pass,',
+  "  calibrations: [",
+  "    {",
+  '      name: "no answer",',
+  '      law: "names-read",',
+  '      history: { constructed: "one name" },',
+  "      corrupt: (trace) => trace.map((o) => ({ ...o, value: null })),",
+  "    },",
+  "  ],",
+  "});",
+);
+
+const Results = Schema.fromJsonString(
+  Schema.Struct({
+    results: Schema.Array(
+      Schema.Struct({
+        operator: Schema.String,
+        original: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+);
+
+const effectPackage = (dir: string, name: string, files: Readonly<Record<string, string>>) => {
+  const pkg = fixturePackage(dir, name, { "tsconfig.json": TSCONFIG, ...files });
+  mkdirSync(join(pkg, "node_modules"), { recursive: true });
+  symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
+  return pkg;
+};
+
 describe("the schema mistakes of starship oracle", () => {
   test(
     "are killed, rejected by TypeScript, or a gap",
     async () => {
       const root = scratch.make();
-      const pkg = fixturePackage(join(root, "card"), "@fixture/card", {
-        "tsconfig.json": TSCONFIG,
+      const pkg = effectPackage(join(root, "card"), "@fixture/card", {
         "src/card.ts": CARD,
         "src/card.oracle.test.ts": CARD_ORACLE,
       });
-      mkdirSync(join(pkg, "node_modules"), { recursive: true });
-      symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
       const { io, stdout } = capture();
       const [report] = (await run(root, { cwd: pkg, io, seed: "1" })).packages;
 
@@ -123,6 +197,35 @@ describe("the schema mistakes of starship oracle", () => {
       expect(report?.typeErrors).toBe(3);
       expect(report?.exitCode).toBe(1);
       expect(stdout()).toContain(" killed, 3 rejected by TypeScript, 1 gap(s), 0 unowned");
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test.each([false, true])(
+    "leave the steps after a decoder and a concurrency of 1 alone (exhaustive: %p)",
+    async (exhaustive) => {
+      const root = scratch.make();
+      const pkg = effectPackage(join(root, "names"), "@fixture/names", {
+        "src/names.ts": NAMES,
+        "src/names.oracle.test.ts": NAMES_ORACLE,
+      });
+      const [report] = (
+        await run(root, { cwd: pkg, io: capture().io, seed: "1", cache: false, exhaustive })
+      ).packages;
+      const { results } = Result.getOrThrow(
+        Schema.decodeResult(Results)(readFileSync(join(report?.out ?? "", "results.json"), "utf8")),
+      );
+      const originalsOf = (operator: string) =>
+        Array.flatMap(results, (mutant) => (mutant.operator === operator ? [mutant.original] : []));
+
+      expect(originalsOf("schema-step-gone")).toEqual([]);
+      expect(originalsOf("value-undefined")).toContain(
+        "Schema.decodeUnknownEffect(Name)(raw).pipe(Effect.orDie)",
+      );
+      expect(originalsOf("value-undefined")).toContain("readJson(raw).pipe(Effect.orDie)");
+      expect(originalsOf("field-drop")).toEqual(["discard: true", "concurrency: 2"]);
+      expect(Array.map(report?.gaps ?? [], ({ original }) => original)).toEqual(["concurrency: 2"]);
+      expect(report?.unowned).toBe(0);
     },
     E2E_TIMEOUT_MS,
   );
