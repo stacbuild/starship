@@ -289,6 +289,31 @@ describe("oracle/no-declaration-only-law", () => {
     );
   });
 
+  test("names a constant composed from another file and a Config declaration, never one that computes", () => {
+    const files = {
+      "src/settle.ts": "export const settle = (paid: number): number => Math.max(0, paid);",
+      "src/palette.ts": 'export const PALETTE = { bg: "#000" }; export const NOW = Date.now();',
+      "src/theme.ts":
+        'import { PALETTE } from "./palette.ts"; export const THEME = { bg: PALETTE.bg };',
+      "src/stamp.ts": 'import { NOW } from "./palette.ts"; export const STAMP = { at: NOW };',
+      "src/env.ts":
+        'import { Config } from "effect"; export const PORT = Config.Number("PORT").pipe(Config.withDefault(3000));',
+      "src/mapped.ts":
+        'import { Config } from "effect"; export const PORT = Config.map(Config.Number("PORT"), (port) => port + 1);',
+    };
+    const owns = ["theme", "stamp", "env", "mapped"];
+    const named = Array.map(
+      findings(files, [
+        "src/settle.ts",
+        ...Array.map(owns, (name) => `src/${name}.ts`),
+        "src/theme.ts#THEME",
+        "src/env.ts#PORT",
+      ]),
+      (message) => /^Law "law" lists (\S+) in owns/.exec(message)?.[1] ?? message,
+    );
+    expect(named).toEqual(["src/theme.ts", "src/env.ts", "src/theme.ts#THEME", "src/env.ts#PORT"]);
+  });
+
   test("stays silent when it cannot read the owned code, when no owns list exists, and outside oracle files", () => {
     const constant = 'export const NAME = "started";';
     expect(flags(constant, ["src/missing.ts"])).toBe(false);

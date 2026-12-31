@@ -1,12 +1,22 @@
-import { Function } from "effect";
+import { Array, Function } from "effect";
 import type { AstNode } from "./ast.ts";
-import { isAstNode, keyName, memberName, programStatements, stringValue, unwrap } from "./ast.ts";
+import { patternNames } from "./module-links.ts";
+import {
+  isAstNode,
+  keyName,
+  memberName,
+  programStatements,
+  single,
+  stringValue,
+  unwrap,
+} from "./ast.ts";
 
 export type DeclarativeScope = {
   readonly schemaNames: ReadonlySet<string>;
   readonly effectNames: ReadonlySet<string>;
   readonly contextNames: ReadonlySet<string>;
   readonly errorReporterNames: ReadonlySet<string>;
+  readonly configNames: ReadonlySet<string>;
   readonly httpApiNames: ReadonlySet<string>;
   readonly httpApiNamespaces: ReadonlySet<string>;
   readonly imported: ReadonlySet<string>;
@@ -14,7 +24,9 @@ export type DeclarativeScope = {
   readonly params: ReadonlySet<string>;
   readonly localValues: ReadonlySet<string>;
   readonly localBindings: ReadonlySet<string>;
+  readonly strictNames: ReadonlySet<string>;
   readonly isCombinator: (name: string) => boolean;
+  readonly isImportedConstant: (name: string) => boolean;
 };
 
 const HTTP_API_MODULES = new Set([
@@ -24,6 +36,52 @@ const HTTP_API_MODULES = new Set([
   "HttpApiMiddleware",
   "HttpApiSchema",
   "HttpApiSecurity",
+]);
+
+const CONFIG_DECLARATIONS = new Set([
+  "all",
+  "nested",
+  "option",
+  "schema",
+  "succeed",
+  "withDefault",
+  "withDescription",
+  "Array",
+  "Boolean",
+  "ByteSize",
+  "Date",
+  "Duration",
+  "Finite",
+  "Int",
+  "Literal",
+  "Literals",
+  "LogLevel",
+  "NonEmptyString",
+  "Number",
+  "Port",
+  "Record",
+  "Redacted",
+  "String",
+  "URL",
+  "array",
+  "boolean",
+  "date",
+  "duration",
+  "integer",
+  "literal",
+  "logLevel",
+  "nonEmptyString",
+  "number",
+  "port",
+  "redacted",
+  "string",
+  "url",
+]);
+
+const CONFIG_CODEC_ARGUMENTS: ReadonlyMap<string, number> = new Map([
+  ["schema", 1],
+  ["Array", 1],
+  ["Record", 2],
 ]);
 
 export const importedEffectModule: {
@@ -64,6 +122,31 @@ export function importedValueNames(program: AstNode): ReadonlySet<string> {
       const local = specifier?.local?.name;
       if (local !== undefined && specifier?.importKind !== "type") {
         names.add(local);
+      }
+    }
+  }
+  return names;
+}
+
+export function topLevelBindingNames(program: AstNode): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const raw of programStatements(program)) {
+    const statement =
+      (raw.type === "ExportNamedDeclaration" || raw.type === "ExportDefaultDeclaration") &&
+      raw.declaration !== null &&
+      raw.declaration !== undefined
+        ? raw.declaration
+        : raw;
+    if (statement.type === "VariableDeclaration") {
+      for (const declarator of statement.declarations ?? []) {
+        for (const name of patternNames(declarator.id)) {
+          names.add(name);
+        }
+      }
+    } else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") {
+      const id = single(statement.id);
+      if (id?.type === "Identifier" && id.name !== undefined) {
+        names.add(id.name);
       }
     }
   }
@@ -112,6 +195,79 @@ export function memberRoot(node: AstNode | null | undefined): AstNode | undefine
   }
   return current;
 }
+
+export const configMember: {
+  (scope: DeclarativeScope): (node: AstNode | null | undefined) => string | undefined;
+  (node: AstNode | null | undefined, scope: DeclarativeScope): string | undefined;
+} = Function.dual(
+  2,
+  (node: AstNode | null | undefined, scope: DeclarativeScope): string | undefined => {
+    const inner = unwrap(node);
+    const object = inner?.type === "MemberExpression" ? unwrap(inner.object) : undefined;
+    return object?.type === "Identifier" && scope.configNames.has(object.name ?? "")
+      ? memberName(inner)
+      : undefined;
+  },
+);
+
+export const isConfigDeclaration = (name: string): boolean => CONFIG_DECLARATIONS.has(name);
+
+export const isConfigCodecArgument: {
+  (index: number): (name: string) => boolean;
+  (name: string, index: number): boolean;
+} = Function.dual(
+  2,
+  (name: string, index: number): boolean => index < (CONFIG_CODEC_ARGUMENTS.get(name) ?? 0),
+);
+
+export const isImportedConstantPath: {
+  (scope: DeclarativeScope): (node: AstNode | null | undefined) => boolean;
+  (node: AstNode | null | undefined, scope: DeclarativeScope): boolean;
+} = Function.dual(2, (node: AstNode | null | undefined, scope: DeclarativeScope): boolean => {
+  const inner = unwrap(node);
+  if (inner?.type === "Identifier") {
+    return scope.isImportedConstant(inner.name ?? "");
+  }
+  const object = inner?.type === "MemberExpression" ? unwrap(inner.object) : undefined;
+  return (
+    inner?.computed !== true &&
+    object?.type === "Identifier" &&
+    scope.isImportedConstant(`${object.name ?? ""}.${memberName(inner) ?? ""}`)
+  );
+});
+
+export const isStrictValue: {
+  (scope: DeclarativeScope, inSchemaCall: boolean): (node: AstNode | null | undefined) => boolean;
+  (node: AstNode | null | undefined, scope: DeclarativeScope, inSchemaCall: boolean): boolean;
+} = Function.dual(
+  3,
+  (node: AstNode | null | undefined, scope: DeclarativeScope, inSchemaCall: boolean): boolean => {
+    const inner = unwrap(node);
+    const strict = (child: AstNode | null | undefined): boolean =>
+      isStrictValue(child, scope, inSchemaCall);
+    if (!inSchemaCall && isImportedConstantPath(inner, scope)) {
+      return true;
+    }
+    switch (inner?.type) {
+      case "Identifier":
+        return scope.configNames.has(inner.name ?? "") || scope.strictNames.has(inner.name ?? "");
+      case "MemberExpression":
+        return strict(inner.object);
+      case "CallExpression":
+        return strict(inner.callee);
+      case "SpreadElement":
+        return strict(inner.argument);
+      case "ArrayExpression":
+        return Array.some(inner.elements ?? [], strict);
+      case "ObjectExpression":
+        return Array.some(inner.properties ?? [], (prop) =>
+          strict(prop?.type === "Property" ? single(prop.value) : prop),
+        );
+      default:
+        return false;
+    }
+  },
+);
 
 export const isHttpApiNamespaceMember: {
   (scope: DeclarativeScope): (node: AstNode | null | undefined) => boolean;
