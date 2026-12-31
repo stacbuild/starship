@@ -28,7 +28,7 @@ export const CONTEXT_RULE_META = {
   },
   "starship/allowed-markdown": {
     id: "starship/allowed-markdown",
-    why: "Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and one GLOSSARY.md per domain and stateful vendor package. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.",
+    why: "Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and the GLOSSARY.md of a domain or stateful vendor package, of a package that holds oracle files, or of a package that featuresFrom names. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.",
     ways: [
       {
         safety: "safe",

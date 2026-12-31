@@ -23,12 +23,14 @@ export type LawFields = {
   readonly id: string;
   readonly statement: string;
   readonly limits: string | undefined;
+  readonly feature: string | undefined;
 };
 
 type LawOwns = {
   readonly id: string;
   readonly owns: ReadonlyArray<string>;
   readonly statement: string | undefined;
+  readonly feature: string | undefined;
   readonly driver: AstNode | undefined;
   readonly node: AstNode;
 };
@@ -137,10 +139,16 @@ export function oraclePropertyCalls(program: AstNode): ReadonlyArray<AstNode> {
   return found;
 }
 
-function lawIdOf(options: AstNode | null | undefined, lookup: StaticLookup): string | undefined {
-  const idProperty = findStaticProperty(options, "id", lookup);
-  return idProperty.kind === "found" ? staticText(idProperty.value, lookup) : undefined;
-}
+export const lawIdOf: {
+  (lookup: StaticLookup): (options: AstNode | null | undefined) => string | undefined;
+  (options: AstNode | null | undefined, lookup: StaticLookup): string | undefined;
+} = Function.dual(
+  2,
+  (options: AstNode | null | undefined, lookup: StaticLookup): string | undefined => {
+    const idProperty = findStaticProperty(options, "id", lookup);
+    return idProperty.kind === "found" ? staticText(idProperty.value, lookup) : undefined;
+  },
+);
 
 export const lawOwnsOf: {
   (lookup: StaticLookup): (call: AstNode) => ReadonlyArray<string>;
@@ -149,6 +157,32 @@ export const lawOwnsOf: {
   const owns = findStaticProperty(call.arguments?.[0], "owns", lookup);
   return owns.kind === "found" ? (staticStrings(owns.value, lookup) ?? []) : [];
 });
+
+type StaticFeature =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unknown"; readonly node: AstNode }
+  | { readonly kind: "found"; readonly node: AstNode; readonly text: string };
+
+export const lawFeatureOf: {
+  (lookup: StaticLookup): (call: AstNode) => StaticFeature;
+  (call: AstNode, lookup: StaticLookup): StaticFeature;
+} = Function.dual(2, (call: AstNode, lookup: StaticLookup): StaticFeature => {
+  const law = findStaticProperty(call.arguments?.[0], "law", lookup);
+  if (law.kind !== "found") {
+    return law.kind === "absent" ? law : { kind: "unknown", node: call };
+  }
+  const feature = findStaticProperty(law.value, "feature", lookup);
+  if (feature.kind !== "found") {
+    return feature.kind === "absent" ? feature : { kind: "unknown", node: law.value };
+  }
+  const text = staticText(feature.value, lookup);
+  return text === undefined
+    ? { kind: "unknown", node: feature.value }
+    : { kind: "found", node: feature.value, text };
+});
+
+const featureText = (feature: StaticFeature): string | undefined =>
+  feature.kind === "found" ? feature.text : undefined;
 
 type StaticLawStatement =
   | { readonly kind: "ok"; readonly node: AstNode; readonly text: string }
@@ -243,15 +277,21 @@ export const lawFields: {
   if (statement === undefined) {
     return Result.fail(`oracleProperty "${id}" has no statically resolvable \`law.statement\``);
   }
+  const feature = lawFeatureOf(call, lookup);
+  if (feature.kind === "unknown") {
+    return Result.fail(
+      `oracleProperty "${id}" has a \`law.feature\` that is not statically resolvable`,
+    );
+  }
   const limitsProperty = findStaticProperty(law.value, "limits", lookup);
   if (limitsProperty.kind === "absent") {
-    return Result.succeed({ id, statement, limits: undefined });
+    return Result.succeed({ id, statement, limits: undefined, feature: featureText(feature) });
   }
   const limits =
     limitsProperty.kind === "found" ? staticText(limitsProperty.value, lookup) : undefined;
   return limits === undefined
     ? Result.fail(`oracleProperty "${id}" has a \`law.limits\` that is not statically resolvable`)
-    : Result.succeed({ id, statement, limits });
+    : Result.succeed({ id, statement, limits, feature: featureText(feature) });
 });
 
 export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
@@ -266,6 +306,7 @@ export function lawOwnsInProgram(program: AstNode): ReadonlyArray<LawOwns> {
             id,
             owns: lawOwnsOf(node, lookup),
             statement: lawStatementOf(node, lookup)?.text,
+            feature: featureText(lawFeatureOf(node, lookup)),
             driver: driver.kind === "found" ? driver.value : undefined,
             node,
           },

@@ -17,6 +17,7 @@ import type {
   UiWorkspaceConfig,
 } from "./schema.ts";
 import type { StarshipConfig } from "./starship.ts";
+import { duplicateOwners, featureSourceFindings } from "./workspace-claims.ts";
 
 export type DiscoveredWorkspaceSummary = {
   readonly name: string;
@@ -183,32 +184,6 @@ export function isServiceOnly({ platform }: PlatformConfigured): boolean {
   return platform?.serviceOnly === true;
 }
 
-function duplicateOwners(
-  workspaces: ReadonlyArray<CompiledWorkspace>,
-): ReadonlyArray<PolicyFinding> {
-  const owners = new Map<string, CompiledWorkspace>();
-  const findings: Array<PolicyFinding> = [];
-  for (const workspace of workspaces) {
-    const db = workspace.db;
-    if (db === undefined) {
-      continue;
-    }
-    const owner = owners.get(db);
-    if (owner === undefined) {
-      owners.set(db, workspace);
-    } else {
-      findings.push(
-        finding(
-          "starship/db-unique-owner",
-          `${workspace.name} declares db slice "${db}", which ${owner.name} already owns`,
-          `${workspace.dir}/package.json`,
-        ),
-      );
-    }
-  }
-  return findings;
-}
-
 function databaseFindings(
   policy: CompiledPolicy,
   database: CompiledDatabase,
@@ -268,6 +243,7 @@ export function evaluateWorkspaces(policy: CompiledPolicy): ReadonlyArray<Policy
       finding("starship/unused-glob", `glob "${glob}" matches no workspace directory`),
     ),
     ...duplicateOwners(policy.workspaces),
+    ...featureSourceFindings(policy.workspaces),
     ...(database === undefined ? [] : databaseFindings(policy, database)),
   ];
 }

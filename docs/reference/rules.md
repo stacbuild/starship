@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 129 rules, grouped below by the export that reports them.
+Starship ships 131 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -8,13 +8,13 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 | Module | Rules |
 | :--- | ---: |
-| `@stacbuild/starship/core` | 25 |
+| `@stacbuild/starship/core` | 26 |
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 4 |
 | `@stacbuild/starship/lint` | 33 |
 | `@stacbuild/starship/effect` | 21 |
-| `@stacbuild/starship/oracle` | 14 |
+| `@stacbuild/starship/oracle` | 15 |
 | `@stacbuild/starship/cli` | 16 |
 
 ## `@stacbuild/starship/core`
@@ -326,6 +326,22 @@ finding: tooling/ci matches globs "tooling/*" and "tooling/**"
 fixed:   only "tooling/**" remains in globs
 ```
 
+### `starship/features-from`
+
+featuresFrom lets the laws of one workspace use the features of another workspace's GLOSSARY.md. It names a declared workspace that lists its own features, so every law reaches its feature list in one step.
+
+Fixes:
+
+- `[safe]` Name the workspace whose GLOSSARY.md holds the features, and never one that has featuresFrom itself.
+- `[safe]` Remove featuresFrom when the workspace lists features in its own GLOSSARY.md.
+
+Example:
+
+```text
+finding: @acme/ids has featuresFrom @acme/model, which has featuresFrom @acme/accounts
+fixed:   "@acme/ids": { kind: "shared", featuresFrom: "@acme/accounts" } in starship.config.ts
+```
+
 ### `starship/cycle`
 
 Production dependencies form a DAG, so every package can build, test, and change without its dependents.
@@ -525,7 +541,7 @@ fixed:   CONTEXT-MAP.md has a row for packages/orders, and packages/orders/GLOSS
 
 ### `starship/allowed-markdown`
 
-Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and one GLOSSARY.md per domain and stateful vendor package. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.
+Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and the GLOSSARY.md of a domain or stateful vendor package, of a package that holds oracle files, or of a package that featuresFrom names. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.
 
 Fixes:
 
@@ -1885,6 +1901,24 @@ Example:
 ```text
 finding: laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines
 fixed:   law "tokens" owns src/tokens.ts and states the three promises as bullets
+```
+
+### `oracle/law-feature`
+
+With Starship.oracle({ features: true }), a person reviews oracles.lock one feature at a time. The ## Features section of the package's GLOSSARY.md, or of the workspace featuresFrom names, lists the features. Each law names one in law.feature and starts its id with it, as in `<feature>.<slug>`. One oracle file holds one feature, and every listed feature has a law, so a reader finds all laws of a feature and no feature is only a promise.
+
+Fixes:
+
+- `[safe]` Set law.feature to one of the slugs the finding lists, and write the law id as `<feature>.<slug>` with a lowercase kebab-case slug, such as `bio-verification.check-and-expire`.
+- `[safe]` Name the file `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, and move each law of another feature into that feature's file.
+- `[care]` Add the missing feature to ## Features as `### <Feature Name>` with a one-sentence summary below it, and only with a law that uses it. Delete a feature no law needs.
+- `[person]` A new law id is a new entry in oracles.lock. Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: law "check-and-expire" in packages/accounts/src/checks.oracle.test.ts has no law.feature
+fixed:   packages/accounts/src/bio-verification.oracle.test.ts holds law "bio-verification.check-and-expire" with law.feature "bio-verification", and packages/accounts/GLOSSARY.md lists ### Bio verification
 ```
 
 ## `@stacbuild/starship/cli`

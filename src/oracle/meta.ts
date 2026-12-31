@@ -281,6 +281,34 @@ export const ORACLE_RULE_META = {
       fixed: 'law "tokens" owns src/tokens.ts and states the three promises as bullets',
     },
   },
+  "oracle/law-feature": {
+    id: "oracle/law-feature",
+    why: "With Starship.oracle({ features: true }), a person reviews oracles.lock one feature at a time. The ## Features section of the package's GLOSSARY.md, or of the workspace featuresFrom names, lists the features. Each law names one in law.feature and starts its id with it, as in `<feature>.<slug>`. One oracle file holds one feature, and every listed feature has a law, so a reader finds all laws of a feature and no feature is only a promise.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Set law.feature to one of the slugs the finding lists, and write the law id as `<feature>.<slug>` with a lowercase kebab-case slug, such as `bio-verification.check-and-expire`.",
+      },
+      {
+        safety: "safe",
+        text: "Name the file `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, and move each law of another feature into that feature's file.",
+      },
+      {
+        safety: "care",
+        text: "Add the missing feature to ## Features as `### <Feature Name>` with a one-sentence summary below it, and only with a law that uses it. Delete a feature no law needs.",
+      },
+      {
+        safety: "person",
+        text: "A new law id is a new entry in oracles.lock. Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'law "check-and-expire" in packages/accounts/src/checks.oracle.test.ts has no law.feature',
+      fixed:
+        'packages/accounts/src/bio-verification.oracle.test.ts holds law "bio-verification.check-and-expire" with law.feature "bio-verification", and packages/accounts/GLOSSARY.md lists ### Bio verification',
+    },
+  },
 } satisfies { readonly [id: string]: OracleRuleMeta };
 
 export type OracleRuleId = keyof typeof ORACLE_RULE_META;

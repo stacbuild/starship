@@ -149,9 +149,24 @@ function effectRules(
   };
 }
 
+function lawFeatureRule(pack: OraclePack, root: string, policy: CompiledPolicy): RuleEntry {
+  return pack.features === true
+    ? [
+        "error",
+        {
+          root,
+          workspaces: Array.map(policy.workspaces, ({ name, dir, kind, featuresFrom }) =>
+            definedFields({ name, dir, kind, featuresFrom }),
+          ),
+        },
+      ]
+    : "off";
+}
+
 function oracleRules(
   pack: OraclePack,
   scope: RuleScope,
+  policy: CompiledPolicy,
   e2eWorkspaces: ReadonlyArray<string>,
 ): RuleTable {
   const harnesses = pack.testHarnesses;
@@ -195,6 +210,7 @@ function oracleRules(
         maxCombinedChars: maxChars === false ? undefined : Math.max(0, maxChars - 50),
       }),
     ],
+    "oracle/law-feature": lawFeatureRule(pack, scope.root, policy),
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }
@@ -466,7 +482,12 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     effect === undefined ? none : effectRules(effect, scope, options.discovered),
     oracle === undefined
       ? none
-      : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
+      : oracleRules(
+          oracle,
+          scope,
+          policy,
+          e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces,
+        ),
   ];
   return {
     rules: Record.fromEntries(Array.flatMap(tables, (table) => Record.toEntries(table))),

@@ -265,6 +265,45 @@ describe("@stacbuild/starship/context", () => {
 });
 
 describe("starship/allowed-markdown", () => {
+  test("passes the GLOSSARY.md of any workspace that holds oracle files or that featuresFrom names, and of no other", () => {
+    const kit: CompiledWorkspace = { name: "@acme/kit", dir: "packages/kit", kind: "tooling" };
+    const workspaces: ReadonlyArray<CompiledWorkspace> = [
+      { name: "@acme/stripe", dir: "packages/stripe", kind: "vendor" },
+      { name: "@acme/model", dir: "packages/model", kind: "shared" },
+      { name: "@acme/ids", dir: "packages/ids", kind: "shared" },
+      { name: "@acme/ids-web", dir: "packages/ids/web", kind: "shared" },
+      kit,
+    ];
+    const repo = makeRepo({
+      ...BASE,
+      "packages/stripe/src/charge.oracle.test.ts": "",
+      "packages/stripe/GLOSSARY.md": "# Stripe\n",
+      "packages/model/deep/money.oracle.test.tsx": "",
+      "packages/model/GLOSSARY.md": "# Model\n",
+      "packages/model/deep/GLOSSARY.md": "# Deep\n",
+      "packages/ids/src/ids.contract.test.ts": "",
+      "packages/ids/GLOSSARY.md": "# Ids\n",
+      "packages/ids/web/src/ids.oracle.test.ts": "",
+      "packages/ids/web/GLOSSARY.md": "# Web ids\n",
+      "packages/kit/GLOSSARY.md": "# Kit\n",
+    });
+    expect(strays(checkContext(repo, policy(...workspaces)))).toEqual([
+      "packages/ids/GLOSSARY.md",
+      "packages/kit/GLOSSARY.md",
+      "packages/model/deep/GLOSSARY.md",
+    ]);
+    const withSource = policy(...workspaces, {
+      name: "@acme/tools",
+      dir: "packages/tools",
+      kind: "tooling",
+      featuresFrom: kit.name,
+    });
+    expect(strays(checkContext(repo, withSource))).toEqual([
+      "packages/ids/GLOSSARY.md",
+      "packages/model/deep/GLOSSARY.md",
+    ]);
+  });
+
   const ORDERS = policy(
     { name: "@acme/orders", dir: "packages/orders", kind: "domain" },
     { name: "@acme/ledger", dir: "packages/ledger", kind: "vendor", db: "ledger" },
@@ -475,6 +514,33 @@ describe("starship/glossary-redefinition", () => {
     ]);
     expect(findings[0]?.fix).toContain("as the root GLOSSARY.md defines it");
     expect(findings[0]?.fix).toContain("rename the entry");
+  });
+
+  test("reads no term from the ## Features section of either file, and reads the sections around it", () => {
+    const root = "# Glossary\n\n## Bio verification\n\nA check of a bio.\n\n## Seat\n\nA place.\n";
+    const features = [
+      "## Features ##",
+      "",
+      "- **Seat:** An entry above the first feature.",
+      "",
+      "### Bio verification",
+      "",
+      "A member proves that they own an account.",
+      "",
+      "#### Seat",
+      "",
+      "A detail.",
+      "",
+      "",
+    ];
+    const text = Array.join(features, "\n");
+    expect(redefined(root, `# Membership\n\n${text}`)).toEqual([]);
+    expect(redefined(root, `# Membership\n\n${text}## Seat\n\nA chair.\n`)).toEqual(["Seat"]);
+    expect(redefined(root, `# Membership\n\n### Seat\n\nA chair.\n\n${text}`)).toEqual(["Seat"]);
+    expect(redefined(`# Glossary\n\n${text}`, "# Membership\n\n## Seat\n\nA chair.\n")).toEqual([]);
+    expect(redefined(root, "# Membership\n\n## Terms\n\n### Features\n\nWhat it does.\n")).toEqual(
+      [],
+    );
   });
 
   test("checks a package GLOSSARY.md that allowMarkdown admits", () => {

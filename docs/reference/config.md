@@ -71,6 +71,7 @@ type WorkspaceDecl = {
   readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
   readonly allowedPaths?: [RelativePath, ...RelativePath[]];
+  readonly featuresFrom?: PackageName;
 };
 
 type RuntimeTarget = "node" | "workerd" | "browser" | "hermes";
@@ -94,6 +95,7 @@ type ZoneRule = {
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports, `tsconfig.json` `paths` aliases, and `#` subpath imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
 | `allowedPaths` | The only package-relative paths a linted non-test file may live under (`starship/allowed-paths`). |
+| `featuresFrom` | The workspace whose `GLOSSARY.md` lists the features of this workspace's laws (see [Law features](#law-features)). It names another declared workspace that has no `featuresFrom` of its own (`starship/features-from`). |
 
 Discovery reads the root `package.json` `"workspaces"` field. Every discovered workspace must
 match one declaration (`starship/undeclared-workspace`), every `packages` key must name a
@@ -249,7 +251,7 @@ is ready for.
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInShells?: ReadonlyArray<PackageName> }` |
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
 | `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector>; allowPaths?: ReadonlyArray<RelativePath> }` |
-| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: false \| { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: false \| number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string> }` |
+| `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: false \| { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: false \| number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string>; features?: boolean }` |
 | `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<PackagePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
 | `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage } \| { disabled: true; why: string }` |
 | `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; maxLinesPerJsxFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
@@ -564,6 +566,7 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `banFakeAttribution` | `true` | `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. Set `false` to turn it off. |
 | `maxWords` | `20` | Words per sentence or bullet that `oracle/law-readability` allows. |
 | `allowTerms` | `[]` | Public protocol or product names, such as `rUSD`, that `oracle/law-readability` accepts besides its built-in list. |
+| `features` | `false` | `oracle/law-feature`: each law names a feature of the package's `GLOSSARY.md`. See [Law features](#law-features). |
 
 Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 
@@ -592,6 +595,51 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 
   The 1050-character limit is 50 less than `maxStatementChars` (1100 by default) and moves with it.
   With `maxStatementChars: false` it stays 1050.
+
+#### Law features
+
+`Starship.oracle({ features: true })` turns on `oracle/law-feature`, which groups the laws of a
+package by the features its `GLOSSARY.md` lists. It is off by default. Each `###` heading in the
+`## Features` section names one feature, and the paragraph below it is a one-sentence summary:
+
+```md
+## Features
+
+### Bio verification
+
+A member proves that they own a social account by adding a code to its bio.
+```
+
+The slug of a feature is its heading in lowercase kebab-case, here `bio-verification`. It starts with
+a letter, and no two headings of one file share a slug. A law names the slug in `law.feature`:
+
+```ts
+oracleProperty({
+  id: "bio-verification.check-and-expire",
+  law: { feature: "bio-verification", statement, authority, limits },
+  // ...
+});
+```
+
+| Check | What passes |
+| :--- | :--- |
+| `law.feature` | Static text in the oracle file that equals one of the slugs. The finding for any other value lists them. |
+| `id` | `<feature>.<slug>`: the law's own feature, a dot, and a lowercase kebab-case slug. `check-and-expire`, `other-feature.check-and-expire`, and `bio-verification.` fail. |
+| File name | `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, such as `bio-verification.expiry.oracle.test.ts`. Every law in the file has that feature. |
+| `GLOSSARY.md` | A `## Features` section with at least one feature, and a law for each feature. The finding for a feature without a law is on the package's first oracle file. |
+
+A package that holds laws for the features of another one names it in `featuresFrom`. Its laws then
+use that package's features, and count as laws for them:
+
+```ts
+packages: {
+  "@acme/accounts": { kind: "domain" },
+  "@acme/social-ids": { kind: "shared", featuresFrom: "@acme/accounts" },
+},
+```
+
+`starship/glossary-redefinition` reads no term from `## Features`, so a feature may have the name of a
+term that the root `GLOSSARY.md` defines.
 
 #### Test kinds
 
@@ -1064,7 +1112,8 @@ such as `packages/domains/orders`, still needs both. The root `AGENTS.md`, `CONT
   `SECURITY.md`, and `CHANGELOG.md` at the repository root
 - files under `docs/`, `.github/`, `skills/`, `templates/`, `.agents/skills/`, `.claude/skills/`, and
   `.codex/skills/`, and under the directory of the repository that one of the skill directories links to
-- `GLOSSARY.md` in the directory of a `domain`, or of a `vendor` with a `db`
+- `GLOSSARY.md` in the directory of a `domain`, of a `vendor` with a `db`, of any workspace that holds
+  `*.oracle.test.*` files, or of a workspace that a `featuresFrom` names
 - paths that `allowMarkdown` lists: a file, a directory, or a glob, such as `.changeset/**` or
   `packages/*/CHANGELOG.md`
 

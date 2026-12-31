@@ -89,6 +89,7 @@ export const WorkspaceDecl = Schema.Struct({
   targets: RuntimeTarget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
   zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),
   allowedPaths: RelativePath.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+  featuresFrom: Schema.optionalKey(PackageName),
 });
 
 export type WorkspaceDecl = typeof WorkspaceDecl.Type;

@@ -9,6 +9,7 @@ export const OracleWorkspace = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  featuresFrom: Schema.optionalKey(Schema.String),
 });
 
 export type OracleWorkspace = typeof OracleWorkspace.Type;
@@ -23,6 +24,7 @@ export const WORKSPACES_SCHEMA = {
       kind: { type: "string" },
       db: { type: "string" },
       uiServerPaths: { type: "array", items: { type: "string" } },
+      featuresFrom: { type: "string" },
     },
     required: ["name", "dir", "kind"],
   },
