@@ -2,7 +2,18 @@ import { Array, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
-import { removeProjects, scratchProject } from "./project.testkit.ts";
+import {
+  hitsFrom,
+  lines,
+  lintTogether,
+  pkg,
+  removeProjects,
+  ROOT as ROOT_MANIFEST,
+  scratchProject,
+  starshipConfig,
+  TSCONFIG,
+} from "./project.testkit.ts";
+import { evaluateAdapterLocks } from "./rules/io-walls.ts";
 import { isAstNode, walkAst } from "./rules/branches.ts";
 import {
   isPageScriptFile,
@@ -16,6 +27,8 @@ const WORKSPACES = [
   { name: "@acme/browser", dir: "packages/browser", kind: "platform" },
   { name: "@acme/shop", dir: "packages/shop", kind: "vendor" },
   { name: "@acme/sellers", dir: "packages/sellers", kind: "vendor", vendorParsers: true },
+  { name: "@acme/checkout", dir: "packages/checkout", kind: "vendor", vendorDrivers: true },
+  { name: "@acme/manual", dir: "packages/manual", kind: "vendor", vendorDrivers: false },
   { name: "@acme/api", dir: "apps/api", kind: "service" },
   { name: "@acme/web", dir: "apps/web", kind: "ui" },
   { name: "@acme/tools", dir: "tooling/tools", kind: "tooling" },
@@ -68,21 +81,23 @@ const misjudged = (count: number, sources: ReadonlyArray<string>): ReadonlyArray
   });
 
 describe("page-script-isolation placement", () => {
-  test("allows platform and tooling packages, and src/http/** and src/drivers/** of a vendor", () => {
+  test("allows platform and tooling packages, src/http/** of a vendor, and src/drivers/** of one with drivers turned on", () => {
     for (const file of [
       "packages/browser/src/cart.page-script.ts",
       "packages/browser/src/deep/cart.page-script.mts",
       "tooling/tools/scripts/cart.page-script.cts",
       CART,
       "packages/shop/src/http/deep/cart.page-script.ts",
-      "packages/shop/src/drivers/cart.page-script.ts",
+      "packages/checkout/src/http/cart.page-script.ts",
+      "packages/checkout/src/drivers/cart.page-script.ts",
+      "packages/checkout/src/drivers/deep/cart.page-script.mts",
       "packages/sellers/src/http/cart.page-script.ts",
     ]) {
       expect(lint(file, NATIVE), file).toEqual([]);
     }
   });
 
-  test("rejects domain, shared, service, and ui packages, and the core and parsers of a vendor", () => {
+  test("rejects domain, shared, service, and ui packages, the core and parsers of a vendor, and src/drivers/** of one without drivers turned on", () => {
     for (const file of [
       "packages/orders/src/cart.page-script.ts",
       "packages/orders/src/http/cart.page-script.ts",
@@ -96,6 +111,12 @@ describe("page-script-isolation placement", () => {
       "packages/shop/src/parsers/http/cart.page-script.ts",
       "packages/shop/http/cart.page-script.ts",
       "packages/sellers/src/parsers/cart.page-script.ts",
+      "packages/shop/src/drivers/cart.page-script.ts",
+      "packages/sellers/src/drivers/cart.page-script.ts",
+      "packages/manual/src/drivers/cart.page-script.ts",
+      "packages/checkout/src/cart.page-script.ts",
+      "packages/checkout/src/driversx/cart.page-script.ts",
+      "packages/orders/src/drivers/cart.page-script.ts",
       "packages/shop/src/Cart.PAGE-SCRIPT.TS",
     ]) {
       expect(lint(file, NATIVE), file).toHaveLength(1);
@@ -248,4 +269,108 @@ test("isPageScriptFile takes .ts, .mts, and .cts in any case", () => {
       isPageScriptFile,
     ),
   ).toEqual(["a.page-script.ts", "a.page-script.mts", "a.page-script.cts", "src/A.Page-Script.TS"]);
+});
+
+const linted = lintTogether();
+
+const ISOLATION = "starship(page-script-isolation)";
+const SCOPING = "unicorn(consistent-function-scoping)";
+
+const HOISTABLE = lines(
+  "export const readTitles = (titles: ReadonlyArray<string>) => {",
+  "  const clean = (text: string) => text.trim();",
+  "  return titles.map((title) => clean(title));",
+  "};",
+);
+
+const DOM_ONLY = lines(
+  "export const readCart = (kind: number) => {",
+  ...Array.map(Array.range(1, 14), (index) => `  if (kind === ${index}) return ${index * 2};`),
+  '  return document.querySelectorAll("[data-line]").length;',
+  "};",
+);
+
+const NETWORK = lines(
+  "export const load = (url: string) => {",
+  "  const request = new XMLHttpRequest();",
+  '  request.open("GET", url);',
+  "  return fetch(url);",
+  "};",
+);
+
+test(
+  "the core layer places page scripts, frees them from the I/O walls and from function hoisting, and holds every other file",
+  linted(
+    {
+      config: starshipConfig({
+        workspaces: {
+          packages: {
+            "@acme/shop": { kind: "vendor" },
+            "@acme/checkout": { kind: "vendor", vendor: { drivers: true } },
+          },
+        },
+        packs: [{ pack: "core" }],
+      }),
+      files: {
+        "tsconfig.json": TSCONFIG,
+        "package.json": ROOT_MANIFEST("packages/*"),
+        "packages/shop/package.json": pkg("@acme/shop"),
+        "packages/checkout/package.json": pkg("@acme/checkout"),
+        "packages/shop/src/http/dom.page-script.ts": DOM_ONLY,
+        "packages/shop/src/http/network.page-script.mts": NETWORK,
+        "packages/shop/src/http/titles.page-script.cts": HOISTABLE,
+        "packages/shop/src/http/titles.page-script.mts": HOISTABLE,
+        "packages/shop/src/http/titles.page-script.ts": HOISTABLE,
+        "packages/shop/src/http/effectful.page-script.ts": 'export { Effect } from "effect";\n',
+        "packages/shop/src/drivers/network.page-script.ts": NETWORK,
+        "packages/checkout/src/drivers/network.page-script.ts": NETWORK,
+        "packages/shop/src/http/dom.ts": DOM_ONLY,
+        "packages/shop/src/network.ts": NETWORK,
+        "packages/shop/src/titles.ts": HOISTABLE,
+      },
+    },
+    (diags) => {
+      expect(hitsFrom(diags, ISOLATION)).toEqual({
+        "packages/shop/src/drivers/network.page-script.ts": 1,
+        "packages/shop/src/http/effectful.page-script.ts": 1,
+      });
+      expect(hitsFrom(diags, "starship(io-imports)")).toEqual({
+        "packages/shop/src/network.ts": 2,
+      });
+      expect(hitsFrom(diags, "starship(adapter-io)")).toEqual({
+        "packages/shop/src/http/dom.ts": 1,
+      });
+      expect(hitsFrom(diags, "starship(adapter-branches)")).toEqual({
+        "packages/shop/src/http/dom.ts": 2,
+      });
+      expect(hitsFrom(diags, SCOPING)).toEqual({ "packages/shop/src/titles.ts": 1 });
+    },
+  ),
+);
+
+test("evaluateAdapterLocks passes a page script in src/http/ alone, whatever it reaches or branches on", () => {
+  for (const source of [DOM_ONLY, NETWORK, HOISTABLE]) {
+    for (const extension of ["ts", "mts", "cts"]) {
+      expect(evaluateAdapterLocks(source, `src/http/cart.page-script.${extension}`, {})).toEqual({
+        adapter: "http",
+        passesB1: true,
+        passesB2: true,
+        passes: true,
+      });
+    }
+  }
+  expect(
+    Array.map(
+      [
+        "src/http/cart.ts",
+        "src/repo/cart.page-script.ts",
+        "src/cart.page-script.ts",
+        "src/drivers/cart.page-script.ts",
+      ],
+      (path) => evaluateAdapterLocks(DOM_ONLY, path, {}).passes,
+    ),
+  ).toEqual([false, false, false, false]);
+  expect(evaluateAdapterLocks("export const = ;", "src/http/cart.page-script.ts", {}).passes).toBe(
+    false,
+  );
 });

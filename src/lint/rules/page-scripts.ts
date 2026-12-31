@@ -4,12 +4,13 @@ import { formatOxlintMessage } from "../../core/index.ts";
 import { Array, Schema, String } from "effect";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { stringLiteralValue } from "./ast.ts";
-import { scanIo } from "./io-modules.ts";
+import { adapterOf, scanIo } from "./io-modules.ts";
 import { resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
+  isVendorDriverPath,
   owningWorkspace,
   packageRelative,
   repoRelative,
@@ -25,8 +26,6 @@ const optionsOf = cachedOptions(Schema.decodeUnknownOption(PageScriptOptions));
 
 const PAGE_SCRIPT_FILE_PATTERN = /\.page-script\.(?:ts|mts|cts)$/i;
 
-const VENDOR_BOUNDARY_PATH = /^src\/(?:http|drivers)\//;
-
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
 
 export function isPageScriptFile(path: string): boolean {
@@ -35,12 +34,12 @@ export function isPageScriptFile(path: string): boolean {
 
 const PLACEMENT_WAY: FixWay = {
   safety: "care",
-  text: "Move the page script to a platform or tooling package, or to src/http/** or src/drivers/** of the vendor package that drives the page.",
+  text: "Move the page script to a platform or tooling package, or to src/http/** of the vendor package that drives the page, or to its src/drivers/** when it declares vendor: { drivers: true }.",
 };
 
 export const PAGE_SCRIPT_RULE_META: RuleMeta = {
   id: "starship/page-script-isolation",
-  why: "Playwright serializes the functions of a *.page-script.{ts,mts,cts} file with toString() and runs them in a remote browser page, where no import of this repository exists. Those files may use fetch, timers, async, and other native APIs that Effect code may not. They stay in platform and tooling packages and in the src/http/** and src/drivers/** adapters of a vendor package, and load only other page scripts, so the suffix never hides ordinary code from those rules.",
+  why: "Playwright serializes the functions of a *.page-script.{ts,mts,cts} file with toString() and runs them in a remote browser page, where no import of this repository exists. Those files may use fetch, timers, async, and other native APIs that Effect code may not. They stay in platform and tooling packages, in src/http/** of a vendor package, and in src/drivers/** of one that declares vendor: { drivers: true }, and load only other page scripts, so the suffix never hides ordinary code from those rules.",
   ways: [
     {
       safety: "safe",
@@ -68,13 +67,13 @@ export const PAGE_SCRIPT_RULE_META: RuleMeta = {
   },
 };
 
-function mayHoldPageScripts({ kind }: Workspace, path: string): boolean {
-  switch (kind) {
+function mayHoldPageScripts(workspace: Workspace, path: string): boolean {
+  switch (workspace.kind) {
     case "platform":
     case "tooling":
       return true;
     case "vendor":
-      return VENDOR_BOUNDARY_PATH.test(path);
+      return adapterOf(path) === "http" || isVendorDriverPath(workspace, path);
     default:
       return false;
   }
@@ -92,7 +91,7 @@ export const pageScriptIsolation: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Allow *.page-script.{ts,mts,cts} files, whose functions run in a remote browser page, only in platform and tooling workspaces and in src/http/** and src/drivers/** of vendor workspaces, and reject every value import, re-export, import(), and require() in them except a relative load of another page script. Type-only imports pass.",
+        "Allow *.page-script.{ts,mts,cts} files, whose functions run in a remote browser page, only in platform and tooling workspaces, in src/http/** of vendor workspaces, and in src/drivers/** of vendor workspaces that declare vendor: { drivers: true }, and reject every value import, re-export, import(), and require() in them except a relative load of another page script. Type-only imports pass.",
     },
     schema: [
       {
@@ -131,7 +130,7 @@ export const pageScriptIsolation: RuleDefinition = {
           context.report({
             loc: FILE_START,
             message: formatOxlintMessage(
-              `${rel} is a page script in ${describeWorkspace(workspace)}; page scripts belong in platform or tooling workspaces, or in src/http/** or src/drivers/** of a vendor workspace.`,
+              `${rel} is a page script in ${describeWorkspace(workspace)}; page scripts belong in platform or tooling workspaces, in src/http/** of a vendor workspace, or in src/drivers/** of one that declares vendor: { drivers: true }.`,
               { ...PAGE_SCRIPT_RULE_META, ways: [PLACEMENT_WAY] },
             ),
           });

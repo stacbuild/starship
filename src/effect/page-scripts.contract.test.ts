@@ -32,6 +32,17 @@ const BANNED: Readonly<Record<string, ReadonlyArray<string>>> = {
     'export const digest = (data: Uint8Array<ArrayBuffer>) => crypto.subtle.digest("SHA-256", data);',
   ],
   "prefer-effect-stdlib": ['import { z } from "zod"; export const text = z.string();'],
+  "no-manual-tag-comparison": [
+    'export const isReady = (state: { _tag: string }) => state._tag === "Ready";',
+  ],
+  "no-manual-tagged-construction": [
+    'export const ready = { _tag: "Ready" } as const;',
+    'export const none = { _tag: "None" };',
+  ],
+  "prefer-effect-match": [
+    'export const run = (x: { _tag: string }) => { switch (x._tag) { case "Ready": return 1; } };',
+    'export const pick = (x: { _tag: string }) => { if (x._tag === "A") return 1; else if (x._tag === "B") return 2; };',
+  ],
 };
 
 const REALISTIC = Array.join(
@@ -62,7 +73,7 @@ const REALISTIC = Array.join(
 );
 
 describe("starship-effect rules on *.page-script.{ts,mts,cts} files", () => {
-  test("pass browser fetch, time, randomness, and crypto in platform and vendor page scripts only", () => {
+  test("pass browser fetch, time, randomness, crypto, and hand-written _tag values in platform and vendor page scripts only", () => {
     for (const [rule, sources] of Record.toEntries(BANNED)) {
       for (const file of PAGE_SCRIPTS) {
         expect(miscounted({ rule, count: 0, sources, file }), `${rule} ${file}`).toEqual([]);

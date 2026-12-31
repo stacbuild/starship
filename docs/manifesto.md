@@ -369,6 +369,15 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
       workspace except `tooling` exports a database module under its own name
       (`starship/no-db-reexport`), and Lock A counts a package that still does
       as part of the database set.
+    - **Vendor drivers** (`starship/driver-io`): a `vendor` that declares
+      `vendor: { drivers: true }` keeps Playwright and web-protocol code in
+      `src/drivers/**`, where HTTP passes, the database fails, and every file
+      reaches a browser or HTTP.
+    - **Page scripts** (`starship/page-script-isolation`): a
+      `*.page-script.{ts,mts,cts}` file runs in a remote browser page, so it
+      uses native browser APIs and imports only types and other page scripts.
+      It lives in a `platform` or `tooling` package, or in `src/http/**` or
+      turned-on `src/drivers/**` of a `vendor`.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
       `vendor` package, only the adapters, `src/index.ts`, and `src/live.ts`
       value-import `src/repo/**` or `src/http/**`, and no core or oracle file
@@ -414,7 +423,8 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
 `no-junk-drawer-files`, `consistent-type-definitions`, `file-size`, the I/O walls (`io-imports`,
-`no-db-reexport`, `adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
+`no-db-reexport`, `adapter-imports`, `adapter-io`, `adapter-branches`, `driver-io`),
+`page-script-isolation`, `oracle-purity`, `thin-shell`,
 `max-lines-per-function`, `no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
@@ -483,7 +493,7 @@ places each kind by workspace kind:
 | Workspace | `*.oracle.test.*` | `*.contract.test.*` | `*.e2e.test.*` |
 | :--- | :--- | :--- | :--- |
 | `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and in a `vendor` under `src/parsers/**` or `src/drivers/**` when it turns them on | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
@@ -551,6 +561,10 @@ that cannot rename every file in one PR stages the rest with a sunset
      under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2
      (Pillar 3), computed on every run with the same predicate lint uses, so
      a stowaway or an over-cap adapter is owned even when lint is skipped.
+     A `*.page-script.*` file under `src/http/**` passes both locks. A `vendor`
+     also leaves out `src/parsers/**` with `vendor: { parsers: true }` and
+     `src/drivers/**` with `vendor: { drivers: true }`, which contract tests
+     check instead.
      `platform` and `tooling` packages opt in through
      `Starship.oracle({ strict })` rules or `--strict-ownership`, and a rule's
      `exclude` paths hold only thin I/O adapters; a rule that selects any
@@ -579,6 +593,12 @@ that cannot rename every file in one PR stages the rest with a sunset
      an oracle in disguise: its rules belong in laws. `platform` and
      `tooling` are exempt, since their boundary is an SDK, a host runtime,
      or the toolchain itself.
+   - Two directories of a `vendor` follow their own rule. Under
+     `src/parsers/**` with `vendor: { parsers: true }`, a contract test runs a
+     parser on saved fixtures and reaches no database or HTTP, and
+     `starship/require-parser-tests` fails a parser no such test imports.
+     Under `src/drivers/**` with `vendor: { drivers: true }`, a value import
+     of Playwright, Patchright, or Puppeteer is a boundary too.
 3. **Real-runtime E2E (`*.e2e.test.*` in a `tooling` workspace that
    `Starship.e2e({ workspaces })` lists, e.g. `tooling/e2e`):**
    - Runs a real browser or device (`e2e`, `agent-device`) against a

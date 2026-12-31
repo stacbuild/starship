@@ -293,11 +293,14 @@ const noManualTagComparison: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Disallow manual `_tag` equality comparisons; use Effect.catchTag, Effect.catchTags, Match, Schema.is, or Predicate.isTagged.",
+        "Disallow manual `_tag` equality comparisons; use Effect.catchTag, Effect.catchTags, Match, Schema.is, or Predicate.isTagged. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       BinaryExpression(node) {
         if (
@@ -327,11 +330,14 @@ const noManualTaggedConstruction: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow manually constructing Effect tagged values with `{ _tag: ... }`; use Schema.TaggedError, Data.TaggedClass, Option, or Result constructors.",
+        "Disallow manually constructing Effect tagged values with `{ _tag: ... }`; use Schema.TaggedError, Data.TaggedClass, Option, or Result constructors. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       ObjectExpression(node) {
         const properties = node.properties ?? [];
@@ -383,11 +389,14 @@ const preferEffectMatch: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Prefer Effect Match (Match.valueTags / Match.typeTags) or Effect.catchTags over switching on `_tag`.",
+        "Prefer Effect Match (Match.valueTags / Match.typeTags) or Effect.catchTags over switching on `_tag`. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       SwitchStatement(node) {
         if (isTagMemberAccess(node.discriminant)) {

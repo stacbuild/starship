@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Order, Record, Result, Schema } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { compilePolicy } from "../core/index.ts";
 import { discoverWorkspaces, loadStarshipConfig } from "../dag/index.ts";
@@ -51,6 +51,8 @@ const LEDGER = `- id: legacy-oracles
     - { path: packages/*/src/legacy.ts }
     - { path: packages/orders/refunds/src/old/** }
 `;
+
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 const PURE = "export const double = (value: number): number => value * 2;\n";
 const DB_ADAPTER =
@@ -298,6 +300,54 @@ describe("strict ownership of src/drivers/**", () => {
         [`packages/stripe/${file}`]: PURE,
       });
       const run = await oracle(root, "@example/stripe");
+      expect(run.exitCode, file).not.toBe(0);
+      expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
+    }
+  });
+});
+
+const PAGE_SCRIPT = lines(
+  "export const readCart = (kind: number) => {",
+  ...Array.map(Array.range(1, 14), (index) => `  if (kind === ${index}) return ${index * 2};`),
+  '  return document.querySelectorAll("[data-line]").length;',
+  "};",
+);
+
+const inStripe = (files: ReadonlyArray<string>): Readonly<Record<string, string>> =>
+  Record.fromEntries(
+    Array.map(files, (file): [string, string] => [`packages/stripe/${file}`, PAGE_SCRIPT]),
+  );
+
+describe("strict ownership of *.page-script.{ts,mts,cts} files", () => {
+  const HTTP_PAGE_SCRIPTS = Array.map(
+    ["cts", "mts", "ts"],
+    (extension) => `src/http/cart.page-script.${extension}`,
+  );
+  const DRIVER_PAGE_SCRIPTS = Array.map(
+    ["cts", "mts", "ts"],
+    (extension) => `src/drivers/cart.page-script.${extension}`,
+  );
+  test("a vendor leaves them out of src/http/**, and of src/drivers/** with drivers turned on", async () => {
+    const root = repo({
+      ...inStripe([...HTTP_PAGE_SCRIPTS, ...DRIVER_PAGE_SCRIPTS]),
+      "starship.config.ts": stripeWith({ drivers: true }),
+    });
+    const strict = strictEntriesOf(root, new Set(["@example/stripe"]))["@example/stripe"];
+    expect(Array.sort(strict?.exclude ?? [], Order.String)).toEqual(
+      Array.sort(
+        ["src/drivers/**", ...HTTP_PAGE_SCRIPTS, "src/http/client.ts", "src/legacy.ts"],
+        Order.String,
+      ),
+    );
+    expect(await oracle(root, "@example/stripe")).toMatchObject({
+      exitCode: 0,
+      packages: [{ strictOwnership: true, problems: [] }],
+    });
+  });
+
+  test("a page script in the core, or in src/drivers/** with drivers off, still needs an oracle", async () => {
+    for (const file of ["src/cart.page-script.ts", ...DRIVER_PAGE_SCRIPTS]) {
+      const run = await oracle(repo(inStripe([file])), "@example/stripe");
       expect(run.exitCode, file).not.toBe(0);
       expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
     }

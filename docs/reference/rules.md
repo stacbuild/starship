@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 133 rules, grouped below by the export that reports them.
+Starship ships 134 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 4 |
-| `@stacbuild/starship/lint` | 35 |
+| `@stacbuild/starship/lint` | 36 |
 | `@stacbuild/starship/effect` | 21 |
 | `@stacbuild/starship/oracle` | 15 |
 | `@stacbuild/starship/cli` | 16 |
@@ -1142,6 +1142,25 @@ finding: packages/sellers/src/drivers/price.ts only formats a price
 fixed:   packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page
 ```
 
+### `starship/page-script-isolation`
+
+Playwright serializes the functions of a \*.page-script.{ts,mts,cts} file with toString() and runs them in a remote browser page, where no import of this repository exists. Those files may use fetch, timers, async, and other native APIs that Effect code may not. They stay in platform and tooling packages, in src/http/\*\* of a vendor package, and in src/drivers/\*\* of one that declares vendor: { drivers: true }, and load only other page scripts, so the suffix never hides ordinary code from those rules.
+
+Fixes:
+
+- `[safe]` Write `import type` for a type that the page script needs.
+- `[care]` Pass the value in as a serializable argument of page.evaluate or addInitScript.
+- `[care]` Move the code that needs the import into the adapter that runs the page script, and give the page script only the code that runs in the browser.
+- `[care]` Move the page script to a platform or tooling package, or to src/http/\*\* of the vendor package that drives the page, or to its src/drivers/\*\* when it declares vendor: { drivers: true }.
+- `[care]` Drop the .page-script suffix when the code runs in this repository's own process.
+
+Example:
+
+```text
+finding: packages/shop/src/http/cart.page-script.ts: import { Effect } from "effect"; export const readCart = () => Effect.promise(() => fetch("/cart.js"))
+fixed:   packages/shop/src/http/cart.page-script.ts: export const readCart = async () => (await fetch("/cart.js")).text()
+```
+
 ### `starship/adapter-branches`
 
 An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.
@@ -1209,13 +1228,13 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/\*\* of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
 - `[safe]` In a domain, vendor, or shared workspace, rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
 - `[care]` In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.
-- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it, such as a database from @stacbuild/starship/testing/postgres.
+- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it, such as a database from @stacbuild/starship/testing/postgres, or a browser from Playwright for a driver under src/drivers/\*\*.
 - `[person]` Ask the owner to list the harness module in Starship.oracle contractBoundaries.
 
 Example:

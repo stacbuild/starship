@@ -67,7 +67,7 @@ type WorkspaceDecl = {
     | { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> }
     | { readonly library: true };
   readonly platform?: { readonly serviceOnly?: boolean };
-  readonly vendor?: { readonly parsers?: boolean };
+  readonly vendor?: { readonly parsers?: boolean; readonly drivers?: boolean };
   readonly wire?: boolean;
   readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
@@ -92,7 +92,7 @@ type ZoneRule = {
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
 | `platform` | On kind `platform`, `{ serviceOnly: true }` keeps the package out of `domain`, `vendor`, `shared`, and other `platform` packages (see [Service-only platform packages](#service-only-platform-packages)). Without it, or with `serviceOnly: false`, every kind above `platform` may depend on the package. |
-| `vendor` | On kind `vendor`, `{ parsers: true }` has fixture contract tests check `src/parsers/**` instead of oracles (see [Vendor parsers](#vendor-parsers)). Without it, or with `parsers: false`, strict ownership covers `src/parsers/**` like the rest of the package. |
+| `vendor` | On kind `vendor`, `{ parsers: true }` has fixture contract tests check `src/parsers/**` instead of oracles (see [Vendor parsers](#vendor-parsers)). `{ drivers: true }` does the same for browser and web-protocol drivers under `src/drivers/**` (see [Vendor drivers](#vendor-drivers)). A package may set both. Without a field, or with `false`, strict ownership covers that directory like the rest of the package. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports, `tsconfig.json` `paths` aliases, and `#` subpath imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
@@ -183,6 +183,69 @@ Declare `vendor: { parsers: true }` and keep those parsers under `src/parsers/`:
 | `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures` | Hold parsers to the rules of a `domain` core, with `Starship.effect()`. Third-party packages, such as `cheerio`, and ports from `platform` and `shared` packages pass. |
 
 `vendor` on any other kind fails to load.
+
+## Vendor drivers
+
+A `vendor` package that steers a checkout, a seat map, or another live site holds imperative
+Playwright and web-protocol code. No oracle can own it, and it does more than one `src/http/` adapter
+may. Declare `vendor: { drivers: true }` and keep that code under `src/drivers/`:
+
+```ts
+"@acme/sellers": {
+  kind: "vendor",
+  vendor: { parsers: true, drivers: true },
+},
+```
+
+| Rule | Under `src/drivers/**` |
+| :--- | :--- |
+| [Strict ownership](#strict-ownership) | Asks for no oracle there. The rest of the package still needs one. |
+| `starship/oracle-purity` | Fails an oracle whose `owns` names a driver. |
+| `starship/driver-io` | Fails a production file that reaches no driver I/O, itself or through files under `src/drivers/**` and `src/http/**` that it value-imports. Driver I/O is the HTTP set of [ioWalls](#iowalls), `fetch`, `XMLHttpRequest`, `WebSocket`, another `vendor` workspace, a [page script](#page-scripts), or `playwright`, `patchright`, `puppeteer`, or their `-core` packages, whose type-only imports count too. A file that declares only types passes. |
+| `starship/io-imports` | Lets drivers speak HTTP and still fails the database. |
+| `starship/adapter-imports` | Keeps drivers out of the core, `src/parsers/**`, and oracles, as it does `src/http/**`. A driver and `src/http/**` may import each other; a driver and `src/repo/**` may not. |
+| `starship/adapter-io`, `starship/adapter-branches` | Do not apply: a driver has no branch cap. |
+| `oracle/require-oracle-tests` | Allows contract tests there, besides `src/repo/**` and `src/http/**`. |
+| `starship/contract-boundary` | Counts a value import of one of those browser packages as a boundary, and fails a test that reaches the database unless the package declares `db`. |
+
+Keep a pure parser in `src/parsers/**` and a rule in the package's core, and import both from the
+driver. Neither can hide in `src/drivers/**`, because `starship/driver-io` fails a file with no I/O.
+
+## Page scripts
+
+Playwright serializes a function with `toString()` and runs it in a remote browser page. That
+function cannot use `effect` or any other import of the repository, and it needs `fetch`, timers, and
+`document`. Put it in a file named `<name>.page-script.ts`, `.mts`, or `.cts`:
+
+```ts
+// packages/sellers/src/drivers/cart.page-script.ts
+export const readCart = async () => (await fetch("/cart.js")).text();
+
+// packages/sellers/src/drivers/cart.ts
+import type { Page } from "playwright";
+import { readCart } from "./cart.page-script.ts";
+
+export const cartOf = (page: Page) => Effect.tryPromise(() => page.evaluate(readCart));
+```
+
+`starship/page-script-isolation` runs in every config and holds these files to two limits:
+
+- **Place:** a `platform` or `tooling` package, `src/http/**` of a `vendor`, or `src/drivers/**` of a
+  `vendor` that declares `vendor: { drivers: true }`. Any other place fails.
+- **Imports:** `import type`, and relative imports of other page scripts. Every other value import,
+  re-export, `import()`, and `require()` fails. Pass values in as arguments of `page.evaluate`.
+
+In exchange, a page script is free of the rules that native browser code breaks:
+
+| Check | In a page script |
+| :--- | :--- |
+| `starship-effect/no-raw-fetch`, `no-raw-crypto`, `no-ambient-time-or-random`, `prefer-effect-stdlib`, `no-manual-tag-comparison`, `no-manual-tagged-construction`, `prefer-effect-match` | Pass. |
+| `starship/io-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/driver-io` | Pass. |
+| [Strict ownership](#strict-ownership) | Leaves out page scripts under `src/http/**`, and under `src/drivers/**` with `drivers: true`. |
+| `unicorn/consistent-function-scoping` | Off, because a helper moved out of the function is missing after `toString()`. |
+| Fifteen Effect diagnostics, such as `globalFetch` and `asyncFunction` | Off in the presets (see [Effect overrides in tests and page scripts](#effect-overrides-in-tests-and-page-scripts)). |
+
+A `.page-script.tsx` or `.page-script.js` file is not a page script.
 
 ## Service-only platform packages
 
@@ -378,7 +441,7 @@ declared workspace, nested ones included, minus `exclude` and `node_modules/`:
 | `starship/tsconfig-missing` | A declared workspace holds a `.ts`, `.tsx`, `.mts`, or `.cts` file and no `tsconfig.json`. |
 | `starship/tsconfig-unresolved` | A tsconfig or a file its `extends` chain names cannot be read, parsed, or resolved, or the chain cycles. |
 | `starship/tsconfig-floor` | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `noImplicitOverride`, or `noFallthroughCasesInSwitch` does not resolve to `true` and `relax` does not list it, or a strict sub-flag such as `strictNullChecks` resolves to `false`. |
-| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: the resolved `@effect/language-service` plugin is missing, disables diagnostics or suggestions, ignores exit codes, omits or weakens any required rule below `error` (139 rules for `ui` and `tooling`; 149 rules for all other kinds), or weakens them in `overrides`. See [Effect overrides in tests](#effect-overrides-in-tests). |
+| `starship/tsconfig-effect-plugin` | With `Starship.effect()`: the resolved `@effect/language-service` plugin is missing, disables diagnostics or suggestions, ignores exit codes, omits or weakens any required rule below `error` (139 rules for `ui` and `tooling`; 149 rules for all other kinds), or weakens them in `overrides`. See [Effect overrides in tests and page scripts](#effect-overrides-in-tests-and-page-scripts). |
 
 `extends` may be a string or an array; package specifiers resolve through `exports`.
 `compilerOptions` merge child over parent, and each finding names the file in the chain that set
@@ -424,11 +487,20 @@ file writes. A later entry that only inherits the plugin replaces the earlier en
 drop a legacy plugin. `@stacbuild/starship/effect/tsconfig.hybrid.json` sets it, so a legacy entry's
 `overrides` stay active; remove them from the legacy file.
 
-#### Effect overrides in tests
+#### Effect overrides in tests and page scripts
 
 An `overrides` entry may set `strictEffectProvide` and `asyncFunction` below `error` when `include` is
 a non-empty array and every glob in it ends in `.test` or `.testkit` plus `.ts`, `.tsx`, `.mts`, or
-`.cts`. The Effect presets ship such an entry for `.ts` and `.tsx` files. Every other weakening fails
+`.cts`. The Effect presets ship such an entry for `.ts` and `.tsx` files.
+
+An entry whose every glob ends in `.page-script` plus `.ts`, `.mts`, or `.cts` may set these fifteen
+rules below `error`: `preferEffectString`, `preferEffectArray`, `preferEffectRecord`,
+`forLoopPushToForEach`, `globalFetch`, `globalTimers`, `globalDate`, `globalRandom`, `globalConsole`,
+`globalJson`, `cryptoRandomUUID`, `newPromise`, `asyncFunction`, `abortControllerInEffect`, and
+`strictEffectProvide`. The presets ship that entry too. One entry that mixes test and page-script globs
+may lower nothing.
+
+Every other weakening fails
 `starship/tsconfig-effect-plugin`: another required rule, a plugin flag, a wider glob such as
 `**/*.ts`, or a missing or empty `include`, which `effect-tsgo` applies to every file.
 
@@ -711,7 +783,7 @@ checks each kind's place:
 | Workspace | `*.oracle.test.*` | `*.contract.test.*` | `*.e2e.test.*` |
 | :--- | :--- | :--- | :--- |
 | `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and in a `vendor` under `src/parsers/**` with `parsers: true` and `src/drivers/**` with `drivers: true` | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
@@ -748,7 +820,8 @@ value-imports, at any depth through testkits, production modules, and workspace 
 
 The finding names the path of imports that leads there. An oracle file and its testkits also import
 no ORM (`drizzle-orm`, `kysely`); a production module they reach may, for example to declare tables.
-In a `domain` or `vendor` package, an `owns` entry never names `src/repo/**` or `src/http/**`.
+In a `domain` or `vendor` package, an `owns` entry never names `src/repo/**` or `src/http/**`, nor
+`src/parsers/**` or `src/drivers/**` of a `vendor` that turns them on.
 
 `starship oracle` refuses the same calls while an oracle runs
 ([The Bun engine](cli.md#the-bun-engine)), so a computed import does not get past the rule.
@@ -768,7 +841,7 @@ strict follows from their kind:
 | Kind | Strict | Left out of ownership |
 | :--- | :--- | :--- |
 | `shared` | always | nothing |
-| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 ([ioWalls](#iowalls)) |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 ([ioWalls](#iowalls)), each [page script](#page-scripts) under `src/http/**`, and `src/parsers/**` or `src/drivers/**` of a `vendor` that turns them on |
 | `platform`, `tooling` | when a `strict` rule selects it, which a package with oracle files needs | the selecting rules' `exclude` paths |
 | `service`, `ui` | never by config | these kinds hold no oracle tests |
 
@@ -810,6 +883,9 @@ them.
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
 
 `import type` and `export type` carry no I/O and always pass; a re-export counts as an import.
+`starship/io-imports`, `starship/adapter-io`, and `starship/adapter-branches` skip
+[page scripts](#page-scripts). `src/drivers/**` of a `vendor` with `drivers: true` follows
+[its own table](#vendor-drivers).
 
 The core declares each port, the adapter implements it, `src/live.ts` composes the live Layers, and
 `src/index.ts` exports the port and the composed Layer:
@@ -1327,7 +1403,7 @@ type ToOxlintOptions = {
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. It returns one override per set of waived rules, with every path that waives that set in `files`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
-| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/require-parser-tests`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
+| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/driver-io`, `starship/page-script-isolation`, `starship/contract-boundary`, `starship/require-parser-tests`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to [the defaults](#oxlint). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 

@@ -63,6 +63,7 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/adapter-io",
   "starship/adapter-branches",
   "starship/driver-io",
+  "starship/page-script-isolation",
   "starship/contract-boundary",
   "starship/require-parser-tests",
   "starship/no-test-imports",
@@ -479,7 +480,10 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     },
     thinShellRules(thinShell, scope, io, options.discovered, options.guards),
     ioWallsRules(options, io),
-    { "starship/runtime-targets": ["error", scope] },
+    {
+      "starship/runtime-targets": ["error", scope],
+      "starship/page-script-isolation": ["error", scope],
+    },
     testKindRules(options, io),
     effect === undefined ? none : effectRules(effect, scope, options.discovered),
     oracle === undefined

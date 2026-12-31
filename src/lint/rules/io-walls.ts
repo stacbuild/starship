@@ -12,6 +12,7 @@ import { globalReferences } from "./global-references.ts";
 import type { IoClass, IoScan, IoSets, ModuleUse } from "./io-modules.ts";
 import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
+import { isPageScriptFile } from "./page-scripts.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import { BROWSER_STATE } from "./runtime-apis.ts";
 import {
@@ -101,10 +102,12 @@ type Walled = {
   readonly fileRelative: string;
 };
 
+const isWalledFile = (file: string): boolean => isProductionFile(file) && !isPageScriptFile(file);
+
 function walledFile(
   context: RuleContext,
   kinds: ReadonlySet<StarshipKind>,
-  holds: (file: string) => boolean = isProductionFile,
+  holds: (file: string) => boolean = isWalledFile,
 ): Walled | undefined {
   const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
   const file = resolve(context.filename);
@@ -173,8 +176,9 @@ export const evaluateAdapterLocks: {
     if (parsed.errors.length > 0 || !isAstNode(program)) {
       return { adapter, passesB1: false, passesB2: false, passes: false };
     }
-    const passesB1 = hasAdapterIo(scanIo(program), options, adapter);
-    const passesB2 = withinCaps(program, options);
+    const isPageScript = adapter === "http" && isPageScriptFile(filePath);
+    const passesB1 = isPageScript || hasAdapterIo(scanIo(program), options, adapter);
+    const passesB2 = isPageScript || withinCaps(program, options);
     return { adapter, passesB1, passesB2, passes: passesB1 && passesB2 };
   },
 );
@@ -217,7 +221,7 @@ export const ioImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, HTTP passes and the database still fails. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file system, network, process, Bun, Cloudflare, React Native, and Expo modules fail too. Type-only imports and typeof checks pass.",
+        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, HTTP passes and the database still fails. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file system, network, process, Bun, Cloudflare, React Native, and Expo modules fail too. Type-only imports and typeof checks pass, and so do *.page-script.{ts,mts,cts} files, which page-script-isolation places.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -419,7 +423,7 @@ export const adapterIo: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require every production file under src/repo/** of a domain or vendor workspace to value-import the database set, and every one under src/http/** to value-import the HTTP set or another vendor workspace, or use fetch, XMLHttpRequest, or WebSocket, so pure code cannot hide from strict oracle ownership in an adapter directory.",
+        "Require every production file under src/repo/** of a domain or vendor workspace to value-import the database set, and every one under src/http/** to value-import the HTTP set or another vendor workspace, or use fetch, XMLHttpRequest, or WebSocket, so pure code cannot hide from strict oracle ownership in an adapter directory. A *.page-script.{ts,mts,cts} file passes, since it runs in a remote browser page.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -445,7 +449,7 @@ export const adapterBranches: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Cap the branch points of production files under src/repo/** and src/http/** of domain and vendor workspaces, per function (maxBranches, default 6) and per file (maxFileBranches, default 12), counting as thin-shell does.",
+        "Cap the branch points of production files under src/repo/** and src/http/** of domain and vendor workspaces, per function (maxBranches, default 6) and per file (maxFileBranches, default 12), counting as thin-shell does. A *.page-script.{ts,mts,cts} file has no cap.",
     },
     schema: IO_WALLS_SCHEMA,
   },

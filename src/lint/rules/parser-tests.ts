@@ -38,7 +38,7 @@ const TYPE_STATEMENTS: ReadonlySet<string> = new Set([
   "TSTypeAliasDeclaration",
 ]);
 
-function isTypeStatement(node: AstNode): boolean {
+export function isTypeStatement(node: AstNode): boolean {
   switch (node.type) {
     case "ImportDeclaration":
       return node.importKind === "type" || (node.specifiers ?? []).length > 0;

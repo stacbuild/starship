@@ -29,7 +29,7 @@ const PARSER_COVERAGE_WAYS: RuleMeta["ways"] = [
 export const CONTRACT_LINT_RULE_META = {
   "starship/contract-boundary": {
     id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. A vendor package that declares vendor: { parsers: true } is different under src/parsers/**: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
+    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/** of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/**: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
     ways: [
       {
         safety: "safe",
@@ -41,7 +41,7 @@ export const CONTRACT_LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it, such as a database from @stacbuild/starship/testing/postgres.",
+        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it, such as a database from @stacbuild/starship/testing/postgres, or a browser from Playwright for a driver under src/drivers/**.",
       },
       {
         safety: "person",

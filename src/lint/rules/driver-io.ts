@@ -3,12 +3,14 @@ import { Array, Schema } from "effect";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
-import type { AstNode, RuleDefinition } from "./ast.ts";
+import type { RuleDefinition } from "./ast.ts";
 import { programBody } from "./exported-functions.ts";
 import type { IoScan } from "./io-modules.ts";
 import { adapterOf, isBrowserDriverModule, scanIo } from "./io-modules.ts";
 import { hasAdapterIo } from "./io-walls.ts";
 import { scanOf } from "./known-scans.ts";
+import { isPageScriptFile } from "./page-scripts.ts";
+import { isTypeStatement } from "./parser-tests.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
@@ -37,33 +39,6 @@ type Workspace = DriverIoOptions["workspaces"][number];
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(DriverIoOptions));
 
 const FILE_START = { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } };
-
-const PAGE_SCRIPT = /\.page-script\.(?:ts|mts|cts)$/i;
-
-const TYPE_DECLARATIONS: ReadonlySet<string> = new Set([
-  "TSInterfaceDeclaration",
-  "TSTypeAliasDeclaration",
-]);
-
-function isTypeStatement(node: AstNode): boolean {
-  switch (node.type) {
-    case "ImportDeclaration":
-      return node.importKind === "type" || (node.specifiers ?? []).length > 0;
-    case "ExportAllDeclaration":
-      return node.exportKind === "type";
-    case "ExportNamedDeclaration": {
-      const { declaration } = node;
-      return (
-        node.exportKind === "type" ||
-        (declaration !== undefined && declaration !== null
-          ? TYPE_DECLARATIONS.has(declaration.type)
-          : Array.every(node.specifiers ?? [], (specifier) => specifier?.exportKind === "type"))
-      );
-    }
-    default:
-      return TYPE_DECLARATIONS.has(node.type);
-  }
-}
 
 function driverTargets(
   options: DriverIoOptions,
@@ -103,8 +78,8 @@ function reachesDriverIo(
     const reached =
       hasAdapterIo(found, sets, "http") ||
       Array.some(found.modules, ({ specifier }) => isBrowserDriverModule(specifier)) ||
-      Array.some(values, ({ specifier }) => PAGE_SCRIPT.test(specifier)) ||
-      Array.some(targets, (target) => PAGE_SCRIPT.test(target));
+      Array.some(values, ({ specifier }) => isPageScriptFile(specifier)) ||
+      Array.some(targets, isPageScriptFile);
     if (reached) {
       return true;
     }
@@ -140,7 +115,7 @@ export const driverIo: RuleDefinition = {
     const options = isLintedFile(context.filename) ? optionsOf(context.options) : undefined;
     const file = resolve(context.filename);
     const rel =
-      options === undefined || !isProductionFile(file) || PAGE_SCRIPT.test(file)
+      options === undefined || !isProductionFile(file) || isPageScriptFile(file)
         ? undefined
         : repoRelative(options.root, file);
     const workspace =

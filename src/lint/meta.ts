@@ -2,6 +2,7 @@ import type { FixWay, RuleMeta } from "../core/index.ts";
 import { CONTRACT_LINT_RULE_META } from "./contract-meta.ts";
 import { DATABASE_LINT_RULE_META } from "./database-meta.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
+import { PAGE_SCRIPT_RULE_META } from "./rules/page-scripts.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
 import { VITEST_LINT_RULE_META } from "./vitest-meta.ts";
 
@@ -366,6 +367,7 @@ export const LINT_RULE_META = {
         "packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page",
     },
   },
+  "starship/page-script-isolation": PAGE_SCRIPT_RULE_META,
   "starship/adapter-branches": {
     id: "starship/adapter-branches",
     why: "An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.",

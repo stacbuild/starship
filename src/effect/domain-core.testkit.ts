@@ -77,11 +77,11 @@ function isNode(value: unknown): value is AstNode {
 
 function walk(node: AstNode, visit: (node: AstNode) => void): void {
   visit(node);
-  const fields: Readonly<Record<string, unknown>> = node;
+  const { parent: _, ...fields }: Readonly<Record<string, unknown>> = node;
   for (const value of Record.values(fields)) {
     const items: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
     for (const child of Array.filter(items, isNode)) {
-      walk(child, visit);
+      walk(Object.assign(child, { parent: node }), visit);
     }
   }
 }

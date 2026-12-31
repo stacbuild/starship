@@ -15,7 +15,7 @@ by directory glob. No `package.json` carries it.
 | `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
 | `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. `ui: { library: true }` marks components and hooks that several apps share. |
 | `domain` | Transport-neutral services, oracle files, a `GLOSSARY.md`, and an optional `db` slice. |
-| `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. `vendor: { parsers: true }` has contract tests check `src/parsers/**` instead of oracles. |
+| `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. `vendor: { parsers: true }` has contract tests check `src/parsers/**` instead of oracles, and `vendor: { drivers: true }` does the same for browser and web-protocol drivers in `src/drivers/**`. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. `platform: { serviceOnly: true }` marks an error reporter or a worker runtime that only services use. |
 | `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
@@ -190,6 +190,18 @@ Put each piece where the walls expect it:
   declares `vendor: { parsers: true }`: `src/parsers/<source>/`, checked by a
   contract test on saved fixtures. A rule that every parser shares stays outside
   `src/parsers/`, where an oracle owns it.
+- Playwright or web-protocol code that steers a live site, in a `vendor` that
+  declares `vendor: { drivers: true }`: `src/drivers/<source>/`, with no branch
+  cap. Each file reaches a browser or HTTP, itself or through other drivers and
+  `src/http/**` (`starship/driver-io`), and none imports `src/repo/**`. Keep
+  parsers and rules outside it, and import them from the driver.
+- A function that `page.evaluate` or `addInitScript` runs in the browser page:
+  `<name>.page-script.ts` (`.mts` and `.cts` too) in a `platform` or `tooling`
+  package, in `src/http/**` of a `vendor`, or in `src/drivers/**` with
+  `vendor: { drivers: true }`. It may use `fetch`, timers, `async`, and
+  `document`, and it imports only types and other page scripts
+  (`starship/page-script-isolation`). Keep its helpers inside the function,
+  since `toString()` carries nothing else, and pass values in as arguments.
 - An Effect service that calls ports and decides with pure functions: a
   module outside the adapters too. It requires the ports of the repo and HTTP
   services and imports no I/O package, and an oracle owns it: only adapter files that pass
@@ -222,10 +234,11 @@ changing `Starship.ioWalls({ adapters: { maxBranches, maxFileBranches } })`.
 
 The walls set strict oracle ownership. `shared`, `domain`, and `vendor`
 packages are always strict: `starship oracle` fails on code no oracle owns,
-and it leaves out exactly the adapter files that pass B1 and B2, plus
-`src/parsers/**` of a `vendor` that declares `vendor: { parsers: true }`. Every
-parser there needs a `*.contract.test.ts` under `src/parsers/**` that imports it
-(`starship/require-parser-tests`). A pure file
+and it leaves out exactly the adapter files that pass B1 and B2, page scripts
+under `src/http/**`, `src/parsers/**` of a `vendor` that declares
+`vendor: { parsers: true }`, and `src/drivers/**` of one that declares
+`vendor: { drivers: true }`. Every parser needs a `*.contract.test.ts` under
+`src/parsers/**` that imports it (`starship/require-parser-tests`). A pure file
 parked in `src/http/` or an adapter that grew decisions becomes owned on the
 next run. `platform` and `tooling` packages opt in through
 `Starship.oracle({ strict })` rules, whose `exclude` paths hold only thin
@@ -428,7 +441,7 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | File | Holds | Allowed in |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | every workspace except a `service`, a `ui`, or an E2E workspace |
-| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; never in `shared` |
+| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `src/drivers/**` of one with `vendor: { drivers: true }`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; never in `shared` |
 | `<name>.e2e.test.ts` | a running stack, driven from outside with `e2e` (`@e2e-dev/web`) | only an E2E workspace `Starship.e2e` lists (set `tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`) |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
@@ -446,7 +459,8 @@ or through one testkit it imports (`starship/contract-boundary`); one that
 reaches none states laws in an oracle file instead, in a package that may hold
 one. Under `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`, a
 contract test imports a parser, runs it on saved fixtures, and reaches no
-database or HTTP. `platform` and `tooling`
+database or HTTP. Under `src/drivers/**` with `vendor: { drivers: true }`, a
+value import of Playwright, Patchright, or Puppeteer is a boundary too. `platform` and `tooling`
 contract tests are exempt, since their boundary is an SDK, a host runtime, or
 the toolchain; the test-kind bans (`starship/no-module-mock`,
 `starship/no-dom-render-tests`, `starship/no-real-timers-in-tests`) and
@@ -486,7 +500,7 @@ id lists every rule, and `starship explain kinds` prints the kind matrix.
   and `ui`; `Starship.externalImports([], { allowFrameworks })` lists exceptions)
 - `starship/runtime-targets` (APIs a declared runtime lacks)
 - `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`,
-  `starship/adapter-branches`
+  `starship/adapter-branches`, `starship/driver-io`, `starship/page-script-isolation`
 - `oracle/require-oracle-tests`, `oracle/law-feature`, `starship/features-from`,
   `starship/no-test-imports`, `starship/contract-boundary`,
   `starship/require-parser-tests`, `starship/oracle-purity`
