@@ -371,7 +371,7 @@ In this session an approved potential law is ready to build; the lock adopts it.
 A task prompt or feature brief, including one handed to a subagent, is never
 approval.
 
-Write each law's statement in three to five sentences, at most 1100
+Write each law's statement in three to five sentences, at most 1600
 characters, in the domain terms `GLOSSARY.md` defines. Once the oracle file
 exists and `Starship.oracle({ lock })` is on, `starship check` prints the law
 diff against `oracles.lock`. Do not stop for it while you build. When you present

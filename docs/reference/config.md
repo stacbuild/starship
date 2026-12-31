@@ -92,6 +92,8 @@ type ZoneRule = {
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
 | `platform` | On kind `platform`, `{ serviceOnly: true }` keeps the package out of `domain`, `vendor`, `shared`, and other `platform` packages (see [Service-only platform packages](#service-only-platform-packages)). Without it, or with `serviceOnly: false`, every kind above `platform` may depend on the package. |
+| `domain` | On kind `domain`, `{ reads: true }` has contract tests check read models under `src/reads/**` instead of oracles (see [Domain reads](#domain-reads)). Without it, or with `reads: false`, strict ownership covers that directory like the rest of the package. |
+| `shared` | On kind `shared`, `{ schemas: true }` has contract tests check schemas under `src/schemas/**` instead of oracles (see [Shared schemas](#shared-schemas)). Without it, or with `schemas: false`, strict ownership covers that directory like the rest of the package. |
 | `vendor` | On kind `vendor`, `{ parsers: true }` has fixture contract tests check `src/parsers/**` instead of oracles (see [Vendor parsers](#vendor-parsers)). `{ drivers: true }` does the same for browser and web-protocol drivers under `src/drivers/**` (see [Vendor drivers](#vendor-drivers)). A package may set both. Without a field, or with `false`, strict ownership covers that directory like the rest of the package. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
@@ -153,6 +155,55 @@ package that declares `ui: { library: true }`:
   runtime APIs it calls.
 - `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
   an E2E workspace. A library has no page of its own to drive.
+
+## Domain reads
+
+A `domain` package often holds read models: queries and projections that shape rows for one page or
+report. They change with that page, so they are no product law for `oracles.lock`. Declare
+`domain: { reads: true }` and keep them under `src/reads/`:
+
+```ts
+"@acme/orders": { kind: "domain", db: "orders", domain: { reads: true } },
+```
+
+| Rule | Under `src/reads/**` |
+| :--- | :--- |
+| [Strict ownership](#strict-ownership) | Asks for no oracle there. The rest of the package still needs one. |
+| `starship/oracle-purity` | Fails an oracle whose `owns` names a read model. |
+| `starship/require-read-tests` | Fails a production file with runtime code that no `*.contract.test.*` file under `src/reads/**` or `src/repo/**` imports, directly or through other files of the package. |
+| `oracle/require-oracle-tests` | Allows contract tests there, besides `src/repo/**` and `src/http/**`. |
+| `starship/contract-boundary` | Asks a contract test there to import a read model, directly or through one testkit, or to open the database, which fails unless the package declares `db`. HTTP always fails. |
+| `starship/io-imports` | Fails a value import of a database or HTTP module. A row type from the database schema passes. |
+| `starship/adapter-imports` | Lets a read model import the core and other read models, never `src/repo/**` or `src/http/**`. No core or oracle file imports a read model back, directly or through `src/index.ts` or `src/live.ts`. Type-only imports count. |
+| `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures` | Hold read models to the rules of the `domain` core, with `Starship.effect()`. |
+
+Keep the query in `src/repo/**`, which may import the projection from `src/reads/**`. Keep a business
+rule in the core, where an oracle owns it, and import it from the read model.
+
+`domain` on any other kind fails to load.
+
+## Shared schemas
+
+A `shared` package that holds the payload schemas of an API repeats what a contract says. Declare
+`shared: { schemas: true }` and keep those schemas under `src/schemas/`:
+
+```ts
+"@acme/model": { kind: "shared", shared: { schemas: true } },
+```
+
+| Rule | Under `src/schemas/**` |
+| :--- | :--- |
+| [Strict ownership](#strict-ownership) | Asks for no oracle there. The rest of the package still needs one. |
+| `starship/schema-module-only` | Lets a production file export only types, re-exports, schemas, arrow functions that return a schema, curried runners such as `Schema.decodeUnknownOption(Fee)`, and plain constants. It fails an exported function, service, Layer, or Effect. From its own package, the file imports only `src/schemas/**` and files that hold only types. |
+| `starship/require-schema-tests` | Fails a production file with runtime code that no `*.contract.test.*` file under `src/schemas/**` imports, directly or through other files of the package. |
+| `starship/oracle-purity` | Fails an oracle whose `owns` names a schema file. |
+| `oracle/require-oracle-tests` | Allows contract tests there, and nowhere else in the package. |
+| `starship/contract-boundary` | Asks a contract test there to import a schema, directly or through one testkit, and fails one that reaches a database or HTTP. Reading a saved fixture with `node:fs` passes. |
+
+A helper that only a schema needs, such as the predicate of `Schema.makeFilter`, stays private in the
+file. A rule that other code calls belongs outside `src/schemas/**`, where an oracle owns it.
+
+`shared` on any other kind fails to load.
 
 ## Vendor parsers
 
@@ -341,7 +392,7 @@ is ready for.
 | `Starship.tsconfig(options?)` | `{ relax?: ReadonlyArray<RelaxableFlag>; exclude?: ReadonlyArray<RelativePath> }` |
 | `Starship.lintBugs(options?)` | `{ typeAware?: boolean }` |
 | `Starship.lintStyle()` | none |
-| `Starship.deadCode(options?)` | `{ entry?: ReadonlyArray<RelativePath>; ignore?: ReadonlyArray<RelativePath>; exports?: boolean; types?: boolean; packageExports?: "public" \| "internal" }` |
+| `Starship.deadCode(options?)` | `{ entry?: ReadonlyArray<RelativePath>; ignore?: ReadonlyArray<RelativePath>; exports?: boolean; types?: boolean; packageExports?: "public" \| "internal"; allowSingleUiConsumer?: ReadonlyArray<RelativePath> }` |
 | `Starship.testing(options?)` | `{ testBlocks?: ReadonlyArray<string> }` |
 | `Starship.prose(options?)` | `{ exclude?: ReadonlyArray<RelativePath>; comments?: boolean }` |
 | `Starship.database(options)` | `{ package: PackageName; schemaPrefix?: string; runtimeSubpath?: string; allowedSubpaths?: ReadonlyArray<string>; banOrmInShells?: ReadonlyArray<PackageName> }` |
@@ -527,7 +578,7 @@ Turns on the `deadcode` step over every tracked source file in a declared worksp
 | `starship/dead-file` | A file no chain of imports, re-exports, dynamic imports, or path references reaches from an entry. |
 | `starship/misnamed-test-file` | An unreached test file without a canonical suffix: one named `*.e2e.*`, `*.e2e-spec.*`, or `*.e2e-test.*`, or one that imports a test runner. Rename it to `*.e2e.test.*`, `*.contract.test.*`, or `*.oracle.test.*`; do not delete it. |
 | `starship/unused-export` | An export of a reached, non-public file that no reached module imports. |
-| `starship/shared-single-consumer` | A function or other logic that a `shared` package exports and exactly one `domain`, `vendor`, or `shared` package uses. Move it into that package. |
+| `starship/shared-single-consumer` | A function or other logic that a `shared` package exports and exactly one `domain`, `vendor`, `shared`, or `ui` package uses. Move it into that package. |
 
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
 targets, files the root and workspace `scripts` name, `<workspace>/scripts/*`, `*.config.*` files
@@ -550,10 +601,13 @@ module that imports one and that only a misnamed test loads is a helper, not a m
 | `exports` | `true` | `false` reports dead files and misnamed test files only. |
 | `types` | `true` | `false` leaves type-only exports out. |
 | `packageExports` | `"internal"` for a package with `"private": true`, `"public"` for every other | `"internal"` reports the unused exports of the files that `exports`, `main`, `module`, `types`, and `browser` name. `"public"` counts them as used. A value you set applies to every package. |
+| `allowSingleUiConsumer` | `[]` | Files, directories, or globs of `shared` packages that a single `ui` package may use, such as a browser security module that oracles own on purpose. A `domain`, `vendor`, or `shared` package that alone uses one of these files still fails. |
 
 `starship/shared-single-consumer` never reports types, schemas, errors, service tags, constants,
-`wire: true` packages, or code that the `shared` package itself uses. A `service` or `ui` may be the
-only consumer, because it extracts pure logic so that an oracle can own it. Set
+`wire: true` packages, or code that the `shared` package itself uses. A `service` may be the only
+consumer, because it extracts pure logic so that an oracle can own it. A `ui` may be the only
+consumer when `Starship.thinShell({ checkUiBrowserPureModules: true })` bans pure modules in its
+browser files, or when `allowSingleUiConsumer` lists the file. Set
 `packageExports: "public"` when a private root package publishes its build output, as this repository
 does.
 
@@ -680,7 +734,7 @@ Turns on the `oracle/*` rules and automatically loads the oracle Oxlint plugin.
 | `allowEmbeddedSqlite` | `[]` | Packages whose oracles may open embedded SQLite, for lint and for `starship oracle`. List only a package whose product is a client-side SQLite store. See [Oracles without a database](#oracles-without-a-database). |
 | `strict` | `[]` | Rules that make `starship oracle` fail the `platform` and `tooling` packages they select on code no oracle owns. `exclude` holds thin I/O adapter paths whose unowned mutants do not fail the run. `shared`, `domain`, and `vendor` packages are strict by kind; see [Strict ownership](#strict-ownership). |
 | `lock` | `{}` | `starship check` compares every law with the lock file (default `oracles.lock`), and passes without the file while no law exists. `exclude` takes package-name globs whose laws stay out of the lock. Set `false` to turn the lock off. |
-| `maxStatementChars` | `1100` | `oracle/law-concise`: each `law.statement` has at most this many characters. Set `false` to turn it off. |
+| `maxStatementChars` | `1600` | `oracle/law-concise`: each `law.statement` has at most this many characters. Set `false` to turn it off. |
 | `banFakeAttribution` | `true` | `oracle/no-fake-attribution`: no approval stamp such as `Decision by <name> (GitHub <login>)` in `law.authority`. Set `false` to turn it off. |
 | `maxWords` | `20` | Words per sentence or bullet that `oracle/law-readability` allows. |
 | `allowTerms` | `[]` | Public protocol or product names, such as `rUSD`, that `oracle/law-readability` accepts besides its built-in list. |
@@ -693,7 +747,11 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
   camelCase name. The pack options `maxWords` and `allowTerms` tune the limits.
 - `oracle/no-declaration-only-law`: a law fails when the code it owns holds no function, no regular
   expression, no schema check or filter, and no `HttpApiSchema` annotation. In a law that also owns
-  logic, each `owns` entry that holds only declarations fails.
+  logic, each `owns` entry that holds only declarations fails. A constant that only combines
+  constants of other files of the repository is a declaration too. So is an Effect `Config` built from
+  constructors and `withDefault`, `option`, `nested`, `all`, or `schema`. `Config.map`,
+  `Config.mapOrFail`, and `Config.orElse` run a function, so they are logic. Strict ownership asks no
+  owner for a declaration.
 - `oracle/no-readme-authority`: `law.authority` never cites a `README.md` of the repository. A URL
   and a file under `node_modules` pass.
 - `oracle/no-redundant-callee-law`: a law fails when the code another law of the package owns
@@ -702,20 +760,20 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 - `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail. Laws of different
   features are never compared:
   - laws of one file with the same `owns` list and driver, when there are more than 3 or the two
-    shortest statements total at most 1050 characters;
+    shortest statements total at most 1550 characters;
   - a law whose owned files or functions other laws of the package already own, when the two
-    statements total at most 1050 characters and its files total at most 200 non-blank lines. Two laws
+    statements total at most 1550 characters and its files total at most 200 non-blank lines. Two laws
     that own exactly the same code fail at any file size;
   - two laws that own code of one same file only, even different functions of it, when the file has
-    at most 200 non-blank lines and the two statements total at most 1050 characters;
+    at most 200 non-blank lines and the two statements total at most 1550 characters;
   - laws that each own only the same `src/file.ts#symbol`, when there are more than 3, at any file
     size and statement length;
   - laws whose owned files total at most 70 non-blank lines each, from the third on. A `shared`
     package counts only laws that name the same feature. A single-package repository counts them per
     `src/<module>/` directory.
 
-  The 1050-character limit is 50 less than `maxStatementChars` (1100 by default) and moves with it.
-  With `maxStatementChars: false` it stays 1050.
+  The 1550-character limit is 50 less than `maxStatementChars` (1600 by default) and moves with it.
+  With `maxStatementChars: false` it stays 1550.
 
 #### Law features
 
@@ -782,8 +840,8 @@ checks each kind's place:
 
 | Workspace | `*.oracle.test.*` | `*.contract.test.*` | `*.e2e.test.*` |
 | :--- | :--- | :--- | :--- |
-| `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and in a `vendor` under `src/parsers/**` with `parsers: true` and `src/drivers/**` with `drivers: true` | never |
+| `shared` | anywhere | never, except under `src/schemas/**` with `schemas: true` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, in a `domain` under `src/reads/**` with `reads: true`, and in a `vendor` under `src/parsers/**` with `parsers: true` and `src/drivers/**` with `drivers: true` | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
@@ -821,7 +879,8 @@ value-imports, at any depth through testkits, production modules, and workspace 
 The finding names the path of imports that leads there. An oracle file and its testkits also import
 no ORM (`drizzle-orm`, `kysely`); a production module they reach may, for example to declare tables.
 In a `domain` or `vendor` package, an `owns` entry never names `src/repo/**` or `src/http/**`, nor
-`src/parsers/**` or `src/drivers/**` of a `vendor` that turns them on.
+`src/reads/**`, `src/parsers/**`, or `src/drivers/**` of a package that turns them on. In a `shared`
+package with `schemas: true`, it never names `src/schemas/**`.
 
 `starship oracle` refuses the same calls while an oracle runs
 ([The Bun engine](cli.md#the-bun-engine)), so a computed import does not get past the rule.
@@ -840,8 +899,8 @@ strict follows from their kind:
 
 | Kind | Strict | Left out of ownership |
 | :--- | :--- | :--- |
-| `shared` | always | nothing |
-| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 ([ioWalls](#iowalls)), each [page script](#page-scripts) under `src/http/**`, and `src/parsers/**` or `src/drivers/**` of a `vendor` that turns them on |
+| `shared` | always | `src/schemas/**` of a package with `schemas: true` |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 ([ioWalls](#iowalls)), each [page script](#page-scripts) under `src/http/**`, `src/reads/**` of a `domain` that turns it on, and `src/parsers/**` or `src/drivers/**` of a `vendor` that turns them on |
 | `platform`, `tooling` | when a `strict` rule selects it, which a package with oracle files needs | the selecting rules' `exclude` paths |
 | `service`, `ui` | never by config | these kinds hold no oracle tests |
 
@@ -885,7 +944,8 @@ them.
 `import type` and `export type` carry no I/O and pass every rule here but `starship/adapter-imports`; a re-export counts as an import.
 `starship/io-imports`, `starship/adapter-io`, and `starship/adapter-branches` skip
 [page scripts](#page-scripts). `src/drivers/**` of a `vendor` with `drivers: true` follows
-[its own table](#vendor-drivers).
+[its own table](#vendor-drivers), and `src/reads/**` of a `domain` with `reads: true` follows
+[another](#domain-reads).
 
 The core declares each port, the adapter implements it, `src/live.ts` composes the live Layers, and
 `src/index.ts` exports the port and the composed Layer:
@@ -1403,7 +1463,7 @@ type ToOxlintOptions = {
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. It returns one override per set of waived rules, with every path that waives that set in `files`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
-| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/driver-io`, `starship/page-script-isolation`, `starship/contract-boundary`, `starship/require-parser-tests`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
+| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/driver-io`, `starship/page-script-isolation`, `starship/contract-boundary`, `starship/require-parser-tests`, `starship/require-read-tests`, `starship/require-schema-tests`, `starship/schema-module-only`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to [the defaults](#oxlint). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 

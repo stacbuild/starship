@@ -494,8 +494,8 @@ places each kind by workspace kind:
 
 | Workspace | `*.oracle.test.*` | `*.contract.test.*` | `*.e2e.test.*` |
 | :--- | :--- | :--- | :--- |
-| `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and in a `vendor` under `src/parsers/**` or `src/drivers/**` when it turns them on | never |
+| `shared` | anywhere | never, except under `src/schemas/**` when it turns them on | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, in a `domain` under `src/reads/**` when it turns them on, and in a `vendor` under `src/parsers/**` or `src/drivers/**` when it turns them on | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
@@ -514,7 +514,7 @@ that cannot rename every file in one PR stages the rest with a sunset
      a statement in plain rules, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
      changes one. `oracle/law-concise` keeps each statement short enough to
-     review at a glance (1100 characters, or `maxStatementChars`), and
+     review at a glance (1600 characters, or `maxStatementChars`), and
      `oracle/no-fake-attribution` rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
      cannot prove who approved a law. `oracle/no-readme-authority` rejects a
@@ -565,8 +565,10 @@ that cannot rename every file in one PR stages the rest with a sunset
      a stowaway or an over-cap adapter is owned even when lint is skipped.
      A `*.page-script.*` file under `src/http/**` passes both locks. A `vendor`
      also leaves out `src/parsers/**` with `vendor: { parsers: true }` and
-     `src/drivers/**` with `vendor: { drivers: true }`, which contract tests
-     check instead.
+     `src/drivers/**` with `vendor: { drivers: true }`, a `domain` leaves out
+     `src/reads/**` with `domain: { reads: true }`, and a `shared` package
+     leaves out `src/schemas/**` with `shared: { schemas: true }`. Contract
+     tests check those directories instead.
      `platform` and `tooling` packages opt in through
      `Starship.oracle({ strict })` rules or `--strict-ownership`, and a rule's
      `exclude` paths hold only thin I/O adapters; a rule that selects any
@@ -595,12 +597,19 @@ that cannot rename every file in one PR stages the rest with a sunset
      an oracle in disguise: its rules belong in laws. `platform` and
      `tooling` are exempt, since their boundary is an SDK, a host runtime,
      or the toolchain itself.
-   - Two directories of a `vendor` follow their own rule. Under
+   - Four directories follow their own rule, each in a package that turns it on. Under
      `src/parsers/**` with `vendor: { parsers: true }`, a contract test runs a
      parser on saved fixtures and reaches no database or HTTP, and
      `starship/require-parser-tests` fails a parser no such test imports.
      Under `src/drivers/**` with `vendor: { drivers: true }`, a value import
-     of Playwright, Patchright, or Puppeteer is a boundary too.
+     of Playwright, Patchright, or Puppeteer is a boundary too. Under
+     `src/schemas/**` with `shared: { schemas: true }`, a contract test decodes
+     and encodes fixtures with a schema (`starship/require-schema-tests`), and
+     `starship/schema-module-only` keeps business functions out. Under
+     `src/reads/**` with `domain: { reads: true }`, it runs a read model on
+     fixtures or on the package's own `db` slice
+     (`starship/require-read-tests`). A read model imports the core, and the
+     core never imports it.
 3. **Real-runtime E2E (`*.e2e.test.*` in a `tooling` workspace that
    `Starship.e2e({ workspaces })` lists, e.g. `tooling/e2e`):**
    - Runs a real browser or device (`e2e`, `agent-device`) against a

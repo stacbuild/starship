@@ -118,6 +118,53 @@ export const CONTRACT_LINT_RULE_META = {
         "packages/orders/src/repo/dashboard.contract.test.ts runs ./dashboard.ts, which imports ../reads/dashboard.ts and, through it, ../reads/totals.ts",
     },
   },
+  "starship/require-schema-tests": {
+    id: "starship/require-schema-tests",
+    why: "No oracle owns src/schemas/** of a shared package that declares shared: { schemas: true }, so contract tests there are the only check that each schema accepts and rejects the right input.",
+    ways: [
+      {
+        safety: "care",
+        text: "Add a *.contract.test.ts file under src/schemas/ that imports the schema, decodes valid input, and expects invalid input to fail.",
+      },
+      {
+        safety: "care",
+        text: "Import the schema file from a contract test under src/schemas/ that exists, directly or through a testkit or an index file.",
+      },
+      { safety: "care", text: "Delete the schema when nothing uses it." },
+    ],
+    example: {
+      finding: "src/schemas/fee.ts exports Fee, and no contract test under src/schemas/ loads it",
+      fixed:
+        'src/schemas/fee.contract.test.ts imports Fee from "./fee.ts" and decodes a valid and an invalid fee',
+    },
+  },
+  "starship/schema-module-only": {
+    id: "starship/schema-module-only",
+    why: "No oracle owns src/schemas/** of a shared package that declares shared: { schemas: true }, so a business function exported there goes unchecked. The rest of the package builds on those schemas, so an import back into it, a type included, makes the two depend on each other.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Export the curried runner, `export const decodeFee = Schema.decodeUnknownOption(Fee)`, instead of a function that calls it.",
+      },
+      {
+        safety: "care",
+        text: "Move a business function, a service, a Layer, or an Effect out of src/schemas/ into the core of the shared package, where an oracle owns it, and import the schema there.",
+      },
+      {
+        safety: "care",
+        text: "Keep a function that only a schema needs private, and pass it to Schema.makeFilter, SchemaTransformation.transform, or SchemaGetter.",
+      },
+      {
+        safety: "care",
+        text: "Move a schema or constant that src/schemas/ imports from the core into src/schemas/, and import it from both sides.",
+      },
+    ],
+    example: {
+      finding: "src/schemas/fee.ts: export const feeOf = (cents: number) => cents * 0.03",
+      fixed:
+        "src/schemas/fee.ts exports the Fee schema, src/fee.ts exports feeOf, and an oracle owns src/fee.ts",
+    },
+  },
   "starship/no-test-imports": {
     id: "starship/no-test-imports",
     why: "Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.",

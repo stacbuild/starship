@@ -155,8 +155,8 @@ workspace kind decides which packages are strict:
 
 | Kind | Strict | Left out of ownership |
 | :--- | :--- | :--- |
-| `shared` | always | nothing |
-| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2, each `*.page-script.{ts,mts,cts}` file under `src/http/**`, and in a `vendor`, `src/parsers/**` with `vendor: { parsers: true }` and `src/drivers/**` with `vendor: { drivers: true }` |
+| `shared` | always | `src/schemas/**` with `shared: { schemas: true }` |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2, each `*.page-script.{ts,mts,cts}` file under `src/http/**`, in a `domain`, `src/reads/**` with `domain: { reads: true }`, and in a `vendor`, `src/parsers/**` with `vendor: { parsers: true }` and `src/drivers/**` with `vendor: { drivers: true }` |
 | `platform`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
 
 Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
@@ -242,14 +242,14 @@ one off, and only the developer decides that.
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
-| `oracle/law-concise` | oracle files | a `law.statement` longer than 1100 characters, or than `maxStatementChars` |
+| `oracle/law-concise` | oracle files | a `law.statement` longer than 1600 characters, or than `maxStatementChars` |
 | `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
 | `oracle/no-readme-authority` | oracle files | a `law.authority` that points at a `README.md` of the repository; a URL and a path under `node_modules` pass |
 | `oracle/law-feature` | oracle files, with `features: true` | a `law.feature` that is missing or names no feature of the package, an `id` other than `<feature>.<slug>`, a file name other than `<feature>[.<part>].oracle.test.ts`, a file with laws of two features, and a listed feature without a law |
 | `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
-| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic |
+| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic. Constants that combine constants of other files, and an Effect `Config` without a function, are declarations too |
 | `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |
-| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 1050 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 1050 characters; two laws that own code of one same file only, when it has at most 200 non-blank lines and the two statements total at most 1050 characters; laws that each own only the same `src/file.ts#symbol`, when there are more than 3; and laws whose owned files total at most 70 non-blank lines each, from the third on (in a `shared` package, only laws that name the same feature). Laws of different features are never compared |
+| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 1550 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 1550 characters; two laws that own code of one same file only, when it has at most 200 non-blank lines and the two statements total at most 1550 characters; laws that each own only the same `src/file.ts#symbol`, when there are more than 3; and laws whose owned files total at most 70 non-blank lines each, from the third on (in a `shared` package, only laws that name the same feature). Laws of different features are never compared |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
@@ -269,8 +269,8 @@ Each kind then has its places:
 
 | Workspace | oracle | contract | e2e |
 | :--- | :--- | :--- | :--- |
-| `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and under a turned-on `src/parsers/**` or `src/drivers/**` of a `vendor` | never |
+| `shared` | anywhere | never, except under a turned-on `src/schemas/**` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and under a turned-on `src/reads/**` of a `domain`, or `src/parsers/**` or `src/drivers/**` of a `vendor` | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |

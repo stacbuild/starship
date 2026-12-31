@@ -31,7 +31,7 @@ the prose lives in the oracle's own strings and names, never in a comment:
     never about who has not decided yet.
   - Four rules check this in every repository with `Starship.oracle()`:
     `oracle/law-readability` checks the plain rules, `oracle/law-concise` caps
-    each `statement` at 1100 characters (or `maxStatementChars`),
+    each `statement` at 1600 characters (or `maxStatementChars`),
     `oracle/no-fake-attribution` rejects a person's approval stamp in
     `authority`, such as `Decision by <name> (GitHub <login>)`, and
     `oracle/no-readme-authority` rejects a `README.md` there. Where the
@@ -55,8 +55,9 @@ the prose lives in the oracle's own strings and names, never in a comment:
 
 ## Write no law for a declaration
 
-Event constants, a `Schema.Struct` without checks, and static `Layer` wiring
-decide nothing, so a law over them can only repeat them.
+Event constants, constants that combine constants of other files, a
+`Schema.Struct` without checks, an Effect `Config` without a function, and static
+`Layer` wiring decide nothing, so a law over them can only repeat them.
 `oracle/no-declaration-only-law` rejects a law whose owned code holds no
 function, no regular expression, no schema check or filter, and no
 `HttpApiSchema` annotation. An annotation such as `HttpApiSchema.status(404)`

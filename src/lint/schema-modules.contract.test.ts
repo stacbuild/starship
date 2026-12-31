@@ -1,6 +1,11 @@
 import { Array, Record } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
-import type { OxlintConfig, RuleEntry } from "./oxlint-types.ts";
+import { fileURLToPath } from "node:url";
+import type { StarshipConfigInput } from "../core/index.ts";
+import { Starship } from "../core/index.ts";
+import { toOxlintConfig } from "./config.ts";
+import { LINT_RULE_META } from "./meta.ts";
+import { starshipPlugin } from "./plugin.ts";
 import {
   hitsFrom,
   lines,
@@ -9,17 +14,17 @@ import {
   pkg,
   removeProjects,
   ROOT,
+  scratchProject,
+  starshipConfig,
   TSCONFIG,
 } from "./project.testkit.ts";
-import {
-  isSharedSchemaPath,
-  requireSchemaTests,
-  SCHEMA_MODULE_RULE_META,
-  schemaModuleOnly,
-} from "./rules/schema-modules.ts";
+import { isSharedSchemaPath } from "./rules/scope.ts";
 
-const ONLY = "schemas(schema-module-only)";
-const COVERAGE = "schemas(require-schema-tests)";
+const ONLY = "starship(schema-module-only)";
+const COVERAGE = "starship(require-schema-tests)";
+const PURITY = "starship(oracle-purity)";
+const BOUNDARY = "starship(contract-boundary)";
+const PLACEMENT = "oracle(require-oracle-tests)";
 
 afterAll(removeProjects);
 
@@ -30,48 +35,36 @@ const PLAIN = "packages/plain";
 const KIT = "packages/kit";
 const FEES = "packages/fees";
 
-const WORKSPACES = [
-  { name: "@acme/model", dir: MODEL, kind: "shared", sharedSchemas: true },
-  { name: "@acme/plain", dir: PLAIN, kind: "shared" },
-  { name: "@acme/kit", dir: KIT, kind: "shared" },
-  { name: "@acme/fees", dir: FEES, kind: "domain", sharedSchemas: true },
-];
+const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = {
+  "@acme/model": { kind: "shared", shared: { schemas: true } },
+  "@acme/plain": { kind: "shared" },
+  "@acme/kit": { kind: "shared" },
+  "@acme/fees": { kind: "domain" },
+};
 
-const PACKAGES = Array.map(WORKSPACES, ({ name, dir }) => ({
-  name,
-  dir,
-  exports: { ".": ["./src/index.ts"], "./schemas/*": ["./src/schemas/*.ts"] },
-}));
+const CONFIG = starshipConfig({ workspaces: { packages: PACKAGES }, packs: [Starship.core()] });
 
-const PLUGIN = "schemas-plugin.ts";
+const ORACLE_PLUGIN = {
+  name: "oracle",
+  specifier: fileURLToPath(import.meta.resolve("@stacbuild/starship/oracle/plugin")),
+};
+
+const WITH_ORACLES: StarshipConfigInput = {
+  workspaces: { packages: PACKAGES },
+  packs: [Starship.core(), Starship.oracle()],
+};
+
+const EXPORTS = { exports: { ".": "./src/index.ts", "./schemas/*": "./src/schemas/*.ts" } };
 
 const BASE = {
   "tsconfig.json": TSCONFIG,
   "package.json": ROOT("packages/*"),
-  [PLUGIN]: lines(
-    `import "${Bun.fileURLToPath(import.meta.resolve("./meta.ts"))}";`,
-    `import { requireSchemaTests, schemaModuleOnly } from "${Bun.fileURLToPath(import.meta.resolve("./rules/schema-modules.ts"))}";`,
-    'export default { meta: { name: "schemas" }, rules: {',
-    '  "schema-module-only": schemaModuleOnly, "require-schema-tests": requireSchemaTests } };',
-  ),
-  [`${MODEL}/package.json`]: pkg("@acme/model"),
-  [`${PLAIN}/package.json`]: pkg("@acme/plain"),
-  [`${KIT}/package.json`]: pkg("@acme/kit"),
-  [`${FEES}/package.json`]: pkg("@acme/fees"),
+  [`${MODEL}/package.json`]: pkg("@acme/model", EXPORTS),
+  [`${PLAIN}/package.json`]: pkg("@acme/plain", EXPORTS),
+  [`${KIT}/package.json`]: pkg("@acme/kit", EXPORTS),
+  [`${FEES}/package.json`]: pkg("@acme/fees", EXPORTS),
   [`${KIT}/src/index.ts`]: "export const paged = 1;\n",
 };
-
-const schemaRules =
-  (...rules: ReadonlyArray<"schema-module-only" | "require-schema-tests">) =>
-  (root: string): OxlintConfig => ({
-    jsPlugins: [{ name: "schemas", specifier: `${root}/${PLUGIN}` }],
-    rules: Record.fromEntries(
-      Array.map(rules, (rule): [string, RuleEntry] => [
-        `schemas/${rule}`,
-        ["error", { root, workspaces: WORKSPACES, packages: PACKAGES }],
-      ]),
-    ),
-  });
 
 const within = (
   dir: string,
@@ -194,19 +187,16 @@ const FAILS: Readonly<Record<string, string>> = {
 describe("schema-module-only exports", () => {
   test(
     "passes schemas, runners, combinators, constants, types, re-exports, and private helpers",
-    linted(
-      { config: schemaRules("schema-module-only"), files: { ...BASE, ...within(MODEL, PASSES) } },
-      (diags) => {
-        expect(diags).toEqual([]);
-      },
-    ),
+    linted({ config: CONFIG, files: { ...BASE, ...within(MODEL, PASSES) } }, (diags) => {
+      expect(hitsFrom(diags, ONLY)).toEqual({});
+    }),
   );
 
   test(
     "fails exported functions, services, Layers, Effects, and values that hide a function",
     linted(
       {
-        config: schemaRules("schema-module-only"),
+        config: CONFIG,
         files: {
           ...BASE,
           ...within(MODEL, { ...PASSES, ...named(FAILS), "src/fee.ts": FAILS["arrow"] ?? "" }),
@@ -252,7 +242,7 @@ describe("schema-module-only imports", () => {
     "allows siblings, type-only files, and other packages, and fails every import of its own core",
     linted(
       {
-        config: schemaRules("schema-module-only"),
+        config: CONFIG,
         files: {
           ...BASE,
           ...within(MODEL, {
@@ -300,7 +290,7 @@ describe("require-schema-tests", () => {
     "passes files a schema contract test reaches and files with types only, and fails the rest",
     linted(
       {
-        config: schemaRules("require-schema-tests"),
+        config: CONFIG,
         files: {
           ...BASE,
           ...within(MODEL, {
@@ -339,17 +329,94 @@ describe("require-schema-tests", () => {
   );
 });
 
+describe("shared: { schemas: true } in starship.config.ts", () => {
+  const FEE = `${SCHEMA} export const Fee = Schema.Struct({ cents: Schema.Int });\n`;
+  const DECODES = lines(
+    'import { Schema } from "effect";',
+    'import { Fee } from "./fee.ts";',
+    "export const checked = Schema.decodeUnknownOption(Fee)({ cents: 1 });",
+  );
+  const ORACLE = lines(
+    'import { oracleProperty } from "@stacbuild/starship/oracle";',
+    'oracleProperty({ id: "fee", owns: ["src/schemas/fee.ts", "src/total.ts"] });',
+  );
+  const SPLIT = {
+    "src/schemas/fee.ts": FEE,
+    "src/schemas/fee.contract.test.ts": DECODES,
+    "src/total.ts": 'export type { Fee } from "./schemas/fee.ts";\nexport const total = 1;\n',
+    "src/fee.oracle.test.ts": ORACLE,
+  };
+  test(
+    "holds src/schemas/** to schemas with contract tests on fixtures, and keeps oracles out of it",
+    linted(
+      {
+        config: starshipConfig(WITH_ORACLES, { jsPlugins: [ORACLE_PLUGIN] }),
+        files: {
+          ...BASE,
+          ...within(MODEL, {
+            ...SPLIT,
+            "src/total.contract.test.ts": DECODES,
+            "src/schemas/total.ts": "export const total = (cents: number) => cents * 2;\n",
+            "src/schemas/live.contract.test.ts": lines(
+              'import { Fee } from "./fee.ts";',
+              'export const checked = [Fee, fetch("https://acme.example")];',
+            ),
+          }),
+          ...within(PLAIN, SPLIT),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, ONLY)).toEqual({ [`${MODEL}/src/schemas/total.ts`]: 1 });
+        expect(hitsFrom(diags, COVERAGE)).toEqual({ [`${MODEL}/src/schemas/total.ts`]: 1 });
+        expect(hitsFrom(diags, PURITY)).toEqual({ [`${MODEL}/src/fee.oracle.test.ts`]: 1 });
+        expect(messageOf(diags, PURITY, `${MODEL}/src/fee.oracle.test.ts`)).toContain(
+          'owns the schema module "src/schemas/fee.ts"',
+        );
+        expect(hitsFrom(diags, PLACEMENT)).toEqual({
+          [`${MODEL}/src/total.contract.test.ts`]: 1,
+          [`${PLAIN}/src/schemas/fee.contract.test.ts`]: 1,
+        });
+        expect(hitsFrom(diags, BOUNDARY)).toEqual({
+          [`${MODEL}/src/total.contract.test.ts`]: 1,
+          [`${MODEL}/src/schemas/live.contract.test.ts`]: 1,
+          [`${PLAIN}/src/schemas/fee.contract.test.ts`]: 1,
+        });
+      },
+    ),
+  );
+
+  test("toOxlintConfig turns both rules on as errors with the workspace scope and the packages", () => {
+    const { rules } = toOxlintConfig(Starship.define(WITH_ORACLES), { root: scratchProject(BASE) });
+    for (const rule of ["starship/schema-module-only", "starship/require-schema-tests"]) {
+      expect(rules?.[rule], rule).toMatchObject([
+        "error",
+        {
+          workspaces: [
+            { name: "@acme/fees", dir: FEES, kind: "domain" },
+            { name: "@acme/kit", dir: KIT, kind: "shared" },
+            { name: "@acme/model", dir: MODEL, kind: "shared", sharedSchemas: true },
+            { name: "@acme/plain", dir: PLAIN, kind: "shared" },
+          ],
+          packages: [
+            { name: "@acme/fees" },
+            { name: "@acme/kit" },
+            { name: "@acme/model" },
+            { name: "@acme/plain" },
+          ],
+        },
+      ]);
+    }
+  });
+});
+
 test("the rules cover src/schemas/** of shared workspaces with schemas turned on, and have metadata", () => {
-  const shared = { kind: "shared", sharedSchemas: true } as const;
+  const shared = { name: "@acme/model", dir: MODEL, kind: "shared", sharedSchemas: true } as const;
   expect(isSharedSchemaPath(shared, "src/schemas/fee.ts")).toBe(true);
   expect(isSharedSchemaPath(shared, "src/schemas-old/fee.ts")).toBe(false);
-  expect(isSharedSchemaPath({ kind: "shared" }, "src/schemas/fee.ts")).toBe(false);
+  expect(isSharedSchemaPath({ ...shared, sharedSchemas: false }, "src/schemas/fee.ts")).toBe(false);
   expect(isSharedSchemaPath({ ...shared, kind: "domain" }, "src/schemas/fee.ts")).toBe(false);
-  for (const [id, meta] of Record.toEntries(SCHEMA_MODULE_RULE_META)) {
-    expect(meta.id).toBe(id);
+  for (const rule of ["schema-module-only", "require-schema-tests"] as const) {
+    expect(LINT_RULE_META[`starship/${rule}`].id).toBe(`starship/${rule}`);
+    expect(starshipPlugin.rules[rule]?.meta.type).toBe("problem");
   }
-  expect([schemaModuleOnly.meta.type, requireSchemaTests.meta.type]).toEqual([
-    "problem",
-    "problem",
-  ]);
 });

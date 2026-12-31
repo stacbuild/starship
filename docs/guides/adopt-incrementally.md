@@ -192,8 +192,8 @@ prefixes, and the `unicorn/prefer-*` opinions. Many of them fix themselves with
 `Starship.deadCode()` turns on the `deadcode` step: `starship/dead-file` for a workspace source
 file no entry reaches, `starship/misnamed-test-file` for a test file without a canonical test
 suffix, `starship/unused-export` for an export no reached module imports, and
-`starship/shared-single-consumer` for logic in a `shared` package that one `domain`, `vendor`, or
-`shared` package alone uses.
+`starship/shared-single-consumer` for logic in a `shared` package that one `domain`, `vendor`,
+`shared`, or `ui` package alone uses.
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
 targets, the files root and workspace `scripts` name, `scripts/*`, `*.config.*` files and
 `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, and files a tool loads by

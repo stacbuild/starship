@@ -37,7 +37,6 @@ export type CheckDeadCodeOptions = {
   readonly files?: ReadonlyArray<string>;
   readonly waivers?: ReadonlyArray<DeadCodeWaiver>;
   readonly inScope?: (file: string) => boolean;
-  readonly allowSingleUiConsumer?: ReadonlyArray<string>;
 };
 
 export type DeadCodeFinding = {
@@ -327,7 +326,7 @@ export const checkDeadCode: {
             movable: (file) => movableExports({ file, text: readText(root, file) }),
             forwarded: (file) => forwardedImports({ file, text: readText(root, file) }),
             checkUi,
-            allowSingleUiConsumer: options.allowSingleUiConsumer,
+            allowSingleUiConsumer: pack?.allowSingleUiConsumer,
           });
     const reported = Array.filter(modules, ({ file, reportable }) => reportable && inScope(file));
     const unreachable = Array.filter([...graph.dead, ...misnamed], inScope);

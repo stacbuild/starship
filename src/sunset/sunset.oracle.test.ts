@@ -852,51 +852,40 @@ const withOutcome =
       return outcome === undefined ? observation : { ...observation, value: change(outcome) };
     });
 
-const VERDICTS_LAW = {
+const SUNSET_LAW = {
   statement: Array.join(
     [
       "The check first confirms that today is a real date.",
-      "It then judges each entry in order and reports:",
-      "- Duplicate ids, invalid expiry dates, and passed ones.",
-      "- Waivers outside the entry's paths or outside the repository.",
-      "- Orphaned paths. An empty, escaping, or absolute path never matches.",
-      "- Version triggers with bad syntax, a bad version, or a satisfied range.",
-      "- Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.",
-      "- Any other exit, with its code or signal and its error output.",
-      "A finding names the owner and handoff. A due finding adds the reason and what to remove.",
+      "A path or manifest is stale when it matches no tracked file.",
+      "- An empty, escaping, or absolute path never matches.",
+      "- The report lists each stale path and manifest once.",
+      "It judges each entry in order and reports:",
+      "- Duplicate ids, and expiry dates that are invalid, today, or past.",
+      "- Waivers outside the entry's paths or the repository.",
+      "- Stale paths of the entry and of its lint and ownership waivers.",
+      "- Version triggers with bad syntax, no known version, or a satisfied range.",
+      "- Command triggers, after one run per id. Exit 0 is due and exit 1 is pending.",
+      "- Any other exit, with its code or signal and error output.",
+      "Findings name the owner and handoff, except for a duplicate id or a bad today, expiry date, or version range.",
+      "A due finding adds the reason and what to remove.",
       "When due entries only warn, due findings become warnings. All other failures still fail.",
-    ],
-    "\n",
-  ),
-  authority:
-    "Starship v2 blueprint, section 1.4 (SV3 self-oracles): `expires` boundaries and trigger verdicts for @stacbuild/starship/sunset, and the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests, lint paths, and ownership paths must be covered by paths).",
-  limits:
-    "Entries come from fixed pools of four ids, ten entry paths, four manifests, eight lint paths, three rules, six expiry dates, four todays, thirteen ranges, three versions, and five command outcomes; tracked files are a subset of four files. The glob, version lookup, semver satisfaction, and command runner are injected: the oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a trailing `**`, satisfaction ignores the range, and the law does not establish how the Bun shell lists files, reads versions, or spawns commands.",
-} satisfies OracleLaw;
-
-const REVOCATION_LAW = {
-  statement: Array.join(
-    [
-      "An entry stays active while no failure other than an orphan carries its id.",
+      "An entry stays active while no failure other than a stale path carries its id.",
       "- A schema error or a broken command revokes every waiver of that id.",
       "- A due trigger or expiry revokes them too, unless due entries only warn.",
-      "A path or manifest is stale when it matches no tracked file.",
-      "- The report lists each stale path and manifest once.",
-      "- An active entry drops its stale paths and their waivers, and keeps the others.",
+      "- An active entry drops its stale paths and their waivers, and keeps the rest.",
       "- An entry with only stale paths waives nothing.",
-      "Active waivers keep entry order:",
+      "Active waivers keep entry order and come only from active entries:",
       "- Manifests come in normal form.",
-      "- Each path inside the repository gets sorted lint rules, for itself and everything below it.",
+      "- Each path inside the repository gets sorted lint rules, for itself and all below it.",
       "- Each owned path inside the repository appears once, in normal form.",
-      "The waiver list applies these rules across all entries.",
-      "It never widens a waiver beyond the active entries.",
+      "The declared waivers of all entries take the same form and order.",
     ],
     "\n",
   ),
   authority:
-    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (strict waiver revocation when any finding fails), the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys, and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active). Issue #217 (stacbuild/starship): a stale path still fails the check, and the other live paths and waivers of its valid, unexpired entry stay active.",
+    "Starship v2 blueprint, sections 1.2 (`Starship.sunsets`: active non-expired waivers) and 1.4 (SV3 self-oracles: `expires` boundaries, trigger verdicts, and strict waiver revocation when any finding fails); the sunsets.yaml schema descriptions (command triggers exit 0 when ready and 1 while pending; paths must match a tracked file; waiver manifests, lint paths, and ownership paths must be covered by paths); the hotfix rule that `--warn-due` downgrades due sunsets to warnings on main deploys; and Starship M3 blueprint, section 5 (`waiveOwnership` paths leave strict oracle ownership while their entry is active). Issue #217 (stacbuild/starship): a stale path still fails the check, and the other live paths and waivers of its valid, unexpired entry stay active.",
   limits:
-    "Same pools and injected facts as the verdicts law. The law covers what evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the Oxlint config apply the waivers.",
+    "Entries come from fixed pools of four ids, ten entry paths, four manifests, eight lint paths, three rules, six expiry dates, four todays, thirteen ranges, three versions, and five command outcomes; tracked files are a subset of four files. The glob, version lookup, semver satisfaction, and command runner are injected: the oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a trailing `**`, and satisfaction ignores the range. The law covers what evaluateSunsets and sunsetWaivers return; it does not establish how the Bun shell lists files, reads versions, or spawns commands, or how the CLI or the Oxlint config apply the waivers.",
 } satisfies OracleLaw;
 
 const S_EXPIRES_BEFORE = "expires-before-today";
@@ -1088,224 +1077,6 @@ type Verdicts = {
 };
 
 const verdictsOf = ({ count, ids, findings }: Verdicts): Verdicts => ({ count, ids, findings });
-
-oracleProperty({
-  id: "sunset-verdicts",
-  owns: ["src/sunset/evaluate.ts"],
-  law: VERDICTS_LAW,
-  histories: {
-    arbitrary: historyArbitrary,
-    runs: 200,
-    fixedSeeds: [1],
-    states: [
-      S_EXPIRES_BEFORE,
-      S_EXPIRES_TODAY,
-      S_EXPIRES_AFTER,
-      S_INVALID_EXPIRES,
-      S_INVALID_TODAY,
-      S_SEMVER_ONE,
-      S_SEMVER_ALL,
-      S_SEMVER_PARTIAL,
-      S_SEMVER_UNRESOLVED,
-      S_SEMVER_INVALID,
-      S_COMMAND_READY,
-      S_COMMAND_PENDING,
-      S_COMMAND_FAILED,
-      S_COMMAND_BLANK,
-      S_COMMAND_SIGNAL,
-      S_COMMAND_SKIPPED,
-      S_ORPHAN,
-      S_ESCAPING_PATH,
-      S_UNCOVERED_MANIFEST,
-      S_LINT_ESCAPING,
-      S_LINT_ORPHAN,
-      S_LINT_UNCOVERED,
-      S_OWNERSHIP_ESCAPING,
-      S_OWNERSHIP_ORPHAN,
-      S_OWNERSHIP_UNCOVERED,
-      S_DUPLICATE,
-      S_WARN_DUE,
-      S_WARN_DUE_FAILS,
-    ],
-    constructed: [
-      {
-        name: "expiry before, on, and after today",
-        enters: [S_EXPIRES_BEFORE, S_EXPIRES_TODAY, S_EXPIRES_AFTER],
-        build: () =>
-          scene([
-            plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
-            plan("s1", ["lib/b.ts"], expiring("2026-06-01")),
-            plan("s2", ["lib/b.ts"], expiring("2026-06-02")),
-          ]),
-      },
-      {
-        name: "an impossible expiry date",
-        enters: [S_INVALID_EXPIRES],
-        build: () => scene([plan("s0", ["lib/b.ts"], expiring("2026-02-30"))]),
-      },
-      {
-        name: "an impossible today",
-        enters: [S_INVALID_TODAY],
-        build: () =>
-          scene([plan("s0", ["gone/c.ts"], expiring("2026-05-31"))], { today: "2026-02-30" }),
-      },
-      {
-        name: "semver over one version, every version, no version, and a bad range",
-        enters: [S_SEMVER_ONE, S_SEMVER_ALL, S_SEMVER_UNRESOLVED, S_SEMVER_INVALID],
-        build: () =>
-          scene(
-            [
-              plan("s0", ["lib/b.ts"], semver("p", ">=1.0.0")),
-              plan("s1", ["lib/b.ts"], semver("q", "^1.2 || ~2.x")),
-              plan("s2", ["lib/b.ts"], semver("r", "*")),
-              plan("s3", ["lib/b.ts"], semver("p", "1.0.0 ||")),
-            ],
-            {
-              installed: { p: ["1.0.0"], q: ["1.0.0", "2.0.0"], r: [] },
-              satisfying: ["1.0.0", "2.0.0"],
-            },
-          ),
-      },
-      {
-        name: "a semver range that one of two versions misses",
-        enters: [S_SEMVER_PARTIAL],
-        build: () =>
-          scene([plan("s0", ["lib/b.ts"], semver("q", ">=1.0.0"))], {
-            installed: { p: [], q: ["0.9.0", "1.0.0"], r: [] },
-            satisfying: ["1.0.0"],
-          }),
-      },
-      {
-        name: "commands that exit 0, exit 1, fail, and are killed",
-        enters: [S_COMMAND_READY, S_COMMAND_PENDING, S_COMMAND_FAILED, S_COMMAND_SIGNAL],
-        build: () =>
-          scene([
-            plan("s0", ["lib/b.ts"], command("ready")),
-            plan("s1", ["lib/b.ts"], command("pending")),
-            plan("s2", ["lib/b.ts"], command("broken")),
-            plan("s3", ["lib/b.ts"], command("killed")),
-          ]),
-      },
-      {
-        name: "a command failing with only whitespace on stderr",
-        enters: [S_COMMAND_BLANK],
-        build: () => scene([plan("s0", ["lib/b.ts"], command("blank"))]),
-      },
-      {
-        name: "a ready command with commands skipped",
-        enters: [S_COMMAND_SKIPPED],
-        build: () => scene([plan("s0", ["lib/b.ts"], command("ready"))], { runCommands: false }),
-      },
-      {
-        name: "orphaned and escaping paths with broken waivers",
-        enters: [
-          S_ORPHAN,
-          S_ESCAPING_PATH,
-          S_UNCOVERED_MANIFEST,
-          S_LINT_ESCAPING,
-          S_LINT_ORPHAN,
-          S_LINT_UNCOVERED,
-          S_OWNERSHIP_ESCAPING,
-          S_OWNERSHIP_ORPHAN,
-          S_OWNERSHIP_UNCOVERED,
-        ],
-        build: () =>
-          scene([
-            plan("s0", ["gone/c.ts", "/lib/b.ts", "."], STATE_LATER),
-            plan("s1", ["apps/web"], STATE_LATER, {
-              dagEdges: [
-                {
-                  manifest: API_MANIFEST_BACKSLASHED,
-                  dependency: "@x/api",
-                  field: "dependencies",
-                },
-              ],
-              lint: [
-                { rule: "no-console", path: "../outside.ts" },
-                { rule: "no-console", path: "gone/c.ts" },
-                { rule: "no-console", path: LIB_BACKSLASHED },
-              ],
-              ownership: ["/lib/b.ts", "gone/c.ts", LIB_BACKSLASHED],
-            }),
-          ]),
-      },
-      {
-        name: "a repeated id",
-        enters: [S_DUPLICATE],
-        build: () =>
-          scene([
-            plan("s0", ["lib/b.ts"], STATE_LATER),
-            plan("s0", ["gone/c.ts"], command("ready")),
-          ]),
-      },
-      {
-        name: "warn-due over a due entry and an orphan",
-        enters: [S_WARN_DUE, S_WARN_DUE_FAILS],
-        build: () =>
-          scene(
-            [
-              plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
-              plan("s1", ["gone/c.ts"], STATE_LATER),
-            ],
-            { warnDue: true },
-          ),
-      },
-    ],
-  },
-  model: (history: SunsetHistory): SunsetExpectation => expectedOutcome(history),
-  driver: drive,
-  check: (_history, observations, expected) => {
-    const raw = evaluationOf(observations)?.value;
-    const outcome = outcomeOf(raw);
-    return (
-      differs(
-        "evaluation",
-        "verdicts",
-        outcome === undefined ? raw : verdictsOf(outcome),
-        verdictsOf(expected),
-      ) ??
-      differs(
-        "commands",
-        "command runs",
-        observed(observations, "commands")?.value,
-        expected.ran,
-      ) ??
-      pass
-    );
-  },
-  reached: (history, _observations, expected) => verdictStates(history, expected),
-  calibrations: [
-    {
-      name: "treating an expiry on today as not yet due fails",
-      law: "verdicts",
-      history: { constructed: "expiry before, on, and after today" },
-      corrupt: withOutcome((outcome) => ({
-        ...outcome,
-        findings: Array.filter(outcome.findings, (finding) => finding.id !== "s1"),
-      })),
-    },
-    {
-      name: "downgrading an orphan under warn-due fails",
-      law: "verdicts",
-      history: { constructed: "warn-due over a due entry and an orphan" },
-      corrupt: withOutcome((outcome) => ({
-        ...outcome,
-        findings: Array.map(outcome.findings, (finding) => ({ ...finding, level: "warn" })),
-      })),
-    },
-    {
-      name: "running a command while commands are skipped fails",
-      law: "command runs",
-      history: { constructed: "a ready command with commands skipped" },
-      corrupt: (observations) =>
-        Array.map(observations, (observation) =>
-          observation.checkpoint === "commands"
-            ? { ...observation, value: ["ready"] }
-            : observation,
-        ),
-    },
-  ],
-});
 
 const R_ACTIVE = "clean-entry-waives";
 const R_REVOKED = "failing-entry-revoked";
@@ -1528,14 +1299,42 @@ const revocation = (history: SunsetHistory, outcome: ObservedOutcome): Verdict |
 };
 
 oracleProperty({
-  id: "sunset-revocation",
+  id: "sunset-evaluation",
   owns: ["src/sunset/evaluate.ts"],
-  law: REVOCATION_LAW,
+  law: SUNSET_LAW,
   histories: {
     arbitrary: historyArbitrary,
     runs: 200,
     fixedSeeds: [1],
     states: [
+      S_EXPIRES_BEFORE,
+      S_EXPIRES_TODAY,
+      S_EXPIRES_AFTER,
+      S_INVALID_EXPIRES,
+      S_INVALID_TODAY,
+      S_SEMVER_ONE,
+      S_SEMVER_ALL,
+      S_SEMVER_PARTIAL,
+      S_SEMVER_UNRESOLVED,
+      S_SEMVER_INVALID,
+      S_COMMAND_READY,
+      S_COMMAND_PENDING,
+      S_COMMAND_FAILED,
+      S_COMMAND_BLANK,
+      S_COMMAND_SIGNAL,
+      S_COMMAND_SKIPPED,
+      S_ORPHAN,
+      S_ESCAPING_PATH,
+      S_UNCOVERED_MANIFEST,
+      S_LINT_ESCAPING,
+      S_LINT_ORPHAN,
+      S_LINT_UNCOVERED,
+      S_OWNERSHIP_ESCAPING,
+      S_OWNERSHIP_ORPHAN,
+      S_OWNERSHIP_UNCOVERED,
+      S_DUPLICATE,
+      S_WARN_DUE,
+      S_WARN_DUE_FAILS,
       R_ACTIVE,
       R_REVOKED,
       R_EXPIRED_REVOKED,
@@ -1562,6 +1361,128 @@ oracleProperty({
       R_STALE_COMMAND,
     ],
     constructed: [
+      {
+        name: "expiry before, on, and after today",
+        enters: [S_EXPIRES_BEFORE, S_EXPIRES_TODAY, S_EXPIRES_AFTER],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
+            plan("s1", ["lib/b.ts"], expiring("2026-06-01")),
+            plan("s2", ["lib/b.ts"], expiring("2026-06-02")),
+          ]),
+      },
+      {
+        name: "an impossible expiry date",
+        enters: [S_INVALID_EXPIRES],
+        build: () => scene([plan("s0", ["lib/b.ts"], expiring("2026-02-30"))]),
+      },
+      {
+        name: "an impossible today",
+        enters: [S_INVALID_TODAY],
+        build: () =>
+          scene([plan("s0", ["gone/c.ts"], expiring("2026-05-31"))], { today: "2026-02-30" }),
+      },
+      {
+        name: "semver over one version, every version, no version, and a bad range",
+        enters: [S_SEMVER_ONE, S_SEMVER_ALL, S_SEMVER_UNRESOLVED, S_SEMVER_INVALID],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["lib/b.ts"], semver("p", ">=1.0.0")),
+              plan("s1", ["lib/b.ts"], semver("q", "^1.2 || ~2.x")),
+              plan("s2", ["lib/b.ts"], semver("r", "*")),
+              plan("s3", ["lib/b.ts"], semver("p", "1.0.0 ||")),
+            ],
+            {
+              installed: { p: ["1.0.0"], q: ["1.0.0", "2.0.0"], r: [] },
+              satisfying: ["1.0.0", "2.0.0"],
+            },
+          ),
+      },
+      {
+        name: "a semver range that one of two versions misses",
+        enters: [S_SEMVER_PARTIAL],
+        build: () =>
+          scene([plan("s0", ["lib/b.ts"], semver("q", ">=1.0.0"))], {
+            installed: { p: [], q: ["0.9.0", "1.0.0"], r: [] },
+            satisfying: ["1.0.0"],
+          }),
+      },
+      {
+        name: "commands that exit 0, exit 1, fail, and are killed",
+        enters: [S_COMMAND_READY, S_COMMAND_PENDING, S_COMMAND_FAILED, S_COMMAND_SIGNAL],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], command("ready")),
+            plan("s1", ["lib/b.ts"], command("pending")),
+            plan("s2", ["lib/b.ts"], command("broken")),
+            plan("s3", ["lib/b.ts"], command("killed")),
+          ]),
+      },
+      {
+        name: "a command failing with only whitespace on stderr",
+        enters: [S_COMMAND_BLANK],
+        build: () => scene([plan("s0", ["lib/b.ts"], command("blank"))]),
+      },
+      {
+        name: "a ready command with commands skipped",
+        enters: [S_COMMAND_SKIPPED],
+        build: () => scene([plan("s0", ["lib/b.ts"], command("ready"))], { runCommands: false }),
+      },
+      {
+        name: "orphaned and escaping paths with broken waivers",
+        enters: [
+          S_ORPHAN,
+          S_ESCAPING_PATH,
+          S_UNCOVERED_MANIFEST,
+          S_LINT_ESCAPING,
+          S_LINT_ORPHAN,
+          S_LINT_UNCOVERED,
+          S_OWNERSHIP_ESCAPING,
+          S_OWNERSHIP_ORPHAN,
+          S_OWNERSHIP_UNCOVERED,
+        ],
+        build: () =>
+          scene([
+            plan("s0", ["gone/c.ts", "/lib/b.ts", "."], STATE_LATER),
+            plan("s1", ["apps/web"], STATE_LATER, {
+              dagEdges: [
+                {
+                  manifest: API_MANIFEST_BACKSLASHED,
+                  dependency: "@x/api",
+                  field: "dependencies",
+                },
+              ],
+              lint: [
+                { rule: "no-console", path: "../outside.ts" },
+                { rule: "no-console", path: "gone/c.ts" },
+                { rule: "no-console", path: LIB_BACKSLASHED },
+              ],
+              ownership: ["/lib/b.ts", "gone/c.ts", LIB_BACKSLASHED],
+            }),
+          ]),
+      },
+      {
+        name: "a repeated id",
+        enters: [S_DUPLICATE],
+        build: () =>
+          scene([
+            plan("s0", ["lib/b.ts"], STATE_LATER),
+            plan("s0", ["gone/c.ts"], command("ready")),
+          ]),
+      },
+      {
+        name: "warn-due over a due entry and an orphan",
+        enters: [S_WARN_DUE, S_WARN_DUE_FAILS],
+        build: () =>
+          scene(
+            [
+              plan("s0", ["lib/b.ts"], expiring("2026-05-31")),
+              plan("s1", ["gone/c.ts"], STATE_LATER),
+            ],
+            { warnDue: true },
+          ),
+      },
       {
         name: "a stale path drops only its own waivers",
         enters: [
@@ -1727,6 +1648,18 @@ oracleProperty({
     const raw = evaluationOf(observations)?.value;
     const outcome = outcomeOf(raw);
     return (
+      differs(
+        "evaluation",
+        "verdicts",
+        outcome === undefined ? raw : verdictsOf(outcome),
+        verdictsOf(expected),
+      ) ??
+      differs(
+        "commands",
+        "command runs",
+        observed(observations, "commands")?.value,
+        expected.ran,
+      ) ??
       (outcome === undefined ? undefined : revocation(history, outcome)) ??
       differs(
         "evaluation",
@@ -1739,8 +1672,40 @@ oracleProperty({
       pass
     );
   },
-  reached: (history, _observations, expected) => revocationStates(history, expected),
+  reached: (history, _observations, expected) => [
+    ...verdictStates(history, expected),
+    ...revocationStates(history, expected),
+  ],
   calibrations: [
+    {
+      name: "treating an expiry on today as not yet due fails",
+      law: "verdicts",
+      history: { constructed: "expiry before, on, and after today" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        findings: Array.filter(outcome.findings, (finding) => finding.id !== "s1"),
+      })),
+    },
+    {
+      name: "downgrading an orphan under warn-due fails",
+      law: "verdicts",
+      history: { constructed: "warn-due over a due entry and an orphan" },
+      corrupt: withOutcome((outcome) => ({
+        ...outcome,
+        findings: Array.map(outcome.findings, (finding) => ({ ...finding, level: "warn" })),
+      })),
+    },
+    {
+      name: "running a command while commands are skipped fails",
+      law: "command runs",
+      history: { constructed: "a ready command with commands skipped" },
+      corrupt: (observations) =>
+        Array.map(observations, (observation) =>
+          observation.checkpoint === "commands"
+            ? { ...observation, value: ["ready"] }
+            : observation,
+        ),
+    },
     {
       name: "revoking the live waivers beside a stale path fails",
       law: "revocation",

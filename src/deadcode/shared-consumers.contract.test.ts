@@ -166,7 +166,7 @@ describe("starship/shared-single-consumer", () => {
         movedNames(
           findingsOf({
             files: { ...files, [`packages/${consumer}/src/index.ts`]: use },
-            options: { allowSingleUiConsumer: allow },
+            deadCode: { allowSingleUiConsumer: allow },
           }),
         ),
         Order.String,

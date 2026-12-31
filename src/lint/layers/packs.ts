@@ -68,6 +68,8 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/contract-boundary",
   "starship/require-parser-tests",
   "starship/require-read-tests",
+  "starship/require-schema-tests",
+  "starship/schema-module-only",
   "starship/no-test-imports",
   "starship/oracle-purity",
   "starship/e2e-no-internal-imports",
@@ -388,6 +390,8 @@ function testKindRules(
     "starship/no-test-imports": ["error", { ...scope, packages }],
     "starship/require-parser-tests": ["error", { ...scope, packages }],
     "starship/require-read-tests": ["error", { ...scope, packages }],
+    "starship/require-schema-tests": ["error", { ...scope, packages }],
+    "starship/schema-module-only": ["error", { ...scope, packages }],
     "starship/oracle-purity": [
       "error",
       {

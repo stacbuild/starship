@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 134 rules, grouped below by the export that reports them.
+Starship ships 137 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 4 |
-| `@stacbuild/starship/lint` | 36 |
+| `@stacbuild/starship/lint` | 39 |
 | `@stacbuild/starship/effect` | 21 |
 | `@stacbuild/starship/oracle` | 15 |
 | `@stacbuild/starship/cli` | 16 |
@@ -736,12 +736,13 @@ fixed:   apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts
 
 ### `starship/shared-single-consumer`
 
-A shared package holds code that several workspaces run. A function that one domain, vendor, or shared package alone imports belongs in that package, next to the code it serves. A service or ui package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.
+A shared package holds code that several workspaces run. A function that one domain, vendor, shared, or ui package alone imports belongs in that package, next to the code it serves. A service package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. So may a ui package when Starship.thinShell({ checkUiBrowserPureModules: true }) bans pure modules there, or when Starship.deadCode({ allowSingleUiConsumer }) lists the file. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.
 
 Fixes:
 
 - `[safe]` Move the declaration and its tests into the package that imports it, then delete the export from the shared package.
 - `[care]` If another workspace holds its own copy of the function, import the shared one there and delete the copy.
+- `[care]` If the file is a browser security module that strict oracles own and one ui package wraps on purpose, such as card-capture messaging or session isolation, add its path to Starship.deadCode({ allowSingleUiConsumer }). The list exempts ui importers only.
 - `[person]` Ask the owner for a sunset waiveLint entry while a second consumer is on its way.
 
 Example:
@@ -1091,14 +1092,15 @@ fixed:   export const clip = (segment: (text: string) => Iterable<string>, text:
 
 ### `starship/adapter-imports`
 
-Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too.
+Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too. In a domain package that declares domain: { reads: true }, src/reads/\*\* depends on the core and on no adapter, and core and oracle files never import it, so a read model can follow a screen without changing a rule.
 
 Fixes:
 
 - `[care]` Move a type the core shares with the adapter, such as the port's shape or a row, into a core module, and import it from both sides.
 - `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.
 - `[care]` Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.
-- `[care]` Move a constant or a pure function the core needs out of the adapter, and import it from both sides.
+- `[care]` Move a constant or a pure function the core needs out of the adapter or src/reads/\*\*, and import it from both sides.
+- `[care]` Declare the port of a read in src/reads/\*\*, and let the adapter under src/repo/\*\* import and implement it.
 - `[person]` Ask the owner for a sunset waiveLint entry while the ports move.
 
 Example:
@@ -1228,7 +1230,7 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/\*\* of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/\*\* of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. src/schemas/\*\* of a shared package that declares shared: { schemas: true } works the same way with schemas. Under src/reads/\*\* of a domain package that declares domain: { reads: true }, a contract test runs a read on fixtures or on the database, which it may open only when the package declares a db slice, and reaches no HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
@@ -1261,6 +1263,59 @@ finding: packages/sellers/src/parsers/shopify/json-ld.ts, which no contract test
 fixed:   packages/sellers/src/parsers/shopify/shopify.contract.test.ts runs ./index.ts, which imports ./json-ld.ts, on a saved page
 ```
 
+### `starship/require-read-tests`
+
+A domain package that declares domain: { reads: true } takes src/reads/\*\* out of strict oracle ownership, so a read model that no contract test loads has no check at all. Every production file there that holds runtime code has to be imported by a \*.contract.test.\* file under src/reads/\*\* or src/repo/\*\*, directly or through other files of the package. A file that declares only types passes.
+
+Fixes:
+
+- `[care]` Add \<name>.contract.test.\<ext> beside the read, and run its projection there on fixture rows or against the package's db slice.
+- `[care]` Import the read from the adapter under src/repo/\*\* that implements its port, and check both in that adapter's contract test.
+- `[safe]` Delete the file when nothing uses it.
+- `[care]` Move a business rule out of src/reads/\*\* into the domain core, and let an oracle own it.
+
+Example:
+
+```text
+finding: packages/orders/src/reads/totals.ts, which no contract test imports
+fixed:   packages/orders/src/repo/dashboard.contract.test.ts runs ./dashboard.ts, which imports ../reads/dashboard.ts and, through it, ../reads/totals.ts
+```
+
+### `starship/require-schema-tests`
+
+No oracle owns src/schemas/\*\* of a shared package that declares shared: { schemas: true }, so contract tests there are the only check that each schema accepts and rejects the right input.
+
+Fixes:
+
+- `[care]` Add a \*.contract.test.ts file under src/schemas/ that imports the schema, decodes valid input, and expects invalid input to fail.
+- `[care]` Import the schema file from a contract test under src/schemas/ that exists, directly or through a testkit or an index file.
+- `[care]` Delete the schema when nothing uses it.
+
+Example:
+
+```text
+finding: src/schemas/fee.ts exports Fee, and no contract test under src/schemas/ loads it
+fixed:   src/schemas/fee.contract.test.ts imports Fee from "./fee.ts" and decodes a valid and an invalid fee
+```
+
+### `starship/schema-module-only`
+
+No oracle owns src/schemas/\*\* of a shared package that declares shared: { schemas: true }, so a business function exported there goes unchecked. The rest of the package builds on those schemas, so an import back into it, a type included, makes the two depend on each other.
+
+Fixes:
+
+- `[safe]` Export the curried runner, `export const decodeFee = Schema.decodeUnknownOption(Fee)`, instead of a function that calls it.
+- `[care]` Move a business function, a service, a Layer, or an Effect out of src/schemas/ into the core of the shared package, where an oracle owns it, and import the schema there.
+- `[care]` Keep a function that only a schema needs private, and pass it to Schema.makeFilter, SchemaTransformation.transform, or SchemaGetter.
+- `[care]` Move a schema or constant that src/schemas/ imports from the core into src/schemas/, and import it from both sides.
+
+Example:
+
+```text
+finding: src/schemas/fee.ts: export const feeOf = (cents: number) => cents * 0.03
+fixed:   src/schemas/fee.ts exports the Fee schema, src/fee.ts exports feeOf, and an oracle owns src/fee.ts
+```
+
 ### `starship/no-test-imports`
 
 Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.
@@ -1279,13 +1334,14 @@ fixed:   src/orders.testkit.ts imports src/orders.ts, never the reverse
 
 ### `starship/oracle-purity`
 
-An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, and src/parsers/\*\* or src/drivers/\*\* of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.
+An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, src/reads/\*\* of a domain package that declares domain: { reads: true }, src/schemas/\*\* of a shared package that declares shared: { schemas: true }, and src/parsers/\*\* or src/drivers/\*\* of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.
 
 Fixes:
 
 - `[care]` Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.
 - `[care]` Move the decision out of src/repo/, src/http/, or src/drivers/ into a pure function, and let the oracle own that.
 - `[care]` Remove the src/parsers/\*\* entry from `owns`, and check that parser on saved fixtures in a \*.contract.test.\* file under src/parsers/\*\*. A rule that every seller has to keep belongs in a module outside src/parsers/\*\*, such as src/\_shared/\*\*, and an oracle owns it there.
+- `[care]` Remove the src/reads/\*\* or src/schemas/\*\* entry from `owns`, and check that file in a \*.contract.test.\* file beside it. A business rule belongs outside those directories, where an oracle owns it.
 - `[care]` Check SQL, triggers, and row security in a \*.contract.test.\* file against a real database.
 - `[person]` Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.
 
@@ -1849,7 +1905,7 @@ Fixes:
 Example:
 
 ```text
-finding: This law.statement has 1590 characters, over the 1100-character limit.
+finding: This law.statement has 2090 characters, over the 1600-character limit.
 fixed:   statement: A refund returns the paid amount once. It never exceeds that amount.
 ```
 

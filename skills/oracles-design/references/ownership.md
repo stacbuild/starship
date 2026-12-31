@@ -19,7 +19,9 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
   and Lock B2), and `*.page-script.{ts,mts,cts}` files under `src/http/**`. In
   a `vendor` package it also excludes `src/parsers/**` with
   `vendor: { parsers: true }` and `src/drivers/**`, page scripts included,
-  with `vendor: { drivers: true }`. `shared` has no exclusion. Put a decision
+  with `vendor: { drivers: true }`. In a `domain` it excludes `src/reads/**` with
+  `domain: { reads: true }`, and in a `shared` package only `src/schemas/**` with
+  `shared: { schemas: true }`. Put a decision
   the law needs in a pure core module and own it there. Never move it into an
   excluded directory or a page script, and never widen `exclude` or
   `waiveOwnership` to close an unowned finding.
@@ -31,6 +33,7 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
 - An oracle opens no database, PGlite and SQLite included
   (`starship/oracle-purity`), and `owns` never names `src/repo/**` or
   `src/http/**` in a `domain` or `vendor` package, nor a turned-on
+  `src/reads/**` in a `domain`, `src/schemas/**` in a `shared` package, or
   `src/parsers/**` or `src/drivers/**` in a `vendor`. Contract tests check
   those files. Provide an in-memory Layer for each port the core declares. SQL,
   triggers, and row security belong in a contract test under `src/repo/`.
@@ -73,18 +76,22 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
 - A module that several workflows share, such as a glob matcher, may keep one
   law of its own when that law owns the whole file (`src/glob.ts`) and two or
   more other laws reach it, or the package exports it.
-- Own no pure declaration. Event constants, a `Schema.Struct` without checks,
-  and static `Layer` wiring need no owner in a strict package, and
+- Own no pure declaration. Event constants, constants that combine constants of
+  other files (`{ bg: PALETTE.bg }`), a `Schema.Struct` without checks,
+  an Effect `Config` without a function, and static `Layer` wiring need no owner in a strict package, and
   `oracle/no-declaration-only-law` rejects a law that owns nothing else.
   Static wiring means `Layer.mergeAll`, `Layer.merge`, `Layer.provide`, or
   `Layer.provideMerge`, alone or in a `.pipe(...)`, over named Layers
-  (`DbLive`, `Mail.Live`) and each other. A custom factory such as
+  (`DbLive`, `Mail.Live`) and each other. A `Config` may use constructors
+  (`Config.Redacted("KEY")`), `withDefault`, `option`, `nested`, `all`, and
+  `schema`. `Config.map`, `mapOrFail`, and `orElse` run a function, so they need
+  an owner. A custom factory such as
   `event<T>()("name")` does need an owner: replace it with
   `Schema.TaggedStruct` or `Schema.Struct`.
 - Group cohesive promises into one law (lint `oracle/no-sibling-law-sprawl`).
   Laws in one file that share an `owns` list and a driver must stay at 3 or
-  fewer, and two of them whose statements total at most 1050 characters are
-  one law. The same 1050-character limit applies to a law whose owned code
+  fewer, and two of them whose statements total at most 1550 characters are
+  one law. The same 1550-character limit applies to a law whose owned code
   other laws of the package already own, when its files total at most 200
   non-blank lines, and to two laws that own different functions of one same
   file of at most 200 non-blank lines. Laws whose owned files total at most 70

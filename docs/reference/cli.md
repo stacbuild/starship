@@ -813,7 +813,7 @@ under `(no longer in an oracle file)`. When a law is pending, the output ends wi
 directive.
 
 ```text
-      refund-rules  [CHANGED]  114/1100 chars (+23)
+      refund-rules  [CHANGED]  114/1600 chars (+23)
       rules: 1 new, 1 moved, 1 edited, 2 same
        1         A refund fails when:
        2         • the order has no payment yet.

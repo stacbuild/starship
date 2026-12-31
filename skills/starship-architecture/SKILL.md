@@ -1,6 +1,6 @@
 ---
 name: starship-architecture
-description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, dead code, and what a web and a mobile app share, and split work across parallel agents. Use when adding a package, directory, file, test, export, or type, when splitting a large file, when adding a second app, when a lead agent branches subagents from a shared commit, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, no-db-reexport, runtime-targets, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, require-parser-tests, tsconfig, dead-file, or unused-export finding appears.
+description: Decide where code lives in a Starship repository, by workspace kinds, zones, allowedPaths, file names, module splits, the two-way I/O walls around src/repo and src/http adapters, test file kinds and testkits, tsconfigs, dead code, and what a web and a mobile app share, and split work across parallel agents. Use when adding a package, directory, file, test, export, or type, when splitting a large file, when adding a second app, when a lead agent branches subagents from a shared commit, and whenever a kind-matrix, import-zone, shadowed-zone, allowed-paths, file-size, no-junk-drawer-files, io-imports, no-db-reexport, runtime-targets, adapter-io, adapter-branches, thin-shell, no-pure-modules-in-shell, max-depth, max-lines-per-function, require-oracle-tests, no-test-imports, contract-boundary, require-parser-tests, require-read-tests, require-schema-tests, schema-module-only, shared-single-consumer, tsconfig, dead-file, or unused-export finding appears.
 ---
 
 # Starship architecture
@@ -14,10 +14,10 @@ by directory glob. No `package.json` carries it.
 | :--- | :--- |
 | `service` | Backend composition roots: APIs, workers, jobs. Runs Effects and wires Layers. |
 | `ui` | Web and mobile frontends. `ui.serverPaths` adds a thin server. `ui: { library: true }` marks components and hooks that several apps share. |
-| `domain` | Transport-neutral services, oracle files, a `GLOSSARY.md`, and an optional `db` slice. |
+| `domain` | Transport-neutral services, oracle files, a `GLOSSARY.md`, and an optional `db` slice. `domain: { reads: true }` has contract tests check read models in `src/reads/**` instead of oracles. |
 | `vendor` | External API clients and live adapters. With `db`, a stateful vendor that owns its tables. `vendor: { parsers: true }` has contract tests check `src/parsers/**` instead of oracles, and `vendor: { drivers: true }` does the same for browser and web-protocol drivers in `src/drivers/**`. |
 | `platform` | Runtime server foundations: database, HTTP, mail, observability. `platform: { serviceOnly: true }` marks an error reporter or a worker runtime that only services use. |
-| `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). |
+| `shared` | Browser-safe pure values, schemas, and wire contracts. Mark a wire package `wire: true` so `domain`, `vendor`, `platform`, and non-wire `shared` packages never import it (`starship/wire-isolation`). List the runtimes of a package that more than one app imports in `targets` (`starship/runtime-targets`). `shared: { schemas: true }` has contract tests check schemas in `src/schemas/**` instead of oracles. |
 | `tooling` | Dev, test, lint, CI, and release tooling. Never ships. |
 
 Dependencies point down: `service` -> `domain` | `vendor` -> `platform` ->
@@ -186,6 +186,17 @@ Put each piece where the walls expect it:
 - A parser, rule, calculation, permission, or state transition: a pure module
   outside both, such as `src/<noun>.ts` or `src/<noun>-rules.ts`, owned by an
   oracle.
+- A read model, which shapes rows for one page or report, in a `domain` that
+  declares `domain: { reads: true }`: a pure projection in `src/reads/<noun>.ts`.
+  Its query stays in `src/repo/**`, which may import it. A read model imports the
+  core and row types, never `src/repo/**` or `src/http/**`, and no core or oracle
+  file imports it back (`starship/adapter-imports`).
+- A payload schema in a `shared` package that declares
+  `shared: { schemas: true }`: `src/schemas/<noun>.ts`. It exports schemas,
+  curried runners such as `Schema.decodeUnknownOption(Fee)`, and constants, and
+  imports nothing else of its own package but types
+  (`starship/schema-module-only`). A business function stays outside
+  `src/schemas/`, where an oracle owns it.
 - A parser of another site's HTML, JSON-LD, PDF, or email in a `vendor` that
   declares `vendor: { parsers: true }`: `src/parsers/<source>/`, checked by a
   contract test on saved fixtures. A rule that every parser shares stays outside
@@ -235,10 +246,14 @@ changing `Starship.ioWalls({ adapters: { maxBranches, maxFileBranches } })`.
 The walls set strict oracle ownership. `shared`, `domain`, and `vendor`
 packages are always strict: `starship oracle` fails on code no oracle owns,
 and it leaves out exactly the adapter files that pass B1 and B2, page scripts
-under `src/http/**`, `src/parsers/**` of a `vendor` that declares
-`vendor: { parsers: true }`, and `src/drivers/**` of one that declares
-`vendor: { drivers: true }`. Every parser needs a `*.contract.test.ts` under
-`src/parsers/**` that imports it (`starship/require-parser-tests`). A pure file
+under `src/http/**`, and the directories that a package turns on: `src/reads/**`
+with `domain: { reads: true }`, `src/schemas/**` with
+`shared: { schemas: true }`, `src/parsers/**` with `vendor: { parsers: true }`,
+and `src/drivers/**` with `vendor: { drivers: true }`. Every parser and every
+schema needs a `*.contract.test.ts` in its directory that imports it
+(`starship/require-parser-tests`, `starship/require-schema-tests`), and every read
+model needs one under `src/reads/**` or `src/repo/**`
+(`starship/require-read-tests`). A pure file
 parked in `src/http/` or an adapter that grew decisions becomes owned on the
 next run. `platform` and `tooling` packages opt in through
 `Starship.oracle({ strict })` rules, whose `exclude` paths hold only thin
@@ -407,7 +422,10 @@ Browser apps that run local SQLite (such as `@effect/sql-sqlite-wasm` in a Web
 Worker) must not import ORMs in `ui` (`starship/db-no-orm-in-shells`) or keep
 query-building logic inside browser `.ts` files, where no oracle owns it
 (`starship/no-pure-modules-in-shell` reports them with
-`checkUiBrowserPureModules: true`):
+`checkUiBrowserPureModules: true`). Without that option,
+`starship/shared-single-consumer` reports a `shared` function that one `ui`
+alone uses, so list a plan module kept there for its oracle in
+`Starship.deadCode({ allowSingleUiConsumer: ["packages/model/src/plans"] })`:
 
 1. Build pure `{ sql, params }` query plans, migrations, and row decoders in a
    `shared` package (for example `@acme/model`), where strict oracle ownership
@@ -441,7 +459,7 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | File | Holds | Allowed in |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | every workspace except a `service`, a `ui`, or an E2E workspace |
-| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `src/drivers/**` of one with `vendor: { drivers: true }`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; never in `shared` |
+| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/reads/**` of a `domain` with `domain: { reads: true }`; `src/schemas/**` of a `shared` with `shared: { schemas: true }`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `src/drivers/**` of one with `vendor: { drivers: true }`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; nowhere else in `shared` |
 | `<name>.e2e.test.ts` | a running stack, driven from outside with `e2e` (`@e2e-dev/web`) | only an E2E workspace `Starship.e2e` lists (set `tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`) |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
@@ -460,7 +478,11 @@ reaches none states laws in an oracle file instead, in a package that may hold
 one. Under `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`, a
 contract test imports a parser, runs it on saved fixtures, and reaches no
 database or HTTP. Under `src/drivers/**` with `vendor: { drivers: true }`, a
-value import of Playwright, Patchright, or Puppeteer is a boundary too. `platform` and `tooling`
+value import of Playwright, Patchright, or Puppeteer is a boundary too. Under
+`src/schemas/**` with `shared: { schemas: true }`, a contract test decodes and
+encodes fixtures, and reaches no database or HTTP. Under `src/reads/**` with
+`domain: { reads: true }`, it imports a read model or opens the package's `db`
+slice, and reaches no HTTP. `platform` and `tooling`
 contract tests are exempt, since their boundary is an SDK, a host runtime, or
 the toolchain; the test-kind bans (`starship/no-module-mock`,
 `starship/no-dom-render-tests`, `starship/no-real-timers-in-tests`) and
@@ -493,7 +515,7 @@ id lists every rule, and `starship explain kinds` prints the kind matrix.
 - `starship/import-zone`, `starship/shadowed-zone`, `starship/allowed-paths`
 - `starship/tsconfig-missing`, `starship/tsconfig-floor`
 - `starship/unstrict-oracles`
-- `starship/dead-file`, `starship/unused-export`
+- `starship/dead-file`, `starship/unused-export`, `starship/shared-single-consumer`
 - `starship/file-size`, `starship/no-junk-drawer-files`, `starship/thin-shell`,
   `starship/max-lines-per-function`, `starship/no-pure-modules-in-shell`
 - `starship/external-imports` (UI and HTTP server frameworks stay in `service`
@@ -503,5 +525,7 @@ id lists every rule, and `starship explain kinds` prints the kind matrix.
   `starship/adapter-branches`, `starship/driver-io`, `starship/page-script-isolation`
 - `oracle/require-oracle-tests`, `oracle/law-feature`, `starship/features-from`,
   `starship/no-test-imports`, `starship/contract-boundary`,
-  `starship/require-parser-tests`, `starship/oracle-purity`
+  `starship/require-parser-tests`, `starship/require-read-tests`,
+  `starship/require-schema-tests`, `starship/schema-module-only`,
+  `starship/oracle-purity`
 - `starship/consistent-type-definitions`
