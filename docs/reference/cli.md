@@ -800,7 +800,8 @@ starship laws --diff --html [--out <file>] [--package <name>]...
 
 Prints every oracle law grouped by layer (`DOMAIN`, `VENDOR`, `SHARED`, `PLATFORM`, `APP`,
 `TOOLING`, then `UNDECLARED` for a package `starship.config.ts` does not declare), then by package,
-then by oracle file (its name without `.oracle.test.<ext>`). It reads the laws statically, as
+then by [feature](#laws-by-feature), or by oracle file (its name without `.oracle.test.<ext>`) in a
+package whose laws name no feature. It reads the laws statically, as
 `starship oracle lock` does, so it runs no oracle. A locked law prints its id without the
 `<package>-` prefix, its owns count, and its full `statement` wrapped at 96 columns.
 
@@ -836,6 +837,29 @@ Text without color puts `^` under each added or dropped word and `~` under each 
 filler. Colored text shows the same words in bold red or green, and underlines moved words and
 fillers. Control characters in a law print as `\u{1B}`.
 
+### Laws by feature
+
+`law.feature` holds the slug of a feature. When a law of a package has one, `starship laws` groups that
+package by feature slug, in the text and in the `--html` page:
+
+```text
+  @acme/identity
+    Bio verification (bio-verification, 3 laws)
+      A person proves that they own a profile by placing a code in its bio.
+```
+
+The name and the summary come from the `## Features` section of the package's `GLOSSARY.md`: a
+`### <Name>` heading and the first paragraph under it. The slug is the name in lower case with `-`
+between words. A slug with no heading there prints alone, as `bio-verification (3 laws)`. The count
+covers the laws printed under the heading, so with `--diff` it counts pending laws. Laws without a
+feature come last, under `(unassigned)`, or `(no longer in an oracle file)` once removed.
+
+`oracles.lock` stores the slug as `feature` and sorts each package by feature, then `id`. A law whose
+feature differs from the lock is `[CHANGED]` and prints `feature    <old> -> <new>`. A Starship version
+without `feature` support rejects a lock that has it, so upgrade every checkout before you lock.
+
+### Laws options
+
 | Option | Effect |
 | :--- | :--- |
 | `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ, then each law with an [oracle body change](#oracle-body-changes). Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
@@ -843,7 +867,7 @@ fillers. Control characters in a law print as `\u{1B}`.
 | `--out <file>` | Write the `--html` page to this file, relative to the current directory, and print one line with its path. It refuses the lock file. |
 | `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
 | `--full` | Also print the `limits`, `owns` entries, and `file:line` of locked laws, and the unchanged `statement` or `limits` of changed laws. |
-| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws, bodyDrift }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
+| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws, bodyDrift }`, where each law has `id`, `package`, `feature`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, `beforePackage`, `featureName`, `featureSummary`, and `beforeFeature`. `feature` is `null` for a law without one, and `group` is always the oracle file. A removed law has `null` for `group`, `file`, and `line`. |
 | `--color`, `--no-color` | Color the text, or never color it. By default the text has color when stdout is a terminal that shows it and `NO_COLOR` is unset. |
 | `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. When it hides pending laws, the output counts them, since `starship oracle lock` locks those too. |
 

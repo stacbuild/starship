@@ -1,13 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { Array, Function, Option, Result, Schema, String } from "effect";
+import { Array, Function, Option, pipe, Result, Schema, String } from "effect";
+import { stripFencedCodeBlocks } from "../context/fences.ts";
 import { compilePolicy } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
 import { renderLawsHtml } from "../oracle/law-html.ts";
+import type { FeatureInfo, PackageFeatures } from "../oracle/law-view.ts";
 import { isPending, lawViews, matchesPackage } from "../oracle/law-view.ts";
 import type { LawsDetail } from "../oracle/laws.ts";
 import { renderLawsJson, renderLawsText } from "../oracle/laws.ts";
-import type { LockedLaw } from "../oracle/lock.ts";
+import type { LockedLaw, LockWorkspace } from "../oracle/lock.ts";
 import { DEFAULT_ORACLE_LOCK_FILE, extractOracleLaws, parseOracleLock } from "../oracle/lock.ts";
 import { lockWorkspaces } from "./check-reports.ts";
 import { packageValues } from "./package-scope.ts";
@@ -19,7 +21,8 @@ export const LAWS_USAGE = Array.join(
     "Usage: starship laws [--diff] [--brief | --full | --json] [--color | --no-color] [--package <name>]...",
     "       starship laws --diff --html [--out <file>] [--package <name>]...",
     "",
-    "Print every oracle law grouped by layer, package, and oracle file, with its status against the lock file.",
+    "Print every oracle law grouped by layer, package, and feature (or oracle file, in a package without features),",
+    "with its status against the lock file.",
     "",
     "Options:",
     "  --diff              Print only the laws that differ from the lock file: new, changed, and removed,",
@@ -161,6 +164,47 @@ function repoName(root: string): string {
   return manifest?.name ?? basename(root);
 }
 
+const FEATURES_SECTION = /^##[ \t]+Features[ \t]*#*[ \t]*$/im;
+
+const SECTION_END = /^#{1,2}[ \t]/m;
+
+const FEATURE_HEADING = /^###[ \t]+/m;
+
+const NEXT_HEADING = /^#{4,6}[ \t]/m;
+
+function featureOf(entry: string): ReadonlyArray<readonly [string, FeatureInfo]> {
+  const [heading = "", ...lines] = String.split(entry, "\n");
+  const name = String.trim(
+    String.replace(/[ \t]#+[ \t]*$/, "")(String.replaceAll(/[`*]/g, "")(heading)),
+  );
+  const slug = pipe(
+    String.toLowerCase(name),
+    String.replaceAll(/[^a-z0-9]+/g, "-"),
+    String.replaceAll(/^-|-$/g, ""),
+  );
+  const body = String.trim(String.split(Array.join(lines, "\n"), NEXT_HEADING)[0]);
+  const summary = String.replaceAll(/\s+/g, " ")(String.split(body, /\n[ \t]*\n/)[0]);
+  return slug.length === 0 || summary.length === 0 ? [] : [[slug, { slug, name, summary }]];
+}
+
+function glossaryFeatures(markdown: string): ReadonlyMap<string, FeatureInfo> {
+  const text = stripFencedCodeBlocks(String.replaceAll("\r\n", "\n")(markdown));
+  const [, after = ""] = String.split(text, FEATURES_SECTION);
+  const [section] = String.split(after, SECTION_END);
+  return new Map(Array.flatMap(Array.drop(String.split(section, FEATURE_HEADING), 1), featureOf));
+}
+
+function packageFeatures(root: string, workspaces: ReadonlyArray<LockWorkspace>): PackageFeatures {
+  return new Map(
+    Array.flatMap(workspaces, ({ name, dir }) => {
+      const path = join(root, dir, "GLOSSARY.md");
+      return existsSync(path)
+        ? [[name, glossaryFeatures(readFileSync(path, "utf8"))] as const]
+        : [];
+    }),
+  );
+}
+
 function lockedLaws(
   root: string,
   file: string | undefined,
@@ -269,6 +313,7 @@ export const runLaws: {
       laws: extracted.success,
       locked: locked.success,
       kindOf: (pkg) => kinds.get(pkg),
+      features: packageFeatures(root, workspaces),
     });
     const known = [
       ...Array.map(workspaces, (workspace) => workspace.name),

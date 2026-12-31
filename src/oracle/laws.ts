@@ -4,9 +4,11 @@ import type { TextChange } from "./law-diff.ts";
 import { countRules, UNCHANGED_TEXT, visibleText } from "./law-diff.ts";
 import type { Field, Paint } from "./law-rows.ts";
 import { fieldLines, LAW_INDENT, LAW_WIDTH, painter, rowLines } from "./law-rows.ts";
-import type { LawStatus, LawsReport, LawsSummary, LawView } from "./law-view.ts";
+import type { LawSection, LawStatus, LawsReport, LawsSummary, LawView } from "./law-view.ts";
 import {
+  featureBefore,
   isPending,
+  lawSections,
   layerName,
   packageBefore,
   packageSlug,
@@ -27,8 +29,6 @@ import {
 export type LawsDetail = "brief" | "statement" | "full";
 
 type LawsStyle = { readonly detail: LawsDetail; readonly color: boolean };
-
-const REMOVED_GROUP = "(no longer in an oracle file)";
 
 const INDENT = String.repeat(10)(" ");
 
@@ -165,6 +165,7 @@ function reviewLines(
   const paint = painter(style.color);
   const { statement, limits } = reviewLaw(view);
   const from = packageBefore(view);
+  const moved = featureBefore(view);
   const owns = view.owns.length === 0 ? ["no entries resolved statically"] : view.owns;
   return [
     `${LAW_INDENT}${paint(view.id, "bold")}  ${paint(BADGES[status], PENDING_SIGNS[status].tone, "bold")}  ${paint(statementSize(view, cap), "dim")}`,
@@ -179,6 +180,9 @@ function reviewLines(
           ],
           paint,
         )),
+    ...(moved === undefined
+      ? []
+      : fieldLines("feature", [{ text: `${moved.from} -> ${moved.to}`, tone: "move" }], paint)),
     ...limitsLines(view, status, limits, style),
     ...(status === "removed"
       ? []
@@ -209,6 +213,20 @@ function lawLines(view: LawView, style: LawsStyle, cap: number | undefined): Rea
   ];
 }
 
+function sectionHead(section: LawSection, paint: Paint): ReadonlyArray<string> {
+  const { title, slug, count, summary } = section;
+  const facts = Array.filter([slug, count], (fact) => fact !== undefined);
+  return [
+    `    ${title}${facts.length === 0 ? "" : ` (${Array.join(facts, ", ")})`}`,
+    ...(summary === undefined
+      ? []
+      : Array.map(
+          wrapWords(summary, LAW_WIDTH - LAW_INDENT.length),
+          (line) => `${LAW_INDENT}${paint(line, "dim")}`,
+        )),
+  ];
+}
+
 function treeLines(
   views: ReadonlyArray<LawView>,
   style: LawsStyle,
@@ -217,8 +235,8 @@ function treeLines(
   const lines: Array<string> = [];
   let layer: string | undefined;
   let pkg: string | undefined;
-  let group: string | undefined;
-  for (const view of views) {
+  for (const section of lawSections(views)) {
+    const [view] = section.views;
     if (layerName(view.kind) !== layer) {
       layer = layerName(view.kind);
       pkg = undefined;
@@ -226,14 +244,12 @@ function treeLines(
     }
     if (view.package !== pkg) {
       pkg = view.package;
-      group = undefined;
       lines.push(`  ${pkg}`);
     }
-    if ((view.group ?? REMOVED_GROUP) !== group) {
-      group = view.group ?? REMOVED_GROUP;
-      lines.push(`    ${group}`);
-    }
-    lines.push(...lawLines(view, style, cap));
+    lines.push(
+      ...sectionHead(section, painter(style.color)),
+      ...Array.flatMap(section.views, (law) => lawLines(law, style, cap)),
+    );
   }
   return lines;
 }
@@ -298,6 +314,7 @@ function hiddenPending({ pendingElsewhere }: LawsReport): ReadonlyArray<string> 
 type JsonLaw = {
   readonly id: string;
   readonly package: string;
+  readonly feature: string | null;
   readonly kind: StarshipKind | null;
   readonly group: string | null;
   readonly file: string | null;
@@ -305,16 +322,20 @@ type JsonLaw = {
   readonly status: LawStatus;
   readonly statement: string;
   readonly owns: ReadonlyArray<string>;
+  featureName?: string;
+  featureSummary?: string;
   beforeStatement?: string;
   limits?: string;
   beforeLimits?: string;
   beforePackage?: string;
+  beforeFeature?: string | null;
 };
 
 function jsonLaw(view: LawView): JsonLaw {
   const json: JsonLaw = {
     id: view.id,
     package: view.package,
+    feature: view.feature ?? null,
     kind: view.kind ?? null,
     group: view.group ?? null,
     file: view.file ?? null,
@@ -323,6 +344,10 @@ function jsonLaw(view: LawView): JsonLaw {
     statement: view.statement,
     owns: view.owns,
   };
+  if (view.featureInfo !== undefined) {
+    json.featureName = view.featureInfo.name;
+    json.featureSummary = view.featureInfo.summary;
+  }
   const before = view.before;
   if (before !== undefined && before.statement !== view.statement) {
     json.beforeStatement = before.statement;
@@ -335,6 +360,9 @@ function jsonLaw(view: LawView): JsonLaw {
   }
   if (before !== undefined && before.package !== view.package) {
     json.beforePackage = before.package;
+  }
+  if (before !== undefined && before.feature !== view.feature) {
+    json.beforeFeature = before.feature ?? null;
   }
   return json;
 }

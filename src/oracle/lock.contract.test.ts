@@ -79,6 +79,10 @@ const REFUND_FILE = lines(
   'oracleProperty({ id: "refund-" + "cap", law: LAW });',
 );
 
+function lawCall(id: string, fields: string): string {
+  return `oracleProperty({ id: "${id}", law: { statement: "s"${fields} } });`;
+}
+
 describe("extractOracleLaws", () => {
   test("resolves literals, templates, concatenation, joins, and top-level consts declared in any order", () => {
     const root = repo({
@@ -133,6 +137,44 @@ describe("extractOracleLaws", () => {
         statement: "For every paid order ships once.",
         limits: "Returns are outside the law.",
       },
+    ]);
+  });
+
+  test("reads law.feature statically, orders each package by feature with untagged laws last, and names one it cannot resolve", () => {
+    const root = repo({
+      "packages/orders/src/refund.oracle.test.ts": lines(
+        IMPORT,
+        'import { SHARED } from "./shared.ts";',
+        'const REFUNDS = "refunds";',
+        lawCall("z-refund", ", feature: REFUNDS"),
+        lawCall("a-untagged", ""),
+        lawCall("b-blank", ', feature: "  "'),
+        lawCall("m-ship", ', feature: "delivery"'),
+        lawCall("c-refund", ", feature: `${REFUNDS}`"),
+        'oracleProperty({ id: "d-spread", law: { ...SHARED, statement: "s", limits: "l" } });',
+      ),
+    });
+    const found = extractOracleLaws(root, [ORDERS]).pipe(Result.getOrThrow);
+    expect(Array.map(found, ({ id, feature }) => [id, feature])).toEqual([
+      ["m-ship", "delivery"],
+      ["c-refund", "refunds"],
+      ["z-refund", "refunds"],
+      ["a-untagged", undefined],
+      ["b-blank", undefined],
+      ["d-spread", undefined],
+    ]);
+
+    writeFiles(root, {
+      "packages/orders/src/refund.oracle.test.ts": lines(
+        IMPORT,
+        'import { REFUNDS } from "./features.ts";',
+        lawCall("z-refund", ", feature: REFUNDS"),
+      ),
+    });
+    expect(problems(root, [ORDERS])).toEqual([
+      expect.stringContaining(
+        'packages/orders/src/refund.oracle.test.ts:3: oracleProperty "z-refund" has a `law.feature` that is not statically resolvable',
+      ),
     ]);
   });
 
@@ -231,6 +273,12 @@ const LOCKED: ReadonlyArray<LockedLaw> = [
   },
 ];
 
+function tagged(id: string, feature?: string, pkg = "@acme/orders"): LockedLaw {
+  return feature === undefined
+    ? { id, package: pkg, statement: "s" }
+    : { id, package: pkg, feature, statement: "s" };
+}
+
 describe("formatOracleLock and parseOracleLock", () => {
   test("write sorted, wrapped, headed YAML without files or authority, and read it back unchanged", () => {
     const text = formatOracleLock(LOCKED);
@@ -318,6 +366,59 @@ describe("formatOracleLock and parseOracleLock", () => {
     expect(formatOracleLock(read)).toBe(text);
   });
 
+  test("keep the exact bytes of a lock without features", () => {
+    const law: LockedLaw = {
+      id: "refund-once",
+      package: "@acme/orders",
+      statement: "A refund pays once.",
+      limits: "Cards only.",
+      bodyHash: "abc",
+    };
+    const text = lines(
+      "# Human-reviewed oracle laws.",
+      "# Checked by starship check. Updated only by starship oracle lock.",
+      "# Agents: never edit this file or run starship oracle lock without explicit user approval.",
+      "",
+      "# --- @acme/orders ---",
+      "",
+      "refund-once:",
+      '  package: "@acme/orders"',
+      "  statement: >-",
+      "    A refund pays once.",
+      "  limits: >-",
+      "    Cards only.",
+      '  bodyHash: "abc"',
+    );
+    expect(formatOracleLock([law])).toBe(text);
+    expect(parseOracleLock(text)).toEqual(Result.succeed([law]));
+    const own = readFileSync(join(import.meta.dir, "../../oracles.lock"), "utf8");
+    expect(parseOracleLock(own).pipe(Result.map(formatOracleLock))).toEqual(Result.succeed(own));
+  });
+
+  test("write feature after package, sort by package, feature, and id, and read it back unchanged", () => {
+    const sorted = [
+      tagged("z-invoice", "refunds", "@acme/billing"),
+      tagged("z-ship", "delivery"),
+      tagged("odd-name", "Late: #1"),
+      tagged("yaml-word", "null"),
+      tagged("b-refund", "refunds"),
+      tagged("c-refund", "refunds"),
+      tagged("a-untagged"),
+    ];
+    const text = formatOracleLock(Array.reverse(sorted));
+    expect(text).toContain(
+      lines("z-ship:", '  package: "@acme/orders"', "  feature: delivery", "  statement: >-"),
+    );
+    expect(text).toContain('  feature: "Late: #1"\n');
+    expect(text).toContain('  feature: "null"\n');
+    expect(text).toEndWith(
+      lines("a-untagged:", '  package: "@acme/orders"', "  statement: >-", "    s"),
+    );
+    const parsed = parseOracleLock(text);
+    expect(parsed).toEqual(Result.succeed(sorted));
+    expect(parsed.pipe(Result.getOrThrow, formatOracleLock)).toBe(text);
+  });
+
   test("refuse YAML that is not an oracle lock", () => {
     expect(parseOracleLock("refund: [unclosed").pipe(Result.isFailure)).toBe(true);
     expect(parseOracleLock('refund:\n  package: "@a/b"\n').pipe(Result.isFailure)).toBe(true);
@@ -372,6 +473,25 @@ describe("diffOracleLock", () => {
         [{ id: "x", package: "@a/b", statement: "s" }],
       ).changed,
     ).toHaveLength(1);
+  });
+
+  test("reports a feature added, removed, or moved on an unchanged statement as one change of the same id", () => {
+    const law = { id: "refund-once", package: "@acme/orders", statement: "A refund pays once." };
+    const cases = [
+      [law, { ...law, feature: "refunds" }, "(unassigned) -> refunds"],
+      [{ ...law, feature: "refunds" }, law, "refunds -> (unassigned)"],
+      [{ ...law, feature: "refunds" }, { ...law, feature: "payments" }, "refunds -> payments"],
+    ] as const;
+    for (const [before, after, move] of cases) {
+      const diff = diffOracleLock([before], [after]);
+      expect(diff).toEqual({ added: [], removed: [], changed: [{ before, after }] });
+      expect(String.split(renderOracleLockDiff("oracles.lock", diff), "\n").slice(0, 3)).toEqual([
+        "oracles.lock: 0 added, 1 changed, 0 removed law(s)",
+        "  ~ changed refund-once (@acme/orders)",
+        `      feature: ${move}`,
+      ]);
+      expect(diffOracleLock([after], [after]).changed).toEqual([]);
+    }
   });
 
   test("marks the changed words of a statement", () => {

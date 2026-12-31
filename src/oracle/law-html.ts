@@ -2,9 +2,11 @@ import { Array } from "effect";
 import type { RuleRow, RuleSide, TextChange } from "./law-diff.ts";
 import { countRules, rowNote, UNCHANGED_TEXT, visibleText } from "./law-diff.ts";
 import { LAW_PAGE_STYLE } from "./law-page-style.ts";
-import type { LawsReport, LawStatus, LawView } from "./law-view.ts";
+import type { LawSection, LawsReport, LawStatus, LawView } from "./law-view.ts";
 import {
+  featureBefore,
   isPending,
+  lawSections,
   layerName,
   packageBefore,
   pendingOf,
@@ -121,6 +123,11 @@ function sourceHtml(view: LawView): string {
 function lawHtml(view: LawView, cap: number | undefined): string {
   const { statement, limits } = reviewLaw(view);
   const from = packageBefore(view);
+  const moved = featureBefore(view);
+  const badge =
+    moved === undefined
+      ? ""
+      : ` <span class="feature-move">feature: ${esc(`${moved.from} -> ${moved.to}`)}</span>`;
   const limitsDiffer = view.status === "changed" && limits.state === "changed";
   const meta = Array.join(
     [
@@ -137,7 +144,7 @@ function lawHtml(view: LawView, cap: number | undefined): string {
     "",
   );
   return `<details class="law" open id="${esc(view.id)}">
-<summary><span class="law-title">${esc(view.id)} ${statusLabel(view.status)}</span><span class="budget">${statementSize(view, cap)}</span></summary>
+<summary><span class="law-title">${esc(view.id)} ${statusLabel(view.status)}${badge}</span><span class="budget">${statementSize(view, cap)}</span></summary>
 ${statementHtml(view, statement)}
 ${limitsDiffer ? `<p class="subhead">Limits: ${countRules(limits.rows)}</p>${rowsHtml(limits.rows)}` : ""}
 <dl class="meta">${meta}</dl>
@@ -153,19 +160,29 @@ function indexHtml(view: LawView): string {
           ...(statement.state === "layout" ? [UNCHANGED_TEXT.layout] : []),
           ...(limits.state === "same" ? [] : ["limits changed"]),
           ...(packageBefore(view) === undefined ? [] : ["package changed"]),
+          ...(featureBefore(view) === undefined ? [] : ["feature changed"]),
         ]
       : [`${statement.rows.length} rule(s)`];
   return `<li><a href="#${encodeURIComponent(view.id)}">${esc(view.id)}</a>${statusLabel(view.status)}<span class="dim">${Array.join(facts, "; ")}</span></li>`;
 }
 
+function featureHtml({ title, slug, count, summary }: LawSection): string {
+  const badge = slug === undefined ? "" : ` <code class="slug">${esc(slug)}</code>`;
+  const size = count === undefined ? "" : ` <span class="dim">${count}</span>`;
+  const text = summary === undefined ? "" : `<p>${esc(summary)}</p>`;
+  return `<div class="feature"><h3>${esc(title)}${badge}${size}</h3>${text}</div>\n`;
+}
+
 function sectionsHtml(views: ReadonlyArray<LawView>, cap: number | undefined): string {
   let place = "";
   return Array.join(
-    Array.map(views, (view) => {
+    Array.map(lawSections(views), (section) => {
+      const [view] = section.views;
       const here = `${layerName(view.kind)} · ${view.package}`;
       const heading = here === place ? "" : `<h2 class="group">${esc(here)}</h2>\n`;
       place = here;
-      return `${heading}${lawHtml(view, cap)}`;
+      const laws = Array.map(section.views, (law) => lawHtml(law, cap));
+      return `${heading}${view.byFeature ? featureHtml(section) : ""}${Array.join(laws, "\n")}`;
     }),
     "\n",
   );
