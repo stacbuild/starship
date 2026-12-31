@@ -332,6 +332,10 @@ export const LINT_RULE_META = {
         safety: "care",
         text: "Merge the file into the adapter that does the I/O it supports.",
       },
+      {
+        safety: "care",
+        text: "When the file calls a third-party SDK, move the SDK client into a `vendor` package, or list the SDK in `Starship.ioWalls({ httpPackages: [...] })` so src/http/ may wrap it.",
+      },
     ],
     example: {
       finding: "packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module",

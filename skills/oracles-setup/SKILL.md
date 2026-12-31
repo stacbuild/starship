@@ -161,7 +161,7 @@ workspace kind decides which packages are strict:
 
 Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
 under `src/repo/**` imports the database set, and one under `src/http/**` the
-HTTP set or `fetch`. Lock B2 (`starship/adapter-branches`) caps it at 6
+HTTP set, another `vendor` workspace, or `fetch`. Lock B2 (`starship/adapter-branches`) caps it at 6
 branch points per function and 12 per file. `starship oracle` evaluates both
 on every run, so a pure file parked in an adapter directory, or an adapter
 that grew decisions, becomes owned and fails the run until an oracle owns it.
@@ -227,7 +227,7 @@ one off, and only the developer decides that.
 | `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
 | `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic |
 | `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |
-| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 1050 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 1050 characters; two laws that own code of one same file only, when it has at most 200 non-blank lines and the two statements total at most 1050 characters; and laws whose owned files total at most 70 non-blank lines each, from the second in a `shared` package and the third elsewhere |
+| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 1050 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 1050 characters; two laws that own code of one same file only, when it has at most 200 non-blank lines and the two statements total at most 1050 characters; and laws whose owned files total at most 70 non-blank lines each, from the third on (in a `shared` package, only laws that name the same feature). Laws of different features are never compared |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from

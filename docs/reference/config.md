@@ -578,7 +578,8 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
 - `oracle/no-redundant-callee-law`: a law fails when the code another law of the package owns
   already reaches every function its `owns` names, across relative imports. A law that owns a
   whole file is exempt, so a module several workflows share can keep one law.
-- `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail:
+- `oracle/no-sibling-law-sprawl`: laws one readable law could hold fail. Laws of different
+  features are never compared:
   - laws of one file with the same `owns` list and driver, when there are more than 3 or the two
     shortest statements total at most 1050 characters;
   - a law whose owned files or functions other laws of the package already own, when the two
@@ -586,8 +587,8 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
     that own exactly the same code fail at any file size;
   - two laws that own code of one same file only, even different functions of it, when the file has
     at most 200 non-blank lines and the two statements total at most 1050 characters;
-  - laws whose owned files total at most 70 non-blank lines each, from the second in a `shared`
-    package and from the third in any other. A single-package repository counts them per
+  - laws whose owned files total at most 70 non-blank lines each, from the third on. A `shared`
+    package counts only laws that name the same feature. A single-package repository counts them per
     `src/<module>/` directory.
 
   The 1050-character limit is 50 less than `maxStatementChars` (1100 by default) and moves with it.
@@ -708,7 +709,7 @@ them.
 | `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
 | `starship/no-db-reexport` | A | In every workspace except `tooling`, an export that passes on a value of the database set: `export * from "drizzle-orm"`, `export { eq } from "drizzle-orm"`, or an import that the file exports again, also under a new name. A re-export of the `Starship.database` package passes, and so do `export type` and `type` names. |
 | `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories, directly or through the package's own `src/index.ts` or `src/live.ts` when an adapter is behind that file. `src/index.ts` and `src/live.ts` themselves, contract tests, and testkits pass. |
-| `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
+| `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global and imports no other `vendor` workspace. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
 
 `import type` and `export type` carry no I/O and always pass; a re-export counts as an import.
@@ -776,7 +777,7 @@ An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `httpPackages` | `[]` | Package patterns added to the HTTP set, such as the repository's own HTTP client package. |
+| `httpPackages` | `[]` | Package patterns added to the HTTP set, such as the repository's own HTTP client package or a third-party SDK that `src/http/**` wraps. |
 | `adapters.maxBranches` | `6` | Branch points per adapter function. |
 | `adapters.maxFileBranches` | `12` | Branch points per adapter file, summed over its functions and its top level. |
 

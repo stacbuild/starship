@@ -153,7 +153,7 @@ rules hold the walls on production files of every `domain`, `vendor`, and
 | A | `starship/io-imports` | A value import of the database set outside `src/repo/**`, or of the HTTP set (or a use of `fetch`, `XMLHttpRequest`, or `WebSocket`) outside `src/http/**`. In `shared`, any database, HTTP, file system, network, process, `bun`, `cloudflare:*`, React Native, or Expo import, and any use of `document`, `window`, `navigator`, or browser storage. |
 | A | `starship/no-db-reexport` | A value export of the database set from any workspace except `tooling`, such as `export * from "drizzle-orm"`. Import the ORM directly in `src/repo/**`; a `platform` database package exports only its client and schema slices. While the re-export exists, waived or not, Lock A treats that whole package as part of the database set. |
 | Core to adapters | `starship/adapter-imports` | A value import of `src/repo/**` or `src/http/**` from any other production or oracle file of the package, except `src/index.ts` and `src/live.ts`. An import of the package's own `src/index.ts` or `src/live.ts`, by path or by package name, counts when an adapter is behind that file: import the module that declares the value. |
-| B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global. |
+| B1 | `starship/adapter-io` | A file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global and imports no other `vendor` workspace. |
 | B2 | `starship/adapter-branches` | An adapter function over 6 branch points, or an adapter file over 12 in total. |
 
 The database set is the `Starship.database` package with its subpaths plus
@@ -170,6 +170,10 @@ Put each piece where the walls expect it:
   the database package.
 - A request, a response decode, or a webhook key fetch: `src/http/<noun>.ts`,
   importing the HTTP client.
+- A third-party SDK client: `src/http/<noun>.ts` of a `vendor` package, or of
+  the one `domain` that uses it. When that file calls neither `fetch` nor
+  `HttpClient` itself, list the SDK in `Starship.ioWalls({ httpPackages })`.
+  B1 then accepts the file, and Lock A keeps the SDK out of the core.
 - A parser, rule, calculation, permission, or state transition: a pure module
   outside both, such as `src/<noun>.ts` or `src/<noun>-rules.ts`, owned by an
   oracle.

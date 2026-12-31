@@ -91,7 +91,8 @@ function passingAdapters(
     const relative = workspaceRelative(dir, file);
     return Array.some(ADAPTER_DIRS, (adapter) => String.startsWith(adapter)(relative)) &&
       isProductionFile(relative) &&
-      evaluateAdapterLocks(readFileSync(join(root, file), "utf8"), relative, options).passes
+      evaluateAdapterLocks(readFileSync(join(root, file), "utf8"), relative, { ...options, dir })
+        .passes
       ? [relative]
       : [];
   });
@@ -104,6 +105,7 @@ function adapterOptions(
 ): AdapterLockOptions {
   const ioWalls = ioWallsOf(config);
   return {
+    workspaces: policy.workspaces,
     databasePackage: policy.database?.package,
     ormPackages: [
       ...policy.ormPackages,

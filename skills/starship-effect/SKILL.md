@@ -102,6 +102,9 @@ first three also hold every production file of a `shared` package, its
 Put an imperative SDK client in `src/http/` or `src/repo/` of the `domain`
 package, or in a `vendor` or `platform` package, and wrap its Promise there with
 `Effect.tryPromise`. The core reaches it through a `Context.Service` port.
+When a `src/http/` file wraps a third-party SDK and calls neither `fetch` nor
+`HttpClient` itself, list the SDK in `Starship.ioWalls({ httpPackages })`.
+Otherwise `starship/adapter-io` reports the file as pure code.
 
 Move code to a package that exists. Do not create one to satisfy these rules.
 

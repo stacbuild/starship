@@ -1,4 +1,5 @@
 import { Array, Function, Option, String } from "effect";
+import type { StarshipKind } from "../../core/index.ts";
 import { matchModulePattern, matchPackagePattern, packageNameOf } from "../../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
@@ -305,6 +306,25 @@ export const isHttpModule: {
     anyPackage([...HTTP_PACKAGES, ...(sets.httpPackages ?? [])], use.specifier) ||
     isPlatformHttp(use) ||
     isHttpApiClient(use),
+);
+
+export type KindedWorkspace = {
+  readonly name: string;
+  readonly dir: string;
+  readonly kind: StarshipKind;
+};
+
+export const isVendorUse: {
+  (use: ModuleUse): (workspaces: ReadonlyArray<KindedWorkspace>) => boolean;
+  (workspaces: ReadonlyArray<KindedWorkspace>, use: ModuleUse): boolean;
+} = Function.dual(
+  2,
+  (workspaces: ReadonlyArray<KindedWorkspace>, use: ModuleUse): boolean =>
+    !use.typeOnly &&
+    Array.some(
+      workspaces,
+      ({ name, kind }) => kind === "vendor" && name === packageNameOf(use.specifier),
+    ),
 );
 
 function isOtherIoModule(specifier: string): boolean {

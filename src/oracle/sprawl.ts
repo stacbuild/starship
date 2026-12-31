@@ -1,18 +1,20 @@
 import { basename, resolve } from "node:path";
-import { Array, Option, Order, Record, Result, Schema, String } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import { isRecord } from "./ast.ts";
 import { codeKey } from "./callee-graph.ts";
 import { isOracleFile } from "./files.ts";
 import { oracleMessage } from "./meta.ts";
 import { nearestPackage } from "./package-files.ts";
-import type { LocalLaw, OwnedLaw } from "./package-laws.ts";
+import type { LocalLaw } from "./package-laws.ts";
 import { lawsInProgram, siblingLaws } from "./package-laws.ts";
+import type { FeatureOwnedLaw } from "./package-sprawl.ts";
 import {
+  byFeature,
+  CONSOLIDATE,
   MAX_MICRO_LAWS,
   MAX_MICRO_LINES,
   MAX_MODULE_LINES,
-  MAX_SHARED_MICRO_LAWS,
   lawKey,
   packageSprawl,
 } from "./package-sprawl.ts";
@@ -93,14 +95,14 @@ function groupsBy<A>(
   return Array.filter([...groups], ([, group]) => group.length > 1);
 }
 
-function shortestTwo<A extends OwnedLaw>(
-  laws: ReadonlyArray<A>,
-): readonly [A, A, number] | undefined {
+type ShortPair = { readonly law: FeatureOwnedLaw; readonly total: number };
+
+function shortestPair(laws: ReadonlyArray<FeatureOwnedLaw>): ShortPair | undefined {
   const sized = Array.sort(
     Array.flatMap(laws, (law) =>
       law.statementLength === undefined ? [] : [{ law, length: law.statementLength }],
     ),
-    Order.make<{ readonly law: A; readonly length: number }>((a, b) => {
+    Order.make<{ readonly law: FeatureOwnedLaw; readonly length: number }>((a, b) => {
       const diff = a.length - b.length;
       if (diff !== 0) {
         return diff < 0 ? -1 : 1;
@@ -113,24 +115,26 @@ function shortestTwo<A extends OwnedLaw>(
   if (first === undefined || second === undefined) {
     return undefined;
   }
-  const total = first.length + second.length;
-  return first.length < second.length
-    ? [first.law, second.law, total]
-    : [second.law, first.law, total];
+  return {
+    law: first.length < second.length ? first.law : second.law,
+    total: first.length + second.length,
+  };
 }
 
-function lawList(laws: ReadonlyArray<OwnedLaw>): string {
+function lawList(laws: ReadonlyArray<FeatureOwnedLaw>): string {
   return Array.join(
     Array.map(laws, (law) => `"${law.id}"`),
     ", ",
   );
 }
 
-const PAIR_REASON = (pair: number, maxPairChars: number): string =>
-  `its two shortest statements take ${pair} characters together, within the ${maxPairChars} one readable law holds`;
+type FeatureLocalLaw = LocalLaw & FeatureOwnedLaw;
 
-function harnessSprawl(
-  laws: ReadonlyArray<LocalLaw>,
+const PAIR_REASON = (pair: number, maxPairChars: number): string =>
+  `the two shortest statements take ${pair} characters together, within the ${maxPairChars} one readable law holds`;
+
+function sharedHarnesses(
+  laws: ReadonlyArray<FeatureLocalLaw>,
   maxPairChars: number,
 ): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
@@ -141,10 +145,6 @@ function harnessSprawl(
       : `${owns}\n${fingerprint(law.driver)}`;
   });
   for (const [, group] of groups) {
-    const [target] = group;
-    if (target === undefined) {
-      continue;
-    }
     if (group.length > MAX_HARNESS_LAWS) {
       const reason = `more than ${MAX_HARNESS_LAWS} laws run one harness`;
       const allSized = Array.every(group, (law) => law.statementLength !== undefined);
@@ -152,8 +152,8 @@ function harnessSprawl(
       const fitsOne = allSized && totalChars <= maxPairChars;
       for (const law of group.slice(1)) {
         const advice = fitsOne
-          ? `Fold "${law.id}" into "${target.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`
-          : `Give distinct workflows their own driver or owns list, or fold the shortest laws so each combined statement stays within ${maxPairChars} characters.`;
+          ? CONSOLIDATE
+          : `Give distinct workflows their own driver or owns list, and keep each statement within ${maxPairChars} characters. ${CONSOLIDATE}`;
         found.set(
           lawKey(law),
           `Laws ${lawList(group)} in this file share one owns list and one driver, and ${reason}. ${advice}`,
@@ -161,24 +161,34 @@ function harnessSprawl(
       }
       continue;
     }
-    const pair = shortestTwo(group);
-    if (pair === undefined || pair[2] > maxPairChars) {
+    const pair = shortestPair(group);
+    if (pair === undefined || pair.total > maxPairChars) {
       continue;
     }
-    const [fold, keep, total] = pair;
     found.set(
-      lawKey(fold),
-      `Laws ${lawList(group)} in this file share one owns list and one driver, and ${PAIR_REASON(total, maxPairChars)}. Fold "${fold.id}" into "${keep.id}": write each promise as a bullet of one statement, and move its states, histories, and calibrations over.`,
+      lawKey(pair.law),
+      `Laws ${lawList(group)} in this file share one owns list and one driver, and ${PAIR_REASON(pair.total, maxPairChars)}. ${CONSOLIDATE}`,
     );
   }
   return found;
 }
 
+export const harnessSprawl: {
+  (maxPairChars: number): (laws: ReadonlyArray<FeatureLocalLaw>) => ReadonlyMap<string, string>;
+  (laws: ReadonlyArray<FeatureLocalLaw>, maxPairChars: number): ReadonlyMap<string, string>;
+} = Function.dual(
+  2,
+  (laws: ReadonlyArray<FeatureLocalLaw>, maxPairChars: number): ReadonlyMap<string, string> =>
+    new Map(
+      Array.flatMap(byFeature(laws), (partition) => [...sharedHarnesses(partition, maxPairChars)]),
+    ),
+);
+
 export const noSiblingLawSprawl: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
-      description: `Flag laws one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose owned files or functions other laws of the package already own, when its files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same code, and the two statements total at most maxCombinedChars; two laws that own code of one same file only, when it has at most ${MAX_MODULE_LINES} non-blank lines and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, from ${MAX_SHARED_MICRO_LAWS + 1} in a shared package and from ${MAX_MICRO_LAWS + 1} in any other, counted per src/<module> directory when the package is the whole repository. Files that hold only declarations never count.`,
+      description: `Flag laws of one feature that one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose owned files or functions other laws of the package already own, when its files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same code, and the two statements total at most maxCombinedChars; two laws that own code of one same file only, when it has at most ${MAX_MODULE_LINES} non-blank lines and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, when there are more than ${MAX_MICRO_LAWS}, counted per src/<module> directory when the package is the whole repository. In a shared package that last count applies only to laws that name a feature. Laws of different features are never compared, and files that hold only declarations never count.`,
     },
     schema: [
       {

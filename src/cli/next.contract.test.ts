@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import type { NextReport, StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, NextOutput } from "../core/index.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
@@ -15,6 +15,7 @@ import {
   starshipVersion,
   TYPECHECK_RULE_META,
 } from "./index.ts";
+import { COHERENCE_AUDIT } from "./objective-text.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 const TODAY = "2026-06-01";
@@ -629,6 +630,13 @@ describe("starship next", () => {
     const text = await runNext(dir, [], { runLintReport: lintOnce(failing) });
     expect(text.stdout).toStartWith("■ next: stop for human approval (oracle-lock)\n");
     expect(text.stdout).toContain("  laws:    + added answer-stays\n");
+    expect(text.stdout).toContain(
+      `  audit:   ${Array.join(COHERENCE_AUDIT, `\n${String.repeat(11)(" ")}`)}\n  ask:`,
+    );
+    expect(COHERENCE_AUDIT).toHaveLength(3);
+    expect(COHERENCE_AUDIT[0]).toContain("`starship laws --package <pkg>`");
+    expect(COHERENCE_AUDIT[2]).toContain("step 10 of the `oracles-design` skill");
+    expect(gated.stdout).not.toContain("oracles-design");
 
     writeOracleLock(dir, lockWorkspaces(dir), {});
     const unlocked = reportOf(

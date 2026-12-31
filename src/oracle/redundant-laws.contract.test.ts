@@ -2,6 +2,7 @@ import { Array, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { AstNode } from "./ast.ts";
 import { lawOwnsInProgram, parseProgram } from "./law-calls.ts";
 import { ORACLE_RULES } from "./lint.ts";
 import { clearOraclePluginCaches, oraclePlugin } from "./plugin.ts";
@@ -41,32 +42,41 @@ function pkg(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-function findings(
+type Report = { readonly message: string; readonly node?: unknown };
+
+type LintRun = { readonly program: AstNode; readonly reports: ReadonlyArray<Report> };
+
+function lint(
   dir: string,
   oracleFile: string,
-  name = "no-redundant-callee-law",
+  name: string,
   options?: ReadonlyArray<unknown>,
-): ReadonlyArray<string> {
+): LintRun {
   const rule = oraclePlugin.rules[name];
   const path = join(dir, oracleFile);
   const program = parseProgram(path, readFileSync(path, "utf8"));
   if (rule === undefined || program === undefined) {
     throw new Error(`cannot lint ${oracleFile}`);
   }
-  const messages: Array<string> = [];
-  const context =
-    options === undefined
-      ? {
-          filename: path,
-          report: (report: { readonly message: string }) => messages.push(report.message),
-        }
-      : {
-          filename: path,
-          options,
-          report: (report: { readonly message: string }) => messages.push(report.message),
-        };
-  rule.create(context).Program?.(program);
-  return messages;
+  const reports: Array<Report> = [];
+  const report = (found: Report): void => {
+    reports.push(found);
+  };
+  rule
+    .create(
+      options === undefined ? { filename: path, report } : { filename: path, options, report },
+    )
+    .Program?.(program);
+  return { program, reports };
+}
+
+function findings(
+  dir: string,
+  oracleFile: string,
+  name = "no-redundant-callee-law",
+  options?: ReadonlyArray<unknown>,
+): ReadonlyArray<string> {
+  return Array.map(lint(dir, oracleFile, name, options).reports, ({ message }) => message);
 }
 
 function flaggedLaws(dir: string, oracleFile: string): ReadonlyArray<string> {
@@ -644,17 +654,17 @@ const sprawl = (
   options?: ReadonlyArray<unknown>,
 ): ReadonlyArray<string> => findings(dir, file, "no-sibling-law-sprawl", options);
 
-const folded = (
+const flagged = (
   dir: string,
   file: string,
   options?: ReadonlyArray<unknown>,
-): ReadonlyArray<string> =>
-  Array.map(
-    Array.map(sprawl(dir, file, options), (message) =>
-      /Fold "([^"]+)" into "([^"]+)"/.exec(message),
-    ),
-    (match) => `${match?.[1] ?? ""} into ${match?.[2] ?? ""}`,
+): ReadonlyArray<string> => {
+  const { program, reports } = lint(dir, file, "no-sibling-law-sprawl", options);
+  const laws = lawOwnsInProgram(program);
+  return Array.flatMap(reports, ({ node }) =>
+    Array.flatMap(laws, (law) => (law.node === node ? [law.id] : [])),
   );
+};
 
 const harness = (sizes: ReadonlyArray<number>, driver = "drive"): string =>
   pkg({
@@ -678,7 +688,7 @@ const as = (kind: string, root: string, dir = "."): ReadonlyArray<unknown> => [
 ];
 
 const halves = (length: number, first = "", second = ""): ReadonlyArray<string> =>
-  folded(
+  flagged(
     pkg({
       "src/flow.ts": moduleOf(201),
       "src/laws.oracle.test.ts": lines(
@@ -691,7 +701,7 @@ const halves = (length: number, first = "", second = ""): ReadonlyArray<string> 
   );
 
 const pair = (first: string, second: string): ReadonlyArray<string> =>
-  folded(
+  flagged(
     pkg({
       "src/flow.ts": moduleOf(100),
       "src/laws.oracle.test.ts": lines(
@@ -724,41 +734,33 @@ const siblings = (
     ),
   });
 
-const foldsInBoth = (dir: string, options?: ReadonlyArray<unknown>): ReadonlyArray<string> => [
-  ...folded(dir, "src/a.oracle.test.ts", options),
-  ...folded(dir, "src/b.oracle.test.ts", options),
+const flaggedInBoth = (dir: string, options?: ReadonlyArray<unknown>): ReadonlyArray<string> => [
+  ...flagged(dir, "src/a.oracle.test.ts", options),
+  ...flagged(dir, "src/b.oracle.test.ts", options),
 ];
 
 describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
-    expect(folded(harness([525, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([
-      "law-2 into law-0",
-    ]);
-    expect(folded(harness([1050, 950, 100]), "src/laws.oracle.test.ts")).toEqual([
-      "law-2 into law-1",
-    ]);
-    expect(folded(harness([526, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([]);
+    expect(flagged(harness([525, 1050, 525]), "src/laws.oracle.test.ts")).toEqual(["law-2"]);
+    expect(flagged(harness([1050, 950, 100]), "src/laws.oracle.test.ts")).toEqual(["law-2"]);
+    expect(flagged(harness([526, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([]);
     expect(
-      folded(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+      flagged(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
     ).toEqual([]);
     expect(
-      folded(harness([150, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
-    ).toEqual(["law-0 into law-1"]);
+      flagged(harness([150, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
+    ).toEqual(["law-0"]);
     const fourShort = harness([100, 100, 100, 100]);
-    expect(folded(fourShort, "src/laws.oracle.test.ts")).toEqual([
-      "law-1 into law-0",
-      "law-2 into law-0",
-      "law-3 into law-0",
-    ]);
+    expect(flagged(fourShort, "src/laws.oracle.test.ts")).toEqual(["law-1", "law-2", "law-3"]);
     const fourLong = harness([700, 700, 700, 700]);
     const longMessages = sprawl(fourLong, "src/laws.oracle.test.ts");
     expect(longMessages).toHaveLength(3);
     expect(longMessages[0]).toContain("more than 3 laws run one harness");
     expect(longMessages[0]).toContain("Give distinct workflows their own driver or owns list");
     expect(longMessages[0]).toEndWith("(run `starship explain oracle/no-sibling-law-sprawl`)");
-    expect(folded(harness([10, 10], "async (h) => h.run()"), "src/laws.oracle.test.ts")).toEqual([
-      "law-1 into law-0",
+    expect(flagged(harness([10, 10], "async (h) => h.run()"), "src/laws.oracle.test.ts")).toEqual([
+      "law-1",
     ]);
   });
 
@@ -778,18 +780,18 @@ describe("oracle/no-sibling-law-sprawl", () => {
         'oracleProperty({ id: "opaque", owns: ["src/a.ts", "src/b.ts"], driver: drive, law: { statement: make() } });',
       ),
     });
-    expect(folded(dir, "src/laws.oracle.test.ts")).toEqual([]);
+    expect(flagged(dir, "src/laws.oracle.test.ts")).toEqual([]);
   });
 
   test("flags laws in any oracle file of the package that own only one module of at most 200 non-blank lines", () => {
     const small = tokenLaws(200, 550);
-    expect(folded(small, "src/a.oracle.test.ts")).toEqual(["hash into code"]);
-    expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
+    expect(flagged(small, "src/a.oracle.test.ts")).toEqual(["hash"]);
+    expect(flagged(small, "src/b.oracle.test.ts")).toEqual([]);
     expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
       'Law "hash" owns only src/tokens.ts#f0, src/tokens.ts#f1 (a module of 200 non-blank lines), which laws "code", "both" already own',
     );
-    expect(folded(tokenLaws(200, 551), "src/a.oracle.test.ts")).toEqual([]);
-    expect(folded(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 1049 }])).toEqual([]);
+    expect(flagged(tokenLaws(200, 551), "src/a.oracle.test.ts")).toEqual([]);
+    expect(flagged(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 1049 }])).toEqual([]);
   });
 
   test("flags a law whose files other laws own, across subsets, exact duplicates, and several owners", () => {
@@ -808,7 +810,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
         sized("fees", { owns: ["src/fees.ts#f1", "src/port.ts"], length: 200 }),
       ),
     });
-    expect(folded(subset, "src/laws.oracle.test.ts")).toEqual(["fees into flow"]);
+    expect(flagged(subset, "src/laws.oracle.test.ts")).toEqual(["fees"]);
     expect(sprawl(subset, "src/laws.oracle.test.ts")[0]).toContain(
       'Law "fees" owns only src/fees.ts#f1 (a module of 90 non-blank lines), which law "flow" already owns',
     );
@@ -822,7 +824,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
         sized("ghost", { owns: ["src/rates.ts", "src/fees.ts"], length: 60 }),
       ),
     });
-    expect(folded(ghost, "src/laws.oracle.test.ts")).toEqual(["rates into ghost"]);
+    expect(flagged(ghost, "src/laws.oracle.test.ts")).toEqual(["rates"]);
 
     const several = pkg({
       ...small,
@@ -833,14 +835,14 @@ describe("oracle/no-sibling-law-sprawl", () => {
         sized("ghost", { owns: ["src/rates.ts", "src/fees.ts"], length: 100 }),
       ),
     });
-    expect(folded(several, "src/laws.oracle.test.ts")).toEqual(["ghost into flow"]);
+    expect(flagged(several, "src/laws.oracle.test.ts")).toEqual(["ghost"]);
     expect(sprawl(several, "src/laws.oracle.test.ts")[0]).toContain(
       'which laws "flow", "rates" already own',
     );
 
     expect(halves(526)).toEqual([]);
-    expect(halves(525)).toEqual(["second-half into first-half"]);
-    expect(halves(525, "#f1", "#f1")).toEqual(["second-half into first-half"]);
+    expect(halves(525)).toEqual(["second-half"]);
+    expect(halves(525, "#f1", "#f1")).toEqual(["second-half"]);
     expect(halves(10, "#f1", "#f2")).toEqual([]);
 
     const large = pkg({
@@ -852,38 +854,34 @@ describe("oracle/no-sibling-law-sprawl", () => {
         sized("whole", { owns: ["src/flow.ts", "src/other.ts"], length: 100 }),
       ),
     });
-    expect(folded(large, "src/laws.oracle.test.ts")).toEqual([]);
+    expect(flagged(large, "src/laws.oracle.test.ts")).toEqual([]);
   });
 
   test("compares owned functions, where a whole file covers each of them and disjoint ones of a small file fold", () => {
-    expect(pair("src/flow.ts#f1", "src/flow.ts#f2")).toEqual(["second into first"]);
-    expect(pair("src/flow.ts#f1", "src/flow.ts#f10")).toEqual(["second into first"]);
-    expect(pair("src/flow.ts", "src/flow.ts#f2")).toEqual(["second into first"]);
-    expect(pair("src/flow.ts#f2", "src/flow.ts")).toEqual(["first into second"]);
-    expect(pair("src/flow.ts#f2", "src/flow.ts#f2")).toEqual(["second into first"]);
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f2")).toEqual(["second"]);
+    expect(pair("src/flow.ts#f1", "src/flow.ts#f10")).toEqual(["second"]);
+    expect(pair("src/flow.ts", "src/flow.ts#f2")).toEqual(["second"]);
+    expect(pair("src/flow.ts#f2", "src/flow.ts")).toEqual(["first"]);
+    expect(pair("src/flow.ts#f2", "src/flow.ts#f2")).toEqual(["second"]);
   });
 
   describe("laws over disjoint functions of one file", () => {
     test("fold when the file has at most 200 non-blank lines and the statements fit", () => {
       const small = siblings(123, [400, 420]);
-      expect(folded(small, "src/a.oracle.test.ts")).toEqual(["invite into remove"]);
-      expect(folded(small, "src/b.oracle.test.ts")).toEqual([]);
+      expect(flagged(small, "src/a.oracle.test.ts")).toEqual(["invite"]);
+      expect(flagged(small, "src/b.oracle.test.ts")).toEqual([]);
       expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
-        'Laws "invite", "remove" each own only code of src/team.ts, a module of 123 non-blank lines, and the two statements take 820 characters together, within the 1050 one readable law holds',
+        'Laws "invite", "remove" each own only code of src/team.ts, a module of 123 non-blank lines, and at least two of these laws take 820 characters combined, within the 1050 one readable law holds. Consolidate the laws that state one capability',
       );
-      expect(folded(siblings(196, [500, 502]), "src/a.oracle.test.ts")).toEqual([
-        "invite into remove",
-      ]);
-      expect(folded(siblings(200, [525, 525]), "src/a.oracle.test.ts")).toEqual([
-        "invite into remove",
-      ]);
+      expect(flagged(siblings(196, [500, 502]), "src/a.oracle.test.ts")).toEqual(["invite"]);
+      expect(flagged(siblings(200, [525, 525]), "src/a.oracle.test.ts")).toEqual(["invite"]);
     });
 
     test("stay apart in a larger file, over the character limit, or across several files", () => {
-      expect(foldsInBoth(siblings(201, [400, 420]))).toEqual([]);
-      expect(foldsInBoth(siblings(200, [525, 526]))).toEqual([]);
-      expect(foldsInBoth(siblings(123, [400, 420]), [{ maxCombinedChars: 819 }])).toEqual([]);
-      expect(foldsInBoth(siblings(123, [400, 420], ["src/shared.ts#f1"]))).toEqual([]);
+      expect(flaggedInBoth(siblings(201, [400, 420]))).toEqual([]);
+      expect(flaggedInBoth(siblings(200, [525, 526]))).toEqual([]);
+      expect(flaggedInBoth(siblings(123, [400, 420]), [{ maxCombinedChars: 819 }])).toEqual([]);
+      expect(flaggedInBoth(siblings(123, [400, 420], ["src/shared.ts#f1"]))).toEqual([]);
     });
 
     test("fold into the law that owns the whole file, never the other way", () => {
@@ -895,7 +893,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
           sized("invite", { owns: ["src/team.ts#f1", "src/team.ts#f2"], length: 500 }),
         ),
       });
-      expect(folded(dir, "src/laws.oracle.test.ts")).toEqual(["invite into team"]);
+      expect(flagged(dir, "src/laws.oracle.test.ts")).toEqual(["invite"]);
     });
   });
 
@@ -909,10 +907,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
         ),
       ),
     });
-    expect(folded(dir, "src/laws.oracle.test.ts")).toEqual([
-      "law-2 into law-1",
-      "law-3 into law-0",
-    ]);
+    expect(flagged(dir, "src/laws.oracle.test.ts")).toEqual(["law-2", "law-3"]);
   });
 
   describe("micro-laws", () => {
@@ -927,6 +922,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
         "src/b.ts": moduleOf(40),
         "src/c.ts": moduleOf(70),
         "src/d.ts": moduleOf(20),
+        "src/e.ts": moduleOf(1),
         "src/port.ts": PORT,
         ...files,
         "src/laws.oracle.test.ts": lines(
@@ -941,31 +937,29 @@ describe("oracle/no-sibling-law-sprawl", () => {
       owns: ReadonlyArray<ReadonlyArray<string>>,
     ): ReadonlyArray<string> => {
       const dir = micro(owns);
-      return folded(dir, "src/laws.oracle.test.ts", as(kind, dir));
+      return flagged(dir, "src/laws.oracle.test.ts", as(kind, dir));
     };
 
-    test("flags the third micro-law in a domain package and the second in a shared one", () => {
+    test("flags the third micro-law in a domain package and none in a shared one without features", () => {
       const three = [["src/a.ts"], ["src/b.ts"], ["src/d.ts"]];
-      expect(verdict("domain", three)).toEqual(["law-0 into law-1", "law-2 into law-1"]);
+      expect(verdict("domain", three)).toEqual(["law-0", "law-2"]);
       expect(verdict("domain", three.slice(0, 2))).toEqual([]);
-      expect(verdict("shared", three.slice(0, 2))).toEqual(["law-0 into law-1"]);
-      expect(verdict("shared", three.slice(0, 1))).toEqual([]);
-      expect(folded(micro(three), "src/laws.oracle.test.ts")).toHaveLength(2);
-      expect(folded(micro(three.slice(0, 2)), "src/laws.oracle.test.ts")).toEqual([]);
+      expect(verdict("shared", three)).toEqual([]);
+      expect(flagged(micro(three), "src/laws.oracle.test.ts")).toHaveLength(2);
+      expect(flagged(micro(three.slice(0, 2)), "src/laws.oracle.test.ts")).toEqual([]);
     });
 
     test("adds up every owned file, so two tiny files or a port file hide nothing", () => {
-      const padded = [
-        ["src/a.ts", "src/b.ts"],
-        ["src/c.ts", "src/port.ts"],
-      ];
-      expect(verdict("shared", padded)).toEqual(["law-1 into law-0"]);
-      expect(verdict("shared", [["src/a.ts", "src/b.ts", "src/d.ts"], ["src/c.ts"]])).toEqual([]);
+      const padded = [["src/a.ts", "src/e.ts"], ["src/c.ts", "src/port.ts"], ["src/d.ts"]];
+      expect(verdict("domain", padded)).toEqual(["law-0", "law-2"]);
+      expect(
+        verdict("domain", [["src/a.ts", "src/b.ts", "src/e.ts"], ["src/c.ts"], ["src/d.ts"]]),
+      ).toEqual([]);
     });
 
     test("passes one cohesive law over small helpers", () => {
-      expect(verdict("shared", [["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]])).toEqual([]);
-      expect(verdict("shared", [["src/a.ts", "src/b.ts"]])).toEqual([]);
+      expect(verdict("domain", [["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]])).toEqual([]);
+      expect(verdict("domain", [["src/a.ts", "src/b.ts"]])).toEqual([]);
     });
 
     test("counts per module directory only when the package is the whole repository", () => {
@@ -975,13 +969,20 @@ describe("oracle/no-sibling-law-sprawl", () => {
         "src/y/c.ts": moduleOf(12),
       });
       const parent = join(spread, "..");
-      expect(folded(spread, "src/laws.oracle.test.ts", as("domain", spread))).toEqual([]);
-      expect(folded(spread, "src/laws.oracle.test.ts", as("shared", spread))).toEqual([
-        "law-0 into law-1",
+      expect(flagged(spread, "src/laws.oracle.test.ts", as("domain", spread))).toEqual([]);
+      const crowded = micro([["src/x/a.ts"], ["src/x/b.ts"], ["src/x/c.ts"], ["src/y/d.ts"]], {
+        "src/x/a.ts": moduleOf(10),
+        "src/x/b.ts": moduleOf(11),
+        "src/x/c.ts": moduleOf(12),
+        "src/y/d.ts": moduleOf(13),
+      });
+      expect(flagged(crowded, "src/laws.oracle.test.ts", as("domain", crowded))).toEqual([
+        "law-0",
+        "law-1",
       ]);
       expect(
-        folded(spread, "src/laws.oracle.test.ts", as("domain", parent, basename(spread))),
-      ).toEqual(["law-0 into law-2", "law-1 into law-2"]);
+        flagged(spread, "src/laws.oracle.test.ts", as("domain", parent, basename(spread))),
+      ).toEqual(["law-0", "law-1"]);
     });
   });
 });

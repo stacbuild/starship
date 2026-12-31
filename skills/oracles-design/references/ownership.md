@@ -83,8 +83,9 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
   other laws of the package already own, when its files total at most 200
   non-blank lines, and to two laws that own different functions of one same
   file of at most 200 non-blank lines. Laws whose owned files total at most 70
-  non-blank lines each must stay at 1 in a `shared` package and at 2 in any
-  other.
+  non-blank lines each must stay at 2. In a `shared` package that limit counts
+  only laws that name the same feature. Laws of different features are never
+  compared.
 - List a file in `owns` only when the law kills a mutant there. `starship
   oracle` fails an entry that earns none (`free-rider owns`), and
   `oracle/no-declaration-only-law` fails an entry that holds only declarations.

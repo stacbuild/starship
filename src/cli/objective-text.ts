@@ -14,6 +14,12 @@ const PREVIEW_CHARS = 160;
 
 const NEXT = "starship next";
 
+export const COHERENCE_AUDIT: ReadonlyArray<string> = [
+  "Before you ask a human to lock, run `starship laws --package <pkg>` for each touched package.",
+  "Read each touched feature's laws together, top to bottom: no stale headline, no stray or repeated bullet.",
+  "Follow step 10 of the `oracles-design` skill: rewrite split laws as one, and never drop a real rule.",
+];
+
 function field(label: string, value: string): ReadonlyArray<string> {
   const [first = "", ...rest] = String.split(value, "\n");
   return [
@@ -67,6 +73,7 @@ function gateLines(objective: CaseOf<"HumanGate">): ReadonlyArray<string> {
       ? []
       : field("rule", `${objective.rule}  (run \`starship explain ${objective.rule}\`)`)),
     ...fields("files", objective.files ?? []),
+    ...(objective.gate === "oracle-lock" ? fields("audit", COHERENCE_AUDIT) : []),
     ...field("ask", objective.ask),
     ...fields("never", objective.never),
     ...field("resume", objective.resume),

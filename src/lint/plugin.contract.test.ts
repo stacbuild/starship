@@ -2125,6 +2125,62 @@ describe("I/O walls", () => {
     ),
   );
 
+  const VENDOR_IMPORT = lines(
+    'import { Payments } from "@example/stripe";',
+    "export const pay = Payments;",
+  );
+  const SDK_IMPORT = lines('import { Sdk } from "acme-sdk/client";', "export const sdk = Sdk;");
+
+  test(
+    "adapter-io accepts a src/http/ file that value-imports another vendor workspace or a listed SDK, and rejects type-only, self, domain, and unlisted SDK imports, pure code, and vendor imports in src/repo/",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: {
+            packages: {
+              "@example/orders": { kind: "domain" },
+              "@example/tickets": { kind: "domain" },
+              "@example/stripe": { kind: "vendor" },
+            },
+          },
+          packs: [{ pack: "core" }, { pack: "ioWalls", httpPackages: ["acme-sdk"] }],
+        }),
+        files: {
+          "tsconfig.json": TSCONFIG,
+          "package.json": ROOT("packages/*"),
+          "packages/orders/package.json": pkg("@example/orders"),
+          "packages/tickets/package.json": pkg("@example/tickets"),
+          "packages/stripe/package.json": pkg("@example/stripe"),
+          "packages/orders/src/http/pay.ts": VENDOR_IMPORT,
+          "packages/orders/src/http/sdk.ts": SDK_IMPORT,
+          "packages/orders/src/http/typed.ts": 'export type { Payments } from "@example/stripe";\n',
+          "packages/orders/src/http/sibling.ts": lines(
+            'import { Tickets } from "@example/tickets";',
+            "export const tickets = Tickets;",
+          ),
+          "packages/orders/src/http/pure.ts": PURE,
+          "packages/orders/src/http/other.ts": lines(
+            'import { Sdk } from "other-sdk";',
+            "export const sdk = Sdk;",
+          ),
+          "packages/orders/src/repo/pay.ts": VENDOR_IMPORT,
+          "packages/stripe/src/http/self.ts": VENDOR_IMPORT,
+          "packages/stripe/src/http/sdk.ts": SDK_IMPORT,
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, "starship(adapter-io)")).toEqual({
+          "packages/orders/src/http/typed.ts": 1,
+          "packages/orders/src/http/sibling.ts": 1,
+          "packages/orders/src/http/pure.ts": 1,
+          "packages/orders/src/http/other.ts": 1,
+          "packages/orders/src/repo/pay.ts": 1,
+          "packages/stripe/src/http/self.ts": 1,
+        });
+      },
+    ),
+  );
+
   test("evaluateAdapterLocks gates the strict-ownership exclusion on adapter paths, required I/O, and the default caps of 6 per function and 12 per file", () => {
     const sets = { databasePackage: "@example/db", httpPackages: ["@example/http"] };
     const branchy = (count: number): string =>
