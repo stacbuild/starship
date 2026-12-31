@@ -138,9 +138,9 @@ function matrixLines(): ReadonlyArray<string> {
 const encodeJson = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
 
 function packageLine(workspace: CompiledWorkspace, e2e: ReadonlySet<string>): string {
-  const { name, dir, kind, db, ui, platform, vendor, wire, targets } = workspace;
+  const { name, dir, kind, db, ui, platform, vendor, domain, shared, wire, targets } = workspace;
   const modifiers = Record.filter(
-    { db, ui, platform, vendor, wire, targets },
+    { db, ui, platform, vendor, domain, shared, wire, targets },
     (value) => value !== undefined,
   );
   return Array.join(

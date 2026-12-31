@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Array, Order, Record, Result, Schema } from "effect";
-import type { StarshipConfigInput } from "../core/index.ts";
+import type { StarshipConfigInput, WorkspaceDecl } from "../core/index.ts";
 import { compilePolicy } from "../core/index.ts";
 import { discoverWorkspaces, loadStarshipConfig } from "../dag/index.ts";
+import { runExplainKinds } from "./explain-kinds.ts";
 import { runOracleCommand } from "./index.ts";
 import { selectedOracleNames, strictPackagesOf } from "./strict-ownership.ts";
 
@@ -351,6 +352,124 @@ describe("strict ownership of *.page-script.{ts,mts,cts} files", () => {
       expect(run.exitCode, file).not.toBe(0);
       expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
     }
+  });
+});
+
+const withPackages = (packages: StarshipConfigInput["workspaces"]["packages"]): string =>
+  `export default ${json({
+    ...CONFIG,
+    workspaces: { packages: { ...CONFIG.workspaces.packages, ...packages } },
+  })};\n`;
+
+const READS_ON = withPackages({ "@example/orders": { kind: "domain", domain: { reads: true } } });
+
+const SCHEMAS_ON = withPackages({
+  "@example/model": { kind: "shared", shared: { schemas: true } },
+});
+
+describe("strict ownership of src/reads/** and src/schemas/**", () => {
+  const READ_FILES = {
+    "packages/orders/src/repo/stowaway.ts": DB_ADAPTER,
+    "packages/orders/src/reads/dashboard.ts": PURE,
+    "packages/orders/src/reads/orders/totals.ts": PURE,
+  };
+  const SCHEMA_FILES = {
+    "packages/model/src/schemas/order.ts": PURE,
+    "packages/model/src/schemas/orders/line.ts": PURE,
+  };
+  const CASES = [
+    {
+      name: "@example/orders",
+      dir: "packages/orders",
+      config: READS_ON,
+      off: withPackages({ "@example/orders": { kind: "domain", domain: { reads: false } } }),
+      files: READ_FILES,
+      exclude: ["src/repo/orders.ts", "src/repo/stowaway.ts", "src/legacy.ts"],
+      glob: "src/reads/**",
+      listed: ["src/reads/dashboard.ts", "src/reads/orders/totals.ts"],
+      outside: ["src/price.ts", "src/readsx/price.ts", "src/schemas/price.ts"],
+    },
+    {
+      name: "@example/model",
+      dir: "packages/model",
+      config: SCHEMAS_ON,
+      off: withPackages({ "@example/model": { kind: "shared", shared: {} } }),
+      files: SCHEMA_FILES,
+      exclude: ["src/legacy.ts"],
+      glob: "src/schemas/**",
+      listed: ["src/schemas/order.ts", "src/schemas/orders/line.ts"],
+      outside: ["src/price.ts", "src/schemasx/price.ts", "src/reads/price.ts"],
+    },
+  ];
+
+  test("a package that turns the directory on leaves it out", async () => {
+    for (const { name, config, files, exclude, glob } of CASES) {
+      const root = repo({ ...files, "starship.config.ts": config });
+      expect(strictEntriesOf(root, new Set([name])), name).toEqual({
+        [name]: { exclude: [glob, ...exclude], isStrictKind: true },
+      });
+      expect(await oracle(root, name), name).toMatchObject({
+        exitCode: 0,
+        packages: [{ strictOwnership: true, problems: [] }],
+      });
+    }
+  });
+
+  test("off, unset, or undeclared leaves the directory to an oracle", async () => {
+    for (const { name, off, files, exclude, listed } of CASES) {
+      for (const overrides of [{ "starship.config.ts": off }, {}]) {
+        const run = await oracle(repo({ ...files, ...overrides }), name);
+        expect(run.exitCode, name).not.toBe(0);
+        expect(run.packages[0]?.strictExclude, name).toEqual(exclude);
+        const problems = Array.join(run.packages[0]?.problems ?? [], "\n");
+        for (const file of listed) {
+          expect(problems, name).toContain(file);
+        }
+      }
+    }
+  });
+
+  test("the rest of the package still needs an oracle", async () => {
+    for (const { name, dir, config, files, outside } of CASES) {
+      for (const file of outside) {
+        const root = repo({ ...files, "starship.config.ts": config, [`${dir}/${file}`]: PURE });
+        const run = await oracle(root, name);
+        expect(run.exitCode, file).not.toBe(0);
+        expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
+      }
+    }
+  });
+
+  test("a config that turns either on outside its kind does not load", () => {
+    const refused: ReadonlyArray<readonly [WorkspaceDecl, string]> = [
+      [{ kind: "shared", domain: { reads: true } }, '"domain" is allowed only on kind "domain"'],
+      [{ kind: "domain", shared: { schemas: true } }, '"shared" is allowed only on kind "shared"'],
+    ];
+    for (const [decl, problem] of refused) {
+      const root = repo({ "starship.config.ts": withPackages({ "@example/model": decl }) });
+      const loaded = loadStarshipConfig(root);
+      expect(Result.isFailure(loaded) ? loaded.failure : "").toContain(
+        `"@example/model": ${problem}, not "${decl.kind}"`,
+      );
+    }
+  });
+
+  test("explain kinds prints both modifiers beside the package", () => {
+    const root = repo({
+      "starship.config.ts": withPackages({
+        "@example/orders": { kind: "domain", domain: { reads: true } },
+        "@example/model": { kind: "shared", shared: { schemas: true } },
+      }),
+    });
+    const { exitCode, stdout, stderr } = runExplainKinds(root);
+    expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(stdout).toContain(
+      '\n  @example/orders (packages/orders): domain {"domain":{"reads":true}}\n',
+    );
+    expect(stdout).toContain(
+      '\n  @example/model (packages/model): shared {"shared":{"schemas":true}}\n',
+    );
+    expect(stdout).toContain("\n  @example/stripe (packages/stripe): vendor\n");
   });
 });
 

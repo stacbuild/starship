@@ -26,6 +26,7 @@ import {
   DEFAULT_ADAPTER_MAX_BRANCHES,
   DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
 } from "../rules/io-walls.ts";
+import { POSTGRES_HARNESS } from "../rules/test-imports.ts";
 import { DEFAULT_SERVICE_MAX_COMPLEXITY, DEFAULT_UI_MAX_COMPLEXITY } from "../rules/thin-shell.ts";
 import { TEST_SUPPORT_FILES } from "../test-files.ts";
 import type { LintWorkspace } from "../workspaces.ts";
@@ -66,6 +67,7 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/page-script-isolation",
   "starship/contract-boundary",
   "starship/require-parser-tests",
+  "starship/require-read-tests",
   "starship/no-test-imports",
   "starship/oracle-purity",
   "starship/e2e-no-internal-imports",
@@ -375,18 +377,17 @@ function ioPackagesOf({ databasePackage, ormPackages, httpPackages }: IoSetOptio
   };
 }
 
-const STARSHIP_BOUNDARY = "@stacbuild/starship/testing/postgres";
-
 function testKindRules(
   { config, scope, discovered }: PacksLayerOptions,
   io: IoSetOptions,
 ): RuleTable {
   const oracle = packOf(config, "oracle");
-  const contractBoundaries = [STARSHIP_BOUNDARY, ...(oracle?.contractBoundaries ?? [])];
+  const contractBoundaries = [POSTGRES_HARNESS, ...(oracle?.contractBoundaries ?? [])];
   const packages = resolvablePackageOptions(discovered);
   return {
     "starship/no-test-imports": ["error", { ...scope, packages }],
     "starship/require-parser-tests": ["error", { ...scope, packages }],
+    "starship/require-read-tests": ["error", { ...scope, packages }],
     "starship/oracle-purity": [
       "error",
       {

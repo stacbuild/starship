@@ -15,7 +15,9 @@ import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
+  isDomainReadPath,
   isLintedFile,
+  isSharedSchemaPath,
   isVendorDriverPath,
   isVendorParserPath,
   owningWorkspace,
@@ -154,10 +156,16 @@ function ownedEntries(property: AstNode): ReadonlyArray<string> {
 }
 
 function ownedProblem(workspace: Workspace, entry: string): string | undefined {
-  if (adapterOf(entry) !== undefined) {
+  if (ADAPTER_KINDS.has(workspace.kind) && adapterOf(entry) !== undefined) {
     return `the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`;
   }
   const path = String.replace(/^\.\//, "")(entry);
+  if (isDomainReadPath(workspace, path)) {
+    return `the read model "${entry}"; ${describeWorkspace(workspace)} declares domain: { reads: true }, so contract tests on fixtures or the package's db slice check src/reads/**, not oracle laws.`;
+  }
+  if (isSharedSchemaPath(workspace, path)) {
+    return `the schema module "${entry}"; ${describeWorkspace(workspace)} declares shared: { schemas: true }, so contract tests that decode and encode fixtures check src/schemas/**, not oracle laws.`;
+  }
   if (isVendorDriverPath(workspace, path)) {
     return `the driver "${entry}"; ${describeWorkspace(workspace)} declares vendor: { drivers: true }, so src/drivers/** is imperative I/O, which a contract test checks.`;
   }
@@ -185,7 +193,7 @@ export const oraclePurity: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/parsers/** or src/drivers/** in a vendor workspace that declares vendor: { parsers: true } or vendor: { drivers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
+        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/reads/** in a domain workspace that declares domain: { reads: true }, src/schemas/** in a shared workspace that declares shared: { schemas: true }, or src/parsers/** or src/drivers/** in a vendor workspace that declares vendor: { parsers: true } or vendor: { drivers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
     },
     schema: [
       {
@@ -238,7 +246,7 @@ export const oraclePurity: RuleDefinition = {
         }
       },
       Property(node) {
-        for (const entry of ADAPTER_KINDS.has(workspace.kind) ? ownedEntries(node) : []) {
+        for (const entry of ownedEntries(node)) {
           const problem = ownedProblem(workspace, entry);
           if (problem !== undefined) {
             report(node, `${rel} owns ${problem}`);

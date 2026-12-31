@@ -293,7 +293,7 @@ export const LINT_RULE_META = {
   },
   "starship/adapter-imports": {
     id: "starship/adapter-imports",
-    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too.",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too. In a domain package that declares domain: { reads: true }, src/reads/** depends on the core and on no adapter, and core and oracle files never import it, so a read model can follow a screen without changing a rule.",
     ways: [
       {
         safety: "care",
@@ -309,7 +309,11 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Move a constant or a pure function the core needs out of the adapter, and import it from both sides.",
+        text: "Move a constant or a pure function the core needs out of the adapter or src/reads/**, and import it from both sides.",
+      },
+      {
+        safety: "care",
+        text: "Declare the port of a read in src/reads/**, and let the adapter under src/repo/** import and implement it.",
       },
       {
         safety: "person",
@@ -446,56 +450,6 @@ export const LINT_RULE_META = {
     },
   },
   ...CONTRACT_LINT_RULE_META,
-  "starship/no-test-imports": {
-    id: "starship/no-test-imports",
-    why: "Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.",
-    ways: [
-      {
-        safety: "care",
-        text: "Move the shared value into a production module and import it from both sides.",
-      },
-      {
-        safety: "care",
-        text: "Pass the fake in through a Layer at the test's composition root.",
-      },
-    ],
-    example: {
-      finding: 'src/orders.ts imports "./orders.testkit.ts"',
-      fixed: "src/orders.testkit.ts imports src/orders.ts, never the reverse",
-    },
-  },
-  "starship/oracle-purity": {
-    id: "starship/oracle-purity",
-    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/** and src/http/**, and src/parsers/** or src/drivers/** of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.",
-    ways: [
-      {
-        safety: "care",
-        text: "Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.",
-      },
-      {
-        safety: "care",
-        text: "Move the decision out of src/repo/, src/http/, or src/drivers/ into a pure function, and let the oracle own that.",
-      },
-      {
-        safety: "care",
-        text: "Remove the src/parsers/** entry from `owns`, and check that parser on saved fixtures in a *.contract.test.* file under src/parsers/**. A rule that every seller has to keep belongs in a module outside src/parsers/**, such as src/_shared/**, and an oracle owns it there.",
-      },
-      {
-        safety: "care",
-        text: "Check SQL, triggers, and row security in a *.contract.test.* file against a real database.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.",
-      },
-    ],
-    example: {
-      finding:
-        'src/orders.oracle.test.ts reaches a database engine ("@electric-sql/pglite") through packages/db/src/memory.testkit.ts',
-      fixed:
-        "src/orders.oracle.test.ts provides an in-memory Layer for the Orders port, and src/repo/orders.contract.test.ts opens Postgres",
-    },
-  },
   ...E2E_LINT_RULE_META,
   ...VITEST_LINT_RULE_META,
 } satisfies { readonly [id: string]: RuleMeta };

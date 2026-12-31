@@ -1,6 +1,8 @@
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
 import {
   compilePolicy,
+  hasDomainReads,
+  hasSharedSchemas,
   hasVendorDrivers,
   hasVendorParsers,
   isUiLibrary,
@@ -100,6 +102,8 @@ function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
         targets: targets === undefined ? undefined : [...targets],
         uiServerPaths: server === undefined ? undefined : [...server.serverPaths],
         uiLibrary: isUiLibrary(workspace) ? true : undefined,
+        domainReads: hasDomainReads(workspace) ? true : undefined,
+        sharedSchemas: hasSharedSchemas(workspace) ? true : undefined,
         vendorParsers: hasVendorParsers(workspace) ? true : undefined,
         vendorDrivers: hasVendorDrivers(workspace) ? true : undefined,
       });

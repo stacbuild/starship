@@ -19,6 +19,7 @@ import { BROWSER_STATE } from "./runtime-apis.ts";
 import {
   cachedOptions,
   describeWorkspace,
+  isDomainReadPath,
   isLintedFile,
   isVendorDriverPath,
   isVendorParserPath,
@@ -263,18 +264,23 @@ export const ioImports: RuleDefinition = {
 
 const isCoreOrOracle = (file: string): boolean => isProductionFile(file) || isOracleFile(file);
 
-type AdapterLayer = "repo" | "http" | "drivers";
+type AdapterLayer = "repo" | "http" | "drivers" | "reads";
 
-const ADAPTER_LAYERS: ReadonlySet<AdapterLayer> = new Set(["repo", "http", "drivers"]);
+const ADAPTER_LAYERS: ReadonlySet<AdapterLayer> = new Set(["repo", "http", "drivers", "reads"]);
 
 const BANNED_LAYERS: Readonly<Record<AdapterLayer, ReadonlySet<AdapterLayer>>> = {
   repo: new Set(["drivers"]),
   http: new Set(),
   drivers: new Set(["repo"]),
+  reads: new Set(["repo", "http"]),
 };
 
-const layerOf = (workspace: Walled["workspace"], path: string): AdapterLayer | undefined =>
-  adapterOf(path) ?? (isVendorDriverPath(workspace, path) ? "drivers" : undefined);
+function layerOf(workspace: Walled["workspace"], path: string): AdapterLayer | undefined {
+  if (isDomainReadPath(workspace, path)) {
+    return "reads";
+  }
+  return adapterOf(path) ?? (isVendorDriverPath(workspace, path) ? "drivers" : undefined);
+}
 
 type Layered = Walled & {
   readonly layer: AdapterLayer | undefined;
@@ -351,9 +357,15 @@ function reachedDetail(
   { rel, workspace, layer }: Layered,
   { adapter, barrel }: ReachedAdapter,
 ): string {
+  const through = barrel === undefined ? "" : ` through ${barrel}`;
+  if (layer === "reads") {
+    return `${rel} imports the adapter ${adapter}${through}; in ${describeWorkspace(workspace)} src/reads/** imports the core, other files under src/reads/**, and lower packages, never src/repo/** or src/http/**, not even for types.`;
+  }
   if (layer !== undefined) {
-    const through = barrel === undefined ? "" : ` through ${barrel}`;
     return `${rel} imports the adapter ${adapter}${through}; in ${describeWorkspace(workspace)} src/repo/** and src/drivers/** never import each other, not even for types.`;
+  }
+  if (isDomainReadPath(workspace, packageRelative(workspace, adapter))) {
+    return `${rel} imports the read model ${adapter}${through}; in ${describeWorkspace(workspace)} src/reads/** imports the core and never the reverse, and a type counts too.`;
   }
   return barrel === undefined
     ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts, src/live.ts, and the adapters do, and a type counts too.`
@@ -365,7 +377,7 @@ export const adapterImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        'Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. Types count: import type, export type, import("./repo/orders.ts").Row, and typeof import("./repo/orders.ts") fail as a value import does. src/drivers/** of a vendor workspace that declares vendor: { drivers: true } is an adapter directory too: it may import src/http/** and be imported by it, but src/repo/** and src/drivers/** never import each other. Every other production file and every *.oracle.test.* file requires an abstract port and takes shared types from the core; contract tests and testkits pass.',
+        'Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. Types count: import type, export type, import("./repo/orders.ts").Row, and typeof import("./repo/orders.ts") fail as a value import does. src/drivers/** of a vendor workspace that declares vendor: { drivers: true } is an adapter directory too: it may import src/http/** and be imported by it, but src/repo/** and src/drivers/** never import each other. src/reads/** of a domain workspace that declares domain: { reads: true } sits above the core: it may import the core and other files under src/reads/**, never src/repo/** or src/http/**, and of the production and oracle files only src/reads/**, the adapters, and the wiring files may import it. Every other production file and every *.oracle.test.* file requires an abstract port and takes shared types from the core; contract tests and testkits pass.',
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -377,8 +389,8 @@ export const adapterImports: RuleDefinition = {
     const { fileRelative, workspace } = walled;
     const layer = isProductionFile(fileRelative) ? layerOf(workspace, fileRelative) : undefined;
     const banned = layer === undefined ? ADAPTER_LAYERS : BANNED_LAYERS[layer];
-    const isAdapterOnly = layer !== undefined && workspace.vendorDrivers !== true;
-    if (isAdapterOnly || banned.size === 0 || isWiringFile(fileRelative)) {
+    const isRepoWithoutDrivers = layer === "repo" && workspace.vendorDrivers !== true;
+    if (isRepoWithoutDrivers || banned.size === 0 || isWiringFile(fileRelative)) {
       return {};
     }
     const layered: Layered = { ...walled, layer, banned };
