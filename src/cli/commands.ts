@@ -59,7 +59,8 @@ import { oracleLockOf, sqlitePackagesOf } from "./packs.ts";
 import type { CliResult } from "./result.ts";
 import { didYouMean } from "./rule-suggestions.ts";
 import { SETUP_RULE_META } from "./setup.ts";
-import { strictPackagesOf } from "./strict-ownership.ts";
+import type { OracleSelection } from "./strict-ownership.ts";
+import { selectedOracleNames, strictPackagesOf } from "./strict-ownership.ts";
 import { runTypecheck, TYPECHECK_RULE_META } from "./typecheck.ts";
 import type { UsageCommand } from "./usage.ts";
 import { COMMAND_USAGE, USAGE, wantsHelp } from "./usage.ts";
@@ -283,7 +284,10 @@ type OracleSettings = {
   readonly sqlitePackages: ReadonlyArray<string>;
 };
 
-function oracleSettings(root: string): Result.Result<OracleSettings, string> {
+function oracleSettings(
+  root: string,
+  selection?: OracleSelection,
+): Result.Result<OracleSettings, string> {
   if (!existsSync(join(root, STARSHIP_CONFIG_FILE))) {
     return Result.succeed({ strictPackages: new Map(), sqlitePackages: [] });
   }
@@ -292,11 +296,13 @@ function oracleSettings(root: string): Result.Result<OracleSettings, string> {
     return Result.fail(loaded.failure);
   }
   const config = loaded.success;
+  const { workspaces } = discoverWorkspaces(root);
   const policy = compilePolicy(
     config,
-    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
+    Array.map(workspaces, ({ name, dir }) => ({ name, dir })),
   );
-  return Result.map(strictPackagesOf(root, config, policy), (strictPackages) => ({
+  const names = selection === undefined ? undefined : selectedOracleNames(selection, workspaces);
+  return Result.map(strictPackagesOf(root, config, policy, names), (strictPackages) => ({
     strictPackages,
     sqlitePackages: sqlitePackagesOf(config),
   }));
@@ -351,7 +357,7 @@ export const runOracleCommand: {
       return 1;
     }
     const root = findRepoRoot(cwd);
-    const settings = oracleSettings(root);
+    const settings = oracleSettings(root, { targets: parsed.options.targets, cwd });
     if (Result.isFailure(settings)) {
       io.stderr(`starship oracle: ${settings.failure}\n`);
       return 2;

@@ -1,0 +1,271 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Array, Record, Result, Schema } from "effect";
+import type { StarshipConfigInput } from "../core/index.ts";
+import { compilePolicy } from "../core/index.ts";
+import { discoverWorkspaces, loadStarshipConfig } from "../dag/index.ts";
+import { runOracleCommand } from "./index.ts";
+import { selectedOracleNames, strictPackagesOf } from "./strict-ownership.ts";
+
+const roots: Array<string> = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
+
+const CONFIG: StarshipConfigInput = {
+  workspaces: {
+    packages: {
+      "@example/orders": { kind: "domain" },
+      "@example/refunds": { kind: "domain" },
+      "@example/stripe": { kind: "vendor" },
+      "@example/model": { kind: "shared" },
+      "@example/http": { kind: "platform" },
+      "@example/db": { kind: "platform" },
+      "@example/web": { kind: "service" },
+    },
+  },
+  packs: [
+    { pack: "core" },
+    { pack: "ioWalls", httpPackages: ["@example/http"] },
+    { pack: "oracle", strict: [{ packages: ["@example/http"], exclude: ["src/client.ts"] }] },
+    { pack: "sunsets" },
+  ],
+};
+
+const LEDGER = `- id: legacy-oracles
+  paths: [packages]
+  reason: The legacy modules have no oracles yet.
+  trigger: { kind: state, check: Oracles own the legacy modules }
+  expires: "2099-01-01"
+  remove: Write the oracles.
+  owner: alice
+  waiveOwnership:
+    - { path: packages/*/src/legacy.ts }
+    - { path: packages/orders/refunds/src/old/** }
+`;
+
+const PURE = "export const double = (value: number): number => value * 2;\n";
+const DB_ADAPTER =
+  'import { sql } from "@example/db";\nexport const list = () => sql`select * from orders`;\n';
+const HTTP_ADAPTER =
+  'import { HttpClient } from "@example/http";\nexport const charge = HttpClient.post;\n';
+
+const DIRS: Readonly<Record<string, string>> = {
+  orders: "packages/orders",
+  refunds: "packages/orders/refunds",
+  stripe: "packages/stripe",
+  model: "packages/model",
+  http: "packages/http",
+  db: "packages/db",
+  web: "packages/web",
+};
+
+const manifestOf = (name: string): string =>
+  json(
+    name === "db"
+      ? {
+          name: "@example/db",
+          exports: "./src/index.ts",
+          dependencies: { "drizzle-orm": "1.0.0" },
+        }
+      : { name: `@example/${name}` },
+  );
+
+function repo(files: Readonly<Record<string, string>> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "starship-strict-"));
+  roots.push(root);
+  const all: Readonly<Record<string, string>> = {
+    "package.json": json({
+      name: "root",
+      private: true,
+      workspaces: ["packages/*", "packages/orders/refunds"],
+    }),
+    "starship.config.ts": `export default ${json(CONFIG)};\n`,
+    "sunsets.yaml": LEDGER,
+    ...Record.fromEntries(
+      Array.map(Record.toEntries(DIRS), ([name, dir]) => [`${dir}/package.json`, manifestOf(name)]),
+    ),
+    "packages/orders/src/legacy.ts": PURE,
+    "packages/orders/src/repo/orders.ts": DB_ADAPTER,
+    "packages/orders/src/repo/stowaway.ts": PURE,
+    "packages/orders/refunds/src/repo/refunds.ts": DB_ADAPTER,
+    "packages/orders/refunds/src/legacy.ts": PURE,
+    "packages/stripe/src/http/client.ts": HTTP_ADAPTER,
+    "packages/stripe/src/legacy.ts": PURE,
+    "packages/model/src/legacy.ts": PURE,
+    "packages/db/src/index.ts": 'export * from "drizzle-orm";\n',
+    ...files,
+  };
+  for (const [file, text] of Record.toEntries(all)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  return root;
+}
+
+function repoWhoseDatabaseCannotBeRead(): string {
+  const root = repo();
+  const entry = join(root, "packages/db/src/index.ts");
+  rmSync(entry);
+  symlinkSync("index.ts", entry);
+  return root;
+}
+
+function strictOf(root: string, names?: ReadonlySet<string>) {
+  const config = Result.getOrThrow(loadStarshipConfig(root));
+  const policy = compilePolicy(
+    config,
+    Array.map(discoverWorkspaces(root).workspaces, ({ name, dir }) => ({ name, dir })),
+  );
+  return Result.map(strictPackagesOf(root, config, policy, names), (strict) =>
+    Record.fromEntries(strict),
+  );
+}
+
+const strictEntriesOf = (root: string, names?: ReadonlySet<string>) =>
+  Result.getOrThrow(strictOf(root, names));
+
+const Report = Schema.Struct({
+  packages: Schema.Array(
+    Schema.Struct({
+      name: Schema.NullOr(Schema.String),
+      strictOwnership: Schema.Boolean,
+      strictExclude: Schema.Array(Schema.String),
+      problems: Schema.Array(Schema.String),
+    }),
+  ),
+});
+
+async function oracle(cwd: string, ...targets: ReadonlyArray<string>) {
+  const stdout: Array<string> = [];
+  const exitCode = await runOracleCommand(["--ownership-only", "--json", ...targets], cwd, {
+    stdout: (text) => {
+      stdout.push(text);
+    },
+    stderr: () => undefined,
+  });
+  const { packages } = Result.getOrThrow(
+    Schema.decodeResult(Schema.fromJsonString(Report))(Array.join(stdout, "")),
+  );
+  return { exitCode, packages };
+}
+
+const MODEL = {
+  name: "@example/model",
+  strictOwnership: true,
+  strictExclude: ["src/legacy.ts"],
+  problems: [],
+};
+
+describe("strictPackagesOf for named packages", () => {
+  test("gives each package the exclusions of a repository-wide run, with and without git", () => {
+    const root = repo();
+    const all = {
+      "@example/orders": { exclude: ["src/repo/orders.ts", "src/legacy.ts"], isStrictKind: true },
+      "@example/refunds": { exclude: ["src/repo/refunds.ts", "src/old/**"], isStrictKind: true },
+      "@example/stripe": { exclude: ["src/http/client.ts", "src/legacy.ts"], isStrictKind: true },
+      "@example/model": { exclude: ["src/legacy.ts"], isStrictKind: true },
+      "@example/http": { exclude: ["src/client.ts"], isStrictKind: false },
+    };
+    const agrees = (): void => {
+      expect(strictEntriesOf(root)).toEqual(all);
+      for (const [name, ownership] of Record.toEntries(all)) {
+        expect(strictEntriesOf(root, new Set([name]))).toEqual({ [name]: ownership });
+      }
+      expect(strictEntriesOf(root, new Set(["@example/orders", "@example/http"]))).toEqual({
+        "@example/orders": all["@example/orders"],
+        "@example/http": all["@example/http"],
+      });
+      expect(strictEntriesOf(root, new Set(["@example/web", "absent"]))).toEqual({});
+    };
+    agrees();
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: root }).exitCode).toBe(0);
+    agrees();
+  });
+
+  test("searches for database re-exports only when a named package can hold an adapter", () => {
+    const root = repoWhoseDatabaseCannotBeRead();
+    expect(() => strictOf(root)).toThrow("ELOOP");
+    expect(() => strictOf(root, new Set(["@example/orders"]))).toThrow("ELOOP");
+    expect(strictEntriesOf(root, new Set(["@example/model"]))).toEqual({
+      "@example/model": { exclude: ["src/legacy.ts"], isStrictKind: true },
+    });
+  });
+
+  test("still refuses a sunsets ledger it cannot read, whichever package is named", () => {
+    const root = repo({ "sunsets.yaml": "- id: [\n" });
+    for (const names of [undefined, new Set(["@example/web"]), new Set(["@example/model"])]) {
+      const read = strictOf(root, names);
+      expect(Result.isFailure(read) ? read.failure : "").toStartWith("sunsets.yaml is invalid");
+    }
+  });
+});
+
+describe("selectedOracleNames", () => {
+  test("names the targets, the package that holds the working directory, or no selection for every package", () => {
+    const root = repo({
+      "packages/model/fixtures/copy/package.json": json({ name: "@example/orders" }),
+      "packages/stripe/package.json": json({ name: "@example/stripe", workspaces: ["plugins/*"] }),
+    });
+    const { workspaces } = discoverWorkspaces(root);
+    const names = (cwd: string, ...targets: ReadonlyArray<string>) => {
+      const selected = selectedOracleNames({ targets, cwd: join(root, cwd) }, workspaces);
+      return selected === undefined ? undefined : [...selected];
+    };
+    expect(names(".", "@example/model")).toEqual(["@example/model"]);
+    expect(names(".", "packages/model/")).toContain("@example/model");
+    expect(names("packages/model/src", "../../orders")).toContain("@example/orders");
+    expect(names(".", "packages/model/fixtures/copy")).toContain("@example/orders");
+    expect(names(".", "absent")).toEqual(["absent"]);
+    expect(names("packages/model/src")).toEqual(["@example/model"]);
+    expect(names("packages/orders/refunds/src")).toEqual(["@example/refunds"]);
+    expect(names(".")).toBeUndefined();
+    expect(names("packages")).toBeUndefined();
+    expect(names("packages/stripe/src")).toBeUndefined();
+    expect(names("packages/model/fixtures/copy")).toBeUndefined();
+  });
+});
+
+describe("starship oracle for one package", () => {
+  test("reads only the package it names, by name, by directory, or by the working directory", async () => {
+    const root = repoWhoseDatabaseCannotBeRead();
+    const runs = [
+      await oracle(root, "@example/model"),
+      await oracle(root, "packages/model"),
+      await oracle(root, "./packages/model/"),
+      await oracle(join(root, "packages/model")),
+      await oracle(join(root, "packages/model/src")),
+      await oracle(join(root, "packages/orders"), "../model"),
+    ];
+    for (const run of runs) {
+      expect(run).toEqual({ exitCode: 0, packages: [MODEL] });
+    }
+    const everyPackage = await oracle(root).then(() => "passed", String);
+    expect(everyPackage).toContain("ELOOP");
+  });
+
+  test("checks every package from the workspace root, and reports a target it does not know", async () => {
+    const root = repo({ "packages/orders/src/repo/stowaway.ts": DB_ADAPTER });
+    const { packages } = await oracle(root);
+    expect(packages).toContainEqual(MODEL);
+    expect(packages).toContainEqual({
+      name: "@example/orders",
+      strictOwnership: true,
+      strictExclude: ["src/repo/orders.ts", "src/repo/stowaway.ts", "src/legacy.ts"],
+      problems: [],
+    });
+    const unknown = await oracle(root, "@example/absent");
+    expect(unknown.exitCode).not.toBe(0);
+    expect(unknown.packages[0]?.problems).toEqual([
+      '"@example/absent" is neither a package directory nor a workspace package name',
+    ]);
+  });
+});
