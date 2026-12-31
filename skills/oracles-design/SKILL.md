@@ -38,7 +38,7 @@ example. `oracles-review` step 2 lists them all.
 **`oracles.lock` is the one human gate.** In feature or pull request work, do
 not stop to have a law approved before you write it. Probe the behavior, write
 the oracle file with the laws you propose, finish steps 2 to 8 and the rest of
-the task, then stop once at [the lock gate](#10-stop-once-at-the-lock-gate).
+the task, then stop once at [the lock gate](#stop-once-at-the-lock-gate).
 Only an `/oracles-explore` session the developer started stops earlier, to
 settle findings and laws together.
 
@@ -183,7 +183,27 @@ Put the evidence in the pull request description: law, reach, before and after,
 mutant, gaps, and limits ([evidence.md](references/evidence.md)). When review
 findings arrive, load `oracles-evaluate-review`.
 
-## 10. Stop once at the lock gate
+## 10. Feature-scoped coherence audit (before presenting `oracles.lock`)
+
+Do this for every package whose laws you added or changed, right before the
+lock gate below. Run `starship laws --package <pkg>` and read all the laws of
+each touched feature together, the adopted ones included. Read each law top to
+bottom as one capability, not as a list that grew by appending:
+
+- **Merge split halves.** A write and its read, a success and its failure,
+  sibling variants of one provider, or a thin wrapper and the code it calls are
+  one law. Rewrite it whole, so no rule appears twice.
+- **Fix the headline and the bullets.** The first line names everything the law
+  promises. Rewrite one that has gone stale, and remove bullets that repeat a
+  rule or belong to another capability.
+- **Retire fake-stub CRUD laws.** When the test driver implements most of the
+  behavior the law states, the law checks the driver, not production.
+- **Keep the real rules.** Never merge unrelated capabilities, and never drop a
+  rule, to lower the law count.
+
+When the audit changes a law, run steps 5 to 8 again before you go on.
+
+### Stop once at the lock gate
 
 Come here when the whole task is done: the feature works, `starship oracle`
 leaves no gap, and the tests, the build, and `starship check` pass except for

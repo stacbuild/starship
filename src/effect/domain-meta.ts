@@ -3,6 +3,9 @@ import type { EffectFixWay, EffectRuleMeta } from "./meta.ts";
 const MOVE_CLIENT =
   "Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package";
 
+const LIST_SDK =
+  "When a src/http/ file wraps a third-party SDK and calls neither `fetch` nor `HttpClient` itself, list the SDK in Starship.ioWalls({ httpPackages: [...] }).";
+
 const NO_NEW_PACKAGE =
   "Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.";
 
@@ -17,7 +20,7 @@ export const DOMAIN_IMPORT_WAYS = {
   },
   bridge: {
     safety: "care",
-    text: `Return an Effect or a plain value here. ${MOVE_CLIENT}, and turn its Promise into an Effect there with Effect.tryPromise. ${NO_NEW_PACKAGE}`,
+    text: `Return an Effect or a plain value here. ${MOVE_CLIENT}, and turn its Promise into an Effect there with Effect.tryPromise. ${LIST_SDK} ${NO_NEW_PACKAGE}`,
   },
   named: {
     safety: "safe",
@@ -47,7 +50,7 @@ export const DOMAIN_SIGNATURE_WAYS = {
   },
   effect: {
     safety: "care",
-    text: `Write \`Effect.Effect<A, E>\` or the plain value in the signature. ${MOVE_CLIENT}, and turn its Promise into an Effect there. ${NO_NEW_PACKAGE}`,
+    text: `Write \`Effect.Effect<A, E>\` or the plain value in the signature. ${MOVE_CLIENT}, and turn its Promise into an Effect there. ${LIST_SDK} ${NO_NEW_PACKAGE}`,
   },
   copy: {
     safety: "care",

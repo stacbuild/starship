@@ -9,8 +9,15 @@ import { isOracleFile, isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
 import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
 import { globalReferences } from "./global-references.ts";
-import type { IoClass, IoScan, IoSets } from "./io-modules.ts";
-import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
+import type { IoClass, IoScan, IoSets, KindedWorkspace } from "./io-modules.ts";
+import {
+  adapterOf,
+  globalIoOf,
+  isVendorUse,
+  isWiringFile,
+  moduleIoOf,
+  scanIo,
+} from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import { BROWSER_STATE } from "./runtime-apis.ts";
@@ -29,7 +36,12 @@ export const DEFAULT_ADAPTER_MAX_BRANCHES = 6;
 
 export const DEFAULT_ADAPTER_MAX_FILE_BRANCHES = 12;
 
-export type AdapterLockOptions = IoSets & {
+type AdapterSets = IoSets & {
+  readonly workspaces?: ReadonlyArray<KindedWorkspace> | undefined;
+  readonly dir?: string | undefined;
+};
+
+export type AdapterLockOptions = AdapterSets & {
   readonly maxBranches?: number | undefined;
   readonly maxFileBranches?: number | undefined;
 };
@@ -118,8 +130,12 @@ function scanIoClasses(scan: IoScan, sets: IoSets): ReadonlySet<IoClass> {
   ]);
 }
 
-function hasAdapterIo(scan: IoScan, sets: IoSets, adapter: "repo" | "http"): boolean {
-  return scanIoClasses(scan, sets).has(ADAPTER_IO[adapter]);
+function hasAdapterIo(scan: IoScan, sets: AdapterSets, adapter: "repo" | "http"): boolean {
+  if (scanIoClasses(scan, sets).has(ADAPTER_IO[adapter])) {
+    return true;
+  }
+  const vendors = Array.filter(sets.workspaces ?? [], ({ dir }) => dir !== sets.dir);
+  return adapter === "http" && Array.some(scan.modules, (use) => isVendorUse(vendors, use));
 }
 
 function withinCaps(program: AstNode, options: AdapterLockOptions): boolean {
@@ -354,13 +370,14 @@ export const adapterIo: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require every production file under src/repo/** of a domain or vendor workspace to value-import the database set, and every one under src/http/** to value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket, so pure code cannot hide from strict oracle ownership in an adapter directory.",
+        "Require every production file under src/repo/** of a domain or vendor workspace to value-import the database set, and every one under src/http/** to value-import the HTTP set or another vendor workspace, or use fetch, XMLHttpRequest, or WebSocket, so pure code cannot hide from strict oracle ownership in an adapter directory.",
     },
     schema: IO_WALLS_SCHEMA,
   },
   create(context) {
     return adapterRule((walled, adapter, program) => {
-      if (hasAdapterIo(scanIo(program), walled.options, adapter)) {
+      const { options, workspace } = walled;
+      if (hasAdapterIo(scanIo(program), { ...options, dir: workspace.dir }, adapter)) {
         return;
       }
       context.report({

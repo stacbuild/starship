@@ -1116,6 +1116,7 @@ Fixes:
 
 - `[care]` Move the pure file out of src/repo/ or src/http/ into the package's core, where an oracle owns it.
 - `[care]` Merge the file into the adapter that does the I/O it supports.
+- `[care]` When the file calls a third-party SDK, move the SDK client into a `vendor` package, or list the SDK in `Starship.ioWalls({ httpPackages: [...] })` so src/http/ may wrap it.
 
 Example:
 
@@ -1609,7 +1610,7 @@ Fixes:
 
 - `[care]` Move the code that needs this to an existing `platform` or `service` package, and reach it from here through a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
 - `[care]` Read the value in an existing `platform` or `service` package, and take it here as an argument or through a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
-- `[care]` Return an Effect or a plain value here. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there with Effect.tryPromise. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Return an Effect or a plain value here. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there with Effect.tryPromise. When a src/http/ file wraps a third-party SDK and calls neither `fetch` nor `HttpClient` itself, list the SDK in Starship.ioWalls({ httpPackages: \[...\] }). Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
 - `[safe]` Import each pure module by name, and move code that needs any other module to an existing `platform` or `service` package. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
 - `[care]` Declare the few fields the code reads as its own type or Schema instead of importing a third-party type.
 
@@ -1644,7 +1645,7 @@ A mutable collection in a signature lets the caller and the function change each
 Fixes:
 
 - `[safe]` Write the read-only type in the signature, and keep mutable collections local to one function body.
-- `[care]` Write `Effect.Effect<A, E>` or the plain value in the signature. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Write `Effect.Effect<A, E>` or the plain value in the signature. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there. When a src/http/ file wraps a third-party SDK and calls neither `fetch` nor `HttpClient` itself, list the SDK in Starship.ioWalls({ httpPackages: \[...\] }). Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
 - `[care]` Return a new value, such as `{ ...order, status }` or Array.map(items, update), instead of writing to the argument.
 
 Example:
@@ -1887,12 +1888,12 @@ fixed:   law "admin" owns src/admin.ts and src/admin-rules.ts#approvalPartner an
 
 ### `oracle/no-sibling-law-sprawl`
 
-Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a bullet per promise reads better and runs once.
+Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.
 
 Fixes:
 
-- `[care]` Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.
-- `[care]` Fold a law over a few tiny helpers into the law of the workflow that calls them.
+- `[care]` Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.
+- `[care]` Move the rules of a few tiny helpers into the law of the workflow that calls them, and rewrite its headline so the first line still names the whole law.
 - `[care]` When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
@@ -1900,7 +1901,7 @@ Example:
 
 ```text
 finding: laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines
-fixed:   law "tokens" owns src/tokens.ts and states the three promises as bullets
+fixed:   law "tokens" owns src/tokens.ts, and its headline names how tokens and codes are hashed
 ```
 
 ### `oracle/law-feature`

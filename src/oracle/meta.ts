@@ -256,15 +256,15 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-sibling-law-sprawl": {
     id: "oracle/no-sibling-law-sprawl",
-    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a bullet per promise reads better and runs once.",
+    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.",
     ways: [
       {
         safety: "care",
-        text: "Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.",
+        text: "Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.",
       },
       {
         safety: "care",
-        text: "Fold a law over a few tiny helpers into the law of the workflow that calls them.",
+        text: "Move the rules of a few tiny helpers into the law of the workflow that calls them, and rewrite its headline so the first line still names the whole law.",
       },
       {
         safety: "care",
@@ -278,7 +278,8 @@ export const ORACLE_RULE_META = {
     example: {
       finding:
         'laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines',
-      fixed: 'law "tokens" owns src/tokens.ts and states the three promises as bullets',
+      fixed:
+        'law "tokens" owns src/tokens.ts, and its headline names how tokens and codes are hashed',
     },
   },
   "oracle/law-feature": {

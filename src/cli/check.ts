@@ -11,6 +11,7 @@ import { SYNC_CHECK_STEPS } from "./check-args.ts";
 import type { StepReports } from "./check-reports.ts";
 import { collectCheckReports, judgeDagFindings, NO_SUNSETS } from "./check-reports.ts";
 import { e2eSection } from "./e2e.ts";
+import { COHERENCE_AUDIT } from "./objective-text.ts";
 import { checkPlan } from "./packs.ts";
 import type { PackageScope } from "./package-scope.ts";
 import type { CliResult } from "./result.ts";
@@ -78,9 +79,11 @@ function bodyDriftLines(checked: OracleLockCheck): ReadonlyArray<string> {
 
 function lockSection(checked: OracleLockCheck): Section {
   const drift = bodyDriftLines(checked);
+  const audit =
+    checked.status === "differs" ? Array.map(COHERENCE_AUDIT, (line) => `    ${line}`) : [];
   return checked.status === "locked"
     ? { lines: [`✓ ${checked.file}: ${checked.count} law(s) locked`, ...drift], failures: 0 }
-    : { lines: [`✗ ${checked.message}`, ...drift], failures: 1 };
+    : { lines: [`✗ ${checked.message}`, ...audit, ...drift], failures: 1 };
 }
 
 export type StepSection = Section & { readonly step: CheckStep };

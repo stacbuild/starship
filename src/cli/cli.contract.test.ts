@@ -29,6 +29,7 @@ import {
   runPapercutTriage,
   runSchemas,
 } from "./index.ts";
+import { COHERENCE_AUDIT } from "./objective-text.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { syncStarshipSkills, starshipSkills } from "./skills.ts";
 
@@ -840,6 +841,11 @@ describe("@stacbuild/starship/cli", () => {
       "  + added refund-once (@x/orders, packages/orders/src/refund.oracle.test.ts:2)",
     );
     expect(missing.stdout).toContain(directive);
+    const audit = Array.join(
+      Array.map(COHERENCE_AUDIT, (line) => `    ${line}\n`),
+      "",
+    );
+    expect(missing.stdout).toContain(audit);
 
     expect(runCli(["oracle", "lock"], join(repo, "packages/orders"))).toEqual({
       exitCode: 0,
@@ -852,6 +858,7 @@ describe("@stacbuild/starship/cli", () => {
     const clean = runCheck(repo, { today: "2026-06-01" });
     expect(clean.exitCode).toBe(0);
     expect(clean.stdout).toContain("✓ oracles.lock: 1 law(s) locked");
+    expect(clean.stdout).not.toContain(audit);
 
     writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays twice."));
     const changed = runCheck(repo, { today: "2026-06-01" });
@@ -861,11 +868,13 @@ describe("@stacbuild/starship/cli", () => {
       `       1 edit  - For every order, a refund pays once.\n${String.repeat(48)(" ")}^^^^\n               + For every order, a refund pays twice.\n${String.repeat(48)(" ")}^^^^^\n`,
     );
     expect(changed.stdout).toContain(directive);
+    expect(changed.stdout).toContain(audit);
 
     writeFileSync(refund, oracleFile("`refund-${kind}`", "For every order, a refund pays once."));
     const unreadable = runCheck(repo, { today: "2026-06-01" });
     expect(unreadable.exitCode).toBe(1);
     expect(unreadable.stdout).toContain("✗ oracles.lock: cannot read the oracle laws");
+    expect(unreadable.stdout).not.toContain(audit);
     const refused = runCli(["oracle", "lock"], repo);
     expect(refused.exitCode).toBe(1);
     expect(refused.stderr).toContain(

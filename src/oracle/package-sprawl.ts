@@ -13,7 +13,10 @@ export const MAX_MICRO_LINES = 70;
 
 export const MAX_MICRO_LAWS = 2;
 
-export const MAX_SHARED_MICRO_LAWS = 1;
+export const CONSOLIDATE =
+  "Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.";
+
+export type FeatureOwnedLaw = OwnedLaw & { readonly feature?: string | undefined };
 
 type PackageSprawlOptions = {
   readonly packageDir: string;
@@ -22,7 +25,7 @@ type PackageSprawlOptions = {
 };
 
 type MeasuredLaw = {
-  readonly law: OwnedLaw;
+  readonly law: FeatureOwnedLaw;
   readonly targets: ReadonlyArray<OwnedCode>;
   readonly files: ReadonlySet<string>;
   readonly lines: number;
@@ -38,6 +41,17 @@ type Cover = {
 
 export function lawKey({ path, id }: Pick<OwnedLaw, "path" | "id">): string {
   return `${path}#${id}`;
+}
+
+export function byFeature<A extends { readonly feature?: string | undefined }>(
+  laws: ReadonlyArray<A>,
+): ReadonlyArray<ReadonlyArray<A>> {
+  const groups = new Map<string, ReadonlyArray<A>>();
+  for (const law of laws) {
+    const feature = law.feature ?? "";
+    groups.set(feature, [...(groups.get(feature) ?? []), law]);
+  }
+  return [...groups.values()];
 }
 
 const quoted = (laws: ReadonlyArray<MeasuredLaw>): string =>
@@ -63,7 +77,7 @@ const foldFirst: Order.Order<MeasuredLaw> = Order.combineAll([
   Order.flip(byPlace),
 ]);
 
-function measured(law: OwnedLaw, packageDir: string): ReadonlyArray<MeasuredLaw> {
+function measured(law: FeatureOwnedLaw, packageDir: string): ReadonlyArray<MeasuredLaw> {
   const targets = logicTargets(law.owns, packageDir);
   if (targets === undefined || targets.length === 0) {
     return [];
@@ -171,11 +185,10 @@ function coverDetail(
   maxPairChars: number,
 ): string {
   const { id } = law.law;
-  const fold = `Fold "${id}" into "${cover.law.law.id}"`;
-  const fits = `the two statements take ${cover.total} characters together, within the ${maxPairChars} one readable law holds`;
+  const fits = `at least two of these laws take ${cover.total} characters combined, within the ${maxPairChars} one readable law holds`;
   if (cover.kind === "same-module") {
     const group = Array.filter(pool, (other) => isSameModule(law, other));
-    return `Laws ${quoted(group)} each own only code of ${Array.join([...law.files], ", ")}, a module of ${law.lines} non-blank lines, and ${fits}. ${fold}, so one law states what the module promises: write each promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
+    return `Laws ${quoted(group)} each own only code of ${Array.join([...law.files], ", ")}, a module of ${law.lines} non-blank lines, and ${fits}. ${CONSOLIDATE}`;
   }
   if (cover.kind === "same-code") {
     const group = Array.filter(pool, (other) => isSameSet(law, other));
@@ -183,13 +196,13 @@ function coverDetail(
       law.files.size === 1
         ? `a module of ${law.lines} non-blank lines`
         : `${law.lines} non-blank lines together`;
-    return `Laws ${quoted(group)} each own only ${listed(law.targets)}, ${size}, and ${fits}. ${fold}, so one law states what the ${law.files.size === 1 ? "module promises" : "modules promise"}.`;
+    return `Laws ${quoted(group)} each own only ${listed(law.targets)}, ${size}, and ${fits}. ${CONSOLIDATE}`;
   }
   const owners = Array.filter(
     pool,
     (other) => other !== law && Array.some(law.targets, (target) => ownsTarget(other, target)),
   );
-  return `Law "${id}" owns only ${listed(law.targets)} (${law.files.size === 1 ? "a module" : "modules"} of ${law.lines} non-blank lines), which ${owners.length === 1 ? "law" : "laws"} ${quoted(owners)} already ${owners.length === 1 ? "owns" : "own"}, and ${fits}. ${fold}: write its promise as a bullet of that statement, and move its states, histories, and calibrations over.`;
+  return `Law "${id}" owns only ${listed(law.targets)} (${law.files.size === 1 ? "a module" : "modules"} of ${law.lines} non-blank lines), which ${owners.length === 1 ? "law" : "laws"} ${quoted(owners)} already ${owners.length === 1 ? "owns" : "own"}, and ${fits}. ${CONSOLIDATE}`;
 }
 
 function coveredLaws(
@@ -230,12 +243,12 @@ function modulesOf(
     : [WHOLE_PACKAGE];
 }
 
+const isFeatured = ({ law }: MeasuredLaw): boolean => (law.feature ?? "") !== "";
+
 function microDetails(
   laws: ReadonlyArray<MeasuredLaw>,
   module: string,
-  workspace: OracleWorkspace | undefined,
 ): ReadonlyArray<readonly [string, string]> {
-  const allowed = workspace?.kind === "shared" ? MAX_SHARED_MICRO_LAWS : MAX_MICRO_LAWS;
   const [keep, ...rest] = Array.sort(
     laws,
     Order.combineAll([
@@ -243,20 +256,20 @@ function microDetails(
       byPlace,
     ]),
   );
-  if (keep === undefined || rest.length < allowed) {
+  if (keep === undefined || rest.length < MAX_MICRO_LAWS) {
     return [];
   }
   const sizes = Array.join(
     Array.map([keep, ...rest], ({ law, lines }) => `"${law.id}" ${lines}`),
     ", ",
   );
-  const limit = workspace === undefined ? "the limit" : `the limit in ${workspace.kind} code`;
+  const feature = isFeatured(keep) ? ` of feature "${keep.law.feature}"` : "";
   return Array.map(
     rest,
     ({ law }) =>
       [
         lawKey(law),
-        `${module} has ${laws.length} laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each (${sizes}), and ${limit} is ${allowed}. Fold "${law.id}" into "${keep.law.id}", or into the law of the workflow that calls this code, and keep every state, constructed history, and calibration.`,
+        `${module} has ${laws.length} laws${feature} whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each (${sizes}), and the limit is ${MAX_MICRO_LAWS}. ${CONSOLIDATE} The rules of a helper can also join the law of the workflow that calls it.`,
       ] as const,
   );
 }
@@ -265,34 +278,44 @@ function microLaws(
   laws: ReadonlyArray<MeasuredLaw>,
   workspace: OracleWorkspace | undefined,
 ): ReadonlyMap<string, string> {
-  const micro = Array.filter(laws, ({ lines }) => lines <= MAX_MICRO_LINES);
+  const micro = Array.filter(
+    laws,
+    (law) => law.lines <= MAX_MICRO_LINES && (workspace?.kind !== "shared" || isFeatured(law)),
+  );
   const modules = Array.dedupe(Array.flatMap(micro, (law) => modulesOf(law, workspace)));
   return new Map(
     Array.flatMap(modules, (module) =>
       microDetails(
         Array.filter(micro, (law) => modulesOf(law, workspace).includes(module)),
         module,
-        workspace,
       ),
     ),
   );
 }
 
 export const packageSprawl: {
-  (options: PackageSprawlOptions): (laws: ReadonlyArray<OwnedLaw>) => ReadonlyMap<string, string>;
-  (laws: ReadonlyArray<OwnedLaw>, options: PackageSprawlOptions): ReadonlyMap<string, string>;
+  (
+    options: PackageSprawlOptions,
+  ): (laws: ReadonlyArray<FeatureOwnedLaw>) => ReadonlyMap<string, string>;
+  (
+    laws: ReadonlyArray<FeatureOwnedLaw>,
+    options: PackageSprawlOptions,
+  ): ReadonlyMap<string, string>;
 } = Function.dual(
   2,
   (
-    laws: ReadonlyArray<OwnedLaw>,
+    laws: ReadonlyArray<FeatureOwnedLaw>,
     { packageDir, maxPairChars, workspace }: PackageSprawlOptions,
-  ): ReadonlyMap<string, string> => {
-    const all = Array.flatMap(laws, (law) => measured(law, packageDir));
-    const covered = coveredLaws(all, maxPairChars);
-    const micro = microLaws(
-      Array.filter(all, ({ law }) => !covered.has(lawKey(law))),
-      workspace,
-    );
-    return new Map([...micro, ...covered]);
-  },
+  ): ReadonlyMap<string, string> =>
+    new Map(
+      Array.flatMap(byFeature(laws), (partition) => {
+        const all = Array.flatMap(partition, (law) => measured(law, packageDir));
+        const covered = coveredLaws(all, maxPairChars);
+        const micro = microLaws(
+          Array.filter(all, ({ law }) => !covered.has(lawKey(law))),
+          workspace,
+        );
+        return [...micro, ...covered];
+      }),
+    ),
 );

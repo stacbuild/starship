@@ -749,6 +749,27 @@ describe("strict ownership from starship.config.ts", () => {
     expect(strictEntries(noOracle)).toEqual([]);
   });
 
+  test("leaves out a src/http/ adapter whose only I/O is another vendor workspace, as starship/adapter-io does", () => {
+    const calls = lines(
+      'import { charge } from "@example/stripe";',
+      "export const pay = () => charge();",
+    );
+    const root = strictRepo(STRICT_CONFIG, {
+      "packages/orders/src/http/pay.ts": calls,
+      "packages/orders/src/http/pure.ts": STOWAWAY,
+      "packages/orders/src/repo/pay.ts": calls,
+      "packages/stripe/src/http/self.ts": calls,
+    });
+    expect(strictEntries(root)).toContainEqual([
+      "@example/orders",
+      { exclude: ["src/http/pay.ts"], isStrictKind: true },
+    ]);
+    expect(strictEntries(root)).toContainEqual([
+      "@example/stripe",
+      { exclude: [], isStrictKind: true },
+    ]);
+  });
+
   test("leaves out a repo adapter whose only database import is a workspace package that re-exports drizzle-orm, as starship/adapter-io does", () => {
     const root = strictRepo(
       {

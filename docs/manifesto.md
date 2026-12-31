@@ -379,7 +379,8 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
       a testkit is held too, so an oracle provides an in-memory `Layer`.
     - **Lock B1** (`starship/adapter-io`): every file under `src/repo/**`
       reaches the database set, and every file under `src/http/**` reaches
-      the HTTP set, so pure code cannot hide in an adapter directory.
+      the HTTP set or another `vendor` workspace, so pure code cannot hide in
+      an adapter directory.
     - **Lock B2** (`starship/adapter-branches`): each adapter function has at
       most 6 branch points and each adapter file at most 12 (`if`, `?:`, a
       `case` with a test, loops, `&&`, and `||`; a nested function counts on
