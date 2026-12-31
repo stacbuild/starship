@@ -220,6 +220,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/io-imports",
       "starship/adapter-io",
       "starship/no-test-imports",
+      "starship/require-parser-tests",
       "starship/e2e-no-internal-imports",
       "starship/e2e-no-playwright",
       "starship/retired-lint-rule",

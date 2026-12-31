@@ -11,6 +11,7 @@ const EffectWorkspace = Schema.Struct({
   db: Schema.optionalKey(Schema.String),
   wire: Schema.optionalKey(Schema.Boolean),
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  vendorParsers: Schema.optionalKey(Schema.Boolean),
 });
 
 export type EffectWorkspace = typeof EffectWorkspace.Type;
@@ -143,7 +144,14 @@ export function describeWorkspace({ workspace }: ScopedFile): string {
 
 export function describePureCore(file: ScopedFile): string {
   const workspace = describeWorkspace(file);
-  return file.workspace.kind === "domain" ? `The domain core of ${workspace}` : workspace;
+  switch (file.workspace.kind) {
+    case "domain":
+      return `The domain core of ${workspace}`;
+    case "vendor":
+      return `src/parsers/** of ${workspace}`;
+    default:
+      return workspace;
+  }
 }
 
 export function mayDeclareHttpApi({ scope, workspace }: ScopedFile): boolean {
@@ -238,6 +246,15 @@ const PURE_CORE_EXEMPTIONS: ReadonlyMap<string, ReadonlyArray<RegExp>> = new Map
   ["shared", [PACKAGE_CONFIG_PATH]],
 ]);
 
+const PARSER_PATH = /^src\/parsers\//;
+
+function isPurePath({ kind, vendorParsers }: EffectWorkspace, path: string): boolean {
+  const exempt = PURE_CORE_EXEMPTIONS.get(kind);
+  return exempt === undefined
+    ? kind === "vendor" && vendorParsers === true && PARSER_PATH.test(path)
+    : !Array.some(exempt, (pattern) => pattern.test(path));
+}
+
 export const productionPath: {
   (filename: string): (file: ScopedFile) => string | undefined;
   (file: ScopedFile, filename: string): string | undefined;
@@ -260,13 +277,10 @@ export const pureCoreFile: {
   2,
   (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
     const file = scopedWorkspace(options, filename);
-    const exempt = PURE_CORE_EXEMPTIONS.get(file?.workspace.kind ?? "");
     const path = file === undefined ? undefined : productionPath(file, filename);
-    return exempt === undefined ||
-      path === undefined ||
-      Array.some(exempt, (pattern) => pattern.test(path))
-      ? undefined
-      : file;
+    return file !== undefined && path !== undefined && isPurePath(file.workspace, path)
+      ? file
+      : undefined;
   },
 );
 

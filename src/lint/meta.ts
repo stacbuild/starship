@@ -1,4 +1,5 @@
 import type { FixWay, RuleMeta } from "../core/index.ts";
+import { CONTRACT_LINT_RULE_META } from "./contract-meta.ts";
 import { DATABASE_LINT_RULE_META } from "./database-meta.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
@@ -235,7 +236,7 @@ export const LINT_RULE_META = {
   ...SHELL_LINT_RULE_META,
   "starship/io-imports": {
     id: "starship/io-imports",
-    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
+    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
     ways: [
       {
         safety: "safe",
@@ -419,32 +420,7 @@ export const LINT_RULE_META = {
       fixed: "src/features/cards/card-view.ts#spendActionsOf decides, and an oracle owns it",
     },
   },
-  "starship/contract-boundary": {
-    id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
-    ways: [
-      {
-        safety: "safe",
-        text: "In a domain, vendor, or shared workspace, rename the file to <name>.oracle.test.<ext> and state its rules as oracle laws.",
-      },
-      {
-        safety: "care",
-        text: "In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.",
-      },
-      {
-        safety: "care",
-        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it, such as a database from @stacbuild/starship/testing/postgres.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to list the harness module in Starship.oracle contractBoundaries.",
-      },
-    ],
-    example: {
-      finding: "src/repo/orders.contract.test.ts imports only the pure pricing module",
-      fixed: "src/repo/orders.contract.test.ts opens a test database through the Postgres harness",
-    },
-  },
+  ...CONTRACT_LINT_RULE_META,
   "starship/no-test-imports": {
     id: "starship/no-test-imports",
     why: "Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.",
@@ -465,7 +441,7 @@ export const LINT_RULE_META = {
   },
   "starship/oracle-purity": {
     id: "starship/oracle-purity",
-    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code.",
+    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/** and src/http/**, and src/parsers/** of a vendor package that declares vendor: { parsers: true }, are checked by contract tests, so no oracle owns them.",
     ways: [
       {
         safety: "care",
@@ -474,6 +450,10 @@ export const LINT_RULE_META = {
       {
         safety: "care",
         text: "Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.",
+      },
+      {
+        safety: "care",
+        text: "Remove the src/parsers/** entry from `owns`, and check that parser on saved fixtures in a *.contract.test.* file under src/parsers/**. A rule that every seller has to keep belongs in a module outside src/parsers/**, such as src/_shared/**, and an oracle owns it there.",
       },
       {
         safety: "care",

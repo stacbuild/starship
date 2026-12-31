@@ -6,6 +6,7 @@ import {
   miscounted,
   OUTSIDE_CORE,
   PURE_CORE,
+  VENDOR_PARSERS,
 } from "./domain-core.testkit.ts";
 
 const RULE = "domain-core-imports";
@@ -302,6 +303,13 @@ describe("domain-core-imports", () => {
     for (const [file, subject] of PURE_CORE) {
       const messages = lintSource({ rule: RULE, source, file });
       expect(messages, file).toHaveLength(5);
+      for (const message of messages) {
+        expect(message).toStartWith(`${subject} must not `);
+      }
+    }
+    for (const [file, subject] of VENDOR_PARSERS) {
+      const messages = lintSource({ rule: RULE, source, file });
+      expect(messages, file).toHaveLength(3);
       for (const message of messages) {
         expect(message).toStartWith(`${subject} must not `);
       }
