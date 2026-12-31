@@ -43,6 +43,41 @@
                 "strictEffectProvide": "off"
               }
             }
+          },
+          {
+            "include": [
+              "../**/*.page-script.ts",
+              "../**/*.page-script.mts",
+              "../**/*.page-script.cts",
+              "../../../../**/*.page-script.ts",
+              "../../../../**/*.page-script.mts",
+              "../../../../**/*.page-script.cts",
+              "../../../../../../../**/*.page-script.ts",
+              "../../../../../../../**/*.page-script.mts",
+              "../../../../../../../**/*.page-script.cts",
+              "/**/*.page-script.ts",
+              "/**/*.page-script.mts",
+              "/**/*.page-script.cts"
+            ],
+            "options": {
+              "diagnosticSeverity": {
+                "preferEffectString": "off",
+                "preferEffectArray": "off",
+                "preferEffectRecord": "off",
+                "forLoopPushToForEach": "off",
+                "globalFetch": "off",
+                "globalTimers": "off",
+                "globalDate": "off",
+                "globalRandom": "off",
+                "globalConsole": "off",
+                "globalJson": "off",
+                "cryptoRandomUUID": "off",
+                "newPromise": "off",
+                "asyncFunction": "off",
+                "abortControllerInEffect": "off",
+                "strictEffectProvide": "off"
+              }
+            }
           }
         ]
       }

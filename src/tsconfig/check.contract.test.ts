@@ -1,4 +1,4 @@
-import { Array, Order, Record } from "effect";
+import { Array, Order, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -101,9 +101,13 @@ function rulesOf(findings: ReadonlyArray<TsconfigFinding>): ReadonlyArray<string
 const extendingLegacy = (preset: string): string =>
   json({ extends: ["../../tsconfig/function.json", join(PRESETS, preset)] });
 
-const relaxingTests = (include: ReadonlyArray<string>, rule: string): string =>
+const relaxing = (
+  include: ReadonlyArray<string>,
+  rule: string,
+  preset = "effect.base.json",
+): string =>
   json({
-    extends: join(PRESETS, "effect.json"),
+    extends: join(PRESETS, preset),
     compilerOptions: {
       plugins: [
         {
@@ -405,11 +409,11 @@ describe("checkTsconfigs", () => {
     const repo = makeRepo({
       "package.json": ROOT,
       "packages/ok/package.json": pkg("@x/ok"),
-      "packages/ok/tsconfig.json": relaxingTests(["test/**/*.test.mts"], "asyncFunction"),
+      "packages/ok/tsconfig.json": relaxing(["test/**/*.test.mts"], "asyncFunction"),
       "packages/rule/package.json": pkg("@x/rule"),
-      "packages/rule/tsconfig.json": relaxingTests(["**/*.test.ts"], "floatingEffect"),
+      "packages/rule/tsconfig.json": relaxing(["**/*.test.ts"], "floatingEffect"),
       "packages/wide/package.json": pkg("@x/wide"),
-      "packages/wide/tsconfig.json": relaxingTests(["**/*.test.ts", "src/**"], "asyncFunction"),
+      "packages/wide/tsconfig.json": relaxing(["**/*.test.ts", "src/**"], "asyncFunction"),
     });
     const names = ["@x/ok", "@x/rule", "@x/wide"];
     const report = checkTsconfigs(
@@ -424,6 +428,80 @@ describe("checkTsconfigs", () => {
       "starship/tsconfig-effect-plugin packages/rule/tsconfig.json",
       "starship/tsconfig-effect-plugin packages/wide/tsconfig.json",
     ]);
+  });
+
+  test("accepts the page-script overrides that effect.base.json and effect.hybrid.json ship", () => {
+    const repo = makeRepo({
+      "package.json": ROOT,
+      "packages/api/package.json": pkg("@x/api"),
+      "packages/api/tsconfig.json": json({ extends: join(PRESETS, "effect.base.json") }),
+      "packages/tool/package.json": pkg("@x/tool"),
+      "packages/tool/tsconfig.json": json({ extends: join(PRESETS, "effect.hybrid.json") }),
+    });
+    const report = checkTsconfigs(
+      repo,
+      configOf(["@x/api", "@x/tool"], [Starship.core(), Starship.effect()], {
+        "@x/api": "platform",
+      }),
+    );
+    expect(report).toEqual({
+      checked: ["packages/api/tsconfig.json", "packages/tool/tsconfig.json"],
+      findings: [],
+    });
+  });
+
+  test("lets a page-script override relax the browser rules, and no other rule or file", () => {
+    const pageScript = ["src/**/*.page-script.ts"];
+    const cases: Readonly<Record<string, string>> = {
+      fetch: relaxing(pageScript, "globalFetch"),
+      promise: relaxing(["**/*.page-script.mts", "**/*.page-script.cts"], "newPromise"),
+      builtin: relaxing(pageScript, "nodeBuiltinImport"),
+      env: relaxing(pageScript, "processEnv"),
+      booleans: relaxing(pageScript, "strictBooleanExpressions"),
+      errors: relaxing(pageScript, "extendsNativeError"),
+      mixed: relaxing([...pageScript, "src/foo.ts"], "globalFetch"),
+      tests: relaxing(["**/*.test.ts"], "globalFetch"),
+    };
+    const repo = makeRepo({
+      "package.json": ROOT,
+      ...Record.fromEntries(
+        Array.flatMap(Record.toEntries(cases), ([name, tsconfig]): Array<[string, string]> => [
+          [`packages/${name}/package.json`, pkg(`@x/${name}`)],
+          [`packages/${name}/tsconfig.json`, tsconfig],
+        ]),
+      ),
+      "packages/hybrid/package.json": pkg("@x/hybrid"),
+      "packages/hybrid/tsconfig.json": relaxing(
+        pageScript,
+        "strictBooleanExpressions",
+        "effect.hybrid.json",
+      ),
+    });
+    const strict = Array.map(Record.keys(cases), (name) => `@x/${name}`);
+    const report = checkTsconfigs(
+      repo,
+      configOf(
+        [...strict, "@x/hybrid"],
+        [Starship.core(), Starship.effect()],
+        Record.fromEntries(Array.map(strict, (name): [string, StarshipKind] => [name, "platform"])),
+      ),
+    );
+    expect(
+      Record.fromEntries(
+        Array.map(report.findings, ({ file, detail }): [string, string | undefined] => [
+          file ?? "",
+          String.split(detail, "overrides weakens required rule ")[1],
+        ]),
+      ),
+    ).toEqual({
+      "packages/booleans/tsconfig.json": "strictBooleanExpressions",
+      "packages/builtin/tsconfig.json": "nodeBuiltinImport",
+      "packages/env/tsconfig.json": "processEnv",
+      "packages/errors/tsconfig.json": "extendsNativeError",
+      "packages/hybrid/tsconfig.json": "strictBooleanExpressions",
+      "packages/mixed/tsconfig.json": "globalFetch",
+      "packages/tests/tsconfig.json": "globalFetch",
+    });
   });
 
   test("reads only the files it is given, and reports an unresolvable extends", () => {
@@ -541,6 +619,126 @@ const PRESET_RULES: ReadonlyArray<{
   { preset: "effect.hybrid.json", production: ["strictEffectProvide"] },
 ];
 
+const BROWSER_PROBE = Array.join(
+  [
+    'import { Context, Effect, Layer } from "effect";',
+    'import { readFileSync } from "node:fs";',
+    'export class Port extends Context.Service<Port, { readonly n: number }>()("probe/Port") {}',
+    "const live = Layer.effect(Port, Effect.map(Effect.succeed(1), (n) => ({ n })));",
+    "export const provided = Effect.provide(Effect.map(Port, ({ n }) => n), live);",
+    'export const cart = () => fetch("/cart.js");',
+    "export const timer = () => setTimeout(() => {}, 1);",
+    "export const now = () => Date.now();",
+    "export const chance = () => Math.random();",
+    "export const log = () => console.log(1);",
+    "export const text = (value: unknown) => JSON.stringify(value);",
+    "export const id = () => crypto.randomUUID();",
+    "export const pending = () => new Promise<number>(() => {});",
+    "export const later = async () => 1;",
+    'export const trimmed = " a ".trim();',
+    "export const doubled = [1, 2].map((n) => n * 2);",
+    "export const keys = Object.keys({ a: 1 });",
+    "export const pushed = Effect.gen(function* () {",
+    "  const out: Array<number> = [];",
+    "  for (const item of [1, 2]) {",
+    "    out.push(yield* Effect.succeed(item));",
+    "  }",
+    "  return out;",
+    "});",
+    "export const aborted = Effect.gen(function* () {",
+    "  const controller = new AbortController();",
+    "  yield* Effect.log(controller.signal.aborted);",
+    "});",
+    "export const file = readFileSync;",
+    "export const home = process.env.HOME;",
+    'export const filled = (value: string) => (value ? "yes" : "no");',
+    "export class Broken extends Error {}",
+    "",
+  ],
+  "\n",
+);
+
+const COMMONJS_PROBE = Array.join(
+  [
+    "const later = async () => 1;",
+    "const text = (value: unknown) => JSON.stringify(value);",
+    "export = { later, text };",
+    "",
+  ],
+  "\n",
+);
+
+const AMBIENT = Array.join(
+  [
+    "declare const process: { readonly env: Readonly<Record<string, string | undefined>> };",
+    'declare module "node:fs" {',
+    "  export const readFileSync: () => string;",
+    "}",
+    "",
+  ],
+  "\n",
+);
+
+const PAGE_SCRIPT_FILES = [
+  "src/cart.page-script.mts",
+  "src/cart.page-script.ts",
+  "src/http/deep/cart.page-script.ts",
+];
+
+const LOOKALIKE_FILES = ["src/cart-page-script.ts", "src/cart.ts", "src/view.page-script.tsx"];
+
+const HYBRID_BROWSER_RULES = [
+  "abortControllerInEffect",
+  "forLoopPushToForEach",
+  "globalJson",
+  "preferEffectArray",
+  "preferEffectRecord",
+  "preferEffectString",
+  "strictEffectProvide",
+];
+
+const PAGE_SCRIPT_PRESETS: ReadonlyArray<{
+  readonly preset: string;
+  readonly relaxed: ReadonlyArray<string>;
+  readonly kept: ReadonlyArray<string>;
+  readonly commonjs: ReadonlyArray<string>;
+}> = [
+  {
+    preset: "effect.base.json",
+    relaxed: [
+      ...HYBRID_BROWSER_RULES,
+      "asyncFunction",
+      "cryptoRandomUUID",
+      "globalConsole",
+      "globalDate",
+      "globalFetch",
+      "globalRandom",
+      "globalTimers",
+      "newPromise",
+    ],
+    kept: [
+      "deterministicKeys",
+      "extendsNativeError",
+      "nodeBuiltinImport",
+      "processEnv",
+      "strictBooleanExpressions",
+      "yieldInCallArgument",
+    ],
+    commonjs: ["asyncFunction", "globalJson"],
+  },
+  {
+    preset: "effect.hybrid.json",
+    relaxed: HYBRID_BROWSER_RULES,
+    kept: [
+      "deterministicKeys",
+      "extendsNativeError",
+      "strictBooleanExpressions",
+      "yieldInCallArgument",
+    ],
+    commonjs: ["globalJson"],
+  },
+];
+
 describe("the Effect presets under effect-tsgo", () => {
   test.each(
     Array.flatMap(INSTALLS, (install) =>
@@ -572,6 +770,45 @@ describe("the Effect presets under effect-tsgo", () => {
           Array.map([...KEPT_RULES, ...production], (rule) => `${file} ${rule}`),
         ),
         ...Array.flatMap(TEST_FILES, (file) => Array.map(KEPT_RULES, (rule) => `${file} ${rule}`)),
+      ];
+      expect(await effectDiagnostics(repo)).toEqual(Array.sort(expected, Order.String));
+    },
+  );
+
+  test.each(
+    Array.flatMap(INSTALLS, (install) =>
+      Array.map(PAGE_SCRIPT_PRESETS, (rules) => ({ install, ...rules })),
+    ),
+  )(
+    "$preset in $install relaxes the browser rules in page scripts alone, and keeps the rest",
+    async ({ install, preset, relaxed, kept, commonjs }) => {
+      const repo = makeEffectRepo({
+        ...Record.fromEntries(
+          Array.map([...PAGE_SCRIPT_FILES, ...LOOKALIKE_FILES], (file) => [file, BROWSER_PROBE]),
+        ),
+        "src/ambient.d.ts": AMBIENT,
+        "src/dates.cts": COMMONJS_PROBE,
+        "src/dates.page-script.cts": COMMONJS_PROBE,
+        "tsconfig.json": json({
+          extends: `./${install}/tsconfig/${preset}`,
+          compilerOptions: {
+            jsx: "preserve",
+            lib: ["es2024", "dom"],
+            module: "preserve",
+            types: [],
+          },
+          include: ["src"],
+        }),
+      });
+      dirs.push(repo);
+      cpSync(PRESETS, join(repo, install, "tsconfig"), { recursive: true });
+
+      const expected = [
+        ...Array.flatMap(PAGE_SCRIPT_FILES, (file) => Array.map(kept, (rule) => `${file} ${rule}`)),
+        ...Array.flatMap(LOOKALIKE_FILES, (file) =>
+          Array.map([...kept, ...relaxed], (rule) => `${file} ${rule}`),
+        ),
+        ...Array.map(commonjs, (rule) => `src/dates.cts ${rule}`),
       ];
       expect(await effectDiagnostics(repo)).toEqual(Array.sort(expected, Order.String));
     },

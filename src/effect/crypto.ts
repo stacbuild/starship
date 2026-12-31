@@ -11,6 +11,7 @@ import {
 } from "./lexical.ts";
 import {
   describeWorkspace,
+  isPageScriptFile,
   moduleLoadListeners,
   SCOPE_OPTION_SCHEMA,
   scopedProductionFile,
@@ -145,13 +146,13 @@ export const noRawCrypto: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow node:crypto and crypto.subtle in production files outside tooling and the effect pack's hosts; use the effect/crypto services. Tests and testkits keep them as independent references.",
+        "Disallow node:crypto and crypto.subtle in production files outside tooling and the effect pack's hosts; use the effect/crypto services. Tests and testkits keep them as independent references, and *.page-script.{ts,mts,cts} files use the browser's.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const file = scopedProductionFile(context.options, context.filename);
-    if (file === undefined) {
+    if (file === undefined || isPageScriptFile(context.filename)) {
       return {};
     }
     const report = (node: AstNode, use: string): void => {

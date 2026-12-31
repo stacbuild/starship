@@ -18,7 +18,13 @@ import type { AmbientRead, EffectFixWay } from "./meta.ts";
 import { AMBIENT_WAYS, effectMessage, SCHEMA_ERROR_TAG_WAY } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, memberAccess, propertyName, TEST_FILE_PATTERN } from "./rule.ts";
-import { forbidsAmbient, isTestOrTestkit, SCOPE_OPTION_SCHEMA, scopedWorkspace } from "./scope.ts";
+import {
+  forbidsAmbient,
+  isPageScriptFile,
+  isTestOrTestkit,
+  SCOPE_OPTION_SCHEMA,
+  scopedWorkspace,
+} from "./scope.ts";
 import { noServiceConstructorImports } from "./service-constructor-imports.ts";
 import { preferInferredService } from "./service.ts";
 import { noRawFetch, preferEffectStdlib } from "./stdlib.ts";
@@ -618,13 +624,17 @@ const noAmbientTimeOrRandom: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, Random for Math.random, and SecureRandom from effect/crypto for cryptographic randomness. no-raw-crypto covers the rest of node:crypto and crypto.subtle.",
+        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, Random for Math.random, and SecureRandom from effect/crypto for cryptographic randomness. no-raw-crypto covers the rest of node:crypto and crypto.subtle. *.page-script.{ts,mts,cts} files pass, since they run in a remote browser page.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const scoped = scopedWorkspace(context.options, context.filename);
-    if (scoped === undefined || !forbidsAmbient(scoped.scope, scoped.workspace)) {
+    if (
+      scoped === undefined ||
+      isPageScriptFile(context.filename) ||
+      !forbidsAmbient(scoped.scope, scoped.workspace)
+    ) {
       return {};
     }
     const where = `${scoped.workspace.name} (${scoped.workspace.kind})`;

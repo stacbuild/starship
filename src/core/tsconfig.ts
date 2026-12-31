@@ -187,6 +187,26 @@ const TEST_RELAXABLE_RULES: ReadonlyArray<string> = ["asyncFunction", "strictEff
 
 const TEST_FILE_GLOB = /\.(?:test|testkit)\.(?:ts|tsx|mts|cts)$/;
 
+const PAGE_SCRIPT_RELAXABLE_RULES: ReadonlyArray<string> = [
+  "preferEffectString",
+  "preferEffectArray",
+  "preferEffectRecord",
+  "forLoopPushToForEach",
+  "globalFetch",
+  "globalTimers",
+  "globalDate",
+  "globalRandom",
+  "globalConsole",
+  "globalJson",
+  "cryptoRandomUUID",
+  "newPromise",
+  "asyncFunction",
+  "abortControllerInEffect",
+  "strictEffectProvide",
+];
+
+const PAGE_SCRIPT_FILE_GLOB = /\.page-script\.(?:ts|mts|cts)$/;
+
 export type TsconfigValue = Schema.Json;
 
 export type ResolvedTsconfig =
@@ -292,12 +312,19 @@ function formatRuleSample(rules: ReadonlyArray<string>): string {
   return `${Array.join(head, ", ")}${tail}`;
 }
 
-function isTestOnly(include: Schema.Json | undefined): boolean {
+function isScopedTo(include: Schema.Json | undefined, files: RegExp): boolean {
   return (
     isList(include) &&
     include.length > 0 &&
-    Array.every(include, (glob) => Predicate.isString(glob) && TEST_FILE_GLOB.test(glob))
+    Array.every(include, (glob) => Predicate.isString(glob) && files.test(glob))
   );
+}
+
+function relaxableRules(include: Schema.Json | undefined): ReadonlyArray<string> {
+  if (isScopedTo(include, TEST_FILE_GLOB)) {
+    return TEST_RELAXABLE_RULES;
+  }
+  return isScopedTo(include, PAGE_SCRIPT_FILE_GLOB) ? PAGE_SCRIPT_RELAXABLE_RULES : [];
 }
 
 function checkOverrides(
@@ -329,7 +356,7 @@ function checkOverrides(
     if (!isJsonObject(severity)) {
       return "overrides diagnosticSeverity must be an object";
     }
-    const relaxable = isTestOnly(entry.include) ? TEST_RELAXABLE_RULES : [];
+    const relaxable = relaxableRules(entry.include);
     for (const [rule, level] of Record.toEntries(severity)) {
       if (requiredSet.has(rule) && level !== "error" && !Array.contains(relaxable, rule)) {
         return `overrides weakens required rule ${rule}`;
