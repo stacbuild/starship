@@ -26,10 +26,9 @@ into zones, one per module under `src/`.
 | [`src/cli`](src/cli/) | every module | the `starship` binary, `init`, the pack-driven `check` and the step reports it shares with `starship next` (`check-reports.ts`, `tool-reports.ts`), the findings and exit code of each step that `--since` and `--summary` share (`step-findings.ts`), `check --summary` (`check-summary.ts`) and `lint --summary` (`lint-summary.ts`) on the counts of `finding-summary.ts`, `check --since` (`check-since.ts`, on the temporary worktree of `baseline.ts` and the labels of `since-findings.ts`), the type check (`typecheck.ts`) and format check (`format.ts`), the packages `--package` selects (`package-scope.ts`), the tools each step runs on them (`check-tools.ts`), the check rules a sunset `waiveLint` covers (`waiver-rules.ts`) and the new files it does not (`added-files.ts`), `next` (`next.ts`, with its repository signals, findings, and text format), `laws` (`laws.ts`), `explain kinds` (`explain-kinds.ts`, which judges a sample package of each kind with `evaluateImport`), the `e2e` step (`e2e.ts`, with its targets in `e2e-targets.ts`, scanned files in `e2e-sources.ts`, and requests in `e2e-requests.ts` on the constants that `e2e-values.ts` follows), skill links, and command output |
 
 `effect` and `oracle` read the workspace table from plain JSON rule options.
-`effect` stays free of `core`; `oracle` imports it only for the test-file
-grammar and placement matrix in `src/core/test-kinds.ts`, which lint and the
-runner share. `src/core` also has its own
-[tsconfig.json](src/core/tsconfig.json) without Bun types.
+`oracle` imports `core` only for the test-file grammar and placement matrix in
+`src/core/test-kinds.ts`, which lint and the runner share. `src/core` also has
+its own [tsconfig.json](src/core/tsconfig.json) without Bun types.
 
 ## Oracle engine
 
@@ -64,8 +63,9 @@ repository and Bun runs. [docs/reference/cli.md](docs/reference/cli.md#the-bun-e
   [scripts/build-framework.ts](scripts/build-framework.ts) copies the patched package into
   `dist/oracle/tanstack-oracles/`, and `tanstackDirectory()` in `engine-files.ts` finds either copy.
 - **Mistakes in schemas:** the runner lists them per source (`schema-mistakes.ts`,
-  `schema-rewrites.ts`) in a file that the patched `schemata.mjs` reads.
-  `type-rejections.ts` type checks those that no oracle notices.
+  `schema-rewrites.ts`) in a file that the patched `schemata.mjs` reads. Its `skipFields` are the
+  equivalent `{ concurrency: 1 }` options of `Effect.forEach`, `all`, `filter`, `partition`, and
+  `validate`, which get no mutant. `type-rejections.ts` type checks mistakes that no oracle notices.
 - **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, `histories.ts`, `kept-modules.ts`,
   `search.ts`, and `plain-data.ts` run for every mutant and history. Validate before them.
 

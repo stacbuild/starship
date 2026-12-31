@@ -454,6 +454,10 @@ Options:
 
 - `--seed <n>`: the campaign seed (1 by default), so the baseline and every
   mutant run the same histories, and every kill is reproducible.
+- `--baseline-seeds <n>`: how many seeds each oracle file must pass on without a
+  mutant (5 by default: `--seed` and 4 more made from it, the same in every
+  run; 1 by default with `--only`). `--baseline-seeds 1` checks only `--seed`.
+  Mutants run on `--seed` alone.
 - `--only <id,id>`: only these mutants (the `<id>` of a `gap` line). A partial
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the
