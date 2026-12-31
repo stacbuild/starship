@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { lintSource, miscounted, OUTSIDE_CORE, PURE_CORE } from "./domain-core.testkit.ts";
+import {
+  DOMAIN_LIVE,
+  lintSource,
+  miscounted,
+  OUTSIDE_CORE,
+  PURE_CORE,
+} from "./domain-core.testkit.ts";
 
 const RULE = "immutable-domain-signatures";
 
@@ -217,7 +223,7 @@ describe("immutable-domain-signatures", () => {
     expect(lintSource({ rule: RULE, source })).toEqual([
       "The domain core of @example/orders (domain) exposes the mutable `Map` in a function signature; use ReadonlyMap or HashMap. [safe] Write the read-only type in the signature, and keep mutable collections local to one function body. (run `starship explain starship-effect/immutable-domain-signatures`)",
     ]);
-    for (const [file, subject] of PURE_CORE) {
+    for (const [file, subject] of [...PURE_CORE, DOMAIN_LIVE]) {
       const messages = lintSource({
         rule: RULE,
         source:

@@ -229,6 +229,8 @@ const ADAPTER_PATH = /^src\/(?:repo|http)\//;
 
 const WIRING_PATH = /^src\/(?:index|live)\.[^/]+$/;
 
+const LIVE_PATH = /^src\/live\.[^/]+$/;
+
 const PACKAGE_CONFIG_PATH = /^[^/]+\.config\.[^/]+$/;
 
 const PURE_CORE_EXEMPTIONS: ReadonlyMap<string, ReadonlyArray<RegExp>> = new Map([
@@ -263,6 +265,19 @@ export const pureCoreFile: {
     return exempt === undefined ||
       path === undefined ||
       Array.some(exempt, (pattern) => pattern.test(path))
+      ? undefined
+      : file;
+  },
+);
+
+export const pureImportsFile: {
+  (filename: string): (options: ReadonlyArray<unknown> | undefined) => ScopedFile | undefined;
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined;
+} = Function.dual(
+  2,
+  (options: ReadonlyArray<unknown> | undefined, filename: string): ScopedFile | undefined => {
+    const file = pureCoreFile(options, filename);
+    return file?.workspace.kind === "domain" && LIVE_PATH.test(productionPath(file, filename) ?? "")
       ? undefined
       : file;
   },

@@ -23,13 +23,17 @@ export const PURE_CORE: ReadonlyArray<readonly [file: string, subject: string]> 
   [CORE_FILE, "The domain core of @example/orders (domain)"],
   ["packages/orders/src/index.ts", "The domain core of @example/orders (domain)"],
   ["packages/orders/src/index.tsx", "The domain core of @example/orders (domain)"],
-  ["packages/orders/src/live.ts", "The domain core of @example/orders (domain)"],
   ["packages/orders/src/sub/index.ts", "The domain core of @example/orders (domain)"],
   ["packages/model/src/price.ts", "@example/model (shared)"],
   ["packages/model/src/index.ts", "@example/model (shared)"],
   ["packages/model/src/live.ts", "@example/model (shared)"],
   ["packages/model/src/repo/price.ts", "@example/model (shared)"],
   ["packages/model/src/http/price.ts", "@example/model (shared)"],
+];
+
+export const DOMAIN_LIVE: readonly [file: string, subject: string] = [
+  "packages/orders/src/live.ts",
+  "The domain core of @example/orders (domain)",
 ];
 
 export const OUTSIDE_CORE: ReadonlyArray<string> = [
