@@ -21,6 +21,8 @@ const CORE_FILE = "packages/orders/src/price.ts";
 
 export const PURE_CORE: ReadonlyArray<readonly [file: string, subject: string]> = [
   [CORE_FILE, "The domain core of @example/orders (domain)"],
+  ["packages/orders/src/index.ts", "The domain core of @example/orders (domain)"],
+  ["packages/orders/src/index.tsx", "The domain core of @example/orders (domain)"],
   ["packages/orders/src/sub/index.ts", "The domain core of @example/orders (domain)"],
   ["packages/model/src/price.ts", "@example/model (shared)"],
   ["packages/model/src/index.ts", "@example/model (shared)"],
@@ -29,11 +31,14 @@ export const PURE_CORE: ReadonlyArray<readonly [file: string, subject: string]> 
   ["packages/model/src/http/price.ts", "@example/model (shared)"],
 ];
 
+export const DOMAIN_LIVE: readonly [file: string, subject: string] = [
+  "packages/orders/src/live.ts",
+  "The domain core of @example/orders (domain)",
+];
+
 export const OUTSIDE_CORE: ReadonlyArray<string> = [
   "packages/orders/src/repo/orders.ts",
   "packages/orders/src/http/client.ts",
-  "packages/orders/src/index.ts",
-  "packages/orders/src/live.ts",
   "packages/orders/src/price.contract.test.ts",
   "packages/orders/src/price.oracle.test.ts",
   "packages/orders/src/price.spec.ts",

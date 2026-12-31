@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { lintSource, miscounted, OUTSIDE_CORE, PURE_CORE } from "./domain-core.testkit.ts";
+import {
+  DOMAIN_LIVE,
+  lintSource,
+  miscounted,
+  OUTSIDE_CORE,
+  PURE_CORE,
+} from "./domain-core.testkit.ts";
 
 const RULE = "no-domain-mutable-state";
 
@@ -210,7 +216,7 @@ describe("no-domain-mutable-state", () => {
       "The domain core of @example/orders (domain) must not declare the module-scope `let count`.",
     );
     expect(messages[1]).toContain("const NAMES: ReadonlySet<string> = new Set([...])");
-    for (const [file, subject] of PURE_CORE) {
+    for (const [file, subject] of [...PURE_CORE, DOMAIN_LIVE]) {
       const found = lintSource({ rule: RULE, source, file });
       expect(found, file).toHaveLength(2);
       for (const message of found) {

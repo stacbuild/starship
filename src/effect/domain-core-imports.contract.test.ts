@@ -1,6 +1,12 @@
 import { Array, String } from "effect";
 import { describe, expect, test } from "bun:test";
-import { lintSource, miscounted, OUTSIDE_CORE, PURE_CORE } from "./domain-core.testkit.ts";
+import {
+  DOMAIN_LIVE,
+  lintSource,
+  miscounted,
+  OUTSIDE_CORE,
+  PURE_CORE,
+} from "./domain-core.testkit.ts";
 
 const RULE = "domain-core-imports";
 
@@ -289,7 +295,7 @@ describe("domain-core-imports", () => {
     }
   });
 
-  test("leaves adapters, wiring files, tests, testkits, package config files, and other kinds alone", () => {
+  test("reads src/index.*, and leaves adapters, src/live.*, tests, testkits, package config files, and other kinds alone", () => {
     const source =
       'import PostalMime from "postal-mime"; import type { Template } from "liquidjs"; import { Effect } from "effect"; const url = process.env.DATABASE_URL; const x = Effect.tryPromise(() => Promise.resolve(1));';
     expect(lintSource({ rule: RULE, source, file: "packages/orders/src/repo.ts" })).toHaveLength(5);
@@ -300,7 +306,7 @@ describe("domain-core-imports", () => {
         expect(message).toStartWith(`${subject} must not `);
       }
     }
-    for (const file of OUTSIDE_CORE) {
+    for (const file of [...OUTSIDE_CORE, DOMAIN_LIVE[0]]) {
       expect(lintSource({ rule: RULE, source, file }), file).toEqual([]);
     }
   });
