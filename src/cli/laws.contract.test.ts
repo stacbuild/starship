@@ -157,7 +157,7 @@ describe("starship laws", () => {
       Array.join(
         [
           "    refunds",
-          "      orders-refund-cap  [CHANGED]  259/1100 chars (+1)",
+          "      orders-refund-cap  [CHANGED]  259/1600 chars (+1)",
           "      rules: 1 edited",
           "       1 edit  - For every paid order, a refund returns the paid amount at most once and never",
           `${String.repeat(75)(" ")}^^^^`,
@@ -181,7 +181,7 @@ describe("starship laws", () => {
     expect(text).toContain(
       Array.join(
         [
-          "      orders-ship-once  [NEW]  36/1100 chars",
+          "      orders-ship-once  [NEW]  36/1600 chars",
           "       1       + For every paid order, it ships once.",
           "      limits     none",
           "",
@@ -204,7 +204,7 @@ describe("starship laws", () => {
     expect(text).toContain(
       Array.join(
         [
-          "      stripe-retry  [CHANGED]  48/1100 chars",
+          "      stripe-retry  [CHANGED]  48/1600 chars",
           "      rules      unchanged (pass --full to print)",
           "      limits     1 new",
           "       1 new   + Network faults only.",
@@ -263,7 +263,7 @@ describe("starship laws", () => {
     expect(text).toContain(
       Array.join(
         [
-          "      stripe-calls  [NEW]  130/1100 chars",
+          "      stripe-calls  [NEW]  130/1600 chars",
           "       1       + Calls:",
           "       2       + • the client waits and the client waits and the client waits and the client",
           "                   waits and the client waits and retries.",
@@ -669,7 +669,7 @@ describe("starship laws by feature", () => {
         [
           "    Refund & return (refund-return, 2 laws)",
           "      A refund <returns> what a paid order cost.",
-          "      orders-cap  [CHANGED]  19/1100 chars",
+          "      orders-cap  [CHANGED]  19/1600 chars",
           "      rules      unchanged (pass --full to print)",
           "      feature    shipping -> refund-return",
           "      limits     none",

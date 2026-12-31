@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { StarshipKind } from "../../core/index.ts";
+import type { RuleMeta, StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { Array, Option, Schema } from "effect";
 import { parseSync } from "oxc-parser";
-import { PARSER_TEST_WAYS } from "../contract-meta.ts";
+import { PARSER_TEST_WAYS, READ_TEST_WAYS, SCHEMA_TEST_WAYS } from "../contract-meta.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import {
   isContractFile,
@@ -29,8 +29,10 @@ import { repositoryTargets, ResolvablePackage, resolveModuleFiles } from "./reso
 import {
   cachedOptions,
   describeWorkspace,
+  isDomainReadPath,
   isLintedFile,
   isRelativeSpecifier,
+  isSharedSchemaPath,
   isVendorDriverPath,
   isVendorParserPath,
   owningWorkspace,
@@ -50,6 +52,8 @@ const ContractOptions = Schema.Struct({
 });
 
 type ContractOptions = typeof ContractOptions.Type;
+
+type Workspace = ContractOptions["workspaces"][number];
 
 const contractOptionsOf = cachedOptions(Schema.decodeUnknownOption(ContractOptions));
 
@@ -85,6 +89,8 @@ const BOUNDARY_MODULES: ReadonlyArray<string> = [
   "miniflare",
   "wrangler",
 ];
+
+export const POSTGRES_HARNESS = "@stacbuild/starship/testing/postgres";
 
 const BOUNDARY_PACKAGES: ReadonlyArray<string> = ["@alchemy.run/*"];
 
@@ -141,7 +147,17 @@ const testScansOf = (
   }),
 ];
 
+const DATABASE: ReadonlySet<IoClass> = new Set(["database"]);
+
+const HTTP: ReadonlySet<IoClass> = new Set(["HTTP"]);
+
 type ReachedIo = { readonly io: IoClass; readonly name: string };
+
+function testIoOf(options: ContractOptions, use: ModuleUse): IoClass | undefined {
+  return !use.typeOnly && use.specifier === POSTGRES_HARNESS
+    ? "database"
+    : moduleIoOf(options, use);
+}
 
 const LIVE_IO: ReadonlySet<IoClass> = new Set(["database", "HTTP"]);
 
@@ -152,7 +168,7 @@ function liveIoOf(
 ): ReachedIo | undefined {
   const reached = Array.flatMap(scans, ({ scan }) => [
     ...Array.flatMap(scan.modules, (use): ReadonlyArray<ReachedIo> => {
-      const io = moduleIoOf(options, use);
+      const io = testIoOf(options, use);
       return io === undefined ? [] : [{ io, name: `"${use.specifier}"` }];
     }),
     ...Array.map(scan.globals, (use) => ({ io: globalIoOf(use), name: `\`${use.name}\`` })),
@@ -160,11 +176,53 @@ function liveIoOf(
   return Option.getOrUndefined(Array.findFirst(reached, ({ io }) => classes.has(io)));
 }
 
-function importsParser(
+type FixtureDir = {
+  readonly dir: string;
+  readonly subject: string;
+  readonly tests: string;
+  readonly holds: (workspace: Workspace, fileRelative: string) => boolean;
+  readonly takesDatabase: boolean;
+  readonly ways: RuleMeta["ways"];
+};
+
+const FIXTURE_DIRS: ReadonlyArray<FixtureDir> = [
+  {
+    dir: "src/parsers/**",
+    subject: "parser",
+    tests: "replays saved fixtures",
+    holds: isVendorParserPath,
+    takesDatabase: false,
+    ways: PARSER_TEST_WAYS,
+  },
+  {
+    dir: "src/schemas/**",
+    subject: "schema",
+    tests: "decodes and encodes fixtures",
+    holds: isSharedSchemaPath,
+    takesDatabase: false,
+    ways: SCHEMA_TEST_WAYS,
+  },
+  {
+    dir: "src/reads/**",
+    subject: "read",
+    tests: "runs a projection on fixtures or a query on the db slice that the workspace declares",
+    holds: isDomainReadPath,
+    takesDatabase: true,
+    ways: READ_TEST_WAYS,
+  },
+];
+
+const fixtureDirOf = (workspace: Workspace, fileRelative: string): FixtureDir | undefined =>
+  Option.getOrUndefined(
+    Array.findFirst(FIXTURE_DIRS, ({ holds }) => holds(workspace, fileRelative)),
+  );
+
+function importsFrom(
+  { holds }: FixtureDir,
   file: string,
   scan: IoScan,
   options: ContractOptions,
-  workspace: ContractOptions["workspaces"][number],
+  workspace: Workspace,
 ): boolean {
   return Array.some(
     Array.filter(scan.modules, ({ typeOnly }) => !typeOnly),
@@ -175,31 +233,43 @@ function importsParser(
           rel !== undefined &&
           isProductionFile(target) &&
           owningWorkspace(options.workspaces, rel) === workspace &&
-          isVendorParserPath(workspace, packageRelative(workspace, rel))
+          holds(workspace, packageRelative(workspace, rel))
         );
       }),
   );
 }
 
-function parserTestProblem(
+const isDeclaredHarness = (options: ContractOptions, { typeOnly, specifier }: ModuleUse): boolean =>
+  !typeOnly &&
+  Array.some(options.contractBoundaries ?? [], (pattern) => matchModulePattern(pattern, specifier));
+
+const opensDatabase = (scans: ReadonlyArray<TestScan>, options: ContractOptions): boolean =>
+  liveIoOf(scans, options, DATABASE) !== undefined ||
+  Array.some(scans, ({ scan }) =>
+    Array.some(scan.modules, (use) => isDeclaredHarness(options, use)),
+  );
+
+function fixtureTestProblem(
+  fixtures: FixtureDir,
   file: string,
   scan: IoScan,
   options: ContractOptions,
-  workspace: ContractOptions["workspaces"][number],
+  workspace: Workspace,
 ): string | undefined {
+  const { dir, tests, takesDatabase } = fixtures;
   const scans = testScansOf(file, scan, options);
-  const live = liveIoOf(scans, options, LIVE_IO);
+  const hasSlice = takesDatabase && workspace.db !== undefined;
+  const live = liveIoOf(scans, options, hasSlice ? HTTP : LIVE_IO);
   if (live !== undefined) {
-    return `reaches ${live.io === "HTTP" ? "HTTP" : "the database"} (${live.name}); a test under src/parsers/** replays saved fixtures`;
+    return `reaches ${live.io === "HTTP" ? "HTTP" : "the database"} (${live.name}); a test under ${dir} ${tests}`;
   }
-  return Array.some(scans, (item) => importsParser(item.path, item.scan, options, workspace))
+  return (hasSlice && opensDatabase(scans, options)) ||
+    Array.some(scans, (item) => importsFrom(fixtures, item.path, item.scan, options, workspace))
     ? undefined
-    : "neither it nor a testkit it imports loads a production file under src/parsers/**";
+    : `neither it nor a testkit it imports loads a production file under ${dir}`;
 }
 
 const NO_BOUNDARY = "neither it nor a testkit it imports reaches a real boundary";
-
-const DATABASE: ReadonlySet<IoClass> = new Set(["database"]);
 
 const reachesBrowser = ({ scan }: TestScan): boolean =>
   Array.some(
@@ -210,7 +280,7 @@ const reachesBrowser = ({ scan }: TestScan): boolean =>
 function driverTestProblem(
   scans: ReadonlyArray<TestScan>,
   options: ContractOptions,
-  { db }: ContractOptions["workspaces"][number],
+  { db }: Workspace,
 ): string | undefined {
   const database = db === undefined ? liveIoOf(scans, options, DATABASE) : undefined;
   if (database !== undefined) {
@@ -226,7 +296,7 @@ function boundaryProblem(
   rel: string,
   scan: IoScan,
   options: ContractOptions,
-  workspace: ContractOptions["workspaces"][number],
+  workspace: Workspace,
 ): string | undefined {
   const scans = testScansOf(file, scan, options);
   if (isVendorDriverPath(workspace, packageRelative(workspace, rel))) {
@@ -240,7 +310,7 @@ export const contractBoundary: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, a value import of playwright, patchright, puppeteer, or a -core package of theirs is a boundary too, and the database fails unless the workspace declares a db slice. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. src/schemas/** of a shared workspace that declares shared: { schemas: true } follows the same rule. Under src/reads/** of a domain workspace that declares domain: { reads: true }, the file reaches no HTTP and either value-imports a production file under src/reads/** the same way or opens the database, which fails unless the workspace declares a db slice. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, a value import of playwright, patchright, puppeteer, or a -core package of theirs is a boundary too, and the database fails unless the workspace declares a db slice. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -277,16 +347,17 @@ export const contractBoundary: RuleDefinition = {
     return {
       Program(node) {
         const scan = scanIo(node);
-        if (isVendorParserPath(workspace, packageRelative(workspace, rel))) {
-          const problem = parserTestProblem(file, scan, options, workspace);
+        const fixtures = fixtureDirOf(workspace, packageRelative(workspace, rel));
+        if (fixtures !== undefined) {
+          const problem = fixtureTestProblem(fixtures, file, scan, options, workspace);
           if (problem !== undefined) {
             context.report({
               loc: FILE_START,
               message: formatOxlintMessage(
-                `${rel} is a parser contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
+                `${rel} is a ${fixtures.subject} contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
                 {
                   ...LINT_RULE_META["starship/contract-boundary"],
-                  ways: PARSER_TEST_WAYS,
+                  ways: fixtures.ways,
                 },
               ),
             });

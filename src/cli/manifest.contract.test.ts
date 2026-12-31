@@ -182,7 +182,7 @@ describe("starship.config.ts to Oxlint option parity", () => {
       ),
     );
     expect(rules["oracle/no-unit-test"]).toEqual(["error", { harnesses: ["@x/testing"] }]);
-    expect(rules["oracle/law-concise"]).toEqual(["error", { maxChars: 1100 }]);
+    expect(rules["oracle/law-concise"]).toEqual(["error", { maxChars: 1600 }]);
     expect(rules["oracle/law-readability"]).toBe("error");
     expect(rules["oracle/no-fake-attribution"]).toBe("error");
     expect(rules["starship-effect/no-vendor-transport"]).toMatchObject(["error", { root }]);

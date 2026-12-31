@@ -16,6 +16,8 @@ export type OracleWorkspaceOption = {
   readonly kind: StarshipKind;
   readonly db?: string;
   readonly uiServerPaths?: ReadonlyArray<string>;
+  readonly domainReads?: boolean;
+  readonly sharedSchemas?: boolean;
   readonly vendorParsers?: boolean;
   readonly vendorDrivers?: boolean;
   readonly featuresFrom?: string;

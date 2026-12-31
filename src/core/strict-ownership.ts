@@ -8,13 +8,29 @@ export type StrictOwnership = {
   readonly exclude: ReadonlyArray<string>;
 };
 
-type OwnedWorkspace = Pick<CompiledWorkspace, "name" | "kind" | "vendor">;
+type OwnedWorkspace = Pick<CompiledWorkspace, "name" | "kind" | "domain" | "shared" | "vendor">;
+
+type DomainDirs = Pick<CompiledWorkspace, "kind" | "domain">;
+
+type SharedDirs = Pick<CompiledWorkspace, "kind" | "shared">;
 
 type VendorDirs = Pick<CompiledWorkspace, "kind" | "vendor">;
+
+const READ_FILES = "src/reads/**";
+
+const SCHEMA_FILES = "src/schemas/**";
 
 const PARSER_FILES = "src/parsers/**";
 
 const DRIVER_FILES = "src/drivers/**";
+
+export function hasDomainReads({ kind, domain }: DomainDirs): boolean {
+  return kind === "domain" && domain?.reads === true;
+}
+
+export function hasSharedSchemas({ kind, shared }: SharedDirs): boolean {
+  return kind === "shared" && shared?.schemas === true;
+}
 
 export function hasVendorParsers({ kind, vendor }: VendorDirs): boolean {
   return kind === "vendor" && vendor?.parsers === true;
@@ -39,6 +55,8 @@ export const strictOwnershipOf: {
     if (STRICT_KINDS.includes(workspace.kind)) {
       return {
         exclude: [
+          ...(hasDomainReads(workspace) ? [READ_FILES] : []),
+          ...(hasSharedSchemas(workspace) ? [SCHEMA_FILES] : []),
           ...(hasVendorParsers(workspace) ? [PARSER_FILES] : []),
           ...(hasVendorDrivers(workspace) ? [DRIVER_FILES] : []),
         ],

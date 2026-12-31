@@ -15,6 +15,8 @@ const ScopedWorkspace = Schema.Struct({
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   uiLibrary: Schema.optionalKey(Schema.Boolean),
+  domainReads: Schema.optionalKey(Schema.Boolean),
+  sharedSchemas: Schema.optionalKey(Schema.Boolean),
   vendorParsers: Schema.optionalKey(Schema.Boolean),
   vendorDrivers: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.Array, Schema.optionalKey),
@@ -134,6 +136,28 @@ export const isVendorDriverPath: {
   2,
   ({ kind, vendorDrivers }: ScopedWorkspace, fileRelative: string): boolean =>
     kind === "vendor" && vendorDrivers === true && DRIVER_PATH.test(fileRelative),
+);
+
+const READ_PATH = /^src\/reads\//;
+
+export const isDomainReadPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, domainReads }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "domain" && domainReads === true && READ_PATH.test(fileRelative),
+);
+
+const SCHEMA_PATH = /^src\/schemas\//;
+
+export const isSharedSchemaPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, sharedSchemas }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "shared" && sharedSchemas === true && SCHEMA_PATH.test(fileRelative),
 );
 
 export const selects: {

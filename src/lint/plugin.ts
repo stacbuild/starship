@@ -19,6 +19,7 @@ import { oraclePurity } from "./rules/oracle-purity.ts";
 import { driverIo } from "./rules/driver-io.ts";
 import { pageScriptIsolation } from "./rules/page-scripts.ts";
 import { requireParserTests } from "./rules/parser-tests.ts";
+import { requireReadTests } from "./rules/read-tests.ts";
 import { noProseComments } from "./rules/prose.ts";
 import { noPureModulesInShell } from "./rules/pure-modules.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
@@ -95,6 +96,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "no-vitest": noVitest,
     "contract-boundary": contractBoundary,
     "require-parser-tests": requireParserTests,
+    "require-read-tests": requireReadTests,
     "no-test-imports": noTestImports,
     "oracle-purity": oraclePurity,
     "e2e-no-retries": e2eNoRetries,

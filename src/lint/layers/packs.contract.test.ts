@@ -50,7 +50,7 @@ test("no-sibling-law-sprawl gets 50 characters less than maxStatementChars from 
   try {
     writeFileSync(join(root, "package.json"), '{"name":"@example/app","private":true}');
     for (const [options, maxCombinedChars] of [
-      [{}, 1050],
+      [{}, 1550],
       [{ maxStatementChars: 2000 }, 1950],
       [{ maxStatementChars: 750 }, 700],
     ] as const) {

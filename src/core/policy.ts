@@ -49,7 +49,13 @@ export type AllowedPathInput = {
   readonly isTest: boolean;
 };
 
-export { hasVendorDrivers, hasVendorParsers, strictOwnershipOf } from "./strict-ownership.ts";
+export {
+  hasDomainReads,
+  hasSharedSchemas,
+  hasVendorDrivers,
+  hasVendorParsers,
+  strictOwnershipOf,
+} from "./strict-ownership.ts";
 export type { StrictOwnership } from "./strict-ownership.ts";
 
 export type ImportInput = {

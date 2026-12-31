@@ -67,6 +67,12 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
     ...(decl.vendor === undefined || decl.kind === "vendor"
       ? []
       : [`"${key}": "vendor" is allowed only on kind "vendor", not "${decl.kind}"`]),
+    ...(decl.domain === undefined || decl.kind === "domain"
+      ? []
+      : [`"${key}": "domain" is allowed only on kind "domain", not "${decl.kind}"`]),
+    ...(decl.shared === undefined || decl.kind === "shared"
+      ? []
+      : [`"${key}": "shared" is allowed only on kind "shared", not "${decl.kind}"`]),
     ...(decl.wire === undefined || decl.kind === "shared"
       ? []
       : [`"${key}": "wire" is allowed only on kind "shared", not "${decl.kind}"`]),

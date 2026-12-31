@@ -108,6 +108,8 @@ export type TestPlacementInput = {
   readonly kind: StarshipKind;
   readonly fileRelative: string;
   readonly uiServerPaths?: ReadonlyArray<string> | undefined;
+  readonly domainReads?: boolean | undefined;
+  readonly sharedSchemas?: boolean | undefined;
   readonly vendorParsers?: boolean | undefined;
   readonly vendorDrivers?: boolean | undefined;
   readonly isE2eWorkspace?: boolean | undefined;
@@ -132,6 +134,11 @@ const ALLOWED: TestPlacement = { allowed: true };
 
 const ADAPTER_PATHS: ReadonlyArray<string> = ["src/repo", "src/http"];
 
+const domainPaths = ({ domainReads }: TestPlacementInput): ReadonlyArray<string> => [
+  ...ADAPTER_PATHS,
+  ...(domainReads === true ? ["src/reads"] : []),
+];
+
 const vendorPaths = ({
   vendorParsers,
   vendorDrivers,
@@ -150,31 +157,37 @@ function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undef
     case "ui":
       return input.uiServerPaths ?? [];
     case "domain":
-      return ADAPTER_PATHS;
+      return domainPaths(input);
     case "vendor":
       return vendorPaths(input);
     case "shared":
-      return [];
+      return input.sharedSchemas === true ? ["src/schemas"] : [];
   }
 }
+
+const ORACLE_OR_CONTRACT_ADVICE =
+  "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>";
 
 const KIND_TEST_ADVICE: Readonly<Record<StarshipKind, string>> = {
   service:
     "rename it to <name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
   ui: "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
   shared: "rename it to <name>.oracle.test.<ext>",
-  domain: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  vendor: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  platform: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  tooling: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  domain: ORACLE_OR_CONTRACT_ADVICE,
+  vendor: ORACLE_OR_CONTRACT_ADVICE,
+  platform: ORACLE_OR_CONTRACT_ADVICE,
+  tooling: ORACLE_OR_CONTRACT_ADVICE,
 };
 
 const BROWSER_ONLY_ADVICE =
   "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace";
 
 function renameAdvice(input: TestPlacementInput): string {
-  return input.kind === "ui" && (input.uiServerPaths ?? []).length === 0
-    ? BROWSER_ONLY_ADVICE
+  if (input.kind === "ui" && (input.uiServerPaths ?? []).length === 0) {
+    return BROWSER_ONLY_ADVICE;
+  }
+  return input.kind === "shared" && input.sharedSchemas === true
+    ? ORACLE_OR_CONTRACT_ADVICE
     : KIND_TEST_ADVICE[input.kind];
 }
 

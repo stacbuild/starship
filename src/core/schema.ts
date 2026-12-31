@@ -87,12 +87,26 @@ export const VendorWorkspaceConfig = Schema.Struct({
 
 export type VendorWorkspaceConfig = typeof VendorWorkspaceConfig.Type;
 
+export const DomainWorkspaceConfig = Schema.Struct({
+  reads: Schema.optionalKey(Schema.Boolean),
+});
+
+export type DomainWorkspaceConfig = typeof DomainWorkspaceConfig.Type;
+
+export const SharedWorkspaceConfig = Schema.Struct({
+  schemas: Schema.optionalKey(Schema.Boolean),
+});
+
+export type SharedWorkspaceConfig = typeof SharedWorkspaceConfig.Type;
+
 export const WorkspaceDecl = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
   platform: Schema.optionalKey(PlatformWorkspaceConfig),
   vendor: Schema.optionalKey(VendorWorkspaceConfig),
+  domain: Schema.optionalKey(DomainWorkspaceConfig),
+  shared: Schema.optionalKey(SharedWorkspaceConfig),
   wire: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
   zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),

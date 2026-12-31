@@ -65,7 +65,7 @@ export const OracleLock = Schema.Struct({
 
 export type OracleLock = typeof OracleLock.Type;
 
-export const DEFAULT_MAX_STATEMENT_CHARS = 1100;
+export const DEFAULT_MAX_STATEMENT_CHARS = 1600;
 
 export const OraclePack = Schema.Struct({
   pack: Schema.Literal("oracle"),
@@ -290,6 +290,7 @@ export const DeadCodePack = Schema.Struct({
   exports: Schema.optionalKey(Schema.Boolean),
   types: Schema.optionalKey(Schema.Boolean),
   packageExports: Schema.optionalKey(Schema.Literals(["public", "internal"])),
+  allowSingleUiConsumer: RelativePath.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type DeadCodePack = typeof DeadCodePack.Type;

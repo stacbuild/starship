@@ -850,6 +850,8 @@ describe("oracle Oxlint plugin", () => {
       { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
       { name: "@example/sellers", dir: "packages/sellers", kind: "vendor", vendorParsers: true },
       { name: "@example/browser", dir: "packages/browser", kind: "vendor", vendorDrivers: true },
+      { name: "@example/billing", dir: "packages/billing", kind: "domain", domainReads: true },
+      { name: "@example/wire", dir: "packages/wire", kind: "shared", sharedSchemas: true },
       { name: "@example/db", dir: "packages/db", kind: "platform" },
       { name: "@example/model", dir: "packages/model", kind: "shared" },
       { name: "@example/ci", dir: "tooling/ci", kind: "tooling" },
@@ -950,12 +952,15 @@ describe("oracle Oxlint plugin", () => {
       expect(hint("apps/spa")).toContain("move pure logic into a shared package");
       expect(hint("apps/spa")).not.toContain(".contract.test.<ext>");
       expect(hint("packages/model")).toContain("rename it to <name>.oracle.test.<ext>.");
+      expect(hint("packages/wire")).toContain(
+        "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
+      );
       expect(hint("packages/orders")).toContain(
         "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
       );
     });
 
-    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, under src/parsers or src/drivers too in a vendor with parsers or drivers, never in shared", () => {
+    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, under src/parsers, src/drivers, or src/reads too where the workspace turns them on, in shared only under src/schemas when it turns that on", () => {
       const check = repo();
       const allowed = [
         "apps/api/src/a.contract.test.ts",
@@ -976,6 +981,11 @@ describe("oracle Oxlint plugin", () => {
         "packages/browser/src/http/a.contract.test.ts",
         "packages/browser/src/drivers/a.contract.test.ts",
         "packages/browser/src/drivers/shopify/a.contract.test.ts",
+        "packages/billing/src/repo/a.contract.test.ts",
+        "packages/billing/src/reads/a.contract.test.ts",
+        "packages/billing/src/reads/orders/a.contract.test.ts",
+        "packages/wire/src/schemas/a.contract.test.ts",
+        "packages/wire/src/schemas/orders/a.contract.test.ts",
       ];
       const refused = [
         "apps/spa/src/server/a.contract.test.ts",
@@ -1000,6 +1010,14 @@ describe("oracle Oxlint plugin", () => {
         "packages/model/src/a.contract.test.ts",
         "packages/model/src/repo/a.contract.test.ts",
         "packages/model/src/http/a.contract.test.ts",
+        "packages/model/src/schemas/a.contract.test.ts",
+        "packages/orders/src/reads/a.contract.test.ts",
+        "packages/billing/src/a.contract.test.ts",
+        "packages/billing/src/readsx/a.contract.test.ts",
+        "packages/billing/src/schemas/a.contract.test.ts",
+        "packages/wire/src/a.contract.test.ts",
+        "packages/wire/src/schemasx/a.contract.test.ts",
+        "packages/wire/src/reads/a.contract.test.ts",
       ];
       for (const file of allowed) {
         expect(check(file), file).toEqual([]);
@@ -1115,6 +1133,8 @@ describe("oracle Oxlint plugin", () => {
         "vendor",
         "vendor",
         "vendor",
+        "domain",
+        "shared",
         "platform",
         "shared",
       ]);

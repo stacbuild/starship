@@ -1312,6 +1312,8 @@ const requireOracleTests: RuleDefinition = {
         kind: workspace.kind,
         fileRelative: workspaceRelative(workspace.dir, rel),
         uiServerPaths: workspace.uiServerPaths,
+        domainReads: workspace.domainReads,
+        sharedSchemas: workspace.sharedSchemas,
         vendorParsers: workspace.vendorParsers,
         vendorDrivers: workspace.vendorDrivers,
         isE2eWorkspace: option.e2e.has(workspace.name),

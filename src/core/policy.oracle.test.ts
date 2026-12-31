@@ -3170,6 +3170,8 @@ const STRICT_LAW = {
       "Without the oracle pack, no workspace has strict ownership.",
       "With the oracle pack:",
       "- Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.",
+      "- A domain with reads turned on excludes src/reads/**.",
+      "- A shared package with schemas turned on excludes src/schemas/**.",
       "- A vendor with parsers turned on excludes src/parsers/**.",
       "- A vendor with drivers turned on excludes src/drivers/**.",
       "- Always-strict workspaces exclude nothing else.",
@@ -3181,9 +3183,9 @@ const STRICT_LAW = {
     "\n",
   ),
   authority:
-    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules); starship#225 (src/parsers/** of a vendor with parsers turned on is checked by contract tests); starship#228 (src/drivers/** of a vendor with drivers turned on is checked by lint and contract tests).",
+    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules); starship#225 (src/parsers/** of a vendor with parsers turned on is checked by contract tests); starship#228 (src/drivers/** of a vendor with drivers turned on is checked by lint and contract tests); starship#231 (src/reads/** of a domain with reads turned on is checked by lint and contract tests); starship#232 (src/schemas/** of a shared package with schemas turned on is checked by lint and contract tests).",
   limits:
-    "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names. A query of any kind may turn parsers and drivers on or off, or leave them out.",
+    "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names. A query of any kind may turn reads, schemas, parsers, and drivers on or off, or leave them out.",
 } satisfies OracleLaw;
 
 const STRICT_NAMES = ["@acme/p0", "@acme/p1", "@acme/p2"];
@@ -3206,6 +3208,8 @@ type StrictRulePlan = {
 type StrictQuery = {
   readonly name: string;
   readonly kind: Kind;
+  readonly domain?: { readonly reads?: boolean };
+  readonly shared?: { readonly schemas?: boolean };
   readonly vendor?: { readonly parsers?: boolean; readonly drivers?: boolean };
 };
 
@@ -3282,24 +3286,34 @@ const selectingRules = (
 
 const ALWAYS_STRICT: ReadonlySet<Kind> = new Set(["shared", "domain", "vendor"]);
 
-const VENDOR_DIRS = { parsers: "src/parsers/**", drivers: "src/drivers/**" } as const;
+const OPT_IN_DIRS = {
+  reads: { kind: "domain", glob: "src/reads/**" },
+  schemas: { kind: "shared", glob: "src/schemas/**" },
+  parsers: { kind: "vendor", glob: "src/parsers/**" },
+  drivers: { kind: "vendor", glob: "src/drivers/**" },
+} as const;
 
-type VendorDir = keyof typeof VENDOR_DIRS;
+type OptInDir = keyof typeof OPT_IN_DIRS;
 
-const turnsOn = ({ kind, vendor }: StrictQuery, dir: VendorDir): boolean =>
-  kind === "vendor" && vendor?.[dir] === true;
+const OPT_IN_ORDER: ReadonlyArray<OptInDir> = ["reads", "schemas", "parsers", "drivers"];
 
-const vendorExcludes = (query: StrictQuery): ReadonlyArray<string> =>
-  Array.flatMap(["parsers", "drivers"] as const, (dir) =>
-    turnsOn(query, dir) ? [VENDOR_DIRS[dir]] : [],
-  );
+type OptInFlags = { readonly [dir in OptInDir]?: boolean };
+
+const flagsOf = (query: StrictQuery, dir: OptInDir): OptInFlags | undefined =>
+  query[OPT_IN_DIRS[dir].kind];
+
+const turnsOn = (query: StrictQuery, dir: OptInDir): boolean =>
+  query.kind === OPT_IN_DIRS[dir].kind && flagsOf(query, dir)?.[dir] === true;
+
+const optInExcludes = (query: StrictQuery): ReadonlyArray<string> =>
+  Array.flatMap(OPT_IN_ORDER, (dir) => (turnsOn(query, dir) ? [OPT_IN_DIRS[dir].glob] : []));
 
 const expectedStrictness = (
   history: StrictHistory,
   query: StrictQuery,
 ): { readonly exclude: ReadonlyArray<string> } | undefined => {
   if (history.pack !== "absent" && ALWAYS_STRICT.has(query.kind)) {
-    return { exclude: vendorExcludes(query) };
+    return { exclude: optInExcludes(query) };
   }
   const selecting = selectingRules(history, query);
   if (selecting.length === 0) {
@@ -3326,6 +3340,12 @@ const STATE_STRICT_NO_EXCLUDE = "selected-without-exclude";
 const STATE_STRICT_BY_KIND_ALWAYS = "shared-domain-or-vendor-always-strict";
 const STATE_STRICT_RULES_IGNORED = "rule-exclude-ignored-for-an-always-strict-kind";
 
+const STATE_STRICT_READS = "domain-with-reads-excludes-them";
+const STATE_STRICT_NO_READS = "domain-with-reads-off-or-unset";
+const STATE_STRICT_READS_ELSEWHERE = "reads-ignored-outside-domain";
+const STATE_STRICT_SCHEMAS = "shared-with-schemas-excludes-them";
+const STATE_STRICT_NO_SCHEMAS = "shared-with-schemas-off-or-unset";
+const STATE_STRICT_SCHEMAS_ELSEWHERE = "schemas-ignored-outside-shared";
 const STATE_STRICT_PARSERS = "vendor-with-parsers-excludes-them";
 const STATE_STRICT_NO_PARSERS = "vendor-with-parsers-off-or-unset";
 const STATE_STRICT_PARSERS_ELSEWHERE = "parsers-ignored-outside-vendor";
@@ -3334,7 +3354,17 @@ const STATE_STRICT_NO_DRIVERS = "vendor-with-drivers-off-or-unset";
 const STATE_STRICT_DRIVERS_ELSEWHERE = "drivers-ignored-outside-vendor";
 const STATE_STRICT_PARSERS_AND_DRIVERS = "vendor-with-parsers-and-drivers-excludes-both";
 
-const VENDOR_DIR_STATES = {
+const OPT_IN_STATES = {
+  reads: {
+    on: STATE_STRICT_READS,
+    off: STATE_STRICT_NO_READS,
+    elsewhere: STATE_STRICT_READS_ELSEWHERE,
+  },
+  schemas: {
+    on: STATE_STRICT_SCHEMAS,
+    off: STATE_STRICT_NO_SCHEMAS,
+    elsewhere: STATE_STRICT_SCHEMAS_ELSEWHERE,
+  },
   parsers: {
     on: STATE_STRICT_PARSERS,
     off: STATE_STRICT_NO_PARSERS,
@@ -3347,18 +3377,19 @@ const VENDOR_DIR_STATES = {
   },
 } as const;
 
-const vendorDirState = (query: StrictQuery, dir: VendorDir): ReadonlyArray<string> => {
-  const { on, off, elsewhere } = VENDOR_DIR_STATES[dir];
+const optInState = (query: StrictQuery, dir: OptInDir): ReadonlyArray<string> => {
+  const { on, off, elsewhere } = OPT_IN_STATES[dir];
+  const flags = flagsOf(query, dir);
   if (turnsOn(query, dir)) {
     return [on];
   }
-  if (query.vendor === undefined) {
+  if (flags === undefined) {
     return [];
   }
-  if (query.kind === "vendor") {
+  if (query.kind === OPT_IN_DIRS[dir].kind) {
     return [off];
   }
-  return query.vendor[dir] === true ? [elsewhere] : [];
+  return flags[dir] === true ? [elsewhere] : [];
 };
 
 const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
@@ -3369,8 +3400,7 @@ const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
     if (ALWAYS_STRICT.has(query.kind)) {
       return [
         STATE_STRICT_BY_KIND_ALWAYS,
-        ...vendorDirState(query, "parsers"),
-        ...vendorDirState(query, "drivers"),
+        ...Array.flatMap(OPT_IN_ORDER, (dir) => optInState(query, dir)),
         ...(turnsOn(query, "parsers") && turnsOn(query, "drivers")
           ? [STATE_STRICT_PARSERS_AND_DRIVERS]
           : []),
@@ -3434,6 +3464,14 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
     { name: "@acme/p2", kind: "vendor", vendor: { parsers: true, drivers: false } },
     { name: "@acme/p2", kind: "domain", vendor: { drivers: true } },
     { name: "@acme/p2", kind: "platform", vendor: { drivers: true } },
+    { name: "@acme/p2", kind: "domain", domain: { reads: true } },
+    { name: "@acme/p2", kind: "domain", domain: { reads: false } },
+    { name: "@acme/p2", kind: "domain", domain: {} },
+    { name: "@acme/p2", kind: "shared", domain: { reads: true } },
+    { name: "@acme/p2", kind: "shared", shared: { schemas: true } },
+    { name: "@acme/p2", kind: "shared", shared: { schemas: false } },
+    { name: "@acme/p2", kind: "shared", shared: {} },
+    { name: "@acme/p2", kind: "domain", shared: { schemas: true } },
   ],
 };
 
@@ -3441,6 +3479,8 @@ oracleProperty({
   id: "strict-ownership",
   owns: [
     "src/core/strict-ownership.ts#strictOwnershipOf",
+    "src/core/strict-ownership.ts#hasDomainReads",
+    "src/core/strict-ownership.ts#hasSharedSchemas",
     "src/core/strict-ownership.ts#hasVendorParsers",
     "src/core/strict-ownership.ts#hasVendorDrivers",
   ],
@@ -3454,6 +3494,8 @@ oracleProperty({
           {
             name: fc.constantFrom(...STRICT_NAMES, STRICT_UNNAMED),
             kind: fc.constantFrom(...KINDS),
+            domain: fc.record({ reads: fc.boolean() }, { requiredKeys: [] }),
+            shared: fc.record({ schemas: fc.boolean() }, { requiredKeys: [] }),
             vendor: fc.record(
               { parsers: fc.boolean(), drivers: fc.boolean() },
               { requiredKeys: [] },
@@ -3461,7 +3503,7 @@ oracleProperty({
           },
           { requiredKeys: ["name", "kind"] },
         ),
-        { minLength: 1, maxLength: 18 },
+        { minLength: 1, maxLength: 26 },
       ),
     }),
     runs: 150,
@@ -3476,6 +3518,12 @@ oracleProperty({
       STATE_STRICT_NO_EXCLUDE,
       STATE_STRICT_BY_KIND_ALWAYS,
       STATE_STRICT_RULES_IGNORED,
+      STATE_STRICT_READS,
+      STATE_STRICT_NO_READS,
+      STATE_STRICT_READS_ELSEWHERE,
+      STATE_STRICT_SCHEMAS,
+      STATE_STRICT_NO_SCHEMAS,
+      STATE_STRICT_SCHEMAS_ELSEWHERE,
       STATE_STRICT_PARSERS,
       STATE_STRICT_NO_PARSERS,
       STATE_STRICT_PARSERS_ELSEWHERE,
@@ -3495,6 +3543,12 @@ oracleProperty({
           STATE_STRICT_NO_EXCLUDE,
           STATE_STRICT_BY_KIND_ALWAYS,
           STATE_STRICT_RULES_IGNORED,
+          STATE_STRICT_READS,
+          STATE_STRICT_NO_READS,
+          STATE_STRICT_READS_ELSEWHERE,
+          STATE_STRICT_SCHEMAS,
+          STATE_STRICT_NO_SCHEMAS,
+          STATE_STRICT_SCHEMAS_ELSEWHERE,
           STATE_STRICT_PARSERS,
           STATE_STRICT_NO_PARSERS,
           STATE_STRICT_PARSERS_ELSEWHERE,
