@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-da0db9e3c71f0b73"
+  bodyHash: "v1-bd45655efafce029"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -242,7 +242,7 @@ starship-config-decode:
     - Neither core nor boundaries.
     - A repeated pack, rule, or zone, or unknown key.
     - A slice outside domain and vendor, or lacking its pack.
-    - A ui or platform config on another kind, wire outside shared, or targets outside ui and shared.
+    - A ui, platform, or vendor config on another kind, wire outside shared, or targets outside ui and shared.
     - A ui library with server paths or packages.
     - A zone naming an undeclared zone.
     - A malformed name, path, pattern, target, or term, or an empty needed list.
@@ -255,22 +255,24 @@ starship-config-decode:
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-cc6d7720ded2915d"
+  bodyHash: "v1-f60648c7d1663e4e"
 
 strict-ownership:
   package: "@stacbuild/starship"
   statement: |-
     Without the oracle pack, no workspace has strict ownership.
     With the oracle pack:
-    - Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.
+    - Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.
+    - They exclude nothing, except that a vendor with parsers turned on excludes src/parsers/**.
     - Any other workspace is strict only when a strict rule selects it.
     - A rule selects a workspace by its name or by its kind.
     - A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.
     - It excludes nothing when no selecting rule declares a glob.
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
-    of four, and queries whose name comes from those three or one no rule names.
-  bodyHash: "v1-4bc1d4b075a84940"
+    of four, and queries whose name comes from those three or one no rule names. A query
+    of any kind may turn parsers on or off, or leave it out.
+  bodyHash: "v1-5699944e5bc22a63"
 
 sunset-revocation:
   package: "@stacbuild/starship"
@@ -329,17 +331,18 @@ test-kind-placement:
     E2E workspaces take only e2e tests. Others refuse those and generic tests:
     - Platform and tooling allow the rest.
     - Domain and vendor limit contract tests to src/repo and src/http.
+    - A vendor with parsers turned on also allows them in src/parsers.
     - Shared allows only oracle tests, and service only contract tests.
     - Ui allows only contract tests under its server paths.
     A refusal gives a reason, the file, and allowed paths.
     A generic refusal suggests only allowed kinds.
   limits: >-
-    Paths use forward slashes and come from fixed pools of thirteen directories,
-    thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
-    case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
-    are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
-    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-980041747cd3e950"
+    Paths use forward slashes and come from fixed pools of sixteen directories, thirteen
+    name stems, ten suffixes, and ten extensions in lower, upper, or title case; no
+    basename starts with a dot, since glob engines differ on dotfiles. Globs are judged
+    by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo.
+    ui.serverPaths come from a pool of four lists, one with a * glob.
+  bodyHash: "v1-a50ce52b6c012309"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
