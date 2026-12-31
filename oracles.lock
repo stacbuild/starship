@@ -253,9 +253,10 @@ starship-config-decode:
     - An e2e pack disabled without reason, or with bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
-    names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
-    path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-ae743246fe62011b"
+    names, scope globs, node:/bun: modules), module patterns with subpaths, paths, and
+    pack options; a malformed name, path, or pattern is a valid one with one wrong
+    character at its start or its end.
+  bodyHash: "v1-efbb7cd819e0035f"
 
 strict-ownership:
   package: "@stacbuild/starship"
