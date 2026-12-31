@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { Array, Function, Option, Predicate, Result, String } from "effect";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { Array, Function, Option, Predicate, Result, Schema, String } from "effect";
 import type { CompiledPolicy, CompiledWorkspace, StarshipConfig } from "../core/index.ts";
 import {
   isProductionFile,
@@ -9,7 +9,8 @@ import {
   STRICT_KINDS,
   strictOwnershipOf,
 } from "../core/index.ts";
-import { holds, listRepoFiles, ownerDir } from "../dag/index.ts";
+import type { DiscoveredWorkspace } from "../dag/index.ts";
+import { holds, listDirFiles, listRepoFiles, ownerDir } from "../dag/index.ts";
 import type { AdapterLockOptions } from "../lint/index.ts";
 import {
   databaseReexporters,
@@ -137,22 +138,41 @@ const hasAdapters = (workspace: CompiledWorkspace): boolean =>
 
 const isGlob = (path: string): boolean => literalPrefix(path) !== path;
 
+function productionFilesByDir(
+  files: ReadonlyArray<string>,
+  dirs: ReadonlyArray<string>,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const owned = new Map<string, Array<string>>();
+  for (const file of files) {
+    const dir = ownerDir(dirs, file);
+    if (dir !== undefined && isProductionFile(workspaceRelative(dir, file))) {
+      const list = owned.get(dir) ?? [];
+      list.push(file);
+      owned.set(dir, list);
+    }
+  }
+  return owned;
+}
+
 export const strictPackagesOf: {
   (
     config: StarshipConfig,
     policy: CompiledPolicy,
+    names?: ReadonlySet<string>,
   ): (root: string) => Result.Result<ReadonlyMap<string, StrictOwnership>, string>;
   (
     root: string,
     config: StarshipConfig,
     policy: CompiledPolicy,
+    names?: ReadonlySet<string>,
   ): Result.Result<ReadonlyMap<string, StrictOwnership>, string>;
 } = Function.dual(
-  3,
+  (args) => Predicate.isString(args[0]),
   (
     root: string,
     config: StarshipConfig,
     policy: CompiledPolicy,
+    names?: ReadonlySet<string>,
   ): Result.Result<ReadonlyMap<string, StrictOwnership>, string> => {
     const strict = Array.flatMap(policy.workspaces, (workspace) => {
       const ownership = strictOwnershipOf(config, workspace);
@@ -165,19 +185,28 @@ export const strictPackagesOf: {
     if (Result.isFailure(waivers)) {
       return Result.fail(waivers.failure);
     }
+    const selected = Array.filter(
+      strict,
+      ({ workspace }) => names === undefined || names.has(workspace.name),
+    );
     const dirs = Array.map(policy.workspaces, (workspace) => workspace.dir);
-    const walled = Array.some(strict, ({ workspace }) => hasAdapters(workspace));
-    const files = walled || Array.some(waivers.success, isGlob) ? listRepoFiles(root) : [];
+    const walled = Array.some(selected, ({ workspace }) => hasAdapters(workspace));
+    const listed = (): ReadonlyArray<string> =>
+      names === undefined
+        ? listRepoFiles(root)
+        : listDirFiles(
+            root,
+            Array.map(selected, ({ workspace }) => workspace.dir),
+          );
+    const files = productionFilesByDir(
+      walled || Array.some(waivers.success, isGlob) ? listed() : [],
+      dirs,
+    );
     const options = walled ? adapterOptions(root, config, policy) : {};
     return Result.succeed(
       new Map(
-        Array.map(strict, ({ workspace, ownership }) => {
-          const owned = Array.filter(
-            files,
-            (file) =>
-              ownerDir(dirs, file) === workspace.dir &&
-              isProductionFile(workspaceRelative(workspace.dir, file)),
-          );
+        Array.map(selected, ({ workspace, ownership }) => {
+          const owned = files.get(workspace.dir) ?? [];
           const exclude = [
             ...ownership.exclude,
             ...(hasAdapters(workspace) ? passingAdapters(root, workspace.dir, owned, options) : []),
@@ -193,6 +222,68 @@ export const strictPackagesOf: {
         }),
       ),
     );
+  },
+);
+
+const TargetManifest = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  workspaces: Schema.optionalKey(Schema.Unknown),
+});
+
+const decodeTargetManifest = Schema.decodeUnknownOption(Schema.fromJsonString(TargetManifest));
+
+function targetManifest(dir: string): typeof TargetManifest.Type | undefined {
+  const path = join(dir, "package.json");
+  return existsSync(path)
+    ? Option.getOrUndefined(decodeTargetManifest(readFileSync(path, "utf8")))
+    : undefined;
+}
+
+function nearestManifestDir(start: string): string | undefined {
+  const dir = resolve(start);
+  const parent = dirname(dir);
+  if (existsSync(join(dir, "package.json"))) {
+    return dir;
+  }
+  return parent === dir ? undefined : nearestManifestDir(parent);
+}
+
+export type OracleSelection = {
+  readonly targets: ReadonlyArray<string>;
+  readonly cwd: string;
+};
+
+export const selectedOracleNames: {
+  (
+    workspaces: ReadonlyArray<DiscoveredWorkspace>,
+  ): (selection: OracleSelection) => ReadonlySet<string> | undefined;
+  (
+    selection: OracleSelection,
+    workspaces: ReadonlyArray<DiscoveredWorkspace>,
+  ): ReadonlySet<string> | undefined;
+} = Function.dual(
+  2,
+  (
+    { targets, cwd }: OracleSelection,
+    workspaces: ReadonlyArray<DiscoveredWorkspace>,
+  ): ReadonlySet<string> | undefined => {
+    if (targets.length > 0) {
+      return new Set(
+        Array.flatMap(targets, (target) => [
+          target,
+          targetManifest(resolve(cwd, target))?.name ?? target,
+        ]),
+      );
+    }
+    const here = nearestManifestDir(cwd);
+    if (here === undefined || targetManifest(here)?.workspaces !== undefined) {
+      return undefined;
+    }
+    const canonicalDir = realpathSync(here);
+    const names = Array.flatMap(workspaces, (workspace) =>
+      workspace.canonicalDir === canonicalDir ? [workspace.name] : [],
+    );
+    return names.length === 0 ? undefined : new Set(names);
   },
 );
 
