@@ -79,8 +79,8 @@ export const productKind = ({ kind }: SignalWorkspace): boolean =>
 export const isShell = ({ kind }: SignalWorkspace): boolean =>
   kind !== undefined && SHELL_KINDS.includes(kind);
 
-export const isApp = (workspace: SignalWorkspace): boolean =>
-  isShell(workspace) && !workspace.library;
+export const isApp = ({ kind, library }: SignalWorkspace): boolean =>
+  kind === "service" || (kind === "ui" && !library);
 
 export const oracleOwners = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
   Array.filter(signals.workspaces, (workspace) => workspace.oracleFiles > 0 && !isShell(workspace));
