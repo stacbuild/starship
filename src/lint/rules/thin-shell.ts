@@ -112,16 +112,23 @@ const BY_CONCERN = "in the package its concern names";
 
 const IN_SHARED = "in a shared package, the only kind with oracles that browser code may import";
 
-function decisionHome(options: ThinShellOptions, rel: string): string {
+const KEEP_PRESENTATION =
+  "Keep presentation formatting, UI copy, and visual tokens in the ui workspace";
+
+function isBrowserUi(options: ThinShellOptions, rel: string): boolean {
   const workspace = owningWorkspace(options.workspaces, rel);
-  if (workspace?.kind === "service") {
+  return (
+    workspace?.kind === "ui" &&
+    !Array.some(workspace.uiServerPaths ?? [], (glob) =>
+      matchGlobWithin(glob, packageRelative(workspace, rel)),
+    )
+  );
+}
+
+function decisionHome(options: ThinShellOptions, rel: string): string {
+  const kind = kindOf(options, rel);
+  if (kind === "service" || kind === "ui") {
     return BY_CONCERN;
-  }
-  if (workspace?.kind === "ui") {
-    const path = packageRelative(workspace, rel);
-    return Array.some(workspace.uiServerPaths ?? [], (glob) => matchGlobWithin(glob, path))
-      ? BY_CONCERN
-      : IN_SHARED;
   }
   const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
   const target = rulesModule(rel);
@@ -135,8 +142,7 @@ const JSX_FILE = /\.[jt]sx$/i;
 const SPLIT_SECTIONS =
   "Split the conditional UI sections into focused subcomponents in the same file.";
 
-const EXTRACT_VIEW_RULES =
-  "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file, then extract view-model rules that remain into a shared package where an oracle can own them.";
+const EXTRACT_VIEW_RULES = `Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file. ${KEEP_PRESENTATION}: in private helpers of this file, or in a browser-only module outside ui.serverPaths. Extract only business and view-model state rules into a package where an oracle owns them: shared, or domain when only server code calls them.`;
 
 const isSlot = (site: ComplexitySite): boolean => site.jsx === true;
 
@@ -158,11 +164,17 @@ function decisionSentence(
     return [sites.length > 0 && Array.every(sites, isSlot) ? SPLIT_SECTIONS : EXTRACT_VIEW_RULES];
   }
   const base = decisionBaseName(name);
-  return base === undefined
-    ? []
-    : [
-        `Simplify \`${base}\` or split a private helper in this file first. If a rule remains, move it into a pure \`${base}Decision\` ${decisionHome(options, rel)}.`,
-      ];
+  if (base === undefined) {
+    return [];
+  }
+  const simplify = `Simplify \`${base}\` or split a private helper in this file first.`;
+  const decision = `a pure \`${base}Decision\``;
+  return isBrowserUi(options, rel)
+    ? [
+        simplify,
+        `${KEEP_PRESENTATION}. If a business or view-model state rule remains, move it into ${decision} ${IN_SHARED}.`,
+      ]
+    : [simplify, `If a rule remains, move it into ${decision} ${decisionHome(options, rel)}.`];
 }
 
 export const thinShell: RuleDefinition = {

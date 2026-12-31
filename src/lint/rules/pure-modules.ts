@@ -50,7 +50,7 @@ function inScope(options: PureModulesOptions, { workspace, rel }: Omit<ShellFile
       return true;
     case "ui":
       return (
-        options.checkUiBrowserPureModules !== false ||
+        options.checkUiBrowserPureModules === true ||
         Array.some(workspace.uiServerPaths ?? [], (path) =>
           matchGlobWithin(path, packageRelative(workspace, rel)),
         )
@@ -82,7 +82,7 @@ export const noPureModulesInShell: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Reject a non-JSX production file of a service or ui workspace that exports functions while neither it nor a module of its workspace that it imports reaches I/O, async code, an Effect service, a platform package, two domain or vendor packages, a runtime global, a bundled asset, or UI. Browser adapters such as three or wa-sqlite and packages that declare ui: { library: true } count as UI, and browserPackages adds more. checkUiBrowserPureModules: false limits a ui workspace to its ui.serverPaths.",
+        "Reject a non-JSX production file of a service or ui workspace that exports functions while neither it nor a module of its workspace that it imports reaches I/O, async code, an Effect service, a platform package, two domain or vendor packages, a runtime global, a bundled asset, or UI. Browser adapters such as three or wa-sqlite and packages that declare ui: { library: true } count as UI, and browserPackages adds more. A ui workspace is checked in its ui.serverPaths only; checkUiBrowserPureModules: true opts into checking its browser files outside ui.serverPaths too.",
     },
     schema: [
       {

@@ -441,7 +441,7 @@ describe("thin-shell in ui workspaces", () => {
   const SPLIT =
     "Split the conditional UI sections into focused subcomponents in the same file. [care]";
   const EXTRACT =
-    "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file, then extract view-model rules that remain into a shared package where an oracle can own them. [care]";
+    "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file. Keep presentation formatting, UI copy, and visual tokens in the ui workspace: in private helpers of this file, or in a browser-only module outside ui.serverPaths. Extract only business and view-model state rules into a package where an oracle owns them: shared, or domain when only server code calls them. [care]";
 
   const RULE_CODE = "starship(thin-shell)";
 
@@ -473,10 +473,9 @@ describe("thin-shell in ui workspaces", () => {
         for (const file of ["slots", "callback", "mixed", "branches"]) {
           expect(message(`apps/web/src/${file}.tsx`)).not.toMatch(/Decision`/);
         }
-        const local =
-          "Simplify `pick` or split a private helper in this file first. If a rule remains, move it into a pure `pickDecision`";
-        const anywhere = `${local} in the package its concern names. [care]`;
-        const shared = `${local} in a shared package, the only kind with oracles that browser code may import. [care]`;
+        const local = "Simplify `pick` or split a private helper in this file first.";
+        const anywhere = `${local} If a rule remains, move it into a pure \`pickDecision\` in the package its concern names. [care]`;
+        const shared = `${local} Keep presentation formatting, UI copy, and visual tokens in the ui workspace. If a business or view-model state rule remains, move it into a pure \`pickDecision\` in a shared package, the only kind with oracles that browser code may import. [care]`;
         expect(message("apps/web/src/browser.ts")).toContain(shared);
         expect(message("apps/spa/src/browser.ts")).toContain(shared);
         expect(message("apps/web/src/server/load.ts")).toContain(anywhere);
@@ -749,7 +748,10 @@ const inSpa = (files: Readonly<Record<string, string>>): Readonly<Record<string,
     Array.map(Record.toEntries(files), ([name, text]) => [`apps/spa/src/${name}`, text]),
   );
 
+const CHECK_BROWSER = { checkUiBrowserPureModules: true };
+
 const BROWSER_FILES = {
+  "apps/api/src/total.ts": PURE,
   "apps/web/src/server/total.ts": PURE,
   "apps/web/src/total.ts": PURE,
   "apps/web/src/view.tsx": PURE,
@@ -758,24 +760,38 @@ const BROWSER_FILES = {
 
 describe("no-pure-modules-in-shell in browser code", () => {
   test(
-    "the rule checks every non-JSX ui file when checkUiBrowserPureModules is omitted",
+    "the rule checks service files and ui.serverPaths, and passes browser files, when checkUiBrowserPureModules is omitted",
     linted(withPureModuleOptions(shellProject(BROWSER_FILES)), (diags) => {
       expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
         "apps/web/src/server/total.ts": 1,
-        "apps/web/src/total.ts": 1,
-        "apps/spa/src/total.ts": 1,
       });
     }),
   );
 
   test(
-    "checkUiBrowserPureModules: false keeps the check on ui.serverPaths only",
+    "checkUiBrowserPureModules: false checks the same files as the default",
     linted(
       withPureModuleOptions(shellProject(BROWSER_FILES), { checkUiBrowserPureModules: false }),
       (diags) => {
-        expect(hitsFrom(diags, RULE)).toEqual({ "apps/web/src/server/total.ts": 1 });
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/total.ts": 1,
+          "apps/web/src/server/total.ts": 1,
+        });
       },
     ),
+  );
+
+  test(
+    "checkUiBrowserPureModules: true also checks every non-JSX browser file of a ui workspace",
+    linted(withPureModuleOptions(shellProject(BROWSER_FILES), CHECK_BROWSER), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
+        "apps/web/src/server/total.ts": 1,
+        "apps/web/src/total.ts": 1,
+        "apps/spa/src/total.ts": 1,
+      });
+    }),
   );
 
   test(
@@ -792,6 +808,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
           }),
           "apps/api/src/id.ts": using("crypto.randomUUID()"),
         }),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -852,6 +869,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
             "local-image.ts": "export const run = (Image: string) => Image;\n",
           }),
         ),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -879,7 +897,10 @@ describe("no-pure-modules-in-shell in browser code", () => {
   test(
     "browserPackages adds package patterns whose value imports count as browser adapters",
     linted(
-      withPureModuleOptions(shellProject(custom), { browserPackages: ["my-webgl-kit", "@viz/*"] }),
+      withPureModuleOptions(shellProject(custom), {
+        ...CHECK_BROWSER,
+        browserPackages: ["my-webgl-kit", "@viz/*"],
+      }),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
           "apps/spa/src/typed.ts": 1,
@@ -891,7 +912,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
 
   test(
     "without browserPackages the same imports leave the modules pure",
-    linted(withPureModuleOptions(shellProject(custom)), (diags) => {
+    linted(withPureModuleOptions(shellProject(custom), CHECK_BROWSER), (diags) => {
       expect(hitsFrom(diags, RULE)).toEqual({
         "apps/spa/src/webgl.ts": 1,
         "apps/spa/src/charts.ts": 1,
@@ -933,6 +954,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
           "apps/api/src/dom-type.ts":
             "export const width = (el: HTMLElement): number => el.clientWidth;\n",
         }),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -1283,18 +1305,21 @@ describe("no-pure-modules-in-shell", () => {
   test(
     "counts a value import of a ui library as UI, and holds the library itself to the pure-module ban and the ui complexity cap",
     linted(
-      shellProject({
-        "apps/spa/src/dialog.ts": wraps("@acme/kit/dialog"),
-        "apps/spa/src/lookalike.ts": wraps("@acme/kit-tools"),
-        "apps/spa/src/typed.ts":
-          'import type { Dialog } from "@acme/kit";\nexport const run = (dialog: Dialog) => [dialog];\n',
-        "packages/kit/src/focus.ts": wraps("react"),
-        "packages/kit/src/price.ts": "export const price = (cents: number) => cents / 100;\n",
-        "packages/kit/src/pick.ts": lines(
-          'import { useRef } from "react";',
-          `export const pick = (MODE: number) => [useRef, ${rungs(4)}];`,
-        ),
-      }),
+      shellProject(
+        {
+          "apps/spa/src/dialog.ts": wraps("@acme/kit/dialog"),
+          "apps/spa/src/lookalike.ts": wraps("@acme/kit-tools"),
+          "apps/spa/src/typed.ts":
+            'import type { Dialog } from "@acme/kit";\nexport const run = (dialog: Dialog) => [dialog];\n',
+          "packages/kit/src/focus.ts": wraps("react"),
+          "packages/kit/src/price.ts": "export const price = (cents: number) => cents / 100;\n",
+          "packages/kit/src/pick.ts": lines(
+            'import { useRef } from "react";',
+            `export const pick = (MODE: number) => [useRef, ${rungs(4)}];`,
+          ),
+        },
+        CHECK_BROWSER,
+      ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
           "apps/spa/src/lookalike.ts": 1,

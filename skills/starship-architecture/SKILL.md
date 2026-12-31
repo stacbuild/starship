@@ -41,16 +41,24 @@ never by whether it is pure:
 
 | Concern | Goes to |
 | :--- | :--- |
-| Business rule, state transition, permission, refusal reason | `domain` |
+| Business rule, price, state transition, permission, invariant, refusal reason | `domain` |
 | Database, HTTP rate limits and caches, mail, token signing | `platform` |
 | Observability and PII scrubbing, retries, polling, recovery sweeps | `platform: { serviceOnly: true }` |
-| Wire contract, or a pure rule that two or more workspaces or browser code use | `shared` |
+| Wire contract, or a business or view-model state rule that two or more workspaces or browser code use | `shared` |
 | Boot entrypoint, CLI flags, Layer provision | the `service`, as private helpers in the same file |
 | Labels, copy, and predicates of one component | the `ui`, beside the component |
+| Presentation formatting and visual tokens, such as tooltip truncation, hover labels, and theme swatch names | the `ui`, as private helpers in the `.tsx` file or in a browser-only module outside `ui.serverPaths` |
 
 Never move observability scrubbing, CLI flags, or the copy of one component
 into a `domain` or `shared` (`*-contracts`) package. A scrubber such as
 `scrubEvent` belongs in `@acme/observability`, even though it is pure.
+
+To place a pure UI helper, ask what breaks when its result changes. If only the
+look or the wording changes, it stays in the `ui` workspace and gets no law: a
+48-character tooltip limit, an "Add to" hover label, a default swatch named
+`"sand"`. If a user can do, see, or pay something they should not, it is a rule:
+move it to `shared`, or to `domain` when only server code calls it, and state it
+in a law that `oracles.lock` records.
 
 ### Keep reporting and retries in services: serviceOnly platforms
 
@@ -232,32 +240,36 @@ cannot be owned yet waits under a `sunsets.yaml` entry with `waiveOwnership`
 
 ## Keep service and ui workspaces thin
 
-No oracle owns a `service` or `ui` file, so no decision may stay there.
+No oracle owns a `service` or `ui` file, so no business or view-model state rule
+may stay there. Presentation formatting, copy, and visual tokens may stay in `ui`.
 `Starship.thinShell()` checks every production file of those workspaces:
 
 - `starship/thin-shell` caps each function's cognitive complexity at 8 in
   `service` and `ui`. `if`, `switch`, loops, `catch`, and `?:` cost 1
   plus their nesting depth; `else`, `else if`, each change of `&&` or `||`,
   and labeled jumps cost 1. The finding lists each increment by line. In `.tsx`
-  components, split conditional UI sections into focused subcomponents, and
-  extract only view-model rules into `shared`.
+  components, split conditional UI sections into focused subcomponents, keep
+  presentation helpers in the `ui` workspace, and extract only business and
+  view-model state rules into `shared`.
 - `max-depth` allows 2 nested blocks. `starship/max-lines-per-function` allows
   60 lines, or 100 in a function that returns JSX.
 - `starship/no-pure-modules-in-shell` rejects a non-JSX module of a `service`
-  or `ui` workspace that exports functions while reaching no I/O, Effect
-  service, `platform` package, browser adapter library, runtime global, or UI.
+  workspace, or under the `ui.serverPaths` of a `ui`, that exports functions
+  while reaching no I/O, Effect service, `platform` package, browser adapter
+  library, runtime global, or UI. Browser files outside `ui.serverPaths` pass
+  unless `Starship.thinShell({ checkUiBrowserPureModules: true })` adds them.
   Async code and a module that composes two or more `domain` or `vendor`
   packages belong in the shell. React Native, Expo, and Nitro UI packages count
-  as UI already. Add repo-specific browser, WebGL/WASM, or native adapter
-  packages to `Starship.thinShell({ browserPackages })` rather than disabling
-  `checkUiBrowserPureModules`.
+  as UI already. With `checkUiBrowserPureModules: true`, add repo-specific
+  browser, WebGL/WASM, or native adapter packages to
+  `Starship.thinShell({ browserPackages })` rather than turning the option off.
 
 Fix all four in this order:
 
 1. Simplify in place: return early, map over data, or split a private helper in
    the same file. Fold a pure module that one file uses back into that file.
-   Stop here for a boot entrypoint, CLI flags, trivial wiring, or the labels of
-   one component.
+   Stop here for a boot entrypoint, CLI flags, trivial wiring, or the
+   presentation formatting, copy, and visual tokens of a `ui`.
 2. Move what remains to the package its concern names
    ([Place code by its concern](#place-code-by-its-concern)), and have the shell
    call it. An oracle owns a rule in `domain` or `shared`, and in a `platform`
@@ -328,7 +340,8 @@ Decide where a file of the first app goes before you copy it to the second:
 
 | The file | Goes to |
 | :--- | :--- |
-| computes a view model, a filter, a layout, or a label | `shared`, as a pure function |
+| computes a view model, a filter, or a layout | `shared`, as a pure function |
+| formats text for display, or holds copy or a visual token | the app, or a ui library when both apps render it |
 | keeps state or orders steps, with no browser or native API | `shared`, as an atom or an engine function over ports |
 | calls `document`, storage, `expo-*`, or `react-native` | the app, as an adapter for a port |
 | is a component or a rendering hook that both apps can run | a ui library |
@@ -361,9 +374,9 @@ package that declares `ui: { library: true }`:
   A library declares no `serverPaths` and no `allowServer`.
 - Libraries stay a DAG: when two need each other, move the part both use into a
   third library (`starship/cycle`).
-- A library is a thin shell too: formatting, validation, and view models go to
-  `shared`, where an oracle owns them. List every runtime of its apps in
-  `targets`.
+- A library is a thin shell too: validation and view models go to `shared`,
+  where an oracle owns them, while presentation formatting, copy, and visual
+  tokens stay in the library. List every runtime of its apps in `targets`.
 
 Never copy a component between apps, and never declare a component package
 `shared`: `starship/external-imports` bans React there.
@@ -372,8 +385,9 @@ Never copy a component between apps, and never declare a component package
 
 Browser apps that run local SQLite (such as `@effect/sql-sqlite-wasm` in a Web
 Worker) must not import ORMs in `ui` (`starship/db-no-orm-in-shells`) or keep
-query-building logic inside unowned browser `.ts` files
-(`starship/no-pure-modules-in-shell`):
+query-building logic inside browser `.ts` files, where no oracle owns it
+(`starship/no-pure-modules-in-shell` reports them with
+`checkUiBrowserPureModules: true`):
 
 1. Build pure `{ sql, params }` query plans, migrations, and row decoders in a
    `shared` package (for example `@acme/model`), where strict oracle ownership
