@@ -201,7 +201,7 @@ may. Declare `vendor: { drivers: true }` and keep that code under `src/drivers/`
 | :--- | :--- |
 | [Strict ownership](#strict-ownership) | Asks for no oracle there. The rest of the package still needs one. |
 | `starship/oracle-purity` | Fails an oracle whose `owns` names a driver. |
-| `starship/driver-io` | Fails a production file that reaches no driver I/O, itself or through files under `src/drivers/**` and `src/http/**` that it value-imports. Driver I/O is the HTTP set of [ioWalls](#iowalls), `fetch`, `XMLHttpRequest`, `WebSocket`, another `vendor` workspace, a [page script](#page-scripts), or `playwright`, `patchright`, `puppeteer`, or their `-core` packages, whose type-only imports count too. A file that declares only types passes. |
+| `starship/driver-io` | Fails a production file that reaches no driver I/O, itself or through files under `src/drivers/**` and `src/http/**` that it value-imports. Driver I/O is the HTTP set of [ioWalls](#iowalls), `fetch`, `XMLHttpRequest`, `WebSocket`, another `vendor` workspace, a [page script](#page-scripts), or `playwright`, `patchright`, `puppeteer`, their `-core` packages, or an [`httpPackages`](#iowalls) entry, whose type-only imports count too. A file that declares only types passes. |
 | `starship/io-imports` | Lets drivers speak HTTP and still fails the database. |
 | `starship/adapter-imports` | Keeps drivers out of the core, `src/parsers/**`, and oracles, as it does `src/http/**`. A driver and `src/http/**` may import each other; a driver and `src/repo/**` may not. Type-only imports count. |
 | `starship/adapter-io`, `starship/adapter-branches` | Do not apply: a driver has no branch cap. |
@@ -348,7 +348,7 @@ is ready for.
 | `Starship.effect(options?)` | `{ hosts?: ReadonlyArray<PackageName>; banVendorTransport?: boolean; deterministicKinds?: ReadonlyArray<Kind> }` |
 | `Starship.ambientEnv(options?)` | `{ envModules?: ReadonlyArray<{ source: string; imports: [string, ...string[]] }>; allow?: ReadonlyArray<RuleSelector>; allowPaths?: ReadonlyArray<RelativePath> }` |
 | `Starship.oracle(options?)` | `{ testHarnesses?: ReadonlyArray<PackageName>; contractBoundaries?: ReadonlyArray<ModulePattern>; allowEmbeddedSqlite?: ReadonlyArray<PackageName>; strict?: ReadonlyArray<OracleStrictRule>; lock?: false \| { file?: RelativePath; exclude?: [string, ...string[]] }; maxStatementChars?: false \| number; banFakeAttribution?: boolean; maxWords?: number; allowTerms?: ReadonlyArray<string>; features?: boolean }` |
-| `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<PackagePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
+| `Starship.ioWalls(options?)` | `{ httpPackages?: ReadonlyArray<ModulePattern>; adapters?: { maxBranches?: number; maxFileBranches?: number } }` |
 | `Starship.e2e(options)` | `{ workspaces: [PackageName, ...PackageName[]]; allowImports?: ReadonlyArray<ModulePattern>; coverage?: false \| E2eCoverage } \| { disabled: true; why: string }` |
 | `Starship.thinShell(options?)` | `{ serviceMaxComplexity?: number; uiMaxComplexity?: number; maxDepth?: number; maxLinesPerFunction?: number; maxLinesPerJsxFunction?: number; budgets?: [{ maxComplexity: number; paths: [RelativePath, ...RelativePath[]] }, ...]; checkUiBrowserPureModules?: boolean; browserPackages?: ReadonlyArray<PackagePattern> }` |
 | `Starship.fileSize(options?)` | `{ budgets?: [{ max: number; paths: [RelativePath, ...RelativePath[]] }, ...] }` |
@@ -950,13 +950,13 @@ An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
 
 | Option | Default | Meaning |
 | :--- | :--- | :--- |
-| `httpPackages` | `[]` | Package patterns added to the HTTP set, such as the repository's own HTTP client package or a third-party SDK that `src/http/**` wraps. |
+| `httpPackages` | `[]` | Module patterns added to the HTTP set, such as the repository's own HTTP client package or a third-party SDK that `src/http/**` wraps. A subpath such as `@acme/browser/driver/read` adds that module and the subpaths below it, so `@acme/browser/contracts` stays free of I/O. A type-only import of an entry satisfies `starship/driver-io` and carries no I/O for the other rules. |
 | `adapters.maxBranches` | `6` | Branch points per adapter function. |
 | `adapters.maxFileBranches` | `12` | Branch points per adapter file, summed over its functions and its top level. |
 
 ```ts
 Starship.ioWalls({
-  httpPackages: ["@acme/http"],
+  httpPackages: ["@acme/http", "@acme/browser/driver/read"],
   adapters: { maxBranches: 6, maxFileBranches: 12 },
 }),
 ```

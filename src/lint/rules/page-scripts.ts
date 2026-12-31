@@ -2,9 +2,10 @@ import { resolve } from "node:path";
 import type { FixWay, RuleMeta } from "../../core/index.ts";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { Array, Schema, String } from "effect";
+import { adapterOf } from "./adapter-paths.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { stringLiteralValue } from "./ast.ts";
-import { adapterOf, scanIo } from "./io-modules.ts";
+import { scanIo } from "./io-modules.ts";
 import { resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,

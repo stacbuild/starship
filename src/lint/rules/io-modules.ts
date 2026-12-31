@@ -206,18 +206,6 @@ const BUN_DATABASE_MEMBERS: ReadonlySet<string> = new Set([
   "RedisClient",
 ]);
 
-const ADAPTER_DIRS: ReadonlyArray<readonly ["repo" | "http", string]> = [
-  ["repo", "src/repo/"],
-  ["http", "src/http/"],
-];
-
-export function adapterOf(fileRelative: string): "repo" | "http" | undefined {
-  const path = String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(fileRelative));
-  return Option.getOrUndefined(
-    Array.findFirst(ADAPTER_DIRS, ([, dir]) => String.startsWith(dir)(path)),
-  )?.[0];
-}
-
 const anyPackage = (patterns: ReadonlyArray<string>, specifier: string): boolean =>
   Array.some(patterns, (pattern) => matchPackagePattern(pattern, specifier));
 
@@ -267,10 +255,6 @@ export function globalEngineOf({ name }: Pick<GlobalUse, "name">): DatabaseEngin
     : undefined;
 }
 
-const WIRING_FILE = /^src\/(?:index|live)\.[cm]?tsx?$/;
-
-export const isWiringFile = (fileRelative: string): boolean => WIRING_FILE.test(fileRelative);
-
 export const isDatabaseModule: {
   (specifier: string): (sets: IoSets) => boolean;
   (sets: IoSets, specifier: string): boolean;
@@ -298,6 +282,13 @@ function isPlatformHttp(use: Pick<ModuleUse, "specifier" | "names">): boolean {
   return use.names === undefined || Array.some(use.names, isPlatformHttpName);
 }
 
+export const isConfiguredHttpModule: {
+  (specifier: string): (sets: IoSets) => boolean;
+  (sets: IoSets, specifier: string): boolean;
+} = Function.dual(2, (sets: IoSets, specifier: string): boolean =>
+  anyModule(sets.httpPackages ?? [], specifier),
+);
+
 function isHttpApiClient(use: Pick<ModuleUse, "specifier" | "names">): boolean {
   const base = Option.getOrUndefined(
     Array.findFirst(HTTP_API_MODULES, (module) => matchModulePattern(module, use.specifier)),
@@ -317,8 +308,9 @@ export const isHttpModule: {
 } = Function.dual(
   2,
   (sets: IoSets, use: Pick<ModuleUse, "specifier" | "names">): boolean =>
+    anyPackage(HTTP_PACKAGES, use.specifier) ||
     anyModule(HTTP_MODULES, use.specifier) ||
-    anyPackage([...HTTP_PACKAGES, ...(sets.httpPackages ?? [])], use.specifier) ||
+    isConfiguredHttpModule(sets, use.specifier) ||
     isPlatformHttp(use) ||
     isHttpApiClient(use),
 );

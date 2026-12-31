@@ -4,11 +4,12 @@ import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isOracleFile, isTestSupportFile } from "../test-files.ts";
+import { adapterOf } from "./adapter-paths.ts";
 import type { AstNode, RuleContext, RuleDefinition } from "./ast.ts";
 import { propertyName, stringLiteralValue } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
 import type { DatabaseEngine, GlobalUse, IoScan, ModuleUse } from "./io-modules.ts";
-import { adapterOf, databaseEngineOf, globalEngineOf, isOrm, scanIo } from "./io-modules.ts";
+import { databaseEngineOf, globalEngineOf, isOrm, scanIo } from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {

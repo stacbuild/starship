@@ -358,7 +358,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "person",
-        text: "When the file calls a third-party SDK over HTTP, ask the owner to list it in Starship.ioWalls httpPackages.",
+        text: "When the file calls a third-party SDK over HTTP, or takes an HTTP or browser port as an argument, ask the owner to list the SDK or the port's module, such as @acme/browser/driver/read, in Starship.ioWalls httpPackages. A type-only import of a listed module counts here.",
       },
     ],
     example: {

@@ -2,12 +2,13 @@ import { Array, Function, Option, String } from "effect";
 import { basename, dirname, extname } from "node:path";
 import type { WorkspaceGuard } from "../guards.ts";
 import { isAllowedWorkspacePath } from "../guards.ts";
+import { adapterOf } from "./adapter-paths.ts";
 import type { AstNode } from "./ast.ts";
 import { memberAccess, unwrapTypeWrappers } from "./ast.ts";
 import { isAstNode, walkAst } from "./branches.ts";
 import type { IoClass, IoSets } from "./io-modules.ts";
 import { inTypeContext, isBinding, isReference } from "./bindings.ts";
-import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
+import { globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
 import { packageRelative } from "./scope.ts";
 
 export type IoPackages = {

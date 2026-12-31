@@ -2186,6 +2186,45 @@ describe("I/O walls", () => {
   );
 
   test(
+    "adapter-io accepts a src/http/ file that value-imports a listed subpath, and rejects its types and a sibling subpath",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: { packages: { "@example/orders": { kind: "domain" } } },
+          packs: [
+            { pack: "core" },
+            { pack: "ioWalls", httpPackages: ["@acme/browser/driver/read"] },
+          ],
+        }),
+        files: {
+          "tsconfig.json": TSCONFIG,
+          "package.json": ROOT("packages/*"),
+          "packages/orders/package.json": pkg("@example/orders"),
+          "packages/orders/src/http/value.ts":
+            'export { read } from "@acme/browser/driver/read";\n',
+          "packages/orders/src/http/below.ts":
+            'export { read } from "@acme/browser/driver/read/sub";\n',
+          "packages/orders/src/http/sibling.ts":
+            'export { cart } from "@acme/browser/contracts";\n',
+          "packages/orders/src/http/typed.ts": lines(
+            'import type { Read } from "@acme/browser/driver/read";',
+            "export const open = (read: Read) => read;",
+          ),
+          "packages/orders/src/http/inline.ts":
+            'export const open = (read: import("@acme/browser/driver/read").Read) => read;\n',
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, "starship(adapter-io)")).toEqual({
+          "packages/orders/src/http/sibling.ts": 1,
+          "packages/orders/src/http/typed.ts": 1,
+          "packages/orders/src/http/inline.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
     "DNS lookups are HTTP adapter I/O without the effect pack: adapter-io accepts them in src/http/ of domain and vendor packages, io-imports reports them everywhere else, and type-only imports carry no I/O",
     linted(
       {

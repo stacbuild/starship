@@ -92,7 +92,7 @@ export type AdapterBudget = typeof AdapterBudget.Type;
 
 export const IoWallsPack = Schema.Struct({
   pack: Schema.Literal("ioWalls"),
-  httpPackages: PackagePattern.pipe(Schema.Array, Schema.optionalKey),
+  httpPackages: ModulePattern.pipe(Schema.Array, Schema.optionalKey),
   adapters: Schema.optionalKey(AdapterBudget),
 });
 

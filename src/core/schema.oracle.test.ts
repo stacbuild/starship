@@ -59,9 +59,9 @@ const LAW = {
     "\n",
   ),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both); starship#194 and GLOSSARY.md, Service-only platform (a platform config on kind platform only); starship#192 (allowMarkdown and domainGlossaryMaxLines on Starship.context); starship#212 (featuresFrom on any workspace entry and features on Starship.oracle); starship#225 (a vendor config on kind vendor only); starship#228 (drivers in a vendor config).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both); starship#194 and GLOSSARY.md, Service-only platform (a platform config on kind platform only); starship#192 (allowMarkdown and domainGlossaryMaxLines on Starship.context); starship#212 (featuresFrom on any workspace entry and features on Starship.oracle); starship#225 (a vendor config on kind vendor only); starship#228 (drivers in a vendor config); starship#230 (module patterns in httpPackages on Starship.ioWalls).",
   limits:
-    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
+    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), module patterns with subpaths, paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
 
 type PackMode = "absent" | "bare" | "full";
@@ -126,6 +126,7 @@ const MALFORMED = [
   "subpath-prefix",
   "package-pattern",
   "module-pattern",
+  "http-module-pattern",
   "rule-id",
 ] as const;
 
@@ -515,7 +516,7 @@ const ALLOW_FRAMEWORKS_FULL = {
 } satisfies Omit<ExternalImportsPack, "pack" | "bans">;
 
 const IO_WALLS_FULL = {
-  httpPackages: ["@acme/http", "@vendor/*"],
+  httpPackages: ["@acme/http", "@vendor/*", "@acme/browser/driver/read"],
   adapters: { maxBranches: 6, maxFileBranches: 12 },
 } satisfies Omit<IoWallsPack, "pack">;
 
@@ -909,10 +910,13 @@ const corruptedInput = (
       return withPack(Starship.database({ package: "@acme/db", schemaPrefix: spoil("tables/") }));
     case "package-pattern-with-wrong-start":
     case "package-pattern-with-wrong-end":
-      return withPack(Starship.ioWalls({ httpPackages: [spoil("@vendor/*")] }));
+      return withThinShell({ browserPackages: [spoil("@vendor/*")] });
     case "module-pattern-with-wrong-start":
     case "module-pattern-with-wrong-end":
       return withPack(Starship.oracle({ contractBoundaries: [spoil("@acme/db/schema/*")] }));
+    case "http-module-pattern-with-wrong-start":
+    case "http-module-pattern-with-wrong-end":
+      return withPack(Starship.ioWalls({ httpPackages: [spoil("@acme/browser/driver/read")] }));
     case "rule-id-with-wrong-start":
     case "rule-id-with-wrong-end":
       return withPack(Starship.rules([ruleWithId(spoil("acme/bad"))]));

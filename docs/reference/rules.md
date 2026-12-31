@@ -1133,7 +1133,7 @@ Fixes:
 
 - `[care]` Move a pure parser to src/parsers/\*\* under vendor: { parsers: true }, where contract tests run it on saved fixtures, and other pure logic into the package's core, where an oracle owns it.
 - `[care]` Merge the file into the driver that does the I/O it supports.
-- `[person]` When the file calls a third-party SDK over HTTP, ask the owner to list it in Starship.ioWalls httpPackages.
+- `[person]` When the file calls a third-party SDK over HTTP, or takes an HTTP or browser port as an argument, ask the owner to list the SDK or the port's module, such as @acme/browser/driver/read, in Starship.ioWalls httpPackages. A type-only import of a listed module counts here.
 
 Example:
 

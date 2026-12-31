@@ -9,7 +9,7 @@ import {
   strictOwnershipOf,
 } from "../core/index.ts";
 import { Array, Function, Schema, String } from "effect";
-import { adapterOf } from "./rules/io-modules.ts";
+import { adapterOf } from "./rules/adapter-paths.ts";
 import { owningWorkspace, packageRelative } from "./rules/scope.ts";
 
 const WorkspaceGuard = Schema.Struct({

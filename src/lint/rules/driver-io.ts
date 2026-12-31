@@ -3,10 +3,11 @@ import { Array, Schema } from "effect";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isProductionFile } from "../test-files.ts";
+import { adapterOf } from "./adapter-paths.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { programBody } from "./exported-functions.ts";
 import type { IoScan } from "./io-modules.ts";
-import { adapterOf, isBrowserDriverModule, scanIo } from "./io-modules.ts";
+import { isBrowserDriverModule, isConfiguredHttpModule, scanIo } from "./io-modules.ts";
 import { hasAdapterIo } from "./io-walls.ts";
 import { scanOf } from "./known-scans.ts";
 import { isPageScriptFile } from "./page-scripts.ts";
@@ -77,7 +78,11 @@ function reachesDriverIo(
     );
     const reached =
       hasAdapterIo(found, sets, "http") ||
-      Array.some(found.modules, ({ specifier }) => isBrowserDriverModule(specifier)) ||
+      Array.some(
+        found.modules,
+        ({ specifier }) =>
+          isBrowserDriverModule(specifier) || isConfiguredHttpModule(options, specifier),
+      ) ||
       Array.some(values, ({ specifier }) => isPageScriptFile(specifier)) ||
       Array.some(targets, isPageScriptFile);
     if (reached) {
@@ -95,7 +100,7 @@ export const driverIo: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require every production file under src/drivers/** of a vendor workspace that declares vendor: { drivers: true } to reach driver I/O, itself or through files under src/drivers/** and src/http/** of the same workspace that it value-imports: the HTTP set, fetch, XMLHttpRequest, or WebSocket, another vendor workspace, a *.page-script.{ts,mts,cts} file, or playwright, patchright, puppeteer, or a -core package of theirs, whose type-only imports count too. A file that declares only types passes, and so does a page script, which runs in the browser.",
+        "Require every production file under src/drivers/** of a vendor workspace that declares vendor: { drivers: true } to reach driver I/O, itself or through files under src/drivers/** and src/http/** of the same workspace that it value-imports: the HTTP set, fetch, XMLHttpRequest, or WebSocket, another vendor workspace, a *.page-script.{ts,mts,cts} file, or playwright, patchright, puppeteer, a -core package of theirs, or an ioWalls httpPackages entry, whose type-only imports count too. A file that declares only types passes, and so does a page script, which runs in the browser.",
     },
     schema: [
       {

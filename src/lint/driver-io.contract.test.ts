@@ -1,5 +1,6 @@
 import { Array, Record } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
+import { parseSync } from "oxc-parser";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { Starship } from "../core/index.ts";
 import { toOxlintConfig } from "./config.ts";
@@ -16,6 +17,8 @@ import {
   starshipConfig,
   TSCONFIG,
 } from "./project.testkit.ts";
+import { isAstNode } from "./rules/branches.ts";
+import { fileAnatomy } from "./rules/file-anatomy.ts";
 import { BROWSER_DRIVER_PACKAGES } from "./rules/io-modules.ts";
 
 const DRIVER_IO = "starship(driver-io)";
@@ -25,6 +28,7 @@ const ADAPTERS = "starship(adapter-imports)";
 const ADAPTER_IO = "starship(adapter-io)";
 const BRANCHES = "starship(adapter-branches)";
 const PURITY = "starship(oracle-purity)";
+const PURE_MODULES = "starship(no-pure-modules-in-shell)";
 
 afterAll(removeProjects);
 
@@ -238,6 +242,189 @@ describe("driver-io", () => {
       },
     ),
   );
+});
+
+const value = (specifier: string): string => `export { read } from "${specifier}";\n`;
+const typed = (specifier: string): string =>
+  lines(`import type { Read } from "${specifier}";`, "export const open = (read: Read) => read;");
+const inline = (specifier: string): string =>
+  `export const open = (read: import("${specifier}").Read) => read;\n`;
+const shell = (specifier: string): string =>
+  lines(`import { read } from "${specifier}";`, "export const open = (id: number) => read(id);");
+
+describe("module patterns in ioWalls httpPackages", () => {
+  const READ = "@acme/browser/driver/read";
+  const BELOW = `${READ}/sub`;
+  const LOOKALIKE = `${READ}er`;
+  const SIBLING = "@acme/browser/contracts";
+  const MODEL = "packages/model";
+  const API = "apps/api";
+
+  const project = {
+    config: starshipConfig({
+      workspaces: {
+        packages: {
+          ...PACKAGES,
+          "@acme/model": { kind: "shared" },
+          "@acme/orders": { kind: "domain" },
+          "@acme/api": { kind: "service" },
+        },
+      },
+      packs: [
+        Starship.core(),
+        Starship.ioWalls({ httpPackages: [READ, "@acme/http", "@wrapped/*"] }),
+        Starship.thinShell(),
+      ],
+    }),
+    base: {
+      ...BASE,
+      "package.json": ROOT("packages/*", "apps/*"),
+      [`${MODEL}/package.json`]: pkg("@acme/model"),
+      "packages/orders/package.json": pkg("@acme/orders"),
+      [`${API}/package.json`]: pkg("@acme/api"),
+    },
+  };
+
+  test(
+    "driver-io counts value, type-only, and inline type imports of a listed subpath, directly or through another file, and never a sibling subpath",
+    linted(
+      {
+        config: project.config,
+        files: {
+          ...project.base,
+          ...within(SELLERS, {
+            "src/drivers/value.ts": value(READ),
+            "src/drivers/value-below.ts": value(BELOW),
+            "src/drivers/typed.ts": typed(READ),
+            "src/drivers/typed-below.ts": typed(BELOW),
+            "src/drivers/inline.ts": inline(READ),
+            "src/drivers/whole.ts": typed("@acme/http"),
+            "src/drivers/whole-below.ts": typed("@acme/http/client"),
+            "src/drivers/scope.ts": typed("@wrapped/sdk/client"),
+            "src/drivers/over-value.ts": 'export { read } from "./value.ts";\n',
+            "src/drivers/over-typed.ts": 'export { open } from "./typed.ts";\n',
+            "src/drivers/over-inline.ts": 'export { open } from "./inline.ts";\n',
+            "src/drivers/over-http.ts": 'export { open } from "../http/port.ts";\n',
+            "src/http/port.ts": typed(READ),
+            "src/drivers/sibling-value.ts": value(SIBLING),
+            "src/drivers/sibling-typed.ts": typed(SIBLING),
+            "src/drivers/sibling-inline.ts": inline(SIBLING),
+            "src/drivers/over-sibling.ts": 'export { open } from "./sibling-typed.ts";\n',
+            "src/drivers/lookalike.ts": typed(LOOKALIKE),
+            "src/drivers/root.ts": typed("@acme/browser"),
+            "src/drivers/whole-lookalike.ts": typed("@acme/http-extra"),
+            "src/drivers/typed-target.ts": lines(
+              'import type { open } from "./typed.ts";',
+              "export const run = (value: typeof open) => value;",
+            ),
+          }),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, DRIVER_IO)).toEqual(
+          hits(SELLERS, [
+            "src/drivers/sibling-value.ts",
+            "src/drivers/sibling-typed.ts",
+            "src/drivers/sibling-inline.ts",
+            "src/drivers/over-sibling.ts",
+            "src/drivers/lookalike.ts",
+            "src/drivers/root.ts",
+            "src/drivers/whole-lookalike.ts",
+            "src/drivers/typed-target.ts",
+          ]),
+        );
+        expect(hitsFrom(diags, IO)).toEqual({});
+        expect(hitsFrom(diags, ADAPTER_IO)).toEqual({ [`${SELLERS}/src/http/port.ts`]: 1 });
+      },
+    ),
+  );
+
+  const CORE_FILES = {
+    "src/value.ts": value(READ),
+    "src/below.ts": value(BELOW),
+    "src/sibling.ts": value(SIBLING),
+    "src/lookalike.ts": value(LOOKALIKE),
+    "src/typed.ts": typed(READ),
+    "src/inline.ts": inline(READ),
+  };
+
+  test(
+    "io-imports fails a value import of a listed subpath in domain, vendor, shared, and parser code, and passes its types and a sibling subpath",
+    linted(
+      {
+        config: project.config,
+        files: {
+          ...project.base,
+          ...within("packages/orders", CORE_FILES),
+          ...within(MODEL, CORE_FILES),
+          ...within(SELLERS, CORE_FILES),
+          ...within(SELLERS, {
+            "src/parsers/value.ts": value(READ),
+            "src/parsers/below.ts": value(BELOW),
+            "src/parsers/sibling.ts": value(SIBLING),
+            "src/parsers/typed.ts": typed(READ),
+            "src/parsers/inline.ts": inline(READ),
+          }),
+        },
+      },
+      (diags) => {
+        const failing = ["src/value.ts", "src/below.ts"];
+        expect(hitsFrom(diags, IO)).toEqual({
+          ...hits("packages/orders", failing),
+          ...hits(MODEL, failing),
+          ...hits(SELLERS, [...failing, "src/parsers/value.ts", "src/parsers/below.ts"]),
+        });
+      },
+    ),
+  );
+
+  test(
+    "contract-boundary and no-pure-modules-in-shell count a value import of a listed subpath only",
+    linted(
+      {
+        config: project.config,
+        files: {
+          ...project.base,
+          ...within(SELLERS, {
+            "src/http/value.contract.test.ts": value(READ),
+            "src/http/sibling.contract.test.ts": value(SIBLING),
+            "src/http/typed.contract.test.ts": typed(READ),
+          }),
+          ...within(API, {
+            "src/value.ts": shell(READ),
+            "src/sibling.ts": shell(SIBLING),
+            "src/typed.ts": typed(READ),
+          }),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, BOUNDARY)).toEqual(
+          hits(SELLERS, ["src/http/sibling.contract.test.ts", "src/http/typed.contract.test.ts"]),
+        );
+        expect(hitsFrom(diags, PURE_MODULES)).toEqual(
+          hits(API, ["src/sibling.ts", "src/typed.ts"]),
+        );
+      },
+    ),
+  );
+
+  test("file anatomy marks only the declarations that use a listed subpath as HTTP", () => {
+    const source = lines(
+      `import { read } from "${READ}";`,
+      `import { shape } from "${SIBLING}";`,
+      `import type { Read } from "${READ}";`,
+      "export const load = (id: number) => read(id);",
+      "export const check = (id: number) => shape(id);",
+      "export const pass = (value: Read) => value;",
+    );
+    const program: unknown = parseSync("big.ts", source, { preserveParens: false }).program;
+    const declarations = isAstNode(program) ? fileAnatomy(program, { db: [], http: [READ] }) : [];
+    expect(Array.map(declarations, ({ names, io }) => [names[0], io])).toEqual([
+      ["load", "HTTP"],
+      ["check", undefined],
+      ["pass", undefined],
+    ]);
+  });
 });
 
 describe("I/O walls around src/drivers/**", () => {
