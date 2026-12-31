@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 131 rules, grouped below by the export that reports them.
+Starship ships 132 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 4 |
-| `@stacbuild/starship/lint` | 33 |
+| `@stacbuild/starship/lint` | 34 |
 | `@stacbuild/starship/effect` | 21 |
 | `@stacbuild/starship/oracle` | 15 |
 | `@stacbuild/starship/cli` | 16 |
@@ -1037,7 +1037,7 @@ fixed:   packages/observability/src/scrub-event.ts exports scrubEvent from @acme
 
 ### `starship/io-imports`
 
-I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
+I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
 
 Fixes:
 
@@ -1192,7 +1192,7 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
@@ -1206,6 +1206,23 @@ Example:
 ```text
 finding: src/repo/orders.contract.test.ts imports only the pure pricing module
 fixed:   src/repo/orders.contract.test.ts opens a test database through the Postgres harness
+```
+
+### `starship/require-parser-tests`
+
+A vendor package that declares vendor: { parsers: true } takes src/parsers/\*\* out of strict oracle ownership, so a parser that no contract test loads has no check at all. Every production file there that holds runtime code has to be imported by a \*.contract.test.\* file under src/parsers/\*\*, directly or through other files of the package. A file that declares only types passes.
+
+Fixes:
+
+- `[care]` Add \<name>.contract.test.\<ext> beside the parser, and run the parser there on saved pages, responses, or documents.
+- `[safe]` Delete the file when nothing uses it.
+- `[care]` Move a rule that every parser shares out of src/parsers/\*\*, such as to src/\_shared/\*\*, and let an oracle own it.
+
+Example:
+
+```text
+finding: packages/sellers/src/parsers/shopify/json-ld.ts, which no contract test imports
+fixed:   packages/sellers/src/parsers/shopify/shopify.contract.test.ts runs ./index.ts, which imports ./json-ld.ts, on a saved page
 ```
 
 ### `starship/no-test-imports`
@@ -1226,12 +1243,13 @@ fixed:   src/orders.testkit.ts imports src/orders.ts, never the reverse
 
 ### `starship/oracle-purity`
 
-An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code.
+An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, and src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, are checked by contract tests, so no oracle owns them.
 
 Fixes:
 
 - `[care]` Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.
 - `[care]` Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.
+- `[care]` Remove the src/parsers/\*\* entry from `owns`, and check that parser on saved fixtures in a \*.contract.test.\* file under src/parsers/\*\*. A rule that every seller has to keep belongs in a module outside src/parsers/\*\*, such as src/\_shared/\*\*, and an oracle owns it there.
 - `[care]` Check SQL, triggers, and row security in a \*.contract.test.\* file against a real database.
 - `[person]` Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.
 
@@ -1604,7 +1622,7 @@ fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: uni
 
 ### `starship-effect/domain-core-imports`
 
-The domain core and the shared packages it imports hold decisions and models that oracles replay, so everything they can reach has to be pure. The rule reads production files of domain packages outside src/repo/\*\*, src/http/\*\*, and src/live.\*, and every production file of shared packages, src/index.\* included in both. The src/live.\* of a domain package is exempt because it wires live Layers, such as Mac.layerWebCrypto from effect/crypto. It lists what they may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract (one with `wire: true`, or any while no package declares it) may also import HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv. A Promise starts work when it is created, hides its error type, and ignores interruption, so Effect.promise, Effect.tryPromise, Effect.callback\*, Effect.async\*, `new Promise`, and Promise.\* belong in the adapter that calls the SDK.
+The domain core and the shared packages it imports hold decisions and models that oracles replay, so everything they can reach has to be pure. The rule reads production files of domain packages outside src/repo/\*\*, src/http/\*\*, and src/live.\*, and every production file of shared packages, src/index.\* included in both. The src/live.\* of a domain package is exempt because it wires live Layers, such as Mac.layerWebCrypto from effect/crypto. It also reads src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, where contract tests replay fixtures. It lists what all of these files may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract (one with `wire: true`, or any while no package declares it) may also import HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity. Files in src/parsers/\*\* may also import Base64 from effect/encoding and third-party packages such as cheerio, linkedom, and unpdf, but no @effect/\* package. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and, outside src/parsers/\*\*, third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv. A Promise starts work when it is created, hides its error type, and ignores interruption, so Effect.promise, Effect.tryPromise, Effect.callback\*, Effect.async\*, `new Promise`, and Promise.\* belong in the adapter that calls the SDK.
 
 Fixes:
 
@@ -1623,7 +1641,7 @@ fixed:   @acme/orders returns charge(order), and the service package retries it
 
 ### `starship-effect/no-domain-mutable-state`
 
-State that outlives a call makes a domain or shared function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.
+State that outlives a call makes a domain or shared function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, and in src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.
 
 Fixes:
 
@@ -1640,7 +1658,7 @@ fixed:   const HOSTS: ReadonlySet<string> = new Set(["acme.test"])
 
 ### `starship-effect/immutable-domain-signatures`
 
-A mutable collection in a signature lets the caller and the function change each other's data after the call, and a raw Promise hides the error type and starts work outside Effect. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, the rule bans Map, Set, WeakMap, WeakSet, Array\<T>, T\[\], Promise, and PromiseLike at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.
+A mutable collection in a signature lets the caller and the function change each other's data after the call, and a raw Promise hides the error type and starts work outside Effect. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, and in src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, the rule bans Map, Set, WeakMap, WeakSet, Array\<T>, T\[\], Promise, and PromiseLike at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.
 
 Fixes:
 

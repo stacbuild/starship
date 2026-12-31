@@ -67,6 +67,7 @@ type WorkspaceDecl = {
     | { readonly serverPaths: [RelativePath, ...RelativePath[]]; readonly allowServer: ReadonlyArray<PackageName> }
     | { readonly library: true };
   readonly platform?: { readonly serviceOnly?: boolean };
+  readonly vendor?: { readonly parsers?: boolean };
   readonly wire?: boolean;
   readonly targets?: [RuntimeTarget, ...RuntimeTarget[]];
   readonly zones?: ReadonlyArray<ZoneRule>;
@@ -91,6 +92,7 @@ type ZoneRule = {
 | `db` | The database slice a `domain` or stateful `vendor` owns. It needs `Starship.database()`. |
 | `ui` | On kind `ui`, one of two shapes. `{ serverPaths, allowServer }` is for an app with its own thin server: files under `serverPaths` may import the packages `allowServer` lists, besides `shared` and ui library packages. `{ library: true }` marks components that several apps share (see [UI libraries](#ui-libraries)). A `ui` without it is an app that runs only on the client, in a browser or on a phone, and imports only `shared` and ui library packages. |
 | `platform` | On kind `platform`, `{ serviceOnly: true }` keeps the package out of `domain`, `vendor`, `shared`, and other `platform` packages (see [Service-only platform packages](#service-only-platform-packages)). Without it, or with `serviceOnly: false`, every kind above `platform` may depend on the package. |
+| `vendor` | On kind `vendor`, `{ parsers: true }` has fixture contract tests check `src/parsers/**` instead of oracles (see [Vendor parsers](#vendor-parsers)). Without it, or with `parsers: false`, strict ownership covers `src/parsers/**` like the rest of the package. |
 | `wire` | On kind `shared`, marks a wire contract package (HTTP API, MCP, or events). Only `service`, `ui`, `tooling`, and other `wire` packages may depend on or import it (`starship/wire-isolation`). |
 | `targets` | On kind `shared` or `ui`, the runtimes the code runs on. Lint rejects an API one of them lacks (`starship/runtime-targets`, see [Runtime targets](#runtime-targets)). Without it, nothing checks runtime APIs. |
 | `zones` | Internal layers by package-relative path. A zone imports only the zones in `allowZones` when set, never those in `denyZones`, and with `allowExternal: false` no file outside every zone. Lint checks relative imports, `tsconfig.json` `paths` aliases, and `#` subpath imports (`starship/import-zone`). A file belongs to the first zone that holds it (see [Precedence](#precedence)). |
@@ -150,6 +152,36 @@ package that declares `ui: { library: true }`:
   `shared`, it holds no tests, and `targets` limits the runtime APIs it calls.
 - `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
   an E2E workspace. A library has no page of its own to drive.
+
+## Vendor parsers
+
+A `vendor` package that reads other sites holds many pure parsers of HTML, JSON-LD, GraphQL, PDF, or
+email. Each one follows a page that its owner can change, so it is no product law for `oracles.lock`.
+Declare `vendor: { parsers: true }` and keep those parsers under `src/parsers/`:
+
+```ts
+"@acme/sellers": {
+  kind: "vendor",
+  vendor: { parsers: true },
+  zones: [
+    { name: "humanitix", paths: ["src/parsers/humanitix"], allowZones: ["common"] },
+    { name: "shopify", paths: ["src/parsers/shopify"], allowZones: ["common"] },
+    { name: "common", paths: ["src/_shared"], allowZones: [] },
+  ],
+},
+```
+
+| Rule | Under `src/parsers/**` |
+| :--- | :--- |
+| [Strict ownership](#strict-ownership) | Asks for no oracle there. The rest of the package, such as `src/_shared/**` and `src/index.ts`, still needs one. |
+| `starship/oracle-purity` | Fails an oracle whose `owns` names a parser. |
+| `starship/require-parser-tests` | Fails a production file with runtime code that no `*.contract.test.*` file under `src/parsers/**` imports, directly or through other files of the package. |
+| `oracle/require-oracle-tests` | Allows contract tests there, besides `src/repo/**` and `src/http/**`. |
+| `starship/contract-boundary` | Asks a contract test there to import a parser, directly or through one testkit, and fails one that reaches a database or HTTP. Reading a saved fixture with `node:fs` passes. |
+| `starship/io-imports`, `starship/adapter-imports` | Fail every I/O import and every value import of `src/http/**` or `src/repo/**`. |
+| `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures` | Hold parsers to the rules of a `domain` core, with `Starship.effect()`. Third-party packages, such as `cheerio`, and ports from `platform` and `shared` packages pass. |
+
+`vendor` on any other kind fails to load.
 
 ## Service-only platform packages
 

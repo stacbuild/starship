@@ -15,6 +15,7 @@ const ScopedWorkspace = Schema.Struct({
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   uiLibrary: Schema.optionalKey(Schema.Boolean),
+  vendorParsers: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.Array, Schema.optionalKey),
 });
 
@@ -111,6 +112,17 @@ export const packageRelative: {
   }
   return rel === workspace.dir ? "" : String.slice(workspace.dir.length + 1)(rel);
 });
+
+const PARSER_PATH = /^src\/parsers\//;
+
+export const isVendorParserPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, vendorParsers }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "vendor" && vendorParsers === true && PARSER_PATH.test(fileRelative),
+);
 
 export const selects: {
   (workspace: {

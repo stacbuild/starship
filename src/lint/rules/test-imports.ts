@@ -4,6 +4,7 @@ import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { Array, Option, Schema } from "effect";
 import { parseSync } from "oxc-parser";
+import { PARSER_TEST_WAYS } from "../contract-meta.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import {
   isContractFile,
@@ -14,15 +15,24 @@ import {
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
-import type { IoScan, IoSets, ModuleUse } from "./io-modules.ts";
-import { BUN_IO_MEMBERS, isDatabaseModule, isHttpModule, scanIo } from "./io-modules.ts";
+import type { IoClass, IoScan, IoSets, ModuleUse } from "./io-modules.ts";
+import {
+  BUN_IO_MEMBERS,
+  globalIoOf,
+  isDatabaseModule,
+  isHttpModule,
+  moduleIoOf,
+  scanIo,
+} from "./io-modules.ts";
 import { repositoryTargets, ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
   isRelativeSpecifier,
+  isVendorParserPath,
   owningWorkspace,
+  packageRelative,
   repoRelative,
   SCOPE_SCHEMA_PROPERTIES,
   ScopeFields,
@@ -115,12 +125,73 @@ function testkitsOf(file: string, scan: IoScan, options: ContractOptions): Reado
   );
 }
 
+type ReachedIo = { readonly io: IoClass; readonly name: string };
+
+const LIVE_IO: ReadonlySet<IoClass> = new Set(["database", "HTTP"]);
+
+function liveIoOf(scan: IoScan, options: ContractOptions): ReachedIo | undefined {
+  const reached = [
+    ...Array.flatMap(scan.modules, (use): ReadonlyArray<ReachedIo> => {
+      const io = moduleIoOf(options, use);
+      return io === undefined ? [] : [{ io, name: `"${use.specifier}"` }];
+    }),
+    ...Array.map(scan.globals, (use) => ({ io: globalIoOf(use), name: `\`${use.name}\`` })),
+  ];
+  return Option.getOrUndefined(Array.findFirst(reached, ({ io }) => LIVE_IO.has(io)));
+}
+
+function importsParser(
+  file: string,
+  scan: IoScan,
+  options: ContractOptions,
+  workspace: ContractOptions["workspaces"][number],
+): boolean {
+  return Array.some(
+    Array.filter(scan.modules, ({ typeOnly }) => !typeOnly),
+    ({ specifier }) =>
+      Array.some(repositoryTargets(options, file, specifier), (target) => {
+        const rel = repoRelative(options.root, target);
+        return (
+          rel !== undefined &&
+          isProductionFile(target) &&
+          owningWorkspace(options.workspaces, rel) === workspace &&
+          isVendorParserPath(workspace, packageRelative(workspace, rel))
+        );
+      }),
+  );
+}
+
+function parserTestProblem(
+  file: string,
+  scan: IoScan,
+  options: ContractOptions,
+  workspace: ContractOptions["workspaces"][number],
+): string | undefined {
+  const scans = [
+    { path: file, scan },
+    ...Array.flatMap(testkitsOf(file, scan, options), (path) => {
+      const hop = scanFile(path);
+      return hop === undefined ? [] : [{ path, scan: hop }];
+    }),
+  ];
+  const [live] = Array.flatMap(scans, (item) => {
+    const found = liveIoOf(item.scan, options);
+    return found === undefined ? [] : [found];
+  });
+  if (live !== undefined) {
+    return `reaches ${live.io === "HTTP" ? "HTTP" : "the database"} (${live.name}); a test under src/parsers/** replays saved fixtures`;
+  }
+  return Array.some(scans, (item) => importsParser(item.path, item.scan, options, workspace))
+    ? undefined
+    : "neither it nor a testkit it imports loads a production file under src/parsers/**";
+}
+
 export const contractBoundary: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -146,12 +217,33 @@ export const contractBoundary: RuleDefinition = {
       options === undefined || rel === undefined
         ? undefined
         : owningWorkspace(options.workspaces, rel);
-    if (options === undefined || workspace === undefined || !CONTRACT_KINDS.has(workspace.kind)) {
+    if (
+      options === undefined ||
+      rel === undefined ||
+      workspace === undefined ||
+      !CONTRACT_KINDS.has(workspace.kind)
+    ) {
       return {};
     }
     return {
       Program(node) {
         const scan = scanIo(node);
+        if (isVendorParserPath(workspace, packageRelative(workspace, rel))) {
+          const problem = parserTestProblem(file, scan, options, workspace);
+          if (problem !== undefined) {
+            context.report({
+              loc: FILE_START,
+              message: formatOxlintMessage(
+                `${rel} is a parser contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
+                {
+                  ...LINT_RULE_META["starship/contract-boundary"],
+                  ways: PARSER_TEST_WAYS,
+                },
+              ),
+            });
+          }
+          return;
+        }
         if (
           reachesBoundary(scan, options) ||
           Array.some(testkitsOf(file, scan, options), (testkit) => {

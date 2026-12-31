@@ -168,6 +168,80 @@ const MODEL = {
   problems: [],
 };
 
+const PARSERS_ON: StarshipConfigInput = {
+  ...CONFIG,
+  workspaces: {
+    packages: {
+      ...CONFIG.workspaces.packages,
+      "@example/stripe": { kind: "vendor", vendor: { parsers: true } },
+    },
+  },
+};
+
+const PARSER_FILES = {
+  "packages/stripe/src/parsers/shopify/html.ts": PURE,
+  "packages/stripe/src/parsers/humanitix.ts": PURE,
+};
+
+const configured = (config: StarshipConfigInput): Readonly<Record<string, string>> => ({
+  ...PARSER_FILES,
+  "starship.config.ts": `export default ${json(config)};\n`,
+});
+
+describe("strict ownership of src/parsers/**", () => {
+  test("a vendor with parsers turned on leaves them out, and another vendor does not", async () => {
+    const on = repo(configured(PARSERS_ON));
+    expect(strictEntriesOf(on, new Set(["@example/stripe"]))).toEqual({
+      "@example/stripe": {
+        exclude: ["src/parsers/**", "src/http/client.ts", "src/legacy.ts"],
+        isStrictKind: true,
+      },
+    });
+    expect(await oracle(on, "@example/stripe")).toMatchObject({
+      exitCode: 0,
+      packages: [{ strictOwnership: true, problems: [] }],
+    });
+    const off = await oracle(repo(PARSER_FILES), "@example/stripe");
+    expect(off.exitCode).not.toBe(0);
+    expect(off.packages[0]?.strictExclude).toEqual(["src/http/client.ts", "src/legacy.ts"]);
+    const problems = Array.join(off.packages[0]?.problems ?? [], "\n");
+    expect(problems).toContain("src/parsers/shopify/html.ts");
+    expect(problems).toContain("src/parsers/humanitix.ts");
+  });
+
+  test("the rest of a vendor with parsers turned on still needs an oracle", async () => {
+    for (const file of ["src/_shared/price.ts", "src/index.ts", "src/parsersx/price.ts"]) {
+      const root = repo({ ...configured(PARSERS_ON), [`packages/stripe/${file}`]: PURE });
+      const run = await oracle(root, "@example/stripe");
+      expect(run.exitCode, file).not.toBe(0);
+      expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
+    }
+  });
+
+  test("a config that turns parsers on outside kind vendor does not load", () => {
+    for (const [name, kind] of [
+      ["@example/orders", "domain"],
+      ["@example/model", "shared"],
+    ] as const) {
+      const root = repo(
+        configured({
+          ...CONFIG,
+          workspaces: {
+            packages: {
+              ...CONFIG.workspaces.packages,
+              [name]: { kind, vendor: { parsers: true } },
+            },
+          },
+        }),
+      );
+      const loaded = loadStarshipConfig(root);
+      expect(Result.isFailure(loaded) ? loaded.failure : "", kind).toContain(
+        `"${name}": "vendor" is allowed only on kind "vendor", not "${kind}"`,
+      );
+    }
+  });
+});
+
 describe("strictPackagesOf for named packages", () => {
   test("gives each package the exclusions of a repository-wide run, with and without git", () => {
     const root = repo();

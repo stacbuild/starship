@@ -1,5 +1,11 @@
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
-import { compilePolicy, isUiLibrary, packLayers, uiServerOf } from "../core/index.ts";
+import {
+  compilePolicy,
+  hasVendorParsers,
+  isUiLibrary,
+  packLayers,
+  uiServerOf,
+} from "../core/index.ts";
 import { Array, Function, Record, Result } from "effect";
 import { boundariesLayer } from "./layers/boundaries.ts";
 import type { ImportWaiverOption } from "./layers/boundaries.ts";
@@ -93,6 +99,7 @@ function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
         targets: targets === undefined ? undefined : [...targets],
         uiServerPaths: server === undefined ? undefined : [...server.serverPaths],
         uiLibrary: isUiLibrary(workspace) ? true : undefined,
+        vendorParsers: hasVendorParsers(workspace) ? true : undefined,
       });
     }),
   };

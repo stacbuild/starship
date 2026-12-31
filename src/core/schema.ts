@@ -80,11 +80,18 @@ export const PlatformWorkspaceConfig = Schema.Struct({
 
 export type PlatformWorkspaceConfig = typeof PlatformWorkspaceConfig.Type;
 
+export const VendorWorkspaceConfig = Schema.Struct({
+  parsers: Schema.optionalKey(Schema.Boolean),
+});
+
+export type VendorWorkspaceConfig = typeof VendorWorkspaceConfig.Type;
+
 export const WorkspaceDecl = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
   platform: Schema.optionalKey(PlatformWorkspaceConfig),
+  vendor: Schema.optionalKey(VendorWorkspaceConfig),
   wire: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
   zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),

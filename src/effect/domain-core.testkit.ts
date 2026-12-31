@@ -11,6 +11,7 @@ const WORKSPACES = [
   { name: "@example/model", dir: "packages/model", kind: "shared" },
   { name: "@example/wire", dir: "packages/wire", kind: "shared" },
   { name: "@example/stripe", dir: "packages/stripe", kind: "vendor" },
+  { name: "@example/sellers", dir: "packages/sellers", kind: "vendor", vendorParsers: true },
   { name: "@example/db", dir: "packages/db", kind: "platform" },
   { name: "@example/api", dir: "apps/api", kind: "service" },
   { name: "@example/web", dir: "apps/web", kind: "ui" },
@@ -31,6 +32,11 @@ export const PURE_CORE: ReadonlyArray<readonly [file: string, subject: string]> 
   ["packages/model/src/http/price.ts", "@example/model (shared)"],
 ];
 
+export const VENDOR_PARSERS: ReadonlyArray<readonly [file: string, subject: string]> = [
+  ["packages/sellers/src/parsers/price.ts", "src/parsers/** of @example/sellers (vendor)"],
+  ["packages/sellers/src/parsers/shopify/index.ts", "src/parsers/** of @example/sellers (vendor)"],
+];
+
 export const DOMAIN_LIVE: readonly [file: string, subject: string] = [
   "packages/orders/src/live.ts",
   "The domain core of @example/orders (domain)",
@@ -49,6 +55,14 @@ export const OUTSIDE_CORE: ReadonlyArray<string> = [
   "packages/model/src/price.testkit.ts",
   "packages/model/tsdown.config.ts",
   "packages/stripe/src/price.ts",
+  "packages/stripe/src/parsers/price.ts",
+  "packages/sellers/src/price.ts",
+  "packages/sellers/src/index.ts",
+  "packages/sellers/src/_shared/price.ts",
+  "packages/sellers/src/parsersx/price.ts",
+  "packages/sellers/src/http/parsers/price.ts",
+  "packages/sellers/src/parsers/shopify/shopify.contract.test.ts",
+  "packages/sellers/src/parsers/shopify/page.testkit.ts",
   "packages/db/src/price.ts",
   "apps/api/src/price.ts",
   "apps/web/src/price.ts",

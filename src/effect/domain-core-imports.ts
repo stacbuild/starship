@@ -1,3 +1,4 @@
+import { isBuiltin } from "node:module";
 import { Array, Function, Option, String } from "effect";
 import type { Binding, BindingScope } from "./bindings.ts";
 import { lookup, memberName, walkScopes } from "./bindings.ts";
@@ -84,6 +85,11 @@ const EFFECT_BARRELS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["effect/encoding", new Set(["Base64Url", "Hex"])],
 ]);
 
+const PARSER_BARRELS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ...EFFECT_BARRELS,
+  ["effect/encoding", new Set(["Base64", "Base64Url", "Hex"])],
+]);
+
 const HTTP_CONTRACT: ReadonlySet<string> = new Set([
   "HttpApi",
   "HttpApiEndpoint",
@@ -117,6 +123,10 @@ const BLOCKED_GLOBALS: ReadonlyArray<readonly [target: string, way: EffectFixWay
   ["process.env", DOMAIN_IMPORT_WAYS.argument],
   ["process.argv", DOMAIN_IMPORT_WAYS.argument],
 ];
+
+const RUN_TIME_SOURCE = "a module named at run time";
+
+const RUNTIME_SOURCE = /^(?:(?:node|bun|cloudflare):|bun$|effect(?:\/|$)|@effect\/)/;
 
 const LOCAL_SOURCE = /^(?:\.{1,2}(?:\/|$)|#)/;
 
@@ -202,12 +212,26 @@ function barrelProblems(
   );
 }
 
+const isParserLibrary = ({ workspace }: ScopedFile, source: string): boolean =>
+  workspace.kind === "vendor" &&
+  source !== RUN_TIME_SOURCE &&
+  !RUNTIME_SOURCE.test(source) &&
+  !isBuiltin(source);
+
+function barrelsOf(file: ScopedFile): Barrels {
+  return file.workspace.kind === "vendor"
+    ? PARSER_BARRELS
+    : mayDeclareHttpApi(file)
+      ? HTTP_CONTRACT_BARRELS
+      : EFFECT_BARRELS;
+}
+
 function moduleProblems(use: ModuleUse, file: ScopedFile): ReadonlyArray<Problem> {
   const { node, source, names } = use;
-  if (isOwnSource(source, file)) {
+  if (isOwnSource(source, file) || isParserLibrary(file, source)) {
     return [];
   }
-  const barrels = mayDeclareHttpApi(file) ? HTTP_CONTRACT_BARRELS : EFFECT_BARRELS;
+  const barrels = barrelsOf(file);
   const allowed = barrels.get(source);
   if (allowed !== undefined) {
     return barrelProblems(use, allowed);
@@ -271,10 +295,10 @@ function moduleUse(node: SyntaxNode): ModuleUse | undefined {
     case "TSImportEqualsDeclaration":
       return use(propertyName(node.moduleReference?.expression), undefined);
     case "ImportExpression":
-      return use(literalText(node.source) ?? "a module named at run time", undefined);
+      return use(literalText(node.source) ?? RUN_TIME_SOURCE, undefined);
     default:
       return node.callee?.type === "Identifier" && node.callee.name === "require"
-        ? use(literalText(node.arguments?.[0]) ?? "a module named at run time", undefined)
+        ? use(literalText(node.arguments?.[0]) ?? RUN_TIME_SOURCE, undefined)
         : undefined;
   }
 }
@@ -336,7 +360,7 @@ export const domainCoreImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Allow only pure code in the domain core (production files of a domain package outside src/repo/**, src/http/**, and src/live.*, src/index.* included) and in every production file of a shared package. Value and type imports may name relative files, `#` subpaths, workspace packages, the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract may also name HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity from effect/http-api or effect/unstable/httpapi. Every other package, Node builtin, and Effect module fails, and so do Effect.sleep, delay, timeout*, retry, repeat, schedule, cached*, fork*, makeSemaphore, makeLatch, and acquireRelease, Effect.promise, tryPromise, callback*, and async*, the global Promise, Clock.sleep, scoped Layers, SecureRandom's *Unsafe functions, crypto.subtle, process.env, and process.argv.",
+        "Allow only pure code in the domain core (production files of a domain package outside src/repo/**, src/http/**, and src/live.*, src/index.* included) and in every production file of a shared package. Value and type imports may name relative files, `#` subpaths, workspace packages, the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract may also name HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity from effect/http-api or effect/unstable/httpapi. Under src/parsers/** of a vendor package that declares vendor: { parsers: true }, third-party packages such as cheerio and Base64 from effect/encoding pass too. Every other package, Node builtin, and Effect module fails, and so do Effect.sleep, delay, timeout*, retry, repeat, schedule, cached*, fork*, makeSemaphore, makeLatch, and acquireRelease, Effect.promise, tryPromise, callback*, and async*, the global Promise, Clock.sleep, scoped Layers, SecureRandom's *Unsafe functions, crypto.subtle, process.env, and process.argv.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },

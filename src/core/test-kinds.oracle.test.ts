@@ -26,6 +26,7 @@ const LAW = {
       "E2E workspaces take only e2e tests. Others refuse those and generic tests:",
       "- Platform and tooling allow the rest.",
       "- Domain and vendor limit contract tests to src/repo and src/http.",
+      "- A vendor with parsers turned on also allows them in src/parsers.",
       "- Shared allows only oracle tests, and service only contract tests.",
       "- Ui allows only contract tests under its server paths.",
       "A refusal gives a reason, the file, and allowed paths.",
@@ -34,9 +35,9 @@ const LAW = {
     "\n",
   ),
   authority:
-    "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace); starship#48, items 3 and 4 (service and ui kinds, which hold no oracle tests).",
+    "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace); starship#48, items 3 and 4 (service and ui kinds, which hold no oracle tests); starship#225 (contract tests in src/parsers of a vendor with parsers turned on).",
   limits:
-    "Paths use forward slashes and come from fixed pools of thirteen directories, thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title case; no basename starts with a dot, since glob engines differ on dotfiles. Globs are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.",
+    "Paths use forward slashes and come from fixed pools of sixteen directories, thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title case; no basename starts with a dot, since glob engines differ on dotfiles. Globs are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.",
 } satisfies OracleLaw;
 
 const SOURCE_EXTENSIONS = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
@@ -74,6 +75,8 @@ const DIRS = [
   "src/a/server",
   "src/serverless",
 ];
+
+const PARSER_DIRS = ["src/parsers", "src/parsers/shopify", "src/parsersx"];
 
 const STEMS = [
   "a",
@@ -129,6 +132,7 @@ type Query = {
   readonly file: FileCase;
   readonly kind: StarshipKind;
   readonly ui: ReadonlyArray<string> | null;
+  readonly parsers: boolean | null;
   readonly e2e: boolean | null;
 };
 
@@ -236,6 +240,9 @@ const REFUSAL_OF_KIND: Readonly<Record<Kind, string>> = {
 
 const ADAPTER_DIRS = ["src/repo", "src/http"];
 
+const adapterDirs = ({ kind, parsers }: Query): ReadonlyArray<string> =>
+  kind === "vendor" && parsers === true ? [...ADAPTER_DIRS, "src/parsers"] : ADAPTER_DIRS;
+
 const segmentsOf = (path: string): ReadonlyArray<string> =>
   Array.filter(String.split(path, "/"), (segment) => segment !== "" && segment !== ".");
 
@@ -269,7 +276,7 @@ const CONTRACT_PATHS: Readonly<Record<Column, (query: Query) => ReadonlyArray<st
   service: () => [],
   ui: (query) => query.ui ?? [],
   domain: () => ADAPTER_DIRS,
-  vendor: () => ADAPTER_DIRS,
+  vendor: (query) => adapterDirs(query),
   platform: () => [],
   shared: () => [],
   tooling: () => [],
@@ -318,7 +325,7 @@ const placementOf = (query: Query): PlacementVerdict => {
   const allowed =
     place === "anywhere" ||
     (place === "server-paths" && Array.some(query.ui ?? [], (prefix) => within(prefix, path))) ||
-    (place === "adapter-paths" && Array.some(ADAPTER_DIRS, (prefix) => within(prefix, path)));
+    (place === "adapter-paths" && Array.some(adapterDirs(query), (prefix) => within(prefix, path)));
   return allowed
     ? { allowed: true }
     : {
@@ -443,6 +450,7 @@ type PlacementInput = {
   kind: StarshipKind;
   fileRelative: string;
   uiServerPaths?: ReadonlyArray<string>;
+  vendorParsers?: boolean;
   isE2eWorkspace?: boolean;
 };
 
@@ -450,6 +458,9 @@ const inputOf = (query: Query): PlacementInput => {
   const input: PlacementInput = { kind: query.kind, fileRelative: pathOf(query.file) };
   if (query.ui !== null) {
     input.uiServerPaths = query.ui;
+  }
+  if (query.parsers !== null) {
+    input.vendorParsers = query.parsers;
   }
   if (query.e2e !== null) {
     input.isE2eWorkspace = query.e2e;
@@ -485,6 +496,8 @@ const P_CONTRACT_ADAPTER = "contract-under-adapter-path-allowed";
 const P_CONTRACT_OFF_ADAPTER = "contract-outside-adapter-paths-refused";
 const P_CONTRACT_LOOKALIKE = "contract-under-lookalike-adapter-dir-refused";
 const P_CONTRACT_SHARED = "contract-in-shared-refused";
+const P_CONTRACT_PARSER = "contract-under-parsers-of-parser-vendor-allowed";
+const P_CONTRACT_NO_PARSERS = "contract-under-parsers-of-other-workspace-refused";
 const P_UI_IGNORED = "ui-server-paths-ignored-outside-ui";
 
 const grammarStates = (query: Query, grammar: Grammar): ReadonlyArray<string> => {
@@ -513,7 +526,9 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
   const expected = placementOf(query);
   const path = pathOf(query.file);
   const place = grammar.kind === null ? null : PLACEMENT_TABLE[columnOf(query)][grammar.kind];
-  const lookalike = Array.some(["src/repository", "src/httpd"], (prefix) => within(prefix, path));
+  const lookalike = Array.some(["src/repository", "src/httpd", "src/parsersx"], (prefix) =>
+    within(prefix, path),
+  );
   return [
     grammar.kind === null ? P_UNKINDED : "",
     query.e2e === true && grammar.kind === "e2e" ? P_E2E_HOME : "",
@@ -549,6 +564,11 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
           ? P_CONTRACT_LOOKALIKE
           : P_CONTRACT_OFF_ADAPTER
       : "",
+    place === "adapter-paths" && grammar.kind === "contract" && within("src/parsers", path)
+      ? expected.allowed === true
+        ? P_CONTRACT_PARSER
+        : P_CONTRACT_NO_PARSERS
+      : "",
     query.e2e !== true && query.kind === "shared" && grammar.kind === "contract"
       ? P_CONTRACT_SHARED
       : "",
@@ -573,14 +593,14 @@ const statesOf = (query: Query): ReadonlyArray<string> => {
 
 const fileArbitrary: fc.Arbitrary<FileCase> = fc.oneof(
   fc.record({
-    dir: fc.constantFrom(...DIRS),
+    dir: fc.constantFrom(...DIRS, ...PARSER_DIRS),
     stem: fc.constantFrom(...STEMS),
     suffix: fc.constantFrom(...SUFFIXES),
     extension: fc.constantFrom(...EXTENSIONS),
     casing: fc.constantFrom(...CASINGS),
   }),
   fc.record({
-    dir: fc.constantFrom(...DIRS),
+    dir: fc.constantFrom(...DIRS, ...PARSER_DIRS),
     stem: fc.constantFrom("a.oracle", "a.contract", "a.e2e"),
     suffix: fc.constant(".test"),
     extension: fc.constantFrom(...SOURCE_EXTENSIONS),
@@ -592,6 +612,7 @@ const queryArbitrary: fc.Arbitrary<Query> = fc.record({
   file: fileArbitrary,
   kind: fc.constantFrom(...WORKSPACE_KINDS),
   ui: fc.option(fc.constantFrom(...UI_PATHS), { nil: null }),
+  parsers: fc.option(fc.boolean(), { nil: null }),
   e2e: fc.oneof(
     { weight: 3, arbitrary: fc.constant(null) },
     { weight: 1, arbitrary: fc.boolean() },
@@ -610,11 +631,29 @@ const file = (dir: string, stem: string, suffix: string, extension = "ts"): File
 
 const HOOK: History = {
   queries: [
-    { file: file("src", "a.oracle-x", ".test"), kind: "domain", ui: null, e2e: null },
-    { file: file("src", "a.oracle", ".test"), kind: "domain", ui: null, e2e: null },
-    { file: file("src/repo", "a.contract", ".test"), kind: "domain", ui: null, e2e: null },
-    { file: file("src/repository", "a.contract", ".test"), kind: "domain", ui: null, e2e: null },
-    { file: file("src", "a", ".testkit"), kind: "domain", ui: null, e2e: null },
+    {
+      file: file("src", "a.oracle-x", ".test"),
+      kind: "domain",
+      ui: null,
+      parsers: null,
+      e2e: null,
+    },
+    { file: file("src", "a.oracle", ".test"), kind: "domain", ui: null, parsers: null, e2e: null },
+    {
+      file: file("src/repo", "a.contract", ".test"),
+      kind: "domain",
+      ui: null,
+      parsers: null,
+      e2e: null,
+    },
+    {
+      file: file("src/repository", "a.contract", ".test"),
+      kind: "domain",
+      ui: null,
+      parsers: null,
+      e2e: null,
+    },
+    { file: file("src", "a", ".testkit"), kind: "domain", ui: null, parsers: null, e2e: null },
   ],
 };
 
@@ -625,6 +664,7 @@ const BROWSER_ONLY: History = {
     file: file("src", "a", ".test"),
     kind: "ui",
     ui,
+    parsers: null,
     e2e: null,
   })),
 };
@@ -636,6 +676,7 @@ const EVERY_NAME: History = {
         file: { dir: "src", stem, suffix, extension, casing: CASINGS[index % 3] ?? "lower" },
         kind: "platform",
         ui: null,
+        parsers: null,
         e2e: null,
       })),
     ),
@@ -661,9 +702,28 @@ const EVERY_PLACEMENT: History = {
             file: file(dir, stem, suffix),
             kind,
             ui,
+            parsers: null,
             e2e,
           })),
         ),
+      ),
+    ),
+  ),
+};
+
+const PARSER_CHOICES: ReadonlyArray<boolean | null> = [null, false, true];
+
+const EVERY_PARSER_PLACEMENT: History = {
+  queries: Array.flatMap(WORKSPACE_KINDS, (kind) =>
+    Array.flatMap(PARSER_CHOICES, (parsers) =>
+      Array.flatMap([...PARSER_DIRS, "src/http"], (dir) =>
+        Array.map(PLACEMENT_FILES, ([stem, suffix]): Query => ({
+          file: file(dir, stem, suffix),
+          kind,
+          ui: null,
+          parsers,
+          e2e: null,
+        })),
       ),
     ),
   ),
@@ -716,6 +776,8 @@ oracleProperty({
       P_CONTRACT_OFF_ADAPTER,
       P_CONTRACT_LOOKALIKE,
       P_CONTRACT_SHARED,
+      P_CONTRACT_PARSER,
+      P_CONTRACT_NO_PARSERS,
       P_UI_IGNORED,
     ],
     constructed: [
@@ -769,6 +831,16 @@ oracleProperty({
           P_UI_IGNORED,
         ],
         build: (): History => EVERY_PLACEMENT,
+      },
+      {
+        name: "every test kind under src/parsers, with parsers on, off, and unset",
+        enters: [
+          P_CONTRACT_PARSER,
+          P_CONTRACT_NO_PARSERS,
+          P_CONTRACT_ADAPTER,
+          P_CONTRACT_LOOKALIKE,
+        ],
+        build: (): History => EVERY_PARSER_PLACEMENT,
       },
     ],
   },
@@ -863,6 +935,26 @@ oracleProperty({
     pass,
   reached: (history) => Array.flatMap(history.queries, statesOf),
   calibrations: [
+    {
+      name: "allowing contract tests under src/parsers in every domain and vendor fails",
+      law: "placement",
+      history: {
+        constructed: "every test kind under src/parsers, with parsers on, off, and unset",
+      },
+      corrupt: replaced("placements", (plan) =>
+        Array.map(plan.queries, (query) => {
+          const verdict = placementOf(query);
+          const path = pathOf(query.file);
+          return verdict.allowed === true || within("src/parsers", path)
+            ? { allowed: true, reason: null, detail: null }
+            : {
+                allowed: false,
+                reason: verdict.reason,
+                detail: Array.join(mentionsOf(query).needs, " "),
+              };
+        }),
+      ),
+    },
     {
       name: "reading an oracle-x test as an oracle file fails",
       law: "test kinds",

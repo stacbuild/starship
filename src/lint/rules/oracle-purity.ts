@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Array, Schema } from "effect";
+import { Array, Schema, String } from "effect";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
@@ -15,6 +15,7 @@ import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
+  isVendorParserPath,
   owningWorkspace,
   repoRelative,
   SCOPE_SCHEMA_PROPERTIES,
@@ -138,7 +139,7 @@ function pathTo(
   return steps;
 }
 
-function ownedAdapters(property: AstNode): ReadonlyArray<string> {
+function ownedEntries(property: AstNode): ReadonlyArray<string> {
   const { value } = property;
   const isOwns = property.computed !== true && propertyName(property.key) === "owns";
   if (!isOwns || !isAstNode(value) || value.type !== "ArrayExpression") {
@@ -146,8 +147,17 @@ function ownedAdapters(property: AstNode): ReadonlyArray<string> {
   }
   return Array.flatMap(value.elements ?? [], (element) => {
     const entry = stringLiteralValue(element);
-    return entry === undefined || adapterOf(entry) === undefined ? [] : [entry];
+    return entry === undefined ? [] : [entry];
   });
+}
+
+function ownedProblem(workspace: Workspace, entry: string): string | undefined {
+  if (adapterOf(entry) !== undefined) {
+    return `the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`;
+  }
+  return isVendorParserPath(workspace, String.replace(/^\.\//, "")(entry))
+    ? `the parser "${entry}"; ${describeWorkspace(workspace)} declares vendor: { parsers: true }, so deterministic contract tests on fixtures check src/parsers/**, not oracle laws.`
+    : undefined;
 }
 
 function oracleOf(context: RuleContext): Oracle | undefined {
@@ -169,7 +179,7 @@ export const oraclePurity: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**. allowEmbeddedSqlite lets the packages it lists use SQLite.",
+        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/parsers/** in a vendor workspace that declares vendor: { parsers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
     },
     schema: [
       {
@@ -222,11 +232,11 @@ export const oraclePurity: RuleDefinition = {
         }
       },
       Property(node) {
-        for (const entry of ADAPTER_KINDS.has(workspace.kind) ? ownedAdapters(node) : []) {
-          report(
-            node,
-            `${rel} owns the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`,
-          );
+        for (const entry of ADAPTER_KINDS.has(workspace.kind) ? ownedEntries(node) : []) {
+          const problem = ownedProblem(workspace, entry);
+          if (problem !== undefined) {
+            report(node, `${rel} owns ${problem}`);
+          }
         }
       },
     };

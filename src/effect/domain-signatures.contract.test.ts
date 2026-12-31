@@ -5,6 +5,7 @@ import {
   miscounted,
   OUTSIDE_CORE,
   PURE_CORE,
+  VENDOR_PARSERS,
 } from "./domain-core.testkit.ts";
 
 const RULE = "immutable-domain-signatures";
@@ -167,7 +168,7 @@ describe("immutable-domain-signatures", () => {
       source: "export type Client = { readonly create: (params: Foo) => Promise<Bar> };",
     });
     expect(message).toStartWith(
-      "The domain core of @example/orders (domain) exposes the raw `Promise` in an exported type; domain core and shared signatures speak Effect or synchronous values. [care] Write `Effect.Effect<A, E>`",
+      "The domain core of @example/orders (domain) exposes the raw `Promise` in an exported type; pure signatures speak Effect or synchronous values. [care] Write `Effect.Effect<A, E>`",
     );
     expect(message).toContain(
       "into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package",
@@ -223,7 +224,7 @@ describe("immutable-domain-signatures", () => {
     expect(lintSource({ rule: RULE, source })).toEqual([
       "The domain core of @example/orders (domain) exposes the mutable `Map` in a function signature; use ReadonlyMap or HashMap. [safe] Write the read-only type in the signature, and keep mutable collections local to one function body. (run `starship explain starship-effect/immutable-domain-signatures`)",
     ]);
-    for (const [file, subject] of [...PURE_CORE, DOMAIN_LIVE]) {
+    for (const [file, subject] of [...PURE_CORE, ...VENDOR_PARSERS, DOMAIN_LIVE]) {
       const messages = lintSource({
         rule: RULE,
         source:

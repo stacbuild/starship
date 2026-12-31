@@ -331,7 +331,7 @@ export const noDomainMutableState: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow state that outlives a call in the domain core (production files of a domain package outside src/repo/** and src/http/**, src/index.* and src/live.* included) and in every production file of a shared package: module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and closures or class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes and local accumulators inside one call pass.",
+        "Disallow state that outlives a call in the domain core (production files of a domain package outside src/repo/** and src/http/**, src/index.* and src/live.* included) in every production file of a shared package, and in src/parsers/** of a vendor package that declares vendor: { parsers: true }: module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and closures or class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes and local accumulators inside one call pass.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },

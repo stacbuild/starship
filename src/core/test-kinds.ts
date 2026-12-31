@@ -108,6 +108,7 @@ export type TestPlacementInput = {
   readonly kind: StarshipKind;
   readonly fileRelative: string;
   readonly uiServerPaths?: ReadonlyArray<string> | undefined;
+  readonly vendorParsers?: boolean | undefined;
   readonly isE2eWorkspace?: boolean | undefined;
 };
 
@@ -130,6 +131,8 @@ const ALLOWED: TestPlacement = { allowed: true };
 
 const ADAPTER_PATHS: ReadonlyArray<string> = ["src/repo", "src/http"];
 
+const PARSER_VENDOR_PATHS: ReadonlyArray<string> = [...ADAPTER_PATHS, "src/parsers"];
+
 function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undefined {
   switch (input.kind) {
     case "service":
@@ -139,8 +142,9 @@ function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undef
     case "ui":
       return input.uiServerPaths ?? [];
     case "domain":
-    case "vendor":
       return ADAPTER_PATHS;
+    case "vendor":
+      return input.vendorParsers === true ? PARSER_VENDOR_PATHS : ADAPTER_PATHS;
     case "shared":
       return [];
   }

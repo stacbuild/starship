@@ -42,7 +42,7 @@ const ORDER_LAW = {
     "\n",
   ),
   authority:
-    "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules; starship#48, items 3 to 5 (service and ui kinds and the thin-shell rules).",
+    "Starship M5 blueprint (#34), sections Evaluation, Cluster key, caps, ranking, and JSON schema, with the classification table extended to the M2 and M3 rules; starship#48, items 3 to 5 (service and ui kinds and the thin-shell rules); starship#225 (the parser test rule).",
   limits:
     "Findings come from a fourteen-rule pool that spans every layer and fix class, five groups, three workspaces, and eight files; classifyRule is judged on every listed id plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from small fixed shapes; a malformed output has one wrong version, config file, rung, step, or law id.",
 } satisfies OracleLaw;
@@ -153,6 +153,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/io-imports",
       "starship/adapter-io",
       "starship/no-test-imports",
+      "starship/require-parser-tests",
       "starship/e2e-no-internal-imports",
       "starship/e2e-no-playwright",
       "starship/retired-lint-rule",

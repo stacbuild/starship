@@ -25,6 +25,7 @@ import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
+  isVendorParserPath,
   owningWorkspace,
   packageRelative,
   repoRelative,
@@ -184,6 +185,9 @@ function ioImportProblem(
   if (io === "HTTP" && adapter !== "http") {
     return `${rel} reaches HTTP (${what}); in ${describeWorkspace(workspace)} only src/http/** calls it.`;
   }
+  if (io !== "browser state" && isVendorParserPath(workspace, fileRelative)) {
+    return `${rel} reaches ${io} (${what}); in ${describeWorkspace(workspace)} src/parsers/** stays free of I/O, so take the loaded text or bytes as an argument.`;
+  }
   return undefined;
 }
 
@@ -199,7 +203,7 @@ export const ioImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Type-only imports and typeof checks pass.",
+        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file system, network, process, Bun, Cloudflare, React Native, and Expo modules fail too. Type-only imports and typeof checks pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },
