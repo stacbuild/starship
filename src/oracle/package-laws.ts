@@ -15,6 +15,7 @@ export type OwnedLaw = {
   readonly path: string;
   readonly owns: ReadonlyArray<string>;
   readonly statementLength: number | undefined;
+  readonly feature: string | undefined;
 };
 
 export type LocalLaw = OwnedLaw & {
@@ -61,11 +62,12 @@ function lawsOfFile(path: string): ReadonlyArray<OwnedLaw> {
   const laws =
     program === undefined
       ? []
-      : Array.map(lawsInProgram(path, program), ({ id, owns, statementLength }) => ({
+      : Array.map(lawsInProgram(path, program), ({ id, owns, statementLength, feature }) => ({
           id,
           path,
           owns,
           statementLength,
+          feature,
         }));
   lawsCache.set(path, laws);
   return laws;

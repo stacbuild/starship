@@ -57,10 +57,12 @@ export const INIT_TEMPLATE_PLACEHOLDERS: ReadonlyArray<string> = [
   "<domain-name>",
   "<Domain Term>",
   "<What business capability this domain owns, and what it explicitly does NOT own.>",
+  "<Feature Name>",
+  "<One sentence: what this feature does for its user.>",
 ];
 
 const STRAY_MARKDOWN_FIX =
-  "Delete this file. Define its domain nouns in the root GLOSSARY.md or in the GLOSSARY.md of the domain or stateful vendor package that owns them, state its behavioral rules as laws in *.oracle.test.ts files (recorded in oracles.lock), and move its architecture to CONTEXT-MAP.md or docs/.";
+  "Delete this file. Define its domain nouns in the root GLOSSARY.md or in the GLOSSARY.md of the package that owns them, state its behavioral rules as laws in *.oracle.test.ts files (recorded in oracles.lock), and move its architecture to CONTEXT-MAP.md or docs/.";
 
 export function needsGlossaryDoc(workspace: CompiledWorkspace): boolean {
   return workspace.kind === "domain" || (workspace.kind === "vendor" && workspace.db !== undefined);
@@ -400,8 +402,16 @@ function strayMarkdownFindings(
   workspaces: ReadonlyArray<CompiledWorkspace>,
   options: CheckContextOptions,
 ): ReadonlyArray<ContextFinding> {
+  const featureOwners = new Set(Array.map(workspaces, ({ featuresFrom }) => featuresFrom));
   const stray = strayMarkdown(root, {
-    glossaries: Array.map(Array.filter(workspaces, needsGlossaryDoc), glossaryPath),
+    glossaries: Array.map(
+      Array.filter(
+        workspaces,
+        (workspace) => needsGlossaryDoc(workspace) || featureOwners.has(workspace.name),
+      ),
+      glossaryPath,
+    ),
+    workspaceDirs: Array.map(workspaces, ({ dir }) => String.replaceAll("\\", "/")(dir)),
     allow: options.allowMarkdown ?? [],
     waivers: options.markdownWaivers ?? [],
     files: options.files,

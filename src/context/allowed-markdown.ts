@@ -1,7 +1,7 @@
-import { Array, Function, Option, String } from "effect";
+import { Array, Function, Option, Order, String } from "effect";
 import { existsSync, realpathSync } from "node:fs";
-import { join, relative } from "node:path";
-import { matchGlobWithin } from "../core/index.ts";
+import { basename, join, relative } from "node:path";
+import { isOracleFile, matchGlobWithin } from "../core/index.ts";
 import { GENERATED_SEGMENTS, listFiles } from "./files.ts";
 
 export type MarkdownWaiver = {
@@ -16,6 +16,7 @@ type StrayMarkdown = {
 
 type MarkdownSurfaces = {
   readonly glossaries: ReadonlyArray<string>;
+  readonly workspaceDirs: ReadonlyArray<string>;
   readonly allow: ReadonlyArray<string>;
   readonly waivers: ReadonlyArray<MarkdownWaiver>;
   readonly files: ReadonlyArray<string> | undefined;
@@ -70,6 +71,25 @@ function linkedSkillDirs(root: string): ReadonlyArray<string> {
   });
 }
 
+const holds = (dir: string, file: string): boolean =>
+  dir === "." || String.startsWith(`${dir}/`)(file);
+
+function oracleGlossaries(
+  root: string,
+  files: ReadonlyArray<string>,
+  workspaceDirs: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const deepestFirst = Array.sort(
+    workspaceDirs,
+    Order.flip(Order.mapInput(Order.Number, (dir: string) => (dir === "." ? 0 : dir.length))),
+  );
+  const oracles = Array.filter(files, (file) => isOracleFile(basename(file)));
+  return Array.flatMap(oracles, (file) => {
+    const dir = Option.getOrUndefined(Array.findFirst(deepestFirst, (each) => holds(each, file)));
+    return dir === undefined || !existsSync(join(root, file)) ? [] : [`${dir}/GLOSSARY.md`];
+  });
+}
+
 export const strayMarkdown: {
   (surfaces: MarkdownSurfaces): (root: string) => ReadonlyArray<StrayMarkdown>;
   (root: string, surfaces: MarkdownSurfaces): ReadonlyArray<StrayMarkdown>;
@@ -77,12 +97,17 @@ export const strayMarkdown: {
   2,
   (
     root: string,
-    { glossaries, allow, waivers, files }: MarkdownSurfaces,
+    { glossaries, workspaceDirs, allow, waivers, files }: MarkdownSurfaces,
   ): ReadonlyArray<StrayMarkdown> => {
-    const allowedFiles = new Set([...ROOT_MARKDOWN, ...glossaries]);
+    const listed = listFiles(root, { files, excluded: isGenerated });
+    const allowedFiles = new Set([
+      ...ROOT_MARKDOWN,
+      ...glossaries,
+      ...oracleGlossaries(root, listed, workspaceDirs),
+    ]);
     const allowedDirs = [...MARKDOWN_DIRS, ...linkedSkillDirs(root)];
     const stray = Array.filter(
-      listFiles(root, { files, excluded: isGenerated }),
+      listed,
       (file) =>
         MARKDOWN_FILE.test(file) &&
         !allowedFiles.has(file) &&

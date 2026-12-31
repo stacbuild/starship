@@ -16,6 +16,12 @@ export type OracleWorkspaceOption = {
   readonly kind: StarshipKind;
   readonly db?: string;
   readonly uiServerPaths?: ReadonlyArray<string>;
+  readonly featuresFrom?: string;
+};
+
+export type LawFeatureOptions = {
+  readonly root?: string;
+  readonly workspaces: ReadonlyArray<OracleWorkspaceOption>;
 };
 
 export type RequireOracleTestsOptions = {
@@ -33,6 +39,7 @@ export type OracleLintOptions = {
   readonly banFakeAttribution?: boolean;
   readonly maxWords?: number;
   readonly allowTerms?: ReadonlyArray<string>;
+  readonly features?: LawFeatureOptions;
 };
 
 export type OracleRuleOption = Readonly<
@@ -65,6 +72,7 @@ export const ORACLE_RULES = {
   "oracle/no-declaration-only-law": "error",
   "oracle/no-redundant-callee-law": "error",
   "oracle/no-sibling-law-sprawl": "error",
+  "oracle/law-feature": "off",
   "no-unused-expressions": ["error", { allowShortCircuit: true }],
 } as const;
 
@@ -145,6 +153,13 @@ export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRul
     rules["oracle/no-sibling-law-sprawl"] = [
       "error",
       { maxCombinedChars: Math.max(0, options.maxStatementChars - 50) },
+    ];
+  }
+  if (options.features !== undefined) {
+    const { root, workspaces } = options.features;
+    rules["oracle/law-feature"] = [
+      "error",
+      root === undefined ? { workspaces } : { root, workspaces },
     ];
   }
   if (options.banFakeAttribution === false) {

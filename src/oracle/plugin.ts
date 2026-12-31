@@ -18,6 +18,7 @@ import {
 } from "./ast.ts";
 import { noFakeAttribution, noReadmeAuthority } from "./authority.ts";
 import { noDeclarationOnlyLaw } from "./declaration-only-laws.ts";
+import { featureFindings } from "./features.ts";
 import {
   isOracleFile,
   isSourceFile,
@@ -1393,6 +1394,45 @@ const lawConcise: RuleDefinition = {
   },
 };
 
+const LawFeatureRuleOptions = Schema.Struct({
+  root: Schema.optionalKey(Schema.String),
+  workspaces: Schema.Array(OracleWorkspace),
+});
+
+const decodeLawFeatureOptions = Schema.decodeUnknownOption(LawFeatureRuleOptions);
+
+const lawFeature: RuleDefinition = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Every law of an oracle file names one feature that the ## Features section of its GLOSSARY.md lists, has an id of the form <feature>.<slug>, and sits in <feature>.oracle.test.* or <feature>.<part>.oracle.test.*; and every listed feature has a law.",
+    },
+    schema: [
+      {
+        type: "object",
+        properties: { root: { type: "string" }, workspaces: WORKSPACES_SCHEMA },
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    const option = Option.getOrUndefined(decodeLawFeatureOptions(context.options?.[0]));
+    if (option === undefined || !inOracleFile(context)) {
+      return {};
+    }
+    const { filename } = context;
+    const { workspaces, root = findRepoRoot(filename) } = option;
+    return {
+      Program(program) {
+        for (const { node, detail } of featureFindings({ root, workspaces, filename, program })) {
+          context.report({ node, message: oracleMessage(detail, "oracle/law-feature") });
+        }
+      },
+    };
+  },
+};
+
 export const oraclePlugin: OracleLintPlugin = {
   meta: { name: "oracle" },
   rules: {
@@ -1410,6 +1450,7 @@ export const oraclePlugin: OracleLintPlugin = {
     "no-declaration-only-law": noDeclarationOnlyLaw,
     "no-redundant-callee-law": noRedundantCalleeLaw,
     "no-sibling-law-sprawl": noSiblingLawSprawl,
+    "law-feature": lawFeature,
   },
 };
 

@@ -78,6 +78,7 @@ export const OraclePack = Schema.Struct({
   banFakeAttribution: Schema.optionalKey(Schema.Boolean),
   maxWords: Schema.optionalKey(LineLimit),
   allowTerms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+  features: Schema.optionalKey(Schema.Boolean),
 });
 
 export type OraclePack = typeof OraclePack.Type;

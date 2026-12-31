@@ -2544,7 +2544,7 @@ const COVERAGE_LAW = {
   statement: Array.join(
     [
       "Each workspace takes its exact package entry, else the single glob that matches it.",
-      "- A lookup returns that declaration, with its zones and allowed paths, or nothing.",
+      "- A lookup returns that declaration, with its zones, allowed paths, and feature source, or nothing.",
       "The coverage check reports each problem with its rule metadata and subjects:",
       "- undeclared-workspace: no entry or glob covers it.",
       "- ambiguous-glob: several globs match it.",
@@ -2552,12 +2552,13 @@ const COVERAGE_LAW = {
       "- unused-glob: a glob covers no workspace.",
       "- db-unique-owner: several workspaces own one database slice.",
       "- db-missing-export: the database package does not export a slice.",
+      "- features-from: a feature source is the workspace itself, is undeclared, or has a source.",
       "A policy gives the same answers after a JSON round trip.",
     ],
     "\n",
   ),
   authority:
-    "Starship v2 blueprint, section 1.1 (packages and globs, fail-closed coverage, unique db slices verified against exports), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry).",
+    "Starship v2 blueprint, section 1.1 (packages and globs, fail-closed coverage, unique db slices verified against exports), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); starship#212 (one feature list per workspace, its own or that of the workspace featuresFrom names).",
   limits:
     "Up to six workspaces in a fixed set of directories, two stale entries, globs from a fixed pool, and one database package.",
 } satisfies OracleLaw;
@@ -2592,6 +2593,7 @@ type CoverageMember = {
   readonly kind: Kind;
   readonly db: string | null;
   readonly layout: boolean;
+  readonly source: number | null;
 };
 
 type CoverageDatabase = {
@@ -2635,7 +2637,8 @@ const coverageDecl = (history: CoverageHistory, member: CoverageMember): Workspa
     member.db !== null && history.database !== null && isolated(member.kind)
       ? { kind: member.kind, db: member.db }
       : { kind: member.kind };
-  return member.layout ? { ...decl, ...COVERAGE_LAYOUT } : decl;
+  const placed = member.layout ? { ...decl, ...COVERAGE_LAYOUT } : decl;
+  return member.source === null ? placed : { ...placed, featuresFrom: coverageName(member.source) };
 };
 
 const coverageExports = (database: CoverageDatabase): ReadonlyArray<string> | undefined => {
@@ -2748,6 +2751,30 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
       );
     }
   }
+  const sources = Array.flatMap(resolved, (workspace): ReadonlyArray<ExpectedFinding> => {
+    const source = workspace.decl?.featuresFrom;
+    const target = Option.getOrUndefined(
+      Array.findFirst(resolved, (candidate) => candidate.name === source),
+    );
+    const next = target?.decl?.featuresFrom;
+    const mentions =
+      source === undefined
+        ? undefined
+        : source === workspace.name
+          ? [`${source} names itself`]
+          : target === undefined
+            ? [workspace.name, `${source}, which is not a declared workspace`]
+            : next === undefined
+              ? undefined
+              : [workspace.name, `${source}, which has featuresFrom ${next}`];
+    return mentions === undefined
+      ? []
+      : [
+          coreFinding("starship/features-from", mentions, {
+            file: `${workspace.dir}/package.json`,
+          }),
+        ];
+  });
   const database = history.database;
   const dbWorkspace = Option.getOrUndefined(
     Array.findFirst(resolved, (workspace) => workspace.name === DB_PACKAGE),
@@ -2797,6 +2824,7 @@ const expectedCoverage = (history: CoverageHistory): ReadonlyArray<ExpectedFindi
         : [coreFinding("starship/unused-glob", [`"${glob}"`])],
     ),
     ...duplicates,
+    ...sources,
     ...databaseFindings,
   ];
 };
@@ -2852,6 +2880,30 @@ const STATE_COVER_MISSING_EXPORT = "missing-db-export";
 const STATE_COVER_WILDCARD = "wildcard-export-covers-slice";
 const STATE_COVER_DB_MISSING = "database-package-not-a-workspace";
 const STATE_COVER_LAYOUT = "packages-entry-keeps-zones-and-allowed-paths";
+const STATE_COVER_SOURCE = "feature-source-is-declared";
+const STATE_COVER_SOURCE_SELF = "feature-source-is-itself";
+const STATE_COVER_SOURCE_UNDECLARED = "feature-source-is-undeclared";
+const STATE_COVER_SOURCE_CHAIN = "feature-source-has-a-source";
+
+const sourceState = (
+  workspace: CoverageWorkspace,
+  workspaces: ReadonlyArray<CoverageWorkspace>,
+): string => {
+  const source = workspace.decl?.featuresFrom;
+  if (source === undefined) {
+    return "";
+  }
+  const target = Option.getOrUndefined(
+    Array.findFirst(workspaces, ({ name, decl }) => name === source && decl !== null),
+  );
+  return source === workspace.name
+    ? STATE_COVER_SOURCE_SELF
+    : target === undefined
+      ? STATE_COVER_SOURCE_UNDECLARED
+      : target.decl?.featuresFrom === undefined
+        ? STATE_COVER_SOURCE
+        : STATE_COVER_SOURCE_CHAIN;
+};
 
 const coverageStates = (history: CoverageHistory): ReadonlyArray<string> => {
   const workspaces = coverageWorkspaces(history);
@@ -2889,6 +2941,7 @@ const coverageStates = (history: CoverageHistory): ReadonlyArray<string> => {
     Array.some(history.members, (member) => member.explicit && member.layout)
       ? STATE_COVER_LAYOUT
       : "",
+    ...Array.map(workspaces, (workspace) => sourceState(workspace, workspaces)),
   ];
   return Array.filter(states, (state) => state !== "");
 };
@@ -2899,12 +2952,14 @@ const coverageMember = (
   kind: Kind,
   db: string | null,
   layout = false,
+  source: number | null = null,
 ): CoverageMember => ({
   dir,
   explicit,
   kind,
   db,
   layout,
+  source,
 });
 
 oracleProperty({
@@ -2924,6 +2979,7 @@ oracleProperty({
           kind: fc.constantFrom(...KINDS),
           db: fc.option(fc.constantFrom(...SLICES), { nil: null }),
           layout: fc.boolean(),
+          source: fc.option(fc.nat({ max: 6 }), { nil: null, freq: 2 }),
         }),
         { minLength: 1, maxLength: 6, selector: (member) => member.dir },
       ),
@@ -2952,6 +3008,10 @@ oracleProperty({
       STATE_COVER_WILDCARD,
       STATE_COVER_DB_MISSING,
       STATE_COVER_LAYOUT,
+      STATE_COVER_SOURCE,
+      STATE_COVER_SOURCE_SELF,
+      STATE_COVER_SOURCE_UNDECLARED,
+      STATE_COVER_SOURCE_CHAIN,
     ],
     constructed: [
       {
@@ -2992,6 +3052,29 @@ oracleProperty({
           stale: 0,
           globs: ["tools/*"],
           database: { state: "workspace", exports: "wildcard", prefix: false },
+        }),
+      },
+      {
+        name: "feature sources that are declared, circular, chained, undeclared, and uncovered",
+        enters: [
+          STATE_COVER_SOURCE,
+          STATE_COVER_SOURCE_SELF,
+          STATE_COVER_SOURCE_UNDECLARED,
+          STATE_COVER_SOURCE_CHAIN,
+          STATE_COVER_UNDECLARED,
+        ],
+        build: () => ({
+          members: [
+            coverageMember("packages/core", true, "domain", null),
+            coverageMember("packages/util", true, "shared", null, true, 0),
+            coverageMember("apps/web", true, "tooling", null, false, 1),
+            coverageMember("tools/ci", true, "tooling", null, false, 3),
+            coverageMember("misc/x", true, "vendor", null, false, 5),
+            coverageMember("apps/api", false, "shared", null),
+          ],
+          stale: 0,
+          globs: [],
+          database: null,
         }),
       },
       {

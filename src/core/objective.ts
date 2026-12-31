@@ -194,6 +194,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/stale-workspace",
       "starship/unused-glob",
       "starship/ambiguous-glob",
+      "starship/features-from",
       "starship/ui-server-paths",
       "starship/cycle",
       "starship/kind-matrix",
@@ -284,7 +285,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
   {
     layer: "specs",
     fixClass: "local",
-    rules: ["oracle/no-declaration-only-law", "oracle/no-readme-authority"],
+    rules: ["oracle/no-declaration-only-law", "oracle/no-readme-authority", "oracle/law-feature"],
   },
   { layer: "context", fixClass: "structural", rules: [NEXT_RULES.sunset] },
   {

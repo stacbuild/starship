@@ -1,3 +1,9 @@
+import { oracleProperty as tanstackOracleProperty } from "@tanstack/oracles";
+import type {
+  OracleLaw as TanStackOracleLaw,
+  OraclePropertyOptions as TanStackOraclePropertyOptions,
+} from "@tanstack/oracles";
+
 export {
   OracleCheckpointFailure,
   OracleDataError,
@@ -12,7 +18,6 @@ export {
   forwardCut,
   oracleCalibrationTest,
   oracleFixedSeed,
-  oracleProperty,
   oraclePropertyOptions,
   oracleRandomParameters,
   oracleReplayReporter,
@@ -43,8 +48,6 @@ export type {
   GeneratedHistories,
   Observation,
   OracleConfigurationOptions,
-  OracleLaw,
-  OraclePropertyOptions,
   OracleReplayConfig,
   OracleReplayWitness,
   OracleRoute,
@@ -56,6 +59,17 @@ export * as fc from "fast-check";
 import { Effect } from "effect";
 import type { Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
+
+export type OracleLaw = TanStackOracleLaw & { readonly feature?: string };
+
+export type OraclePropertyOptions<THistory, TExpected, TPlan = THistory> = Omit<
+  TanStackOraclePropertyOptions<THistory, TExpected, TPlan>,
+  "law"
+> & { readonly law: OracleLaw };
+
+export const oracleProperty: <const THistory, TExpected, TPlan = THistory>(
+  options: OraclePropertyOptions<THistory, TExpected, TPlan>,
+) => void = tanstackOracleProperty;
 
 export const runOracleEffect = <A, E>(
   effect: Effect.Effect<A, E, Scope.Scope>,

@@ -43,7 +43,10 @@ const SECTION_HEADINGS = new Set([
   "see also",
   "notes",
   "examples",
+  "features",
 ]);
+
+const FEATURES_HEADING = "features";
 
 const CALLOUTS = new Set(["note", "warning", "important", "tip", "caution", "example", "see also"]);
 
@@ -168,6 +171,16 @@ function sectionsOf(markdown: string): ReadonlyArray<Section> {
   return sections;
 }
 
+function outsideFeatures(sections: ReadonlyArray<Section>): ReadonlyArray<Section> {
+  let isFeatures = false;
+  return Array.filter(sections, ({ heading }) => {
+    if (heading !== undefined && heading.level <= 2) {
+      isFeatures = heading.level === 2 && String.toLowerCase(heading.name) === FEATURES_HEADING;
+    }
+    return !isFeatures;
+  });
+}
+
 function headingTerm(section: Section, next: Section | undefined): ReadonlyArray<GlossaryTerm> {
   const { heading, lines } = section;
   const body = String.trim(Array.join(lines, " "));
@@ -180,7 +193,7 @@ function headingTerm(section: Section, next: Section | undefined): ReadonlyArray
 }
 
 function glossaryTerms(markdown: string): ReadonlyArray<GlossaryTerm> {
-  const sections = sectionsOf(markdown);
+  const sections = outsideFeatures(sectionsOf(markdown));
   return Array.filter(
     Array.flatMap(sections, (section, index) => {
       const entries = [...boldTerms(section.lines), ...tableTerms(section.lines)];

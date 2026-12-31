@@ -58,7 +58,7 @@ const LAW = {
     "\n",
   ),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both); starship#194 and GLOSSARY.md, Service-only platform (a platform config on kind platform only); starship#192 (allowMarkdown and domainGlossaryMaxLines on Starship.context).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both); starship#194 and GLOSSARY.md, Service-only platform (a platform config on kind platform only); starship#192 (allowMarkdown and domainGlossaryMaxLines on Starship.context); starship#212 (featuresFrom on any workspace entry and features on Starship.oracle).",
   limits:
     "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
@@ -86,6 +86,7 @@ type MemberPlan = {
   readonly targets: TargetsPlan;
   readonly zones: boolean;
   readonly allowedPaths: boolean;
+  readonly featuresFrom: boolean;
 };
 
 type PackPlan = {
@@ -154,6 +155,7 @@ const CORRUPTIONS = [
   "dangling-allow-zone",
   "dangling-deny-zone",
   "empty-allowed-paths",
+  "feature-source-malformed",
   "strict-without-selector",
   "strict-selects-always-strict-kind",
   "strict-names-always-strict-package",
@@ -222,7 +224,11 @@ type Decision =
 
 const targetsArbitrary: fc.Arbitrary<TargetsPlan> = fc.constantFrom("absent", "mobile", "every");
 
-const layoutFields = { zones: fc.boolean(), allowedPaths: fc.boolean() };
+const layoutFields = {
+  zones: fc.boolean(),
+  allowedPaths: fc.boolean(),
+  featuresFrom: fc.boolean(),
+};
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
   fc.record({
@@ -403,12 +409,14 @@ const ORACLE_FULL = {
   banFakeAttribution: true,
   maxWords: 24,
   allowTerms: ["rUSD", "gRPC"],
+  features: true,
 } satisfies Omit<OraclePack, "pack">;
 
 const ORACLE_DISABLED = {
   lock: false,
   maxStatementChars: false,
   banFakeAttribution: false,
+  features: false,
 } satisfies Omit<OraclePack, "pack">;
 
 const SUNSETS_FULL = { file: "ops/sunsets.yaml" } satisfies Omit<SunsetsPack, "pack">;
@@ -575,7 +583,8 @@ const declarationOf = (member: MemberPlan, index: number): WorkspaceDecl => {
   const withTargets =
     member.targets === "absent" ? withWire : { ...withWire, targets: TARGETS[member.targets] };
   const withZones = member.zones ? { ...withTargets, zones: ZONES } : withTargets;
-  return member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
+  const withPaths = member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
+  return member.featuresFrom ? { ...withPaths, featuresFrom: VAULT } : withPaths;
 };
 
 const present = (packs: ReadonlyArray<Pack | null>): ReadonlyArray<Pack> =>
@@ -946,6 +955,8 @@ const corruptedInput = (
       return withPackage(
         withEmpty({ kind: "shared", allowedPaths: ALLOWED_PATHS }, "allowedPaths"),
       );
+    case "feature-source-malformed":
+      return withPackage({ kind: "shared", featuresFrom: "Accounts" });
     case "strict-without-selector":
       return withOracle({ strict: [{ packages: [VAULT] }, { exclude: ["src/repo"] }] });
     case "strict-selects-always-strict-kind":
@@ -1226,6 +1237,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "mobile",
     zones: true,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "ui",
@@ -1236,6 +1248,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "ui",
@@ -1246,6 +1259,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "mobile",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "service",
@@ -1256,6 +1270,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "domain",
@@ -1266,6 +1281,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: true,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "vendor",
@@ -1276,6 +1292,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "platform",
@@ -1286,6 +1303,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "platform",
@@ -1296,6 +1314,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "shared",
@@ -1306,6 +1325,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "every",
     zones: true,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "tooling",
@@ -1316,6 +1336,7 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
 ];
 
@@ -1371,6 +1392,7 @@ oracleProperty({
               targets: "absent",
               zones: false,
               allowedPaths: false,
+              featuresFrom: false,
             },
           ],
           globs: false,
@@ -1393,6 +1415,7 @@ oracleProperty({
               targets: "absent",
               zones: false,
               allowedPaths: false,
+              featuresFrom: false,
             },
           ],
           globs: false,

@@ -127,6 +127,7 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
       "starship/stale-workspace",
       "starship/unused-glob",
       "starship/ambiguous-glob",
+      "starship/features-from",
       "starship/ui-server-paths",
       "starship/cycle",
       "starship/kind-matrix",
@@ -201,7 +202,11 @@ const CLASS_TABLE: ReadonlyArray<readonly [PyramidLayer, FixClass, ReadonlyArray
     "structural",
     ["oracle/gap", "oracle/unowned", "starship/e2e-uncovered", "starship/e2e-stale-exempt"],
   ],
-  ["specs", "local", ["oracle/no-declaration-only-law", "oracle/no-readme-authority"]],
+  [
+    "specs",
+    "local",
+    ["oracle/no-declaration-only-law", "oracle/no-readme-authority", "oracle/law-feature"],
+  ],
   ["context", "structural", ["starship/sunset"]],
   [
     "context",

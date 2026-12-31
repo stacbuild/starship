@@ -21,6 +21,7 @@ export const CoreRuleId = Schema.Literals([
   "starship/stale-workspace",
   "starship/unused-glob",
   "starship/ambiguous-glob",
+  "starship/features-from",
   "starship/cycle",
   "starship/shadowed-zone",
   "starship/tsconfig-missing",
@@ -329,6 +330,25 @@ export const CORE_RULE_META = {
     example: {
       finding: 'tooling/ci matches globs "tooling/*" and "tooling/**"',
       fixed: 'only "tooling/**" remains in globs',
+    },
+  },
+  "starship/features-from": {
+    id: "starship/features-from",
+    why: "featuresFrom lets the laws of one workspace use the features of another workspace's GLOSSARY.md. It names a declared workspace that lists its own features, so every law reaches its feature list in one step.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Name the workspace whose GLOSSARY.md holds the features, and never one that has featuresFrom itself.",
+      },
+      {
+        safety: "safe",
+        text: "Remove featuresFrom when the workspace lists features in its own GLOSSARY.md.",
+      },
+    ],
+    example: {
+      finding: "@acme/ids has featuresFrom @acme/model, which has featuresFrom @acme/accounts",
+      fixed:
+        '"@acme/ids": { kind: "shared", featuresFrom: "@acme/accounts" } in starship.config.ts',
     },
   },
   "starship/cycle": {

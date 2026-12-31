@@ -12,3 +12,11 @@ definition here: use it, and never define it again.
 ## Terms
 
 - **<Domain Term>:** <One-to-two sentence exact definition matching schema and API types.>
+
+## Features
+
+<!-- Delete this section unless starship.config.ts sets Starship.oracle({ features: true }). -->
+
+### <Feature Name>
+
+<One sentence: what this feature does for its user.>
