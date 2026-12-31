@@ -275,20 +275,24 @@ strict-ownership:
 sunset-revocation:
   package: "@stacbuild/starship"
   statement: |-
-    An entry stays active exactly when no failing finding carries its id.
-    - A schema error, an orphan, or a broken command revokes every waiver of that id.
+    An entry stays active while no failure other than an orphan carries its id.
+    - A schema error or a broken command revokes every waiver of that id.
     - A due trigger or expiry revokes them too, unless due entries only warn.
+    A path or manifest is stale when it matches no tracked file.
+    - The report lists each stale path and manifest once.
+    - An active entry drops its stale paths and their waivers, and keeps the others.
+    - An entry with only stale paths waives nothing.
     Active waivers keep entry order:
     - Manifests come in normal form.
     - Each path inside the repository gets sorted lint rules, for itself and everything below it.
     - Each owned path inside the repository appears once, in normal form.
     The waiver list applies these rules across all entries.
-    It never widens a waiver beyond the clean entries.
+    It never widens a waiver beyond the active entries.
   limits: >-
     Same pools and injected facts as the verdicts law. The law covers what
     evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
     Oxlint config apply the waivers.
-  bodyHash: "v1-5c009f18d0aa3392"
+  bodyHash: "v1-6c547915d657ff6a"
 
 sunset-verdicts:
   package: "@stacbuild/starship"
@@ -311,7 +315,7 @@ sunset-verdicts:
     oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
     trailing `**`, satisfaction ignores the range, and the law does not establish how
     the Bun shell lists files, reads versions, or spawns commands.
-  bodyHash: "v1-1839f837c699b0fc"
+  bodyHash: "v1-69ed78dffaf7ca20"
 
 test-kind-placement:
   package: "@stacbuild/starship"
