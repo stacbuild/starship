@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-efc52d107083cd4c"
+  bodyHash: "v1-da0db9e3c71f0b73"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -255,7 +255,7 @@ starship-config-decode:
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-742797eca361e66b"
+  bodyHash: "v1-cc6d7720ded2915d"
 
 strict-ownership:
   package: "@stacbuild/starship"
@@ -362,7 +362,7 @@ workspace-coverage:
   package: "@stacbuild/starship"
   statement: |-
     Each workspace takes its exact package entry, else the single glob that matches it.
-    - A lookup returns that declaration, with its zones and allowed paths, or nothing.
+    - A lookup returns that declaration, with its zones, allowed paths, and feature source, or nothing.
     The coverage check reports each problem with its rule metadata and subjects:
     - undeclared-workspace: no entry or glob covers it.
     - ambiguous-glob: several globs match it.
@@ -370,11 +370,12 @@ workspace-coverage:
     - unused-glob: a glob covers no workspace.
     - db-unique-owner: several workspaces own one database slice.
     - db-missing-export: the database package does not export a slice.
+    - features-from: a feature source is the workspace itself, is undeclared, or has a source.
     A policy gives the same answers after a JSON round trip.
   limits: >-
     Up to six workspaces in a fixed set of directories, two stale entries, globs from a
     fixed pool, and one database package.
-  bodyHash: "v1-247915807dfcd077"
+  bodyHash: "v1-e545132d2cad01ff"
 
 zone-imports:
   package: "@stacbuild/starship"
