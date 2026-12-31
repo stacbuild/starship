@@ -210,6 +210,33 @@
                 "strictEffectProvide": "off"
               }
             }
+          },
+          {
+            "include": [
+              "../**/*.page-script.ts",
+              "../**/*.page-script.mts",
+              "../**/*.page-script.cts",
+              "../../../../**/*.page-script.ts",
+              "../../../../**/*.page-script.mts",
+              "../../../../**/*.page-script.cts",
+              "../../../../../../../**/*.page-script.ts",
+              "../../../../../../../**/*.page-script.mts",
+              "../../../../../../../**/*.page-script.cts",
+              "/**/*.page-script.ts",
+              "/**/*.page-script.mts",
+              "/**/*.page-script.cts"
+            ],
+            "options": {
+              "diagnosticSeverity": {
+                "preferEffectString": "off",
+                "preferEffectArray": "off",
+                "preferEffectRecord": "off",
+                "forLoopPushToForEach": "off",
+                "globalJson": "off",
+                "abortControllerInEffect": "off",
+                "strictEffectProvide": "off"
+              }
+            }
           }
         ]
       }

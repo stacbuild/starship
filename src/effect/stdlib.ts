@@ -4,6 +4,7 @@ import { effectMessage } from "./meta.ts";
 import type { RuleDefinition } from "./rule.ts";
 import {
   describeWorkspace,
+  isPageScriptFile,
   isUiServerFile,
   moduleLoadListeners,
   SCOPE_OPTION_SCHEMA,
@@ -70,13 +71,13 @@ export const preferEffectStdlib: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow third-party packages that Effect 4 replaces (schemas, HTTP clients, loggers, dates, ids, retries, concurrency, caches, password hashing, CLI parsers) in production files outside tooling and the effect pack's hosts. Type-only imports pass.",
+        "Disallow third-party packages that Effect 4 replaces (schemas, HTTP clients, loggers, dates, ids, retries, concurrency, caches, password hashing, CLI parsers) in production files outside tooling and the effect pack's hosts. Type-only imports pass, and so do *.page-script.{ts,mts,cts} files.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const file = scopedProductionFile(context.options, context.filename);
-    if (file === undefined) {
+    if (file === undefined || isPageScriptFile(context.filename)) {
       return {};
     }
     return moduleLoadListeners(({ node, source }) => {
@@ -99,7 +100,7 @@ export const noRawFetch: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call fetch; its server files (ui.serverPaths) may not.",
+        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call fetch; its server files (ui.serverPaths) may not. A *.page-script.{ts,mts,cts} file may, since it runs in a remote browser page.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -107,6 +108,7 @@ export const noRawFetch: RuleDefinition = {
     const file = scopedProductionFile(context.options, context.filename);
     if (
       file === undefined ||
+      isPageScriptFile(context.filename) ||
       (file.workspace.kind === "ui" && !isUiServerFile(file, context.filename))
     ) {
       return {};

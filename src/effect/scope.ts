@@ -42,6 +42,12 @@ export function isTestOrTestkit(filename: string): boolean {
   return TEST_FILE_PATTERN.test(filename) || TESTKIT_FILE_PATTERN.test(filename);
 }
 
+const PAGE_SCRIPT_FILE_PATTERN = /\.page-script\.(?:ts|mts|cts)$/i;
+
+export function isPageScriptFile(filename: string): boolean {
+  return PAGE_SCRIPT_FILE_PATTERN.test(filename);
+}
+
 export const DEFAULT_DETERMINISTIC_KINDS: ReadonlyArray<string> = ["domain", "shared"];
 
 const decodeScope = Schema.decodeUnknownOption(ScopeOptions);
