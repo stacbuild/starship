@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { RuleMeta, StarshipKind } from "../../core/index.ts";
-import { formatOxlintMessage } from "../../core/index.ts";
+import { formatOxlintMessage, packageNameOf } from "../../core/index.ts";
 import { Array, Function, Option, Schema } from "effect";
 import { parseSync } from "oxc-parser";
 import { GUARDS_SCHEMA_PROPERTY, GuardsField, withGuardNote } from "../guards.ts";
@@ -9,15 +9,8 @@ import { isOracleFile, isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleContext, RuleDefinition, RuleListener } from "./ast.ts";
 import { fileBranchCounts, formatBranchSites, isAstNode } from "./branches.ts";
 import { globalReferences } from "./global-references.ts";
-import type { IoClass, IoScan, IoSets, KindedWorkspace } from "./io-modules.ts";
-import {
-  adapterOf,
-  globalIoOf,
-  isVendorUse,
-  isWiringFile,
-  moduleIoOf,
-  scanIo,
-} from "./io-modules.ts";
+import type { IoClass, IoScan, IoSets, ModuleUse } from "./io-modules.ts";
+import { adapterOf, globalIoOf, isWiringFile, moduleIoOf, scanIo } from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import { BROWSER_STATE } from "./runtime-apis.ts";
@@ -25,6 +18,7 @@ import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
+  isVendorDriverPath,
   isVendorParserPath,
   owningWorkspace,
   packageRelative,
@@ -36,6 +30,12 @@ import {
 export const DEFAULT_ADAPTER_MAX_BRANCHES = 6;
 
 export const DEFAULT_ADAPTER_MAX_FILE_BRANCHES = 12;
+
+type KindedWorkspace = {
+  readonly name: string;
+  readonly dir: string;
+  readonly kind: StarshipKind;
+};
 
 type AdapterSets = IoSets & {
   readonly workspaces?: ReadonlyArray<KindedWorkspace> | undefined;
@@ -131,13 +131,23 @@ function scanIoClasses(scan: IoScan, sets: IoSets): ReadonlySet<IoClass> {
   ]);
 }
 
-function hasAdapterIo(scan: IoScan, sets: AdapterSets, adapter: "repo" | "http"): boolean {
+const isVendorUse = (workspaces: ReadonlyArray<KindedWorkspace>, use: ModuleUse): boolean =>
+  !use.typeOnly &&
+  Array.some(
+    workspaces,
+    ({ name, kind }) => kind === "vendor" && name === packageNameOf(use.specifier),
+  );
+
+export const hasAdapterIo: {
+  (sets: AdapterSets, adapter: "repo" | "http"): (scan: IoScan) => boolean;
+  (scan: IoScan, sets: AdapterSets, adapter: "repo" | "http"): boolean;
+} = Function.dual(3, (scan: IoScan, sets: AdapterSets, adapter: "repo" | "http"): boolean => {
   if (scanIoClasses(scan, sets).has(ADAPTER_IO[adapter])) {
     return true;
   }
   const vendors = Array.filter(sets.workspaces ?? [], ({ dir }) => dir !== sets.dir);
   return adapter === "http" && Array.some(scan.modules, (use) => isVendorUse(vendors, use));
-}
+});
 
 function withinCaps(program: AstNode, options: AdapterLockOptions): boolean {
   const counts = fileBranchCounts(program);
@@ -182,8 +192,12 @@ function ioImportProblem(
   if (io === "database" && adapter !== "repo") {
     return `${rel} reaches the database (${what}); in ${describeWorkspace(workspace)} only src/repo/** opens it.`;
   }
-  if (io === "HTTP" && adapter !== "http") {
-    return `${rel} reaches HTTP (${what}); in ${describeWorkspace(workspace)} only src/http/** calls it.`;
+  if (io === "HTTP" && adapter !== "http" && !isVendorDriverPath(workspace, fileRelative)) {
+    const callers =
+      workspace.vendorDrivers === true
+        ? "src/http/** and src/drivers/** call"
+        : "src/http/** calls";
+    return `${rel} reaches HTTP (${what}); in ${describeWorkspace(workspace)} only ${callers} it.`;
   }
   if (io !== "browser state" && isVendorParserPath(workspace, fileRelative)) {
     return `${rel} reaches ${io} (${what}); in ${describeWorkspace(workspace)} src/parsers/** stays free of I/O, so take the loaded text or bytes as an argument.`;
@@ -203,7 +217,7 @@ export const ioImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file system, network, process, Bun, Cloudflare, React Native, and Expo modules fail too. Type-only imports and typeof checks pass.",
+        "Keep I/O inside adapters: in domain and vendor workspaces only src/repo/** may value-import the database set and only src/http/** may value-import the HTTP set or use fetch, XMLHttpRequest, or WebSocket; shared workspaces reach no database, HTTP, file system, network, process, Bun, Cloudflare, React Native, or Expo module at all, and no browser state such as document, window, navigator, or localStorage. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, HTTP passes and the database still fails. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file system, network, process, Bun, Cloudflare, React Native, and Expo modules fail too. Type-only imports and typeof checks pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -244,6 +258,24 @@ export const ioImports: RuleDefinition = {
 
 const isCoreOrOracle = (file: string): boolean => isProductionFile(file) || isOracleFile(file);
 
+type AdapterLayer = "repo" | "http" | "drivers";
+
+const ADAPTER_LAYERS: ReadonlySet<AdapterLayer> = new Set(["repo", "http", "drivers"]);
+
+const BANNED_LAYERS: Readonly<Record<AdapterLayer, ReadonlySet<AdapterLayer>>> = {
+  repo: new Set(["drivers"]),
+  http: new Set(),
+  drivers: new Set(["repo"]),
+};
+
+const layerOf = (workspace: Walled["workspace"], path: string): AdapterLayer | undefined =>
+  adapterOf(path) ?? (isVendorDriverPath(workspace, path) ? "drivers" : undefined);
+
+type Layered = Walled & {
+  readonly layer: AdapterLayer | undefined;
+  readonly banned: ReadonlySet<AdapterLayer>;
+};
+
 type ReachedAdapter = { readonly adapter: string; readonly barrel?: string };
 
 function ownTargets(
@@ -260,19 +292,22 @@ function ownTargets(
   );
 }
 
-const adapterIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): string | undefined =>
+const adapterIn = (
+  { workspace, banned }: Layered,
+  targets: ReadonlyArray<string>,
+): string | undefined =>
   Option.getOrUndefined(
-    Array.findFirst(
-      targets,
-      (target) => adapterOf(packageRelative(workspace, target)) !== undefined,
-    ),
+    Array.findFirst(targets, (target) => {
+      const layer = layerOf(workspace, packageRelative(workspace, target));
+      return layer !== undefined && banned.has(layer);
+    }),
   );
 
 const wiringIn = ({ workspace }: Walled, targets: ReadonlyArray<string>): ReadonlyArray<string> =>
   Array.filter(targets, (target) => isWiringFile(packageRelative(workspace, target)));
 
 function adapterBehind(
-  walled: Walled,
+  walled: Layered,
   barrel: string,
   seen: ReadonlyArray<string> = [],
 ): string | undefined {
@@ -293,7 +328,7 @@ function adapterBehind(
 }
 
 function adapterReached(
-  walled: Walled,
+  walled: Layered,
   file: string,
   specifier: string,
 ): ReachedAdapter | undefined {
@@ -307,7 +342,14 @@ function adapterReached(
   return barrel === undefined || behind === undefined ? undefined : { adapter: behind, barrel };
 }
 
-function reachedDetail({ rel, workspace }: Walled, { adapter, barrel }: ReachedAdapter): string {
+function reachedDetail(
+  { rel, workspace, layer }: Layered,
+  { adapter, barrel }: ReachedAdapter,
+): string {
+  if (layer !== undefined) {
+    const through = barrel === undefined ? "" : ` through ${barrel}`;
+    return `${rel} imports the adapter ${adapter}${through}; in ${describeWorkspace(workspace)} src/repo/** and src/drivers/** never import each other.`;
+  }
   return barrel === undefined
     ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts, src/live.ts, and the adapters do.`
     : `${rel} imports its own package's entry ${barrel}, which loads the adapter ${adapter}; in ${describeWorkspace(workspace)} core and oracle files import the module that declares the value instead.`;
@@ -318,7 +360,7 @@ export const adapterImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
+        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. src/drivers/** of a vendor workspace that declares vendor: { drivers: true } is an adapter directory too: it may import src/http/** and be imported by it, but src/repo/** and src/drivers/** never import each other. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -327,21 +369,24 @@ export const adapterImports: RuleDefinition = {
     if (walled === undefined) {
       return {};
     }
-    const { fileRelative } = walled;
-    const isAdapter = isProductionFile(fileRelative) && adapterOf(fileRelative) !== undefined;
-    if (isAdapter || isWiringFile(fileRelative)) {
+    const { fileRelative, workspace } = walled;
+    const layer = isProductionFile(fileRelative) ? layerOf(workspace, fileRelative) : undefined;
+    const banned = layer === undefined ? ADAPTER_LAYERS : BANNED_LAYERS[layer];
+    const isAdapterOnly = layer !== undefined && workspace.vendorDrivers !== true;
+    if (isAdapterOnly || banned.size === 0 || isWiringFile(fileRelative)) {
       return {};
     }
+    const layered: Layered = { ...walled, layer, banned };
     const file = resolve(context.filename);
     return {
       Program(node) {
         for (const use of Array.filter(scanIo(node).modules, ({ typeOnly }) => !typeOnly)) {
-          const reached = adapterReached(walled, file, use.specifier);
+          const reached = adapterReached(layered, file, use.specifier);
           if (reached !== undefined) {
             context.report({
               node: use.node,
               message: formatOxlintMessage(
-                reachedDetail(walled, reached),
+                reachedDetail(layered, reached),
                 LINT_RULE_META["starship/adapter-imports"],
               ),
             });

@@ -236,7 +236,7 @@ export const LINT_RULE_META = {
   ...SHELL_LINT_RULE_META,
   "starship/io-imports": {
     id: "starship/io-imports",
-    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
+    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and so does src/drivers/ of a vendor package that declares vendor: { drivers: true }, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
     ways: [
       {
         safety: "safe",
@@ -343,6 +343,29 @@ export const LINT_RULE_META = {
       fixed: "packages/tickets/src/parse.ts holds the parser, and an oracle owns it",
     },
   },
+  "starship/driver-io": {
+    id: "starship/driver-io",
+    why: "A vendor package that declares vendor: { drivers: true } takes src/drivers/** out of strict oracle ownership because a driver steers a browser or a web protocol; a file there that reaches neither, itself or through src/drivers/** and src/http/**, is a parser or a rule hiding from its checks.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move a pure parser to src/parsers/** under vendor: { parsers: true }, where contract tests run it on saved fixtures, and other pure logic into the package's core, where an oracle owns it.",
+      },
+      {
+        safety: "care",
+        text: "Merge the file into the driver that does the I/O it supports.",
+      },
+      {
+        safety: "person",
+        text: "When the file calls a third-party SDK over HTTP, ask the owner to list it in Starship.ioWalls httpPackages.",
+      },
+    ],
+    example: {
+      finding: "packages/sellers/src/drivers/price.ts only formats a price",
+      fixed:
+        "packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page",
+    },
+  },
   "starship/adapter-branches": {
     id: "starship/adapter-branches",
     why: "An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.",
@@ -441,7 +464,7 @@ export const LINT_RULE_META = {
   },
   "starship/oracle-purity": {
     id: "starship/oracle-purity",
-    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/** and src/http/**, and src/parsers/** of a vendor package that declares vendor: { parsers: true }, are checked by contract tests, so no oracle owns them.",
+    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/** and src/http/**, and src/parsers/** or src/drivers/** of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.",
     ways: [
       {
         safety: "care",
@@ -449,7 +472,7 @@ export const LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.",
+        text: "Move the decision out of src/repo/, src/http/, or src/drivers/ into a pure function, and let the oracle own that.",
       },
       {
         safety: "care",

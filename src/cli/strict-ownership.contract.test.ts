@@ -242,6 +242,68 @@ describe("strict ownership of src/parsers/**", () => {
   });
 });
 
+const stripeWith = (vendor: { readonly parsers?: boolean; readonly drivers?: boolean }) =>
+  `export default ${json({
+    ...CONFIG,
+    workspaces: {
+      packages: { ...CONFIG.workspaces.packages, "@example/stripe": { kind: "vendor", vendor } },
+    },
+  })};\n`;
+
+const DRIVER_FILES = {
+  "packages/stripe/src/drivers/shopify/checkout.ts": PURE,
+  "packages/stripe/src/drivers/catalog.ts": PURE,
+};
+
+describe("strict ownership of src/drivers/**", () => {
+  const ADAPTERS = ["src/http/client.ts", "src/legacy.ts"];
+
+  test("a vendor with drivers turned on leaves them out, beside parsers or alone", async () => {
+    for (const [vendor, exclude] of [
+      [{ drivers: true }, ["src/drivers/**", ...ADAPTERS]],
+      [{ parsers: true, drivers: true }, ["src/parsers/**", "src/drivers/**", ...ADAPTERS]],
+    ] as const) {
+      const root = repo({ ...DRIVER_FILES, "starship.config.ts": stripeWith(vendor) });
+      expect(strictEntriesOf(root, new Set(["@example/stripe"]))).toEqual({
+        "@example/stripe": { exclude, isStrictKind: true },
+      });
+      expect(await oracle(root, "@example/stripe")).toMatchObject({
+        exitCode: 0,
+        packages: [{ strictOwnership: true, problems: [] }],
+      });
+    }
+  });
+
+  test("drivers off, unset, or with only parsers on leaves src/drivers/** to an oracle", async () => {
+    for (const [vendor, exclude] of [
+      [{ drivers: false }, ADAPTERS],
+      [{}, ADAPTERS],
+      [{ parsers: true }, ["src/parsers/**", ...ADAPTERS]],
+    ] as const) {
+      const root = repo({ ...DRIVER_FILES, "starship.config.ts": stripeWith(vendor) });
+      const run = await oracle(root, "@example/stripe");
+      expect(run.exitCode).not.toBe(0);
+      expect(run.packages[0]?.strictExclude).toEqual(exclude);
+      const problems = Array.join(run.packages[0]?.problems ?? [], "\n");
+      expect(problems).toContain("src/drivers/shopify/checkout.ts");
+      expect(problems).toContain("src/drivers/catalog.ts");
+    }
+  });
+
+  test("the rest of a vendor with drivers turned on still needs an oracle", async () => {
+    for (const file of ["src/price.ts", "src/parsers/cart.ts", "src/driversx/price.ts"]) {
+      const root = repo({
+        ...DRIVER_FILES,
+        "starship.config.ts": stripeWith({ drivers: true }),
+        [`packages/stripe/${file}`]: PURE,
+      });
+      const run = await oracle(root, "@example/stripe");
+      expect(run.exitCode, file).not.toBe(0);
+      expect(run.packages[0]?.problems[0], file).toContain(`no oracle owns ${file}`);
+    }
+  });
+});
+
 describe("strictPackagesOf for named packages", () => {
   test("gives each package the exclusions of a repository-wide run, with and without git", () => {
     const root = repo();

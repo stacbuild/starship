@@ -15,6 +15,7 @@ import {
   cachedOptions,
   describeWorkspace,
   isLintedFile,
+  isVendorDriverPath,
   isVendorParserPath,
   owningWorkspace,
   repoRelative,
@@ -155,7 +156,11 @@ function ownedProblem(workspace: Workspace, entry: string): string | undefined {
   if (adapterOf(entry) !== undefined) {
     return `the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`;
   }
-  return isVendorParserPath(workspace, String.replace(/^\.\//, "")(entry))
+  const path = String.replace(/^\.\//, "")(entry);
+  if (isVendorDriverPath(workspace, path)) {
+    return `the driver "${entry}"; ${describeWorkspace(workspace)} declares vendor: { drivers: true }, so src/drivers/** is imperative I/O, which a contract test checks.`;
+  }
+  return isVendorParserPath(workspace, path)
     ? `the parser "${entry}"; ${describeWorkspace(workspace)} declares vendor: { parsers: true }, so deterministic contract tests on fixtures check src/parsers/**, not oracle laws.`
     : undefined;
 }
@@ -179,7 +184,7 @@ export const oraclePurity: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/parsers/** in a vendor workspace that declares vendor: { parsers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
+        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/parsers/** or src/drivers/** in a vendor workspace that declares vendor: { parsers: true } or vendor: { drivers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
     },
     schema: [
       {

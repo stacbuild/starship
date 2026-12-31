@@ -10,6 +10,7 @@ export const OracleWorkspace = Schema.Struct({
   db: Schema.optionalKey(Schema.String),
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   vendorParsers: Schema.optionalKey(Schema.Boolean),
+  vendorDrivers: Schema.optionalKey(Schema.Boolean),
   featuresFrom: Schema.optionalKey(Schema.String),
 });
 
@@ -26,6 +27,7 @@ export const WORKSPACES_SCHEMA = {
       db: { type: "string" },
       uiServerPaths: { type: "array", items: { type: "string" } },
       vendorParsers: { type: "boolean" },
+      vendorDrivers: { type: "boolean" },
       featuresFrom: { type: "string" },
     },
     required: ["name", "dir", "kind"],

@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 132 rules, grouped below by the export that reports them.
+Starship ships 133 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -12,7 +12,7 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 | `@stacbuild/starship/dag` | 5 |
 | `@stacbuild/starship/context` | 11 |
 | `@stacbuild/starship/deadcode` | 4 |
-| `@stacbuild/starship/lint` | 34 |
+| `@stacbuild/starship/lint` | 35 |
 | `@stacbuild/starship/effect` | 21 |
 | `@stacbuild/starship/oracle` | 15 |
 | `@stacbuild/starship/cli` | 16 |
@@ -1037,7 +1037,7 @@ fixed:   packages/observability/src/scrub-event.ts exports scrubEvent from @acme
 
 ### `starship/io-imports`
 
-I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
+I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and so does src/drivers/ of a vendor package that declares vendor: { drivers: true }, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
 
 Fixes:
 
@@ -1123,6 +1123,23 @@ Example:
 ```text
 finding: packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module
 fixed:   packages/tickets/src/parse.ts holds the parser, and an oracle owns it
+```
+
+### `starship/driver-io`
+
+A vendor package that declares vendor: { drivers: true } takes src/drivers/\*\* out of strict oracle ownership because a driver steers a browser or a web protocol; a file there that reaches neither, itself or through src/drivers/\*\* and src/http/\*\*, is a parser or a rule hiding from its checks.
+
+Fixes:
+
+- `[care]` Move a pure parser to src/parsers/\*\* under vendor: { parsers: true }, where contract tests run it on saved fixtures, and other pure logic into the package's core, where an oracle owns it.
+- `[care]` Merge the file into the driver that does the I/O it supports.
+- `[person]` When the file calls a third-party SDK over HTTP, ask the owner to list it in Starship.ioWalls httpPackages.
+
+Example:
+
+```text
+finding: packages/sellers/src/drivers/price.ts only formats a price
+fixed:   packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page
 ```
 
 ### `starship/adapter-branches`
@@ -1243,12 +1260,12 @@ fixed:   src/orders.testkit.ts imports src/orders.ts, never the reverse
 
 ### `starship/oracle-purity`
 
-An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, and src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, are checked by contract tests, so no oracle owns them.
+An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, and src/parsers/\*\* or src/drivers/\*\* of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.
 
 Fixes:
 
 - `[care]` Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.
-- `[care]` Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.
+- `[care]` Move the decision out of src/repo/, src/http/, or src/drivers/ into a pure function, and let the oracle own that.
 - `[care]` Remove the src/parsers/\*\* entry from `owns`, and check that parser on saved fixtures in a \*.contract.test.\* file under src/parsers/\*\*. A rule that every seller has to keep belongs in a module outside src/parsers/\*\*, such as src/\_shared/\*\*, and an oracle owns it there.
 - `[care]` Check SQL, triggers, and row security in a \*.contract.test.\* file against a real database.
 - `[person]` Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.

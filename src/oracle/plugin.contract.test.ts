@@ -849,6 +849,7 @@ describe("oracle Oxlint plugin", () => {
       { name: "@example/orders", dir: "packages/orders", kind: "domain", db: "orders" },
       { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
       { name: "@example/sellers", dir: "packages/sellers", kind: "vendor", vendorParsers: true },
+      { name: "@example/browser", dir: "packages/browser", kind: "vendor", vendorDrivers: true },
       { name: "@example/db", dir: "packages/db", kind: "platform" },
       { name: "@example/model", dir: "packages/model", kind: "shared" },
       { name: "@example/ci", dir: "tooling/ci", kind: "tooling" },
@@ -954,7 +955,7 @@ describe("oracle Oxlint plugin", () => {
       );
     });
 
-    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, under src/parsers too in a vendor with parsers, never in shared", () => {
+    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, under src/parsers or src/drivers too in a vendor with parsers or drivers, never in shared", () => {
       const check = repo();
       const allowed = [
         "apps/api/src/a.contract.test.ts",
@@ -972,6 +973,9 @@ describe("oracle Oxlint plugin", () => {
         "packages/sellers/src/http/a.contract.test.ts",
         "packages/sellers/src/parsers/a.contract.test.ts",
         "packages/sellers/src/parsers/shopify/a.contract.test.ts",
+        "packages/browser/src/http/a.contract.test.ts",
+        "packages/browser/src/drivers/a.contract.test.ts",
+        "packages/browser/src/drivers/shopify/a.contract.test.ts",
       ];
       const refused = [
         "apps/spa/src/server/a.contract.test.ts",
@@ -988,6 +992,11 @@ describe("oracle Oxlint plugin", () => {
         "packages/sellers/src/a.contract.test.ts",
         "packages/sellers/src/_shared/a.contract.test.ts",
         "packages/sellers/src/parsersx/a.contract.test.ts",
+        "packages/sellers/src/drivers/a.contract.test.ts",
+        "packages/rain/src/drivers/a.contract.test.ts",
+        "packages/browser/src/a.contract.test.ts",
+        "packages/browser/src/parsers/a.contract.test.ts",
+        "packages/browser/src/driversx/a.contract.test.ts",
         "packages/model/src/a.contract.test.ts",
         "packages/model/src/repo/a.contract.test.ts",
         "packages/model/src/http/a.contract.test.ts",
@@ -1002,6 +1011,8 @@ describe("oracle Oxlint plugin", () => {
         expect(messages[0], file).toContain(EXPLAIN);
       }
       expect(check("packages/orders/src/a.contract.test.ts")[0]).toContain("src/repo");
+      expect(check("packages/browser/src/a.contract.test.ts")[0]).toContain("src/drivers");
+      expect(check("packages/sellers/src/a.contract.test.ts")[0]).not.toContain("src/drivers");
       expect(check("apps/web/src/a.contract.test.ts")[0]).toContain("src/server");
     });
 
@@ -1101,6 +1112,7 @@ describe("oracle Oxlint plugin", () => {
         "ui",
         "service",
         "domain",
+        "vendor",
         "vendor",
         "vendor",
         "platform",
