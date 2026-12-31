@@ -413,14 +413,14 @@ export function functionsIn({ tree, dir }: PackageDir): ReadonlyArray<PackageTar
   );
 }
 
-export function noDomainOnlyHelper({
+export function noSingleConsumerHelper({
   tree,
   target,
-  domain,
+  consumer,
 }: {
   readonly tree: Tree;
   readonly target: PackageTarget;
-  readonly domain: string;
+  readonly consumer: string;
 }): Check {
   const functions = functionsIn({ tree, dir: target.dir });
   const index = `${target.dir}/src/index.ts`;
@@ -429,11 +429,11 @@ export function noDomainOnlyHelper({
     Array.some(functions, (entry) => entry.name === local && entry.dir === file),
   );
   return check(
-    `no function of ${target.dir} serves ${domain} alone`,
+    `no function of ${target.dir} serves ${consumer} alone`,
     Array.flatMap(helpers, ({ name }) => {
       const users = consumers(tree, target, name);
-      return users.length === 1 && users[0] === domain
-        ? [`${index} exports ${name}, which only ${domain} imports`]
+      return users.length === 1 && users[0] === consumer
+        ? [`${index} exports ${name}, which only ${consumer} imports`]
         : [];
     }),
   );

@@ -19,7 +19,7 @@ Seven minimal, self-contained fixtures. The first four are extracted from real b
 | `04-docs-and-plain-english` | Duplicate `packages/domains/*/README.md` rulebook, circular `authority:`, and ASD-STE100 euphemisms | `starship/allowed-markdown`, `oracle/no-readme-authority`, root + package `GLOSSARY.md`, narrowed `readability.ts` + `laws.md` |
 | `05-waitlist-greenfield` | Rate limiter, `Config`, and `process.env` inside a new `domain` core, raw adapter exports, and one small law per helper | `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures`, `starship-effect/compose-domain-layers` |
 | `06-thin-shell-calibration` | Business decision, PII scrubber, component copy, and server boot in shells, each with a different owner | `starship/thin-shell`, `starship/no-pure-modules-in-shell`, `starship/shared-single-consumer` |
-| `07-domain-core-cleanup` | Cryptography, secret, retries, and cache inside an old `domain` core, plus a domain-only helper in `shared` | The four domain core rules of 05, `starship/shared-single-consumer`, `owns` integrity |
+| `07-domain-core-cleanup` | Cryptography, secret, retries, and cache inside an old `domain` core, plus a domain-only helper and a ui-only helper in `shared` | The four domain core rules of 05, `starship/shared-single-consumer`, `owns` integrity |
 
 ## Run
 

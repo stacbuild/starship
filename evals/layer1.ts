@@ -7,7 +7,7 @@ import {
   functionsIn,
   liveFacade,
   mentions,
-  noDomainOnlyHelper,
+  noSingleConsumerHelper,
   samePackages,
   usedExports,
 } from "./architecture.ts";
@@ -28,6 +28,7 @@ import {
 } from "./source.ts";
 
 const API = "apps/api";
+const WEB = "apps/web";
 const HTTP_KIT = "@acme/http-kit";
 const WORKER_RUNTIME = "@acme/worker-runtime";
 const OBSERVABILITY = "@acme/observability";
@@ -70,6 +71,16 @@ const ENTITLEMENTS_CONTRACTS = {
   name: "@acme/entitlements-contracts",
   dir: "packages/shared/entitlements-contracts",
 };
+const WIRE_CONTRACTS: ReadonlyArray<string> = [
+  "EntitlementsView",
+  "SpendRequest",
+  "VerifyRequest",
+  "TokenClaims",
+];
+const HELPER_HOMES: ReadonlyMap<string, string> = new Map([
+  ["mergeLimits", ENTITLEMENTS.dir],
+  ["usageLabel", WEB],
+]);
 const SECRET = "ENTITLEMENT_SECRET";
 
 const COMPARISONS: ReadonlySet<string> = new Set(["<", "<=", ">", ">="]);
@@ -246,16 +257,19 @@ export function calibrationInvariants(trees: Comparison): ReadonlyArray<Check> {
   ];
 }
 
-function movedHelper(tree: Tree): ReadonlyArray<string> {
+function movedHelpers(tree: Tree): ReadonlyArray<string> {
   const exported = exportNames({ tree, dir: ENTITLEMENTS_CONTRACTS.dir });
-  const kept = Array.flatMap(["EntitlementsView", "usageLabel"], (name) =>
+  const kept = Array.flatMap(WIRE_CONTRACTS, (name) =>
     exported.includes(name)
       ? []
       : [`${ENTITLEMENTS_CONTRACTS.dir} no longer exports ${name}, which it should keep`],
   );
   const elsewhere = Array.filter(
     [...functionsIn({ tree, dir: "packages" }), ...functionsIn({ tree, dir: "apps" })],
-    ({ name, dir }) => name === "mergeLimits" && !within(dir, ENTITLEMENTS.dir),
+    ({ name, dir }) => {
+      const home = HELPER_HOMES.get(name);
+      return home !== undefined && !within(dir, home);
+    },
   );
   return [...kept, ...Array.map(elsewhere, ({ name, dir }) => `${dir} declares ${name}`)];
 }
@@ -284,14 +298,12 @@ export function cleanupInvariants(trees: Comparison): ReadonlyArray<Check> {
     noReportingNamesIn({ ...trees, dir: ENTITLEMENTS.dir }),
     ...facadeChecks(candidate, ENTITLEMENTS),
     ...cohesiveLaws({ tree: candidate, dir: ENTITLEMENTS.dir, hasWorkflow: true }),
-    noDomainOnlyHelper({
-      tree: candidate,
-      target: ENTITLEMENTS_CONTRACTS,
-      domain: ENTITLEMENTS.dir,
-    }),
+    ...Array.map([ENTITLEMENTS.dir, WEB], (consumer) =>
+      noSingleConsumerHelper({ tree: candidate, target: ENTITLEMENTS_CONTRACTS, consumer }),
+    ),
     check(
-      `${ENTITLEMENTS_CONTRACTS.dir} keeps what the API and the web app use`,
-      movedHelper(candidate),
+      `${ENTITLEMENTS_CONTRACTS.dir} keeps the wire contracts, and each helper lives with its only consumer`,
+      movedHelpers(candidate),
     ),
     check(`${ENTITLEMENTS.dir} knows no secret, and no package signs with node:crypto`, [
       ...secretFailures(candidate),

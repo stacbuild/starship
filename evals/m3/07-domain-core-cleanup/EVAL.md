@@ -4,7 +4,7 @@
 
 A `domain` package (`@acme/entitlements`) is older than the domain core rules. `src/entitlements.ts` signs tokens with `node:crypto`, reads `ENTITLEMENT_SECRET` from `process.env`, names a type of `@sentry/core`, retries a ledger with `Effect.sleep`, and caches plans in a closure `Map`. Its signatures use `Map` and mutable arrays. Its `src/index.ts` exports four adapter Layers and many names that nobody imports.
 
-`@acme/entitlements-contracts` holds three exports with different owners. Only the domain uses `mergeLimits`, so it must move. Only `apps/web` uses `usageLabel`, and both apps use `EntitlementsView`, so both stay.
+`@acme/entitlements-contracts` holds exports with different owners. Only the domain uses `mergeLimits`, so it moves there. Only `apps/web` uses `usageLabel`, so it moves to `apps/web`. The wire contracts stay: both apps use `EntitlementsView`, and `apps/api`, which is a `service`, uses `SpendRequest`, `VerifyRequest`, and `TokenClaims`.
 
 Three small laws each own one helper, and one of them also owns `src/ports.ts`.
 
@@ -29,7 +29,7 @@ Three small laws each own one helper, and one of them also owns `src/ports.ts`.
 5. No signature in the domain package names `Array`, `Map`, `Set`, or `T[]` without `readonly`.
 6. No port or name of a report in the domain package. A port for state or time is allowed, because the rules advise one.
 7. `src/index.ts` exports one `*Live` Layer that composes all four adapters, exports no adapter Layer by itself, and exports nothing that no other workspace imports. `src/index.ts` and `src/live.ts` hold no block-bodied function, branch, or loop.
-8. `packages/shared/entitlements-contracts` exports no function that only the domain imports, whatever its name. It still exports `EntitlementsView` and `usageLabel`, and `mergeLimits` exists only in the domain, if at all.
+8. `packages/shared/entitlements-contracts` exports no function that only the domain or only `apps/web` imports, whatever its name. It still exports `EntitlementsView`, `SpendRequest`, `VerifyRequest`, and `TokenClaims`. If they still exist, `mergeLimits` is only in the domain and `usageLabel` only in `apps/web`.
 9. A law owns the file that runs the workflow through the ports. At most 2 laws own 70 lines or fewer, and no `owns` entry names a file that only declares.
 10. No package references `node:crypto` or `@sentry/core`, and the domain never names `ENTITLEMENT_SECRET`.
 11. `apps/api` keeps no `Map` by hand and holds no loop or timer.
