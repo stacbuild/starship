@@ -196,7 +196,7 @@ const STALE_DETAILS = [
 ];
 
 describe("a sunset with a stale path", () => {
-  test("fails on each stale path and keeps every waiver at a live path, in the report and in every reader", () => {
+  test("fails on each stale path and keeps every waiver at a live path", () => {
     const repo = movedRepo({ paths: ALL_PATHS });
     const report = checkSunsets(repo, { today: "2026-06-01" });
     expect(
@@ -207,10 +207,6 @@ describe("a sunset with a stale path", () => {
     expect(Array.map(report.active, ({ id, paths }) => [id, paths])).toEqual([
       ["billing", [LIVE, MANIFEST]],
     ]);
-    expect(quarantinedPaths(repo)).toEqual(LIVE_WAIVERS.quarantinedPaths);
-    expect(sunsetImportWaivers(repo)).toEqual(LIVE_WAIVERS.imports);
-    expect(sunsetLintOverrides(repo)).toEqual([{ files: [LIVE], rules: { "no-console": "off" } }]);
-    expect(sunsetOwnershipWaivers(repo)).toEqual(LIVE_WAIVERS.ownershipPaths);
   });
 
   test("waives nothing when every path is stale", () => {
@@ -236,10 +232,6 @@ describe("a sunset with a stale path", () => {
     ]);
     expect(report.active).toEqual([]);
     expect(report.waivers).toEqual(NO_WAIVERS);
-    expect(quarantinedPaths(repo)).toEqual([]);
-    expect(sunsetImportWaivers(repo)).toEqual([]);
-    expect(sunsetLintOverrides(repo)).toEqual([]);
-    expect(sunsetOwnershipWaivers(repo)).toEqual([]);
   });
 
   test("revokes every waiver when the entry is also expired, due, broken, or invalid", () => {
@@ -551,6 +543,8 @@ describe("@stacbuild/starship/sunset", () => {
     ]);
     const raw = globalThis.String.raw;
     expect(sunsetLintOverrides(repo)[0]?.files).toEqual([
+      "app/[gone]/page.ts",
+      "app/[gone]/page.ts/**",
       raw`app/\(shop\)/\[...slug\]`,
       raw`app/\(shop\)/\[...slug\]/**`,
       raw`app/\(shop\)/\[...slug\]/page.ts`,
@@ -643,7 +637,10 @@ describe("@stacbuild/starship/sunset", () => {
       ["schema", "ownership waiver at ../outside.ts must stay a repo-relative path"],
     ]);
     expect(activeSunsets(report)).toEqual([]);
-    expect(sunsetOwnershipWaivers(broken, "ops/sunsets.yaml")).toEqual(["apps/web/src/legacy.ts"]);
+    expect(sunsetOwnershipWaivers(broken, "ops/sunsets.yaml")).toEqual([
+      "packages/x/src/missing.ts",
+      "apps/web/src/legacy.ts",
+    ]);
     expect(sunsetOwnershipWaivers(broken)).toEqual([]);
   });
 

@@ -68,8 +68,6 @@ export type SunsetFacts = {
   readonly runCommand: ((run: string) => CommandRun) | undefined;
 };
 
-type TrackedFacts = Pick<SunsetFacts, "trackedFiles" | "glob">;
-
 type EntryFacts = SunsetFacts & { readonly stale: ReadonlySet<string> };
 
 const SEMVER_COMPARATOR =
@@ -116,7 +114,7 @@ function isSafeRepoPattern(pattern: string): boolean {
   );
 }
 
-function patternMatcher(facts: TrackedFacts, pattern: string): (path: string) => boolean {
+function patternMatcher(facts: SunsetFacts, pattern: string): (path: string) => boolean {
   if (!isSafeRepoPattern(pattern)) {
     return () => false;
   }
@@ -125,7 +123,7 @@ function patternMatcher(facts: TrackedFacts, pattern: string): (path: string) =>
   return (path) => Array.some(matchers, (matches) => matches(path));
 }
 
-function matchesAnyRepoFile(facts: TrackedFacts, pattern: string): boolean {
+function matchesAnyRepoFile(facts: SunsetFacts, pattern: string): boolean {
   const matches = patternMatcher(facts, pattern);
   return Array.some(facts.trackedFiles, matches);
 }
@@ -183,23 +181,17 @@ function waiverManifests(entry: Sunset): ReadonlyArray<string> {
   ];
 }
 
-export const stalePaths: {
-  (facts: TrackedFacts): (entries: ReadonlyArray<Sunset>) => ReadonlyArray<string>;
-  (entries: ReadonlyArray<Sunset>, facts: TrackedFacts): ReadonlyArray<string>;
-} = Function.dual(
-  2,
-  (entries: ReadonlyArray<Sunset>, facts: TrackedFacts): ReadonlyArray<string> => {
-    const paths = new Set(
-      Array.flatMap(entries, (entry) => [
-        ...entry.paths,
-        ...Array.map(entry.waiveLint ?? [], (waiver) => waiver.path),
-        ...Array.map(entry.waiveOwnership ?? [], (waiver) => waiver.path),
-        ...waiverManifests(entry),
-      ]),
-    );
-    return Array.filter([...paths], (path) => !matchesAnyRepoFile(facts, path));
-  },
-);
+function stalePaths(facts: SunsetFacts, entries: ReadonlyArray<Sunset>): ReadonlyArray<string> {
+  const paths = new Set(
+    Array.flatMap(entries, (entry) => [
+      ...entry.paths,
+      ...Array.map(entry.waiveLint ?? [], (waiver) => waiver.path),
+      ...Array.map(entry.waiveOwnership ?? [], (waiver) => waiver.path),
+      ...waiverManifests(entry),
+    ]),
+  );
+  return Array.filter([...paths], (path) => !matchesAnyRepoFile(facts, path));
+}
 
 function livePart(entry: Sunset, stale: ReadonlySet<string>): Sunset {
   const atLivePath = ({ path }: { readonly path: string }): boolean => !stale.has(path);
@@ -494,7 +486,7 @@ export const evaluateSunsets: {
     };
   }
   const due = facts.warnDue ? "warn" : "fail";
-  const stale = stalePaths(entries, facts);
+  const stale = stalePaths(facts, entries);
   const entryFacts = { ...facts, stale: new Set(stale) };
   const seen = new Set<string>();
   const findings = Array.flatMap(entries, (entry): ReadonlyArray<SunsetFinding> => {

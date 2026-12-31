@@ -4,19 +4,12 @@ import { Array, Function, Option, Order, Result, Schema, String } from "effect";
 import type {
   CommandRun,
   SunsetEvaluation,
-  SunsetFacts,
   SunsetFinding,
   SunsetImportWaiver,
   SunsetLintOverride,
   SunsetWaivers,
 } from "./evaluate.ts";
-import {
-  activeSunsets,
-  evaluateSunsets,
-  normalizeRepoPath,
-  stalePaths,
-  sunsetWaivers,
-} from "./evaluate.ts";
+import { evaluateSunsets, normalizeRepoPath, sunsetWaivers } from "./evaluate.ts";
 import { groupLintOverrides, lintOverrideFiles, sunsetPathMatcher } from "./paths.ts";
 import type { Sunset } from "./schema.ts";
 import { SunsetsFile } from "./schema.ts";
@@ -269,26 +262,6 @@ function parseSunsetsFile(
   return Result.succeed(decoded.success);
 }
 
-function repoFilesOf(root: string, entries: ReadonlyArray<Sunset>): ReadonlyArray<string> {
-  return entries.length > 0 ? listRepoFiles(root) : [];
-}
-
-function trackedFacts(
-  root: string,
-  entries: ReadonlyArray<Sunset>,
-  repoFiles: ReadonlyArray<string>,
-): Pick<SunsetFacts, "trackedFiles" | "glob"> {
-  const matchers = new Map<string, (path: string) => boolean>();
-  return {
-    trackedFiles: [...repoFiles, ...waivedGlossaries(root, entries, repoFiles)],
-    glob: (pattern) => {
-      const matches = matchers.get(pattern) ?? sunsetPathMatcher(root, pattern);
-      matchers.set(pattern, matches);
-      return matches;
-    },
-  };
-}
-
 function declaredWaivers(root: string, file: string): SunsetWaivers {
   if (!existsSync(join(root, file))) {
     return sunsetWaivers([]);
@@ -299,9 +272,7 @@ function declaredWaivers(root: string, file: string): SunsetWaivers {
       `${file} is invalid, so Starship cannot read its waivers: ${parsed.failure.detail}. Fix ${file} (quote rule ids that start with @, such as "@nkzw/no-instanceof") and run \`starship check\`.`,
     );
   }
-  const entries = parsed.success;
-  const stale = stalePaths(entries, trackedFacts(root, entries, repoFilesOf(root, entries)));
-  return sunsetWaivers(activeSunsets({ count: entries.length, entries, findings: [], stale }));
+  return sunsetWaivers(parsed.success);
 }
 
 export const sunsetImportWaivers: {
@@ -374,11 +345,17 @@ export const checkSunsets: {
     };
   }
   const entries = parsed.success;
-  const repoFiles = repoFilesOf(root, entries);
+  const repoFiles = entries.length > 0 ? listRepoFiles(root) : [];
+  const matchers = new Map<string, (path: string) => boolean>();
   return evaluateSunsets(entries, {
     today: options.today,
     warnDue: options.warnDue === true,
-    ...trackedFacts(root, entries, repoFiles),
+    trackedFiles: [...repoFiles, ...waivedGlossaries(root, entries, repoFiles)],
+    glob: (pattern) => {
+      const matches = matchers.get(pattern) ?? sunsetPathMatcher(root, pattern);
+      matchers.set(pattern, matches);
+      return matches;
+    },
     versions: (name) => readPackageVersions(root, name, repoFiles),
     satisfies: (version, range) => Bun.semver.satisfies(version, range),
     runCommand: options.runCommands === false ? undefined : (run) => runCommand(root, run),
