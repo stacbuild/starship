@@ -1,16 +1,27 @@
 import { Array, Function, Option, Order, String } from "effect";
 import { basename } from "node:path";
 import type { StarshipKind } from "../core/index.ts";
-import { changeOf } from "./law-diff.ts";
+import { changeOf, visibleText } from "./law-diff.ts";
 import type { TextChange } from "./law-diff.ts";
 import type { LockedLaw, OracleLawRecord, OracleLockDiff } from "./lock.ts";
-import { diffOracleLock, lawBodyDrift } from "./lock.ts";
+import { diffOracleLock, lawBodyDrift, NO_FEATURE } from "./lock.ts";
 
 export type LawStatus = "locked" | "added" | "changed" | "removed" | "unlocked";
+
+export type FeatureInfo = {
+  readonly slug: string;
+  readonly name: string;
+  readonly summary: string;
+};
+
+export type PackageFeatures = ReadonlyMap<string, ReadonlyMap<string, FeatureInfo>>;
 
 export type LawView = {
   readonly id: string;
   readonly package: string;
+  readonly feature: string | undefined;
+  readonly featureInfo: FeatureInfo | undefined;
+  readonly byFeature: boolean;
   readonly kind: StarshipKind | undefined;
   readonly group: string | undefined;
   readonly file: string | undefined;
@@ -27,6 +38,7 @@ type LawsInput = {
   readonly laws: ReadonlyArray<OracleLawRecord>;
   readonly locked: ReadonlyArray<LockedLaw> | undefined;
   readonly kindOf: (pkg: string) => StarshipKind | undefined;
+  readonly features?: PackageFeatures | undefined;
 };
 
 export type LawsSummary = {
@@ -55,6 +67,8 @@ const LAYERS: ReadonlyArray<StarshipKind> = [
   "ui",
   "tooling",
 ];
+
+const REMOVED_GROUP = "(no longer in an oracle file)";
 
 const UNDECLARED = "UNDECLARED";
 
@@ -92,9 +106,20 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
     Array.map(diff?.changed ?? [], (change) => [change.after.id, change.before]),
   );
   const drifted = new Set(Array.map(lawBodyDrift(input.locked ?? [], input.laws), (law) => law.id));
+  const tagged = new Set(
+    Array.flatMap([...input.laws, ...(diff?.removed ?? [])], (law) =>
+      law.feature === undefined ? [] : [law.package],
+    ),
+  );
+  const featureFields = (law: LockedLaw) => ({
+    feature: law.feature,
+    featureInfo: input.features?.get(law.package)?.get(law.feature ?? ""),
+    byFeature: tagged.has(law.package),
+  });
   const current = Array.map(input.laws, (law): LawView => ({
     id: law.id,
     package: law.package,
+    ...featureFields(law),
     kind: input.kindOf(law.package),
     group: lawGroup(law.file),
     file: law.file,
@@ -109,6 +134,7 @@ export function lawViews(input: LawsInput): ReadonlyArray<LawView> {
   const removed = Array.map(diff?.removed ?? [], (law): LawView => ({
     id: law.id,
     package: law.package,
+    ...featureFields(law),
     kind: input.kindOf(law.package),
     group: undefined,
     file: undefined,
@@ -134,10 +160,19 @@ function layerRank(kind: StarshipKind | undefined): number {
   return rank < 0 ? LAYERS.length : rank;
 }
 
+function featureRank(view: LawView): number {
+  if (view.feature !== undefined) {
+    return 0;
+  }
+  return view.status === "removed" ? 2 : 1;
+}
+
 function byPlace(a: LawView, b: LawView): number {
   return (
     layerRank(a.kind) - layerRank(b.kind) ||
     String.localeCompare(b.package)(a.package) ||
+    featureRank(a) - featureRank(b) ||
+    String.localeCompare(b.feature ?? "")(a.feature ?? "") ||
     Number(a.status === "removed") - Number(b.status === "removed") ||
     String.localeCompare(b.group ?? "")(a.group ?? "") ||
     (a.line ?? 0) - (b.line ?? 0) ||
@@ -177,6 +212,58 @@ export function packageBefore(view: LawView): string | undefined {
   return view.before === undefined || view.before.package === view.package
     ? undefined
     : view.before.package;
+}
+
+export function featureBefore(
+  view: LawView,
+): { readonly from: string; readonly to: string } | undefined {
+  return view.before === undefined || view.before.feature === view.feature
+    ? undefined
+    : {
+        from: visibleText(view.before.feature ?? NO_FEATURE),
+        to: visibleText(view.feature ?? NO_FEATURE),
+      };
+}
+
+export type LawSection = {
+  readonly title: string;
+  readonly slug: string | undefined;
+  readonly count: string | undefined;
+  readonly summary: string | undefined;
+  readonly views: Array.NonEmptyReadonlyArray<LawView>;
+};
+
+function sectionKey(view: LawView): string {
+  if (view.feature !== undefined) {
+    return view.feature;
+  }
+  if (view.status === "removed") {
+    return REMOVED_GROUP;
+  }
+  return view.byFeature ? NO_FEATURE : (view.group ?? REMOVED_GROUP);
+}
+
+export function lawSections(views: ReadonlyArray<LawView>): ReadonlyArray<LawSection> {
+  if (!Array.isReadonlyArrayNonEmpty(views)) {
+    return [];
+  }
+  return Array.map(
+    Array.groupWith(views, (a, b) => a.package === b.package && sectionKey(a) === sectionKey(b)),
+    (group): LawSection => {
+      const [{ feature, featureInfo }] = group;
+      const title = visibleText(featureInfo?.name ?? sectionKey(group[0]));
+      if (feature === undefined) {
+        return { title, slug: undefined, count: undefined, summary: undefined, views: group };
+      }
+      return {
+        title,
+        slug: featureInfo === undefined ? undefined : visibleText(feature),
+        count: `${group.length} law${group.length === 1 ? "" : "s"}`,
+        summary: featureInfo === undefined ? undefined : visibleText(featureInfo.summary),
+        views: group,
+      };
+    },
+  );
 }
 
 type LawReview = { readonly statement: TextChange; readonly limits: TextChange };

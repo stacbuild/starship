@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Array, Record, Result, Schema, String } from "effect";
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { parseLawsArgs, runCheck, runCli } from "./index.ts";
 
@@ -537,6 +537,212 @@ describe("starship laws", () => {
   });
 });
 
+function featureLaw(id: string, statement: string, feature?: string): string {
+  const field = feature === undefined ? "" : `, feature: "${feature}"`;
+  return `oracleProperty({ id: "${id}", law: { statement: "${statement}"${field} } });`;
+}
+
+describe("starship laws by feature", () => {
+  const FILE = "packages/orders/src/refunds.oracle.test.ts";
+  const GLOSSARY = Array.join(
+    [
+      "# Orders",
+      "",
+      "### Shipping",
+      "",
+      "Not a feature: it is outside the section.",
+      "",
+      "## Features",
+      "",
+      "Each feature of orders.",
+      "",
+      "### Refund & return",
+      "",
+      "A refund <returns> what a paid order",
+      "cost.",
+      "",
+      "A second paragraph.",
+      "",
+      "```md",
+      "### Fenced",
+      "",
+      "Not a feature.",
+      "```",
+      "",
+      "## Terms",
+      "",
+      "### Shipping",
+      "",
+      "Not a feature either.",
+      "",
+    ],
+    "\n",
+  );
+  const FEATURE_LOCK = Array.join(
+    [
+      "orders-cap:",
+      '  package: "@acme/orders"',
+      "  feature: shipping",
+      "  statement: A refund has a cap.",
+      "orders-once:",
+      '  package: "@acme/orders"',
+      "  feature: refund-return",
+      "  statement: A refund pays once.",
+      "orders-gone:",
+      '  package: "@acme/orders"',
+      "  feature: refund-return",
+      "  statement: A refund is gone.",
+      "orders-old:",
+      '  package: "@acme/orders"',
+      "  statement: An old rule.",
+      "",
+    ],
+    "\n",
+  );
+
+  function featureRepo(glossary = GLOSSARY): string {
+    const dir = repo(CONFIG, FEATURE_LOCK);
+    writeFileSync(join(dir, "packages/orders/GLOSSARY.md"), glossary);
+    writeFileSync(
+      join(dir, FILE),
+      Array.join(
+        [
+          IMPORT,
+          featureLaw("orders-plain", "A plain rule."),
+          featureLaw("orders-ship", "An order ships.", "shipping"),
+          featureLaw("orders-once", "A refund pays once.", "refund-return"),
+          featureLaw("orders-cap", "A refund has a cap.", "refund-return"),
+          "",
+        ],
+        "\n",
+      ),
+    );
+    return dir;
+  }
+
+  test("groups a package with features by feature, with the glossary name, law count, and summary above its laws", () => {
+    const dir = featureRepo();
+    expect(laws(dir, "--brief", "--package", "orders,stripe").stdout).toStartWith(
+      Array.join(
+        [
+          "STARSHIP LAWS  acme  (1 locked, 6 pending: 3 new, 1 changed, 2 removed)",
+          "",
+          "DOMAIN",
+          "  @acme/orders",
+          "    Refund & return (refund-return, 3 laws)",
+          "      A refund <returns> what a paid order cost.",
+          "      • once  [0 owns]",
+          "      • cap  [0 owns]  [CHANGED]",
+          "      • gone  [REMOVED]",
+          "    shipping (1 law)",
+          "      • ship  [0 owns]  [NEW]",
+          "    (unassigned)",
+          "      • plain  [0 owns]  [NEW]",
+          "    (no longer in an oracle file)",
+          "      • old  [REMOVED]",
+          "",
+          "VENDOR",
+          "  @acme/stripe",
+          "    client",
+          "      • retry  [1 owns]  [NEW]",
+          "",
+        ],
+        "\n",
+      ),
+    );
+    writeFileSync(
+      join(dir, "packages/orders/GLOSSARY.md"),
+      String.replaceAll("\n", "\r\n")(GLOSSARY),
+    );
+    expect(laws(dir).stdout).toContain(
+      "    Refund & return (refund-return, 3 laws)\n      A refund <returns> what a paid order cost.\n      • once",
+    );
+    rmSync(join(dir, "packages/orders/GLOSSARY.md"));
+    expect(laws(dir, "--brief").stdout).toContain("    refund-return (3 laws)\n      • once");
+  });
+
+  test("--diff counts the pending laws of each feature and prints a feature move beside an unchanged statement", () => {
+    const dir = featureRepo();
+    const text = laws(dir, "--diff").stdout;
+    expect(text).toContain(
+      Array.join(
+        [
+          "    Refund & return (refund-return, 2 laws)",
+          "      A refund <returns> what a paid order cost.",
+          "      orders-cap  [CHANGED]  19/1100 chars",
+          "      rules      unchanged (pass --full to print)",
+          "      feature    shipping -> refund-return",
+          "      limits     none",
+          "",
+        ],
+        "\n",
+      ),
+    );
+    expect(text).not.toContain("orders-once");
+    expect(Bun.stripANSI(laws(dir, "--diff", "--color").stdout)).toContain(
+      "      A refund <returns> what a paid order cost.\n",
+    );
+  });
+
+  test("--json gives each law its feature, the glossary name and summary, and the feature it moved from", () => {
+    const parsed: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+        laws(featureRepo(), "--json", "--package", "orders").stdout,
+      ),
+    );
+    const info = {
+      feature: "refund-return",
+      featureName: "Refund & return",
+      featureSummary: "A refund <returns> what a paid order cost.",
+    };
+    expect(parsed).toMatchObject({
+      laws: [
+        { id: "orders-once", group: "refunds", ...info },
+        { id: "orders-cap", status: "changed", beforeFeature: "shipping", ...info },
+        { id: "orders-gone", status: "removed", ...info },
+        { id: "orders-ship", feature: "shipping" },
+        { id: "orders-plain", feature: null },
+        { id: "orders-old", feature: null },
+      ],
+    });
+    expect(parsed).not.toHaveProperty("laws.0.beforeFeature");
+    expect(parsed).not.toHaveProperty("laws.3.featureName");
+  });
+
+  test("--html puts an escaped feature header above its law cards and a badge on a law that moved", () => {
+    const dir = featureRepo();
+    const page = laws(dir, "--diff", "--html").stdout;
+    const parts = [
+      '<h2 class="group">DOMAIN · @acme/orders</h2>',
+      '<h3>Refund &amp; return <code class="slug">refund-return</code> <span class="dim">2 laws</span></h3><p>A refund &lt;returns&gt; what a paid order cost.</p>',
+      'id="orders-cap"',
+      '<span class="feature-move">feature: shipping -&gt; refund-return</span>',
+      'id="orders-gone"',
+      '<h3>shipping <span class="dim">1 law</span></h3></div>',
+      'id="orders-ship"',
+      "<h3>(unassigned)</h3>",
+      'id="orders-plain"',
+      "<h3>(no longer in an oracle file)</h3>",
+      'id="orders-old"',
+      '<h2 class="group">VENDOR · @acme/stripe</h2>\n<details class="law"',
+    ];
+    const at = Array.map(parts, (part) => Option.getOrElse(String.indexOf(part)(page), () => -1));
+    expect(Array.every(at, (index) => index > 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(page).toContain('<span class="dim">feature changed</span>');
+    expect(laws(repo(CONFIG, LOCK), "--diff", "--html").stdout).not.toContain('class="feature"');
+  });
+
+  test("keeps the oracle file groups of a package whose laws have no feature, also when its glossary lists features", () => {
+    const dir = repo(CONFIG, LOCK);
+    const views = [["--brief"], ["--diff"], ["--json"], ["--diff", "--html"]];
+    const before = Array.map(views, (args) => laws(dir, ...args).stdout);
+    writeFileSync(join(dir, "packages/orders/GLOSSARY.md"), GLOSSARY);
+    expect(Array.map(views, (args) => laws(dir, ...args).stdout)).toEqual(before);
+    expect(before[0]).toContain("  @acme/orders\n    refunds\n      • refund-cap");
+  });
+});
+
 const checkLock = (dir: string) => runCheck(dir, { steps: ["lock"], checkSkills: false });
 
 describe("oracle body drift", () => {
@@ -599,6 +805,18 @@ describe("oracle body drift", () => {
     expect(step.stdout).toContain("✓ oracles.lock: 5 law(s) locked\n");
     expect(step.stdout).toContain(`! lock [${FILE}:3]: law ${ID}: `);
     expect(step.stdout).toContain(CHANGED);
+  });
+
+  test("still names a changed body when the law only gains a feature", () => {
+    const dir = locked();
+    writeFileSync(
+      join(dir, FILE),
+      String.replace("law: { ", 'law: { feature: "kits", ')(oracle(12)),
+    );
+    const text = laws(dir, "--diff").stdout;
+    expect(text).toContain("      feature    (unassigned) -> kits\n");
+    expect(text).toContain(CHANGED);
+    expect(text).toContain(`    ${ID}  ${FILE}:3\n`);
   });
 
   test("says nothing for an unchanged body, a lock without hashes, or a law whose text changed", () => {
