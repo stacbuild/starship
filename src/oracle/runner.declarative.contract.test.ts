@@ -473,6 +473,321 @@ describe("declarativeBindings on schema helpers", () => {
   });
 });
 
+const packageJson = (name: string): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name }));
+
+function bindingsOf(
+  files: Readonly<Record<string, string>>,
+  source = "src/code.ts",
+): ReadonlyArray<string> {
+  const root = scratch.make();
+  writeFiles(root, { "package.json": packageJson("@acme/theme"), ...files });
+  return sorted(declarativeBindings(join(root, source), files[source] ?? ""));
+}
+
+const PALETTE = lines(
+  'export const PALETTE = { bg: "#000", nested: { fg: "#fff" } } as const;',
+  'export const ITEMS = ["a", "b"];',
+  'export const KEY = "bg";',
+  "export default PALETTE;",
+);
+
+describe("declarativeBindings on constants of another file", () => {
+  test("counts plain data composed from imported constants as declarative, with no unowned code", () => {
+    const code = lines(
+      'import DEFAULT, { ITEMS, KEY, PALETTE } from "./palette.ts";',
+      'import * as Palette from "./palette.ts";',
+      'import { BRAND, PALETTE as SHEET } from "./index.ts";',
+      "export const Appearance = { bg: PALETTE.bg, fg: PALETTE.nested.fg };",
+      'export const List = [...ITEMS, "extra", KEY];',
+      "export const Spread = { ...PALETTE, [KEY]: PALETTE[KEY] };",
+      "export const Text = `1px solid ${PALETTE.bg}`;",
+      "export const Alias = PALETTE;",
+      "export const FromDefault = { bg: DEFAULT.bg };",
+      "export const FromNamespace = { ...Palette.PALETTE, key: Palette.KEY };",
+      "export const FromBarrel = [SHEET.bg, BRAND];",
+      "export const Chained = { bg: Appearance.bg };",
+    );
+    const bindings = bindingsOf({
+      "src/palette.ts": PALETTE,
+      "src/index.ts": lines(
+        'export * from "./palette.ts";',
+        'export { KEY as BRAND } from "./palette.ts";',
+      ),
+      "src/code.ts": code,
+    });
+    const names = [
+      "Alias",
+      "Appearance",
+      "Chained",
+      "FromBarrel",
+      "FromDefault",
+      "FromNamespace",
+      "List",
+      "Spread",
+      "Text",
+    ];
+    expect(bindings).toEqual(names);
+    const ownership = unownedMutants(
+      { baseline: [], results: Array.map(names, (name) => unowned(name, `code.ts:${name}`)) },
+      new Set(Array.map(bindings, (name) => `src/errors.ts#${name}`)),
+    );
+    expect(ownership.functions).toEqual([]);
+  });
+
+  test("follows a constant through every file it is composed from, and stops at the first computed one", () => {
+    expect(
+      bindingsOf({
+        "src/base.ts": "export const BASE = 4; export const NOW = Date.now();",
+        "src/scale.ts": lines(
+          'import { BASE, NOW } from "./base.ts";',
+          "export const SCALE = { small: BASE };",
+          "export const STAMP = { at: NOW };",
+        ),
+        "src/code.ts": lines(
+          'import { SCALE, STAMP } from "./scale.ts";',
+          "export const Good = { gap: SCALE.small };",
+          "export const Bad = { at: STAMP.at };",
+        ),
+      }),
+    ).toEqual(["Good"]);
+  });
+
+  test("keeps a constant that reads a computed, mutable, missing, type-only, or external import non-declarative", () => {
+    const imported = [
+      "computed",
+      "random",
+      "arrow",
+      "combinator",
+      "fn",
+      "gen",
+      "made",
+      "mutable",
+      "picked",
+      "destructured",
+      "Runner",
+      "Reexported",
+      "missing",
+    ];
+    const bindings = bindingsOf({
+      "src/values.ts": lines(
+        'import { Effect, Schema } from "effect";',
+        "export const computed = compute();",
+        "export const random = Math.random();",
+        "export const arrow = () => 1;",
+        "export const combinator = (n: number) => Schema.Literal(n);",
+        "export function fn() { return 1; }",
+        "export const gen = Effect.gen(function* () { return 1; });",
+        "export const made = new Map();",
+        "export let mutable = 1;",
+        "export const picked = process.env.CI ? 1 : 2;",
+        "export const { destructured } = { destructured: 1 };",
+        "export class Runner { run() { return 1; } }",
+        'export { EXTERNAL as Reexported } from "@acme/other";',
+      ),
+      "src/palette.ts": PALETTE,
+      "src/code.ts": lines(
+        `import { ${Array.join(imported, ", ")} } from "./values.ts";`,
+        'import * as Values from "./values.ts";',
+        'import { EXTERNAL } from "@acme/other";',
+        'import type { PALETTE } from "./palette.ts";',
+        'import { type KEY } from "./palette.ts";',
+        ...Array.flatMap(imported, (name) => [
+          `export const Value_${name} = ${name};`,
+          `export const Object_${name} = { a: ${name} };`,
+          `export const Member_${name} = [${name}.a];`,
+          `export const Namespace_${name} = [Values.${name}];`,
+        ]),
+        "export const All = { ...Values };",
+        "export const Outside = { a: EXTERNAL.a };",
+        "export const Typed = PALETTE.bg;",
+        "export const InlineTyped = KEY;",
+      ),
+    });
+    expect(bindings).toEqual([]);
+  });
+
+  test("keeps a call on an imported constant, and a function applied to an imported schema, non-declarative", () => {
+    expect(
+      bindingsOf({
+        "src/palette.ts": PALETTE,
+        "src/values.ts": lines(
+          'import { Schema } from "effect";',
+          "export const Name = Schema.String;",
+          'export const METHOD = "makeFilter";',
+          "export const isOpen = (value: string) => value.length > 0;",
+        ),
+        "src/code.ts": lines(
+          'import { Schema, SchemaTransformation } from "effect";',
+          'import { ITEMS, PALETTE } from "./palette.ts";',
+          'import { isOpen, METHOD, Name } from "./values.ts";',
+          'import { applyDiscount } from "@acme/other";',
+          'export const Branded = Name.pipe(Schema.brand("Name"));',
+          'export const Told = Name.annotate({ description: "A name" });',
+          "const Local = Name;",
+          "const Fields = { name: Name };",
+          "export const Joined = ITEMS.join();",
+          "export const Mapped = ITEMS.map((item) => item);",
+          "export const Called = isOpen(PALETTE.bg);",
+          "export const Applied = Name.pipe(applyDiscount);",
+          "export const AppliedLocal = Local.pipe(applyDiscount);",
+          "export const AppliedField = Fields.name.pipe(applyDiscount);",
+          'export const AppliedLater = Name.pipe(Schema.brand("Name")).pipe(applyDiscount);',
+          'export const Made = Name.pipe(Schema.brand("Name")).make("a");',
+          "export const Checked = Name.check(isOpen);",
+          "export const Filtered = Name.check(Schema.makeFilter(isOpen));",
+          "export const Grouped = Name.check(Schema.makeFilterGroup([isOpen]));",
+          "export const Hidden = Schema[METHOD](isOpen);",
+          "export const Decoded = Name.pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.transform({ decode: isOpen, encode: isOpen })));",
+          'export const Wrapper = () => Name.pipe(Schema.brand("Name"));',
+        ),
+      }),
+    ).toEqual(["Branded", "Fields", "Local", "Told"]);
+  });
+
+  test("ends on import cycles, and counts only the constants a cycle does not feed", () => {
+    const files = {
+      "src/a.ts": lines(
+        'import { B, LOOP_B } from "./b.ts";',
+        'import { SELF as OWN } from "./a.ts";',
+        "export const BASE = 1;",
+        "export const A = { b: B };",
+        "export const LOOP_A = [LOOP_B];",
+        "export const SELF = [OWN];",
+      ),
+      "src/b.ts": lines(
+        'import { BASE, LOOP_A } from "./a.ts";',
+        "export const B = { base: BASE };",
+        "export const LOOP_B = [LOOP_A];",
+      ),
+      "src/ring.ts": 'export * from "./gnir.ts";',
+      "src/gnir.ts": 'export * from "./ring.ts";',
+      "src/code.ts": 'import { LOST } from "./ring.ts"; export const Lost = [LOST];',
+    };
+    expect(bindingsOf(files, "src/a.ts")).toEqual(["A", "BASE"]);
+    expect(bindingsOf(files, "src/b.ts")).toEqual(["B"]);
+    expect(bindingsOf(files)).toEqual([]);
+  });
+});
+
+describe("declarativeBindings on Config declarations", () => {
+  const CONFIG = lines(
+    'import { Config, Effect, Schema } from "effect";',
+    'import * as Env from "effect/Config";',
+    'import { Codec, EXTERNAL, mapPort } from "@acme/other";',
+    'import { DEFAULTS, HOST, Port, compute } from "./defaults.ts";',
+    "const PORT = Config.Number('PORT');",
+    "const GROUP = { port: Config.Port('PORT') };",
+  );
+  const DEFAULTS = lines(
+    'import { Config, Schema } from "effect";',
+    "export const DEFAULTS = { port: 3000 };",
+    'export const HOST = Config.String("HOST");',
+    "export const Port = Schema.Int;",
+    "export const compute = () => 1;",
+  );
+  const declares = (expression: string): boolean =>
+    bindingsOf({
+      "src/defaults.ts": DEFAULTS,
+      "src/code.ts": lines(CONFIG, `export const Value = ${expression};`),
+    }).includes("Value");
+
+  test("counts constructors, combinators, pipes, and schemas over declarations as declarative", () => {
+    for (const expression of [
+      'Config.String("API_KEY")',
+      'Config.Redacted("SECRET")',
+      'Config.Boolean("FLAG")',
+      'Config.Int("LIMIT")',
+      'Config.URL("BASE_URL")',
+      'Config.Literals(["a", "b"], "MODE")',
+      'Config.string("API_KEY")',
+      'Config.number("PORT")',
+      'Config.redacted("SECRET")',
+      'Config.boolean("FLAG")',
+      'Config.integer("LIMIT")',
+      'Config.url("BASE_URL")',
+      'Config.literal("a", "b")("MODE")',
+      'Env.String("API_KEY")',
+      "Config.succeed(DEFAULTS.port)",
+      "Config.option(PORT)",
+      "Config.withDefault(PORT, DEFAULTS.port)",
+      "Config.withDefault(3000)(PORT)",
+      'Config.nested(PORT, "APP")',
+      'Config.all({ port: PORT, host: HOST, key: Config.Redacted("KEY") })',
+      "Config.all([PORT, GROUP.port])",
+      'Config.schema(Schema.Struct({ port: Schema.Int }), "db")',
+      'Config.schema(Port, "PORT")',
+      'Config.schema(Codec, "PORT")',
+      'Config.Array(Schema.String, { separator: ";" })',
+      'PORT.pipe(Config.withDefault(3000), Config.nested("APP"), Config.withDescription("Port"))',
+      "HOST.pipe(Config.option)",
+      "PORT.pipe(Config.option)",
+      'Config.all({ port: PORT }).pipe(Config.nested("APP"))',
+    ]) {
+      expect(declares(expression), expression).toBe(true);
+    }
+  });
+
+  test("never counts a transform, a function, a computed value, or an unknown import in a Config as declarative", () => {
+    for (const expression of [
+      "Config.map(PORT, (port) => port + 1)",
+      "Config.map(PORT, mapPort)",
+      "Config.map(PORT, DEFAULTS)",
+      "Config.mapOrFail(PORT, (port) => port)",
+      "Config.mapAttempt(PORT, (port) => port)",
+      "Config.mapEffect(PORT, (port) => Effect.succeed(port))",
+      "Config.flatMap(PORT, () => PORT)",
+      "Config.validate(PORT, { message: 'bad', validation: (port) => port > 0 })",
+      "Config.orElse(PORT, () => PORT)",
+      "Config.fail('bad')",
+      "Config.succeed(compute())",
+      "Config.succeed(EXTERNAL)",
+      "Config.succeed(() => 1)",
+      "Config.succeed(Date.now())",
+      "Config.withDefault(PORT, compute())",
+      "Config.withDefault(PORT, EXTERNAL)",
+      "Config.withDefault(PORT, process.env.PORT)",
+      "Config.withDefault(PORT, function () { return 1; })",
+      "Config.String(compute())",
+      "Config.String(EXTERNAL)",
+      "Config.all({ port: Config.map(PORT, mapPort) })",
+      "Config.all({ port: EXTERNAL })",
+      "Config.schema(Schema.String.check(Schema.makeFilter((s) => s.length > 0)), 'A')",
+      "Config.schema(compute(), 'A')",
+      "Config.schema(Codec, EXTERNAL)",
+      "Config.unknown('A')",
+      "Config['map'](PORT, mapPort)",
+      "Config[DEFAULTS.port](PORT, mapPort)",
+      "PORT.pipe(Config.map((port) => port + 1))",
+      "PORT.pipe(Config.map)",
+      "PORT.pipe(mapPort)",
+      "GROUP.port.pipe(mapPort)",
+      "HOST.pipe(mapPort)",
+      "PORT.pipe(Config.withDefault(3000)).pipe(mapPort)",
+      "Config.withDefault(3000)(EXTERNAL)",
+      "Config.String('A').parse(EXTERNAL)",
+      "Schema.Struct({ port: PORT.pipe(mapPort) })",
+      "(name: string) => Config.String(name)",
+      "() => Config.String('A')",
+      "Config",
+      "Config.option",
+    ]) {
+      expect(declares(expression), expression).toBe(false);
+    }
+  });
+
+  test("never counts a Config from outside effect as declarative", () => {
+    for (const source of ["./config.ts", "@acme/config"]) {
+      expect(
+        bindingsOf({
+          "src/config.ts": "export const Config = { String: (name: string) => name };",
+          "src/code.ts": `import { Config } from "${source}"; export const Key = Config.String("KEY");`,
+        }),
+      ).toEqual([]);
+    }
+  });
+});
+
 const SCHEMAS = lines(
   'import { Schema } from "effect";',
   'import { Tickets } from "./tickets.ts";',

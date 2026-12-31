@@ -1,31 +1,28 @@
 import { Array, Function } from "effect";
 import { resolve } from "node:path";
 import type { AstNode } from "./ast.ts";
-import {
-  isAstNode,
-  keyName,
-  list,
-  memberName,
-  programStatements,
-  single,
-  unwrap,
-  walk,
-} from "./ast.ts";
+import { isAstNode, keyName, list, memberName, programStatements, unwrap, walk } from "./ast.ts";
 import type { DeclarativeScope } from "./declarative-imports.ts";
 import {
+  configMember,
   importedEffectHttpApi,
   importedEffectModule,
   importedValueNames,
   isAbstractPort,
+  isConfigCodecArgument,
+  isConfigDeclaration,
   isErrorReporterIgnoreMember,
   isHttpApiCallee,
   isHttpApiNamespaceMember,
+  isImportedConstantPath,
+  isStrictValue,
   memberRoot,
+  topLevelBindingNames,
 } from "./declarative-imports.ts";
 import { isStaticLayer } from "./declarative-layers.ts";
 import { parseProgram } from "./law-calls.ts";
 import type { LoadProgram } from "./module-links.ts";
-import { importedSite, patternNames, programLoader } from "./module-links.ts";
+import { importedSite, programLoader } from "./module-links.ts";
 
 const SCHEMA_METHODS = new Set([
   "pipe",
@@ -80,7 +77,11 @@ function isSchemaCallee(
     return true;
   }
   const root = memberRoot(inner);
-  if (PREDICATE_FILTERS.has(memberName(inner) ?? "")) {
+  const method = memberName(inner);
+  if (
+    inner?.type === "MemberExpression" &&
+    (method === undefined || PREDICATE_FILTERS.has(method))
+  ) {
     return false;
   }
   if (root?.type === "Identifier" && scope.params.has(root.name ?? "")) {
@@ -115,6 +116,31 @@ function isPureHelperCall(call: AstNode, scope: DeclarativeScope): boolean {
   );
 }
 
+function isConfigCall(call: AstNode, name: string, scope: DeclarativeScope): boolean {
+  return (
+    isConfigDeclaration(name) &&
+    Array.every(call.arguments ?? [], (arg, index) =>
+      isDeclarativeNode(arg, scope, isConfigCodecArgument(name, index)),
+    )
+  );
+}
+
+function isStrictCall(call: AstNode, scope: DeclarativeScope, inSchemaCall: boolean): boolean {
+  const callee = unwrap(call.callee);
+  const method = memberName(callee) ?? "";
+  const receiver = SCHEMA_METHODS.has(method) ? callee?.object : callee;
+  return (
+    (SCHEMA_METHODS.has(method) || callee?.type === "CallExpression") &&
+    isDeclarativeNode(receiver, scope, inSchemaCall) &&
+    Array.every(
+      call.arguments ?? [],
+      (arg) =>
+        (method === "pipe" && configMember(arg, scope) === "option") ||
+        isDeclarativeNode(arg, scope, false),
+    )
+  );
+}
+
 function isDeclarativeNode(
   node: AstNode | null | undefined,
   scope: DeclarativeScope,
@@ -137,7 +163,8 @@ function isDeclarativeNode(
           scope.httpApiNames.has(inner.name) ||
           scope.declared.has(inner.name) ||
           (inSchemaCall && (scope.imported.has(inner.name) || scope.params.has(inner.name))) ||
-          (inHttpApiCall && scope.localValues.has(inner.name)))
+          (inHttpApiCall && scope.localValues.has(inner.name)) ||
+          scope.isImportedConstant(inner.name))
       );
     case "TemplateLiteral":
       return Array.every(inner.expressions ?? [], declarative);
@@ -149,7 +176,9 @@ function isDeclarativeNode(
     case "MemberExpression":
       return (
         (inner.computed !== true || declarative(inner.property)) &&
-        (isHttpApiNamespaceMember(inner, scope) || declarative(inner.object))
+        (isHttpApiNamespaceMember(inner, scope) ||
+          isImportedConstantPath(inner, scope) ||
+          declarative(inner.object))
       );
     case "ArrayExpression":
       return Array.every(
@@ -185,6 +214,13 @@ function isDeclarativeNode(
     case "CallExpression": {
       if (inSchemaCall && isPureHelperCall(inner, scope)) {
         return inner.arguments?.length === 1 && declarative(inner.arguments[0]);
+      }
+      const config = configMember(inner.callee, scope);
+      if (config !== undefined) {
+        return isConfigCall(inner, config, scope);
+      }
+      if (isStrictValue(inner.callee, scope, inSchemaCall)) {
+        return isStrictCall(inner, scope, inSchemaCall);
       }
       const nextHttpApi = isHttpApiCallee(inner.callee, scope);
       return (
@@ -250,6 +286,7 @@ function isSchemaCombinator(
     body?.type !== "CallExpression" ||
     unwrap(body.callee)?.type === "CallExpression" ||
     isHttpApiCallee(body.callee, scope) ||
+    isStrictValue(body, scope, false) ||
     !Array.every(params, (name) => name !== undefined && !reserved(name))
   ) {
     return false;
@@ -267,19 +304,28 @@ function isSchemaCombinator(
 type ModuleBindings = {
   readonly declared: ReadonlySet<string>;
   readonly combinators: ReadonlySet<string>;
+  readonly constants: ReadonlySet<string>;
   readonly declarativeOnly: boolean;
 };
 
 type ModuleReader = {
   readonly load: LoadProgram;
   readonly modules: Map<string, ModuleBindings>;
+  readonly sites: Map<string, ReturnType<typeof importedSite>>;
 };
 
 const NO_BINDINGS: ModuleBindings = {
   declared: new Set(),
   combinators: new Set(),
+  constants: new Set(),
   declarativeOnly: false,
 };
+
+const moduleReader = (load: LoadProgram): ModuleReader => ({
+  load,
+  modules: new Map(),
+  sites: new Map(),
+});
 
 export const declarativeBindings: {
   (code: string): (filePath: string) => ReadonlySet<string>;
@@ -292,7 +338,7 @@ export const declarativeBindings: {
   const path = resolve(filePath);
   const read = programLoader();
   const load: LoadProgram = (file) => (file === path ? program : read(file));
-  return moduleBindings(path, program, { load, modules: new Map() }).declared;
+  return moduleBindings(path, program, moduleReader(load)).declared;
 });
 
 export const isDeclarativeModule: {
@@ -306,16 +352,33 @@ export const isDeclarativeModule: {
   const path = resolve(filePath);
   const read = programLoader();
   const load: LoadProgram = (file) => (file === path ? program : read(file));
-  return moduleBindings(path, program, { load, modules: new Map() }).declarativeOnly;
+  return moduleBindings(path, program, moduleReader(load)).declarativeOnly;
 });
 
-function importedCombinator(path: string, name: string, reader: ModuleReader): boolean {
-  const site = importedSite(path, name, reader.load);
+function siteOf(
+  path: string,
+  name: string,
+  { load, sites }: ModuleReader,
+): ReturnType<typeof importedSite> {
+  const key = `${path}#${name}`;
+  if (!sites.has(key)) {
+    sites.set(key, importedSite(path, name, load));
+  }
+  return sites.get(key);
+}
+
+function importsBinding(
+  path: string,
+  name: string,
+  kind: "combinators" | "constants",
+  reader: ModuleReader,
+): boolean {
+  const site = siteOf(path, name, reader);
   const program = site === undefined ? undefined : reader.load(site.path);
   return (
     site !== undefined &&
     program !== undefined &&
-    moduleBindings(site.path, program, reader).combinators.has(site.name)
+    moduleBindings(site.path, program, reader)[kind].has(site.name)
   );
 }
 
@@ -324,40 +387,17 @@ function moduleBindings(path: string, program: AstNode, reader: ModuleReader): M
   if (known !== undefined) {
     return known;
   }
-  reader.modules.set(path, NO_BINDINGS);
   const bindings = readBindings(path, program, reader);
   reader.modules.set(path, bindings);
   return bindings;
 }
 
-function topLevelBindingNames(program: AstNode): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const raw of programStatements(program)) {
-    const statement =
-      (raw.type === "ExportNamedDeclaration" || raw.type === "ExportDefaultDeclaration") &&
-      raw.declaration !== null &&
-      raw.declaration !== undefined
-        ? raw.declaration
-        : raw;
-    if (statement.type === "VariableDeclaration") {
-      for (const declarator of statement.declarations ?? []) {
-        for (const name of patternNames(declarator.id)) {
-          names.add(name);
-        }
-      }
-    } else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration") {
-      const id = single(statement.id);
-      if (id?.type === "Identifier" && id.name !== undefined) {
-        names.add(id.name);
-      }
-    }
-  }
-  return names;
-}
-
 function readBindings(path: string, program: AstNode, reader: ModuleReader): ModuleBindings {
   const declared = new Set<string>();
   const combinators = new Set<string>();
+  const constants = new Set<string>();
+  const strictNames = new Set<string>();
+  reader.modules.set(path, { declared, combinators, constants, declarativeOnly: false });
   const localValues = new Set<string>();
   const localBindings = topLevelBindingNames(program);
   const httpApi = importedEffectHttpApi(program);
@@ -367,6 +407,7 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
     effectNames: importedEffectModule(program, "Effect"),
     contextNames: importedEffectModule(program, "Context"),
     errorReporterNames: importedEffectModule(program, "ErrorReporter"),
+    configNames: importedEffectModule(program, "Config"),
     httpApiNames: httpApi.names,
     httpApiNamespaces: httpApi.namespaces,
     imported: importedValueNames(program),
@@ -374,8 +415,11 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
     params: new Set(),
     localValues,
     localBindings,
+    strictNames,
     isCombinator: (name) =>
-      combinators.has(name) || (scope.imported.has(name) && importedCombinator(path, name, reader)),
+      combinators.has(name) ||
+      (scope.imported.has(name) && importsBinding(path, name, "combinators", reader)),
+    isImportedConstant: (name) => importsBinding(path, name, "constants", reader),
   };
   let allTopLevelDeclarative = true;
   let declarativeOnly = true;
@@ -415,6 +459,12 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
             isStaticLayer(declarator.init, layerNames))
         ) {
           declared.add(name);
+          if (statement.kind === "const") {
+            constants.add(name);
+          }
+          if (isStrictValue(declarator.init, scope, false)) {
+            strictNames.add(name);
+          }
         } else if (
           name !== undefined &&
           statement.kind === "const" &&
@@ -438,6 +488,10 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
       }
       if (name !== undefined && isDeclarativeClass(statement, scope)) {
         declared.add(name);
+        constants.add(name);
+        if (isStrictValue(statement.superClass, scope, false)) {
+          strictNames.add(name);
+        }
         hasDeclarativeClass = true;
       } else {
         allTopLevelDeclarative = false;
@@ -451,5 +505,5 @@ function readBindings(path: string, program: AstNode, reader: ModuleReader): Mod
   if (allTopLevelDeclarative && hasDeclarativeClass) {
     declared.add("<module>");
   }
-  return { declared, combinators, declarativeOnly };
+  return { declared, combinators, constants, declarativeOnly };
 }
