@@ -1724,6 +1724,10 @@ const DB_IMPORT = lines('import { DbClient } from "@example/db";', "export const
 
 const PURE = lines("export const total = (a: number): number => a + 1;");
 
+const dnsImport = (specifier: string): string =>
+  lines(`import { resolveTxt } from "${specifier}";`, "export const records = resolveTxt;");
+const DNS_TYPE = lines('import type { MxRecord } from "node:dns";', "export type Mx = MxRecord;");
+
 describe("I/O walls", () => {
   test(
     "io-imports keeps database imports in src/repo/ and HTTP in src/http/ of domain and vendor packages, keeps shared packages free of I/O, and passes type-only imports, HttpApi declarations, and bound fetch ports",
@@ -2176,6 +2180,64 @@ describe("I/O walls", () => {
           "packages/orders/src/http/other.ts": 1,
           "packages/orders/src/repo/pay.ts": 1,
           "packages/stripe/src/http/self.ts": 1,
+        });
+      },
+    ),
+  );
+
+  test(
+    "DNS lookups are HTTP adapter I/O without the effect pack: adapter-io accepts them in src/http/ of domain and vendor packages, io-imports reports them everywhere else, and type-only imports carry no I/O",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: {
+            packages: {
+              "@example/domains": { kind: "domain" },
+              "@example/cloudflare": { kind: "vendor" },
+              "@example/model": { kind: "shared" },
+            },
+          },
+          packs: [{ pack: "core" }, { pack: "ioWalls" }],
+        }),
+        files: {
+          "tsconfig.json": TSCONFIG,
+          "package.json": ROOT("packages/*"),
+          "packages/domains/package.json": pkg("@example/domains"),
+          "packages/cloudflare/package.json": pkg("@example/cloudflare"),
+          "packages/model/package.json": pkg("@example/model"),
+          "packages/domains/src/http/dns.ts": dnsImport("node:dns"),
+          "packages/domains/src/http/promises.ts": dnsImport("node:dns/promises"),
+          "packages/domains/src/http/typed.ts": DNS_TYPE,
+          "packages/domains/src/http/pure.ts": PURE,
+          "packages/domains/src/repo/dns.ts": dnsImport("node:dns"),
+          "packages/domains/src/verify.ts": dnsImport("node:dns"),
+          "packages/domains/src/verify-promises.ts": dnsImport("node:dns/promises"),
+          "packages/domains/src/record.ts": DNS_TYPE,
+          "packages/cloudflare/src/http/dns.ts": dnsImport("node:dns"),
+          "packages/cloudflare/src/http/promises.ts": dnsImport("node:dns/promises"),
+          "packages/cloudflare/src/http/bare.ts": dnsImport("dns"),
+          "packages/cloudflare/src/http/bare-promises.ts": dnsImport("dns/promises"),
+          "packages/cloudflare/src/http/typed.ts": DNS_TYPE,
+          "packages/cloudflare/src/lookup.ts": dnsImport("dns/promises"),
+          "packages/model/src/lookup.ts": dnsImport("node:dns/promises"),
+          "packages/model/src/bare.ts": dnsImport("dns"),
+          "packages/model/src/record.ts": DNS_TYPE,
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, "starship(adapter-io)")).toEqual({
+          "packages/domains/src/http/typed.ts": 1,
+          "packages/domains/src/http/pure.ts": 1,
+          "packages/domains/src/repo/dns.ts": 1,
+          "packages/cloudflare/src/http/typed.ts": 1,
+        });
+        expect(hitsFrom(diags, "starship(io-imports)")).toEqual({
+          "packages/domains/src/repo/dns.ts": 1,
+          "packages/domains/src/verify.ts": 1,
+          "packages/domains/src/verify-promises.ts": 1,
+          "packages/cloudflare/src/lookup.ts": 1,
+          "packages/model/src/lookup.ts": 1,
+          "packages/model/src/bare.ts": 1,
         });
       },
     ),

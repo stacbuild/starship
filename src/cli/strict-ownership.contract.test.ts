@@ -57,6 +57,9 @@ const DB_ADAPTER =
   'import { sql } from "@example/db";\nexport const list = () => sql`select * from orders`;\n';
 const HTTP_ADAPTER =
   'import { HttpClient } from "@example/http";\nexport const charge = HttpClient.post;\n';
+const DNS_ADAPTER =
+  'import { resolveTxt } from "node:dns/promises";\nexport const records = (host: string) => resolveTxt(host);\n';
+const DNS_TYPES = 'export type { MxRecord } from "node:dns";\n';
 
 const DIRS: Readonly<Record<string, string>> = {
   orders: "packages/orders",
@@ -191,6 +194,25 @@ describe("strictPackagesOf for named packages", () => {
     agrees();
   });
 
+  test("leaves out a src/http/ file that looks up DNS, and keeps type-only and core files that name node:dns", () => {
+    const root = repo({
+      "packages/stripe/src/http/dns.ts": DNS_ADAPTER,
+      "packages/stripe/src/http/records.ts": DNS_TYPES,
+      "packages/stripe/src/verify.ts": DNS_ADAPTER,
+      "packages/orders/src/http/dns.ts": DNS_ADAPTER,
+    });
+    expect(strictEntriesOf(root, new Set(["@example/stripe", "@example/orders"]))).toEqual({
+      "@example/stripe": {
+        exclude: ["src/http/client.ts", "src/http/dns.ts", "src/legacy.ts"],
+        isStrictKind: true,
+      },
+      "@example/orders": {
+        exclude: ["src/http/dns.ts", "src/repo/orders.ts", "src/legacy.ts"],
+        isStrictKind: true,
+      },
+    });
+  });
+
   test("searches for database re-exports only when a named package can hold an adapter", () => {
     const root = repoWhoseDatabaseCannotBeRead();
     expect(() => strictOf(root)).toThrow("ELOOP");
@@ -250,6 +272,26 @@ describe("starship oracle for one package", () => {
     }
     const everyPackage = await oracle(root).then(() => "passed", String);
     expect(everyPackage).toContain("ELOOP");
+  });
+
+  test("asks for no owner of a DNS lookup in src/http/, and for one of the same lookup in the core", async () => {
+    const root = repo({ "packages/stripe/src/http/dns.ts": DNS_ADAPTER });
+    expect(await oracle(root, "@example/stripe")).toEqual({
+      exitCode: 0,
+      packages: [
+        {
+          name: "@example/stripe",
+          strictOwnership: true,
+          strictExclude: ["src/http/client.ts", "src/http/dns.ts", "src/legacy.ts"],
+          problems: [],
+        },
+      ],
+    });
+    const core = repo({ "packages/stripe/src/dns.ts": DNS_ADAPTER });
+    const unowned = await oracle(core, "@example/stripe");
+    expect(unowned.exitCode).not.toBe(0);
+    expect(unowned.packages[0]?.strictExclude).toEqual(["src/http/client.ts", "src/legacy.ts"]);
+    expect(unowned.packages[0]?.problems[0]).toContain("no oracle owns src/dns.ts");
   });
 
   test("checks every package from the workspace root, and reports a target it does not know", async () => {

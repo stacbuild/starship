@@ -255,8 +255,6 @@ export const STYLE_RULES: ReadonlySet<string> = new Set([
   "unicorn/prefer-array-flat-map",
   "unicorn/prefer-array-index-of",
   "unicorn/prefer-array-some",
-  "unicorn/prefer-at",
-  "unicorn/prefer-dom-node-append",
   "unicorn/prefer-import-meta-properties",
   "unicorn/prefer-native-coercion-functions",
   "unicorn/prefer-node-protocol",
