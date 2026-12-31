@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-d130662b97f93bc1"
+  bodyHash: "v1-b54f8c60d65bbba6"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -201,7 +201,7 @@ next-rung-ladder:
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
     by wording; every config declares one fixed tooling workspace that the e2e pack and
     strict rules name.
-  bodyHash: "v1-a4da7ab60cce2c5b"
+  bodyHash: "v1-4511e0770d97e01d"
 
 pack-layers:
   package: "@stacbuild/starship"
@@ -242,7 +242,7 @@ starship-config-decode:
     - Neither core nor boundaries.
     - A repeated pack, rule, or zone, or unknown key.
     - A slice outside domain and vendor, or lacking its pack.
-    - A ui, platform, or vendor config on another kind, wire outside shared, or targets outside ui and shared.
+    - A ui, platform, vendor, domain, or shared config on another kind, wire outside shared, or targets outside ui and shared.
     - A ui library with server paths or packages.
     - A zone naming an undeclared zone.
     - A malformed name, path, pattern, target, or term, or an empty needed list.
@@ -256,7 +256,7 @@ starship-config-decode:
     names, scope globs, node:/bun: modules), module patterns with subpaths, paths, and
     pack options; a malformed name, path, or pattern is a valid one with one wrong
     character at its start or its end.
-  bodyHash: "v1-efbb7cd819e0035f"
+  bodyHash: "v1-39948a9c0c366f0c"
 
 strict-ownership:
   package: "@stacbuild/starship"
@@ -264,6 +264,8 @@ strict-ownership:
     Without the oracle pack, no workspace has strict ownership.
     With the oracle pack:
     - Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.
+    - A domain with reads turned on excludes src/reads/**.
+    - A shared package with schemas turned on excludes src/schemas/**.
     - A vendor with parsers turned on excludes src/parsers/**.
     - A vendor with drivers turned on excludes src/drivers/**.
     - Always-strict workspaces exclude nothing else.
@@ -274,53 +276,48 @@ strict-ownership:
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
     of four, and queries whose name comes from those three or one no rule names. A query
-    of any kind may turn parsers and drivers on or off, or leave them out.
-  bodyHash: "v1-851485508c9ebeea"
+    of any kind may turn reads, schemas, parsers, and drivers on or off, or leave them
+    out.
+  bodyHash: "v1-ff9b741bb830befa"
 
-sunset-revocation:
-  package: "@stacbuild/starship"
-  statement: |-
-    An entry stays active while no failure other than an orphan carries its id.
-    - A schema error or a broken command revokes every waiver of that id.
-    - A due trigger or expiry revokes them too, unless due entries only warn.
-    A path or manifest is stale when it matches no tracked file.
-    - The report lists each stale path and manifest once.
-    - An active entry drops its stale paths and their waivers, and keeps the others.
-    - An entry with only stale paths waives nothing.
-    Active waivers keep entry order:
-    - Manifests come in normal form.
-    - Each path inside the repository gets sorted lint rules, for itself and everything below it.
-    - Each owned path inside the repository appears once, in normal form.
-    The waiver list applies these rules across all entries.
-    It never widens a waiver beyond the active entries.
-  limits: >-
-    Same pools and injected facts as the verdicts law. The law covers what
-    evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
-    Oxlint config apply the waivers.
-  bodyHash: "v1-6c547915d657ff6a"
-
-sunset-verdicts:
+sunset-evaluation:
   package: "@stacbuild/starship"
   statement: |-
     The check first confirms that today is a real date.
-    It then judges each entry in order and reports:
-    - Duplicate ids, invalid expiry dates, and passed ones.
-    - Waivers outside the entry's paths or outside the repository.
-    - Orphaned paths. An empty, escaping, or absolute path never matches.
-    - Version triggers with bad syntax, a bad version, or a satisfied range.
-    - Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.
-    - Any other exit, with its code or signal and its error output.
-    A finding names the owner and handoff. A due finding adds the reason and what to remove.
+    A path or manifest is stale when it matches no tracked file.
+    - An empty, escaping, or absolute path never matches.
+    - The report lists each stale path and manifest once.
+    It judges each entry in order and reports:
+    - Duplicate ids, and expiry dates that are invalid, today, or past.
+    - Waivers outside the entry's paths or the repository.
+    - Stale paths of the entry and of its lint and ownership waivers.
+    - Version triggers with bad syntax, no known version, or a satisfied range.
+    - Command triggers, after one run per id. Exit 0 is due and exit 1 is pending.
+    - Any other exit, with its code or signal and error output.
+    Findings name the owner and handoff, except for a duplicate id or a bad today, expiry date, or version range.
+    A due finding adds the reason and what to remove.
     When due entries only warn, due findings become warnings. All other failures still fail.
+    An entry stays active while no failure other than a stale path carries its id.
+    - A schema error or a broken command revokes every waiver of that id.
+    - A due trigger or expiry revokes them too, unless due entries only warn.
+    - An active entry drops its stale paths and their waivers, and keeps the rest.
+    - An entry with only stale paths waives nothing.
+    Active waivers keep entry order and come only from active entries:
+    - Manifests come in normal form.
+    - Each path inside the repository gets sorted lint rules, for itself and all below it.
+    - Each owned path inside the repository appears once, in normal form.
+    The declared waivers of all entries take the same form and order.
   limits: >-
     Entries come from fixed pools of four ids, ten entry paths, four manifests, eight
     lint paths, three rules, six expiry dates, four todays, thirteen ranges, three
     versions, and five command outcomes; tracked files are a subset of four files. The
     glob, version lookup, semver satisfaction, and command runner are injected: the
     oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
-    trailing `**`, satisfaction ignores the range, and the law does not establish how
-    the Bun shell lists files, reads versions, or spawns commands.
-  bodyHash: "v1-69ed78dffaf7ca20"
+    trailing `**`, and satisfaction ignores the range. The law covers what
+    evaluateSunsets and sunsetWaivers return; it does not establish how the Bun shell
+    lists files, reads versions, or spawns commands, or how the CLI or the Oxlint config
+    apply the waivers.
+  bodyHash: "v1-bd52ac9c47c2cb81"
 
 test-kind-placement:
   package: "@stacbuild/starship"
@@ -334,19 +331,21 @@ test-kind-placement:
     E2E workspaces take only e2e tests. Others refuse those and generic tests:
     - Platform and tooling allow the rest.
     - Domain and vendor limit contract tests to src/repo and src/http.
+    - A domain with reads turned on also allows them in src/reads.
     - A vendor with parsers turned on also allows them in src/parsers.
     - A vendor with drivers turned on also allows them in src/drivers.
     - Shared allows only oracle tests, and service only contract tests.
+    - Shared with schemas turned on also allows contract tests in src/schemas.
     - Ui allows only contract tests under its server paths.
     A refusal gives a reason, the file, and allowed paths.
     A generic refusal suggests only allowed kinds.
   limits: >-
-    Paths use forward slashes and come from fixed pools of nineteen directories,
+    Paths use forward slashes and come from fixed pools of twenty-five directories,
     thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
     case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
     are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
     or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-1e81474b552ce6ab"
+  bodyHash: "v1-1b0f32095367bce5"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
