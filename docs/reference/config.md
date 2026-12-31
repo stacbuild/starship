@@ -179,7 +179,7 @@ Declare `vendor: { parsers: true }` and keep those parsers under `src/parsers/`:
 | `starship/require-parser-tests` | Fails a production file with runtime code that no `*.contract.test.*` file under `src/parsers/**` imports, directly or through other files of the package. |
 | `oracle/require-oracle-tests` | Allows contract tests there, besides `src/repo/**` and `src/http/**`. |
 | `starship/contract-boundary` | Asks a contract test there to import a parser, directly or through one testkit, and fails one that reaches a database or HTTP. Reading a saved fixture with `node:fs` passes. |
-| `starship/io-imports`, `starship/adapter-imports` | Fail every I/O import and every value import of `src/http/**` or `src/repo/**`. |
+| `starship/io-imports`, `starship/adapter-imports` | Fail every I/O import and every import of `src/http/**` or `src/repo/**`, types included. |
 | `starship-effect/domain-core-imports`, `starship-effect/no-domain-mutable-state`, `starship-effect/immutable-domain-signatures` | Hold parsers to the rules of a `domain` core, with `Starship.effect()`. Third-party packages, such as `cheerio`, and ports from `platform` and `shared` packages pass. |
 
 `vendor` on any other kind fails to load.
@@ -203,7 +203,7 @@ may. Declare `vendor: { drivers: true }` and keep that code under `src/drivers/`
 | `starship/oracle-purity` | Fails an oracle whose `owns` names a driver. |
 | `starship/driver-io` | Fails a production file that reaches no driver I/O, itself or through files under `src/drivers/**` and `src/http/**` that it value-imports. Driver I/O is the HTTP set of [ioWalls](#iowalls), `fetch`, `XMLHttpRequest`, `WebSocket`, another `vendor` workspace, a [page script](#page-scripts), or `playwright`, `patchright`, `puppeteer`, or their `-core` packages, whose type-only imports count too. A file that declares only types passes. |
 | `starship/io-imports` | Lets drivers speak HTTP and still fails the database. |
-| `starship/adapter-imports` | Keeps drivers out of the core, `src/parsers/**`, and oracles, as it does `src/http/**`. A driver and `src/http/**` may import each other; a driver and `src/repo/**` may not. |
+| `starship/adapter-imports` | Keeps drivers out of the core, `src/parsers/**`, and oracles, as it does `src/http/**`. A driver and `src/http/**` may import each other; a driver and `src/repo/**` may not. Type-only imports count. |
 | `starship/adapter-io`, `starship/adapter-branches` | Do not apply: a driver has no branch cap. |
 | `oracle/require-oracle-tests` | Allows contract tests there, besides `src/repo/**` and `src/http/**`. |
 | `starship/contract-boundary` | Counts a value import of one of those browser packages as a boundary, and fails a test that reaches the database unless the package declares `db`. |
@@ -878,11 +878,11 @@ them.
 | :--- | :--- | :--- |
 | `starship/io-imports` | A | In a `domain` or `vendor` package, a value import of the database set outside `src/repo/**`, or a value import of the HTTP set or a use of the global `fetch`, `XMLHttpRequest`, or `WebSocket` outside `src/http/**`. In a `shared` package, any database, HTTP, file system, network, process, `bun`, or `cloudflare:*` import, or a `Bun` I/O member. A global counts directly, through `globalThis`, `window`, `self`, or `global`, and when destructured, as in `const { fetch } = globalThis`; a parameter or local binding of the same name in scope passes. |
 | `starship/no-db-reexport` | A | In every workspace except `tooling`, an export that passes on a value of the database set: `export * from "drizzle-orm"`, `export { eq } from "drizzle-orm"`, or an import that the file exports again, also under a new name. A re-export of the `Starship.database` package passes, and so do `export type` and `type` names. |
-| `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, a value import of `src/repo/**` or `src/http/**` of the same package from any production file or `*.oracle.test.*` file outside those directories, directly or through the package's own `src/index.ts` or `src/live.ts` when an adapter is behind that file. `src/index.ts` and `src/live.ts` themselves, contract tests, and testkits pass. |
+| `starship/adapter-imports` | Core to adapters | In a `domain` or `vendor` package, an import of `src/repo/**`, `src/http/**`, or turned-on `src/drivers/**` of the same package from any production file or `*.oracle.test.*` file outside those directories, directly or through the package's own `src/index.ts` or `src/live.ts` when an adapter is behind that file. Types count: `import type`, `export type`, `import("./repo/orders.ts").Row`, and `typeof import("./repo/orders.ts")` fail too, so declare a shared type in the core. `src/index.ts` and `src/live.ts` themselves, contract tests, and testkits pass. |
 | `starship/adapter-io` | B1 | In a `domain` or `vendor` package, a file under `src/repo/**` that reaches no database module, or one under `src/http/**` that reaches no HTTP module or global and imports no other `vendor` workspace. |
 | `starship/adapter-branches` | B2 | In a `domain` or `vendor` package, a function under `src/repo/**` or `src/http/**` over `maxBranches` branch points, or a file there over `maxFileBranches` in total. `if`, `?:`, a `case` with a test, loops, `&&`, and `\|\|` each count, and a nested function counts on its own. |
 
-`import type` and `export type` carry no I/O and always pass; a re-export counts as an import.
+`import type` and `export type` carry no I/O and pass every rule here but `starship/adapter-imports`; a re-export counts as an import.
 `starship/io-imports`, `starship/adapter-io`, and `starship/adapter-branches` skip
 [page scripts](#page-scripts). `src/drivers/**` of a `vendor` with `drivers: true` follows
 [its own table](#vendor-drivers).

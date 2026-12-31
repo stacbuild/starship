@@ -2381,7 +2381,7 @@ describe("ports in the core and oracles without a database", () => {
   };
 
   test(
-    "adapter-imports lets only src/index.ts, src/live.ts, and the adapters of a domain or vendor package value-import src/repo/ or src/http/, and passes types, tests, and testkits",
+    "adapter-imports lets only src/index.ts, src/live.ts, and the adapters of a domain or vendor package import src/repo/ or src/http/, types included, and passes contract tests and testkits",
     linted(
       {
         config: starshipConfig({
@@ -2442,11 +2442,12 @@ describe("ports in the core and oracles without a database", () => {
           "packages/orders/src/lazy.ts": 1,
           "packages/orders/src/nested/index.ts": 1,
           "packages/orders/src/orders.oracle.test.ts": 1,
+          "packages/orders/src/typed.ts": 2,
           "packages/stripe/src/charge.ts": 1,
         });
         const message = messageOf(diags, code, "packages/orders/src/checkout.ts");
         expect(message).toContain(
-          "packages/orders/src/checkout.ts imports the adapter packages/orders/src/repo/orders.ts; in @example/orders (domain) only src/index.ts, src/live.ts, and the adapters do.",
+          "packages/orders/src/checkout.ts imports the adapter packages/orders/src/repo/orders.ts; in @example/orders (domain) only src/index.ts, src/live.ts, and the adapters do, and a type counts too.",
         );
         expect(message).toContain("(run `starship explain starship/adapter-imports`)");
       },
@@ -2510,19 +2511,113 @@ describe("ports in the core and oracles without a database", () => {
           "packages/orders/src/through-live.ts": 1,
           "packages/orders/src/through-index.ts": 1,
           "packages/orders/src/through-name.ts": 1,
+          "packages/orders/src/typed.ts": 1,
           "packages/orders/src/nested/live.ts": 1,
           "packages/orders/src/live.oracle.test.ts": 1,
           "packages/orders/src/index.oracle.test.ts": 1,
         });
         expect(messageOf(diags, code, "packages/orders/src/through-live.ts")).toContain(
-          "imports its own package's entry packages/orders/src/live.ts, which loads the adapter packages/orders/src/http/send.ts;",
+          "imports its own package's entry packages/orders/src/live.ts, which reaches the adapter packages/orders/src/http/send.ts;",
         );
         expect(messageOf(diags, code, "packages/orders/src/through-index.ts")).toContain(
-          "imports its own package's entry packages/orders/src/index.ts, which loads the adapter packages/orders/src/http/send.ts;",
+          "imports its own package's entry packages/orders/src/index.ts, which reaches the adapter packages/orders/src/http/send.ts;",
         );
         expect(hitsFrom(diags, "starship(io-imports)")).toEqual({
           "packages/device/src/live.ts": 2,
         });
+      },
+    ),
+  );
+
+  const TYPE_ONLY_REACH = {
+    "namespace.ts": lines(
+      'import type * as Repo from "./repo/orders.ts";',
+      "export type Live = typeof Repo.ordersLive;",
+    ),
+    "inline.ts": lines(
+      'import { type ordersLive } from "./repo/orders.ts";',
+      "export type Live = typeof ordersLive;",
+    ),
+    "named.ts": 'export { type send } from "./http/send.ts";\n',
+    "star.ts": 'export type * from "./repo/orders.ts";\n',
+    "query.ts": 'export type Live = Pick<typeof import("./repo/orders.ts"), "ordersLive">;\n',
+    "member.ts": 'export type Send = import("./http/send.ts").Send;\n',
+    "parameter.ts": 'export const run = (send: import("./http/send.ts").Send) => send;\n',
+    "alias.ts": 'export type Row = import("#repo/orders").Row;\n',
+    "equals.ts": 'import type Repo = require("./repo/orders.ts");\nexport type Row = Repo.Row;\n',
+    "live-entry.ts": 'export type { OrdersLive } from "./live.ts";\n',
+    "index-entry.ts": 'import type { Port } from "./index.ts";\nexport type Held = Port;\n',
+    "inline-entry.ts": 'export type Held = import("./index.ts").Port;\n',
+    "typed.oracle.test.ts": 'export type { Row } from "./repo/orders.ts";\n',
+    "inline.oracle.test.ts": 'export type Row = import("./repo/orders.ts").Row;\n',
+  };
+
+  test(
+    "adapter-imports fails every type-only form that reaches an adapter from core or oracle files, and passes core types, driver types, and wiring",
+    linted(
+      {
+        config: starshipConfig({
+          workspaces: { packages: PACKAGES },
+          packs: [{ pack: "core" }, { pack: "ioWalls" }],
+        }),
+        files: {
+          ...WORKSPACES,
+          ...Record.fromEntries(
+            Array.map(Record.toEntries(TYPE_ONLY_REACH), ([file, text]): [string, string] => [
+              `packages/orders/src/${file}`,
+              text,
+            ]),
+          ),
+          "packages/orders/src/ports.ts": "export type Port = { readonly id: string };\n",
+          "packages/orders/src/repo/orders.ts": lines(
+            'import { Pool } from "pg";',
+            'import type { Send } from "../http/send.ts";',
+            "export type Row = { readonly id: string; readonly send: Send };",
+            "export const ordersLive = Pool;",
+          ),
+          "packages/orders/src/http/send.ts": lines(
+            'export type Row = import("../repo/orders.ts").Row;',
+            'export const send = () => fetch("https://x");',
+            "export type Send = typeof send;",
+          ),
+          "packages/orders/src/live.ts": 'export type * from "./repo/orders.ts";\n',
+          "packages/orders/src/index.ts": lines(
+            'export type { Port } from "./ports.ts";',
+            'export type Send = import("./http/send.ts").Send;',
+          ),
+          "packages/orders/src/uses-port.ts": lines(
+            'import type { Port } from "./ports.ts";',
+            'export type Held = Port | import("./ports.ts").Port;',
+          ),
+          "packages/orders/src/uses-pool.ts": lines(
+            'import type { Pool } from "pg";',
+            'export type Held = Pool | import("pg").Pool | import("effect/http").HttpClient;',
+          ),
+          "packages/orders/src/typed.contract.test.ts":
+            'export type Row = import("./repo/orders.ts").Row;\n',
+          "packages/orders/src/typed.testkit.ts": 'export type { Row } from "./repo/orders.ts";\n',
+          "packages/stripe/src/index.ts": 'export type { Port } from "./ports.ts";\n',
+          "packages/stripe/src/ports.ts": "export type Port = { readonly id: string };\n",
+          "packages/stripe/src/uses-index.ts": 'export type { Port } from "./index.ts";\n',
+        },
+      },
+      (diags) => {
+        const code = "starship(adapter-imports)";
+        expect(hitsFrom(diags, code)).toEqual(
+          Record.fromEntries(
+            Array.map(Record.keys(TYPE_ONLY_REACH), (file): [string, number] => [
+              `packages/orders/src/${file}`,
+              1,
+            ]),
+          ),
+        );
+        expect(messageOf(diags, code, "packages/orders/src/index-entry.ts")).toContain(
+          "imports its own package's entry packages/orders/src/index.ts, which reaches the adapter packages/orders/src/http/send.ts;",
+        );
+        expect(messageOf(diags, code, "packages/orders/src/live-entry.ts")).toContain(
+          "which reaches the adapter packages/orders/src/repo/orders.ts;",
+        );
+        expect(hitsFrom(diags, "starship(io-imports)")).toEqual({});
       },
     ),
   );

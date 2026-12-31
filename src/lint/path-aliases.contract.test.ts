@@ -342,6 +342,7 @@ describe("imports through a tsconfig paths alias or a # subpath import", () => {
           "packages/orders/src/directory.ts": 1,
           "packages/orders/src/barrel.ts": 1,
           "packages/orders/src/hash.ts": 1,
+          "packages/orders/src/typed.ts": 1,
         });
         const code = "starship(oracle-purity)";
         expect(hitsFrom(diags, code)).toEqual({

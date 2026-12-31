@@ -87,6 +87,11 @@ const DIRECT = {
   "src/drivers/inject-bare.ts": 'export { readCart } from "./cart.page-script";\n',
   "src/drivers/cart.page-script.ts": "export const readCart = () => document.title;\n",
   "src/drivers/page.ts": PAGE,
+  "src/drivers/inline-page.ts": 'export const open = (page: import("playwright").Page) => page;\n',
+  "src/drivers/inline-module.ts": lines(
+    'type Driver = typeof import("patchright");',
+    "export const open = (driver: Driver) => driver;",
+  ),
   "src/drivers/launch.ts": 'export { chromium } from "playwright-core";\n',
   "src/drivers/nested/frame.mts": lines(
     'import type { Frame } from "patchright";',
@@ -145,6 +150,10 @@ const HIDING = {
     'import type { IncomingMessage } from "node:http";',
     "export const typed = (value: IncomingMessage) => value;",
   ),
+  "src/drivers/inline-http.ts":
+    'export const typed = (value: import("node:http").IncomingMessage) => value;\n',
+  "src/drivers/inline-target.ts":
+    'export const typed = (value: typeof import("./page.ts")) => value;\n',
   "src/drivers/typed-script.ts": lines(
     'import type { readCart } from "./cart.page-script.ts";',
     "export const typed = (value: typeof readCart) => value;",
@@ -330,6 +339,7 @@ describe("I/O walls around src/drivers/**", () => {
             "src/core.ts",
             "src/entry.ts",
             "src/live-entry.ts",
+            "src/typed.ts",
             "src/parsers/cart.ts",
             "src/laws.oracle.test.ts",
             "src/drivers/laws.oracle.test.ts",
@@ -341,10 +351,64 @@ describe("I/O walls around src/drivers/**", () => {
           `imports the adapter ${SELLERS}/src/drivers/page.ts`,
         );
         expect(messageOf(diags, ADAPTERS, `${SELLERS}/src/entry.ts`)).toContain(
-          `which loads the adapter ${SELLERS}/src/drivers/page.ts`,
+          `which reaches the adapter ${SELLERS}/src/drivers/page.ts`,
         );
         expect(messageOf(diags, ADAPTERS, `${SELLERS}/src/drivers/stored.ts`)).toContain(
           "src/repo/** and src/drivers/** never import each other",
+        );
+      },
+    ),
+  );
+
+  test(
+    "adapter-imports fails a driver's types in the core, parsers, src/repo/**, and oracles, and a repo's types in a driver",
+    linted(
+      {
+        config: CONFIG,
+        files: {
+          ...BASE,
+          ...within(SELLERS, {
+            "src/drivers/page.ts": PAGE,
+            "src/repo/rows.ts": 'export { Pool } from "pg";\n',
+            "src/core.ts": 'export type { open } from "./drivers/page.ts";\n',
+            "src/inline.ts": 'export type Page = typeof import("./drivers/page.ts");\n',
+            "src/parsers/cart.ts": 'export type { open } from "../drivers/page.ts";\n',
+            "src/parsers/inline.ts": 'export type Page = typeof import("../drivers/page.ts");\n',
+            "src/laws.oracle.test.ts": 'export type { open } from "./drivers/page.ts";\n',
+            "src/repo/driven.ts": lines(
+              'export { Pool } from "pg";',
+              'export type { open } from "../drivers/page.ts";',
+            ),
+            "src/drivers/stored.ts": lines(
+              'export { open } from "./page.ts";',
+              'export type Rows = typeof import("../repo/rows.ts");',
+            ),
+            "src/http/client.ts": lines(
+              'export { request } from "node:http";',
+              'export type { open } from "../drivers/page.ts";',
+              'export type Rows = typeof import("../repo/rows.ts");',
+            ),
+            "src/drivers/session.ts": lines(
+              'export { open } from "./page.ts";',
+              'export type Client = typeof import("../http/client.ts");',
+            ),
+          }),
+        },
+      },
+      (diags) => {
+        expect(hitsFrom(diags, ADAPTERS)).toEqual(
+          hits(SELLERS, [
+            "src/core.ts",
+            "src/inline.ts",
+            "src/parsers/cart.ts",
+            "src/parsers/inline.ts",
+            "src/laws.oracle.test.ts",
+            "src/repo/driven.ts",
+            "src/drivers/stored.ts",
+          ]),
+        );
+        expect(messageOf(diags, ADAPTERS, `${SELLERS}/src/drivers/stored.ts`)).toContain(
+          "never import each other, not even for types",
         );
       },
     ),

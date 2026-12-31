@@ -150,7 +150,7 @@ describe("a package's own entry behind adapter-imports", () => {
   const WALL = "starship(adapter-imports)";
 
   test(
-    "core and oracle files cannot reach an adapter through src/index.ts by path or package name, and type-only imports, adapters, contract tests, and services can",
+    "core and oracle files cannot reach an adapter through src/index.ts by path or package name, not even for types, and adapters, contract tests, and services can",
     linted(
       {
         config: starshipConfig(CORE_ONLY(PACKAGES)),
@@ -185,18 +185,19 @@ describe("a package's own entry behind adapter-imports", () => {
           "packages/orders/src/relative.ts": 1,
           "packages/orders/src/named.ts": 1,
           "packages/orders/src/lazy.ts": 1,
+          "packages/orders/src/typed.ts": 1,
           "packages/orders/src/total.oracle.test.ts": 1,
           "packages/stripe/src/charge.ts": 1,
         });
         expect(messageOf(diags, WALL, "packages/orders/src/named.ts")).toContain(
-          "packages/orders/src/named.ts imports its own package's entry packages/orders/src/index.ts, which loads the adapter packages/orders/src/repo/orders.ts; in @acme/domain (domain) core and oracle files import the module that declares the value instead.",
+          "packages/orders/src/named.ts imports its own package's entry packages/orders/src/index.ts, which reaches the adapter packages/orders/src/repo/orders.ts; in @acme/domain (domain) core and oracle files import the core module that declares the value or type instead.",
         );
       },
     ),
   );
 
   test(
-    "an entry that loads no adapter, or only an adapter's types, stays importable",
+    "an entry that reaches no adapter stays importable, and one that passes on an adapter's types does not",
     linted(
       {
         config: starshipConfig(CORE_ONLY(PACKAGES)),
@@ -207,10 +208,13 @@ describe("a package's own entry behind adapter-imports", () => {
           "packages/orders/src/find.ts": "export const find = 1;\n",
           "packages/orders/src/repo/orders.ts": "export type Row = { readonly id: string };\n",
           "packages/orders/src/use.ts": usesFind("./index.ts"),
+          "packages/stripe/src/index.ts": 'export { find } from "./find.ts";\n',
+          "packages/stripe/src/find.ts": "export const find = 1;\n",
+          "packages/stripe/src/use.ts": usesFind("./index.ts"),
         },
       },
       (diags) => {
-        expect(hitsFrom(diags, WALL)).toEqual({});
+        expect(hitsFrom(diags, WALL)).toEqual({ "packages/orders/src/use.ts": 1 });
       },
     ),
   );

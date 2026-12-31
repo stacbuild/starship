@@ -293,11 +293,11 @@ export const LINT_RULE_META = {
   },
   "starship/adapter-imports": {
     id: "starship/adapter-imports",
-    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead.",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too.",
     ways: [
       {
-        safety: "safe",
-        text: "Change an import used only for types to `import type`.",
+        safety: "care",
+        text: "Move a type the core shares with the adapter, such as the port's shape or a row, into a core module, and import it from both sides.",
       },
       {
         safety: "care",

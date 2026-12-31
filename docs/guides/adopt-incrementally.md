@@ -111,7 +111,7 @@ when the fix needs its own PR. `starship dag` prints the graph as you go.
 Declaring a `domain`, `vendor`, or `shared` workspace also turns on the I/O walls there:
 `starship/io-imports` keeps database access in `src/repo/` and HTTP in `src/http/` (and every
 I/O import out of `shared`), `starship/adapter-imports` lets only `src/index.ts`,
-`src/live.ts`, and the adapters import an adapter, `starship/adapter-io` requires each adapter file to reach its I/O,
+`src/live.ts`, and the adapters import an adapter or its types, `starship/adapter-io` requires each adapter file to reach its I/O,
 and `starship/adapter-branches` caps adapter branch points at 6 per function and 12 per file.
 Move the I/O, or record a sunset with `waiveLint` for the files that need their own PR.
 `Starship.ioWalls({ httpPackages, adapters })` adds your HTTP client package and tunes the caps.
@@ -124,7 +124,8 @@ Move the I/O, or record a sunset with `waiveLint` for the files that need their 
 To clear a `starship/adapter-imports` finding, port one service at a time:
 
 1. Declare the port in the core as `class Orders extends Context.Service<Orders, Shape>()(id) {}`,
-   with no `static layer`.
+   with no `static layer`. Move each type the core and the adapter share into the core too:
+   `import type` from an adapter fails.
 2. Export the live `Layer` from `src/repo/orders.ts`, and re-export it from `src/index.ts`. With
    more than one adapter, compose their Layers in `src/live.ts` with `Layer.mergeAll`, and re-export
    the composed Layer.

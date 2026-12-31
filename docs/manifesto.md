@@ -365,7 +365,7 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
       packages `Starship.ioWalls({ httpPackages })` adds) or uses `fetch`,
       `XMLHttpRequest`, or `WebSocket`. A `shared` package reaches no
       database, HTTP, file system, network, process, Bun, or Cloudflare
-      module at all. `import type` carries no I/O and always passes. No
+      module at all. Lock A passes `import type`, which carries no I/O. No
       workspace except `tooling` exports a database module under its own name
       (`starship/no-db-reexport`), and Lock A counts a package that still does
       as part of the database set.
@@ -380,9 +380,11 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
       turned-on `src/drivers/**` of a `vendor`.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
       `vendor` package, only the adapters, `src/index.ts`, and `src/live.ts`
-      value-import `src/repo/**` or `src/http/**`, and no core or oracle file
-      reaches them through its own `src/index.ts` or `src/live.ts`. The core
-      declares an abstract port, the adapter exports its live `Layer`,
+      import `src/repo/**`, `src/http/**`, or turned-on `src/drivers/**`, and
+      no core or oracle file reaches them through its own `src/index.ts` or
+      `src/live.ts`. Types count: `import type` and `typeof import(...)` fail
+      as a value import does, so a type both sides use lives in the core. The
+      core declares an abstract port, the adapter exports its live `Layer`,
       `src/live.ts` composes the live Layers, and `src/index.ts` re-exports the
       result for the shell to provide. Every test file but a contract test or
       a testkit is held too, so an oracle provides an in-memory `Layer`.

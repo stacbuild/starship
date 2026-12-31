@@ -445,6 +445,12 @@ function moduleUseOf(node: AstNode, parent: AstNode | undefined): ModuleUse | un
         ? undefined
         : { node, specifier, names: undefined, typeOnly: parent?.importKind === "type" };
     }
+    case "TSImportType": {
+      const specifier = stringLiteralValue(node.source);
+      return specifier === undefined
+        ? undefined
+        : { node, specifier, names: undefined, typeOnly: true };
+    }
     case "CallExpression": {
       const specifier =
         node.callee?.type === "Identifier" && node.callee.name === "require"

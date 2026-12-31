@@ -15,10 +15,14 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
 
 - In a strict package, every function outside excluded paths needs an owner.
   For `domain` and `vendor` packages, Starship automatically excludes only
-  `src/repo/` and `src/http/` adapters that pass both I/O walls (Lock B1 and
-  Lock B2); `shared` has no exclusion. Put a decision the law needs in a pure
-  module and own it there. Never move it into `src/repo/` or `src/http/`, and
-  never widen `exclude` or `waiveOwnership` to close an unowned finding.
+  `src/repo/**` and `src/http/**` adapters that pass both I/O walls (Lock B1
+  and Lock B2), and `*.page-script.{ts,mts,cts}` files under `src/http/**`. In
+  a `vendor` package it also excludes `src/parsers/**` with
+  `vendor: { parsers: true }` and `src/drivers/**`, page scripts included,
+  with `vendor: { drivers: true }`. `shared` has no exclusion. Put a decision
+  the law needs in a pure core module and own it there. Never move it into an
+  excluded directory or a page script, and never widen `exclude` or
+  `waiveOwnership` to close an unowned finding.
 - Keep pure decision logic in a core module and thin I/O adapters within the
   adapter branch caps (`starship/adapter-branches`; `starship/thin-shell`
   covers `service` and `ui` workspaces, which hold no oracle tests). Own the core with laws about its decisions.
@@ -26,9 +30,10 @@ unowned (a warning, or a failure under `--strict-ownership`, in every
   option, to kill a shell mutant: move the decision into the core instead.
 - An oracle opens no database, PGlite and SQLite included
   (`starship/oracle-purity`), and `owns` never names `src/repo/**` or
-  `src/http/**` in a `domain` or `vendor` package. Provide an in-memory Layer
-  for each port the core declares. SQL, triggers, and row security belong in a
-  contract test under `src/repo/`.
+  `src/http/**` in a `domain` or `vendor` package, nor a turned-on
+  `src/parsers/**` or `src/drivers/**` in a `vendor`. Contract tests check
+  those files. Provide an in-memory Layer for each port the core declares. SQL,
+  triggers, and row security belong in a contract test under `src/repo/`.
 - A method of an object that a function returns (`createEmitter().emit`) has
   no name of its own. Own it through the enclosing function
   (`src/index.ts#createEmitter`), which also brings in the sibling methods:

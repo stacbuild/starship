@@ -156,7 +156,7 @@ workspace kind decides which packages are strict:
 | Kind | Strict | Left out of ownership |
 | :--- | :--- | :--- |
 | `shared` | always | nothing |
-| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2, each `*.page-script.{ts,mts,cts}` file under `src/http/**`, and in a `vendor`, `src/parsers/**` with `vendor: { parsers: true }` and `src/drivers/**` with `vendor: { drivers: true }` |
 | `platform`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
 
 Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
@@ -270,7 +270,7 @@ Each kind then has its places:
 | Workspace | oracle | contract | e2e |
 | :--- | :--- | :--- | :--- |
 | `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and under a turned-on `src/parsers/**` or `src/drivers/**` of a `vendor` | never |
 | `service` | never | anywhere | never |
 | `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |

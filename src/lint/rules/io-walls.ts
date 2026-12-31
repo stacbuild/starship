@@ -316,8 +316,8 @@ function adapterBehind(
   seen: ReadonlyArray<string> = [],
 ): string | undefined {
   const file = resolve(walled.options.root, barrel);
-  const targets = Array.flatMap(scanOf(file)?.modules ?? [], ({ typeOnly, specifier }) =>
-    typeOnly ? [] : ownTargets(walled, file, specifier),
+  const targets = Array.flatMap(scanOf(file)?.modules ?? [], ({ specifier }) =>
+    ownTargets(walled, file, specifier),
   );
   const visited = [...seen, barrel];
   const unseen = Array.filter(wiringIn(walled, targets), (target) => !visited.includes(target));
@@ -352,11 +352,11 @@ function reachedDetail(
 ): string {
   if (layer !== undefined) {
     const through = barrel === undefined ? "" : ` through ${barrel}`;
-    return `${rel} imports the adapter ${adapter}${through}; in ${describeWorkspace(workspace)} src/repo/** and src/drivers/** never import each other.`;
+    return `${rel} imports the adapter ${adapter}${through}; in ${describeWorkspace(workspace)} src/repo/** and src/drivers/** never import each other, not even for types.`;
   }
   return barrel === undefined
-    ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts, src/live.ts, and the adapters do.`
-    : `${rel} imports its own package's entry ${barrel}, which loads the adapter ${adapter}; in ${describeWorkspace(workspace)} core and oracle files import the module that declares the value instead.`;
+    ? `${rel} imports the adapter ${adapter}; in ${describeWorkspace(workspace)} only src/index.ts, src/live.ts, and the adapters do, and a type counts too.`
+    : `${rel} imports its own package's entry ${barrel}, which reaches the adapter ${adapter}; in ${describeWorkspace(workspace)} core and oracle files import the core module that declares the value or type instead.`;
 }
 
 export const adapterImports: RuleDefinition = {
@@ -364,7 +364,7 @@ export const adapterImports: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may value-import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. src/drivers/** of a vendor workspace that declares vendor: { drivers: true } is an adapter directory too: it may import src/http/** and be imported by it, but src/repo/** and src/drivers/** never import each other. Every other production file and every *.oracle.test.* file requires an abstract port; contract tests, testkits, and type-only imports pass.",
+        'Keep adapters out of the core: in domain and vendor workspaces only src/repo/**, src/http/**, and the wiring files src/index.ts and src/live.ts may import src/repo/** or src/http/**, and no other file may reach them through its own src/index.ts or src/live.ts. Types count: import type, export type, import("./repo/orders.ts").Row, and typeof import("./repo/orders.ts") fail as a value import does. src/drivers/** of a vendor workspace that declares vendor: { drivers: true } is an adapter directory too: it may import src/http/** and be imported by it, but src/repo/** and src/drivers/** never import each other. Every other production file and every *.oracle.test.* file requires an abstract port and takes shared types from the core; contract tests and testkits pass.',
     },
     schema: IO_WALLS_SCHEMA,
   },
@@ -384,7 +384,7 @@ export const adapterImports: RuleDefinition = {
     const file = resolve(context.filename);
     return {
       Program(node) {
-        for (const use of Array.filter(scanIo(node).modules, ({ typeOnly }) => !typeOnly)) {
+        for (const use of scanIo(node).modules) {
           const reached = adapterReached(layered, file, use.specifier);
           if (reached !== undefined) {
             context.report({

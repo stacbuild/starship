@@ -1091,11 +1091,11 @@ fixed:   export const clip = (segment: (text: string) => Iterable<string>, text:
 
 ### `starship/adapter-imports`
 
-Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead.
+Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too.
 
 Fixes:
 
-- `[safe]` Change an import used only for types to `import type`.
+- `[care]` Move a type the core shares with the adapter, such as the port's shape or a row, into a core module, and import it from both sides.
 - `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.
 - `[care]` Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.
 - `[care]` Move a constant or a pure function the core needs out of the adapter, and import it from both sides.
