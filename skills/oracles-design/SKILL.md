@@ -79,6 +79,12 @@ file that workflow uses.
 - Move code that is not domain behavior out before you write a law for it.
   Retries, polling, and observability scrubbing go to a `platform` package (the
   `starship-architecture` skill), so no domain law mentions them.
+- Never write a law for UI presentation. Display formatting, copy, and visual
+  tokens, such as tooltip truncation, hover labels, and default theme swatch
+  names, stay in the `ui` workspace and out of `oracles.lock`. Domain and
+  view-model state rules, such as transitions, prices, permissions, and
+  invariants, go to `domain` or `shared` with a law. Browser code may import
+  only `shared` of the two.
 - With `Starship.oracle({ features: true })`, each law belongs to one feature of
   the `## Features` section in the package's `GLOSSARY.md`, or in that of the
   workspace its `featuresFrom` names. Set `law.feature` to the slug of the
