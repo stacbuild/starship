@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AstNode } from "./ast.ts";
-import { memberName, programStatements, single, unwrap, walk } from "./ast.ts";
+import { memberName, programStatements, propertyName, single, unwrap, walk } from "./ast.ts";
 import { declarativeBindings } from "./declarative.ts";
 import { importedEffectModule } from "./declarative-imports.ts";
 import { parseProgram, topLevelConsts } from "./law-calls.ts";
@@ -22,9 +22,14 @@ type SchemaSite = {
   readonly mistakes: ReadonlyArray<SchemaMistake>;
 };
 
-type SchemaMistakes = Readonly<
-  Record<string, { readonly hash: string; readonly sites: ReadonlyArray<SchemaSite> }>
->;
+type Span = { readonly start: number; readonly end: number };
+
+type FileMistakes = {
+  readonly sites: ReadonlyArray<SchemaSite>;
+  readonly skipFields?: ReadonlyArray<Span>;
+};
+
+type SchemaMistakes = Readonly<Record<string, FileMistakes & { readonly hash: string }>>;
 
 export const SCHEMA_MISTAKES = "node_modules/.starship-oracle/schema-mistakes.json";
 
@@ -43,6 +48,16 @@ const WHOLE_SCHEMAS: ReadonlySet<string> = new Set([
 const SCHEMA_RUNNER =
   /^(?:is|asserts|make(?:Sync|Option|Effect|Unsafe)?|(?:decode|encode)(?:Unknown)?(?:Sync|Effect|Promise|Option|Result|Exit))$/;
 
+const SCHEMA_MAKERS: ReadonlySet<string> = new Set(["make", "makeEffect", "makeOption"]);
+
+const SEQUENTIAL_BY_DEFAULT: ReadonlySet<string> = new Set([
+  "all",
+  "filter",
+  "forEach",
+  "partition",
+  "validate",
+]);
+
 const TYPE_ONLY_STEPS: ReadonlySet<string> = new Set([
   "annotate",
   "annotateEncoded",
@@ -52,8 +67,6 @@ const TYPE_ONLY_STEPS: ReadonlySet<string> = new Set([
   "mutableKey",
   "readonlyKey",
 ]);
-
-type Span = { readonly start: number; readonly end: number };
 
 type Reading = SchemaSource & {
   readonly namespaces: ReadonlySet<string>;
@@ -93,10 +106,22 @@ const isFilter = (node: AstNode | null | undefined, reading: Reading): boolean =
   return call !== undefined && isFilterName(call.name);
 };
 
+const leavesSchema = (node: AstNode, { namespaces }: Reading): boolean => {
+  const isCall = node.type === "CallExpression";
+  const member = isCall ? unwrap(node.callee) : node;
+  const name = memberName(member);
+  if (name === undefined) {
+    return false;
+  }
+  return namespaces.has(unwrap(member?.object)?.name ?? "")
+    ? name === "toEncoderXml" || (name !== "make" && SCHEMA_RUNNER.test(name))
+    : isCall && SCHEMA_MAKERS.has(name);
+};
+
 const hasSchemaRoot = (node: AstNode | null | undefined, reading: Reading): boolean => {
   const followed = new Set<AstNode>();
   let current = unwrap(node);
-  while (current !== undefined && !followed.has(current)) {
+  while (current !== undefined && !followed.has(current) && !leavesSchema(current, reading)) {
     followed.add(current);
     if (current.type === "Identifier" && reading.namespaces.has(current.name ?? "")) {
       return true;
@@ -202,28 +227,69 @@ const pipeSteps = (call: AstNode, reading: Reading): ReadonlyArray<AstNode> =>
     ? argumentsOf(call)
     : [];
 
-export const schemaSites: {
-  (code: string): (file: string) => ReadonlyArray<SchemaSite>;
-  (file: string, code: string): ReadonlyArray<SchemaSite>;
-} = Function.dual(2, (file: string, code: string): ReadonlyArray<SchemaSite> => {
+const isSequential = (field: AstNode): boolean => {
+  const value = single(field.value);
+  return (
+    field.type === "Property" &&
+    propertyName(field) === "concurrency" &&
+    value?.type === "Literal" &&
+    value.value === 1
+  );
+};
+
+const mayHoldConcurrency = (field: AstNode): boolean => {
+  const name = propertyName(field);
+  return name === undefined || name === "concurrency";
+};
+
+const sequentialFields = (call: AstNode, { effects }: Reading): ReadonlyArray<Span> => {
+  const callee = unwrap(call.callee);
+  const [, ...rest] = argumentsOf(call);
+  const options = unwrap(rest.at(-1));
+  if (
+    !effects.has(unwrap(callee?.object)?.name ?? "") ||
+    !SEQUENTIAL_BY_DEFAULT.has(memberName(callee) ?? "") ||
+    options?.type !== "ObjectExpression"
+  ) {
+    return [];
+  }
+  const fields = Array.flatMap(options.properties ?? [], (field) =>
+    field === null ? [] : [field],
+  );
+  return Array.map(
+    Array.filter(Option.toArray(Array.findFirst(fields, mayHoldConcurrency)), isSequential),
+    spanOf,
+  );
+};
+
+export const schemaMistakes: {
+  (code: string): (file: string) => FileMistakes;
+  (file: string, code: string): FileMistakes;
+} = Function.dual(2, (file: string, code: string): FileMistakes => {
   const program = parseProgram(file, code);
   const namespaces =
     program === undefined ? new Set<string>() : importedEffectModule(program, "Schema");
   const spans =
     program === undefined ? [] : declaredSpans(program, declarativeBindings(file, code));
-  if (program === undefined || (namespaces.size === 0 && spans.length === 0)) {
-    return [];
+  const effects =
+    program === undefined ? new Set<string>() : importedEffectModule(program, "Effect");
+  if (
+    program === undefined ||
+    (namespaces.size === 0 && effects.size === 0 && spans.length === 0)
+  ) {
+    return { sites: [] };
   }
   const consts = topLevelConsts(program);
   const reading: Reading = {
     namespaces,
-    effects: importedEffectModule(program, "Effect"),
+    effects,
     textOf: (node) => String.slice(node.start, node.end)(code),
     constOf: (node) => consts.get(node?.name ?? ""),
     isDeclared: (node) =>
       Array.some(spans, ({ start, end }) => start <= (node.start ?? 0) && (node.end ?? 0) <= end),
   };
   const sites: Array<SchemaSite> = [];
+  const skipFields: Array<Span> = [];
   const steps = new Set<AstNode>();
   walk(program, (node) => {
     if (node.type === "CallExpression") {
@@ -234,10 +300,11 @@ export const schemaSites: {
       if (mistakes !== undefined) {
         sites.push({ ...spanOf(node), mistakes });
       }
+      skipFields.push(...sequentialFields(node, reading));
     }
     return true;
   });
-  return sites;
+  return skipFields.length > 0 ? { sites, skipFields } : { sites };
 });
 
 const hashOf = (text: string): string => createHash("sha1").update(text).digest("hex");
@@ -250,9 +317,9 @@ export const writeSchemaMistakes: {
   for (const source of Array.filter(sources, (name) => existsSync(join(pkg, name)))) {
     const file = join(pkg, source);
     const code = readFileSync(file, "utf8");
-    const sites = schemaSites(file, code);
-    if (sites.length > 0) {
-      mistakes[source] = { hash: hashOf(code), sites };
+    const found = schemaMistakes(file, code);
+    if (found.sites.length > 0 || found.skipFields !== undefined) {
+      mistakes[source] = { hash: hashOf(code), ...found };
     }
   }
   const target = join(pkg, SCHEMA_MISTAKES);

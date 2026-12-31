@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lines, scratchDirs, writeFiles } from "./runner.testkit.ts";
-import { SCHEMA_MISTAKES, schemaSites, writeSchemaMistakes } from "./schema-mistakes.ts";
+import { SCHEMA_MISTAKES, schemaMistakes, writeSchemaMistakes } from "./schema-mistakes.ts";
 
 const scratch = scratchDirs();
 
@@ -16,7 +16,7 @@ type Mistakes = ReadonlyArray<readonly [operator: string, replacement: string]>;
 
 const mistakesIn = (code: string): Readonly<Record<string, Mistakes>> =>
   Record.fromEntries(
-    Array.map(schemaSites("schemas.ts", code), ({ start, end, mistakes }) => [
+    Array.map(schemaMistakes("schemas.ts", code).sites, ({ start, end, mistakes }) => [
       String.slice(start, end)(code),
       Array.map(mistakes, ({ operator, replacement }): readonly [string, string] => [
         operator,
@@ -128,16 +128,126 @@ describe("the calls that keep the undefined mutant", () => {
       "export const total = (prices: ReadonlyArray<number>): number => Math.max(...prices);",
       "export const run = Effect.succeed(1);",
     );
-    expect(schemaSites("read.ts", code)).toEqual([]);
+    expect(schemaMistakes("read.ts", code)).toEqual({ sites: [] });
   });
 
   test("are all calls of a file without a schema", () => {
     const code = lines("export const list = Array(3);", "export const first = String(1);");
-    expect(schemaSites("plain.ts", code)).toEqual([]);
+    expect(schemaMistakes("plain.ts", code)).toEqual({ sites: [] });
+  });
+});
+
+const stepsGone = (code: string): ReadonlyArray<string> =>
+  Array.flatMap(schemaMistakes("schemas.ts", code).sites, ({ mistakes }) =>
+    Array.flatMap(mistakes, ({ operator, replacement }) =>
+      operator === "schema-step-gone" ? [replacement] : [],
+    ),
+  );
+
+const running = (body: string): string =>
+  lines(
+    'import { Effect, Schema } from "effect";',
+    "const S = Schema.Struct({ name: Schema.String });",
+    "const readJson = Schema.decodeUnknownEffect(Schema.fromJsonString(S));",
+    "const decode = Schema.decodeUnknownEffect;",
+    `export const run = (x: unknown) => ${body};`,
+  );
+
+describe("the steps after a call that leaves the schema", () => {
+  test.each([
+    "Schema.decodeUnknownEffect(S)(x).pipe(Effect.orDie)",
+    "readJson(x).pipe(Effect.orDie)",
+    "decode(S)(x).pipe(Effect.orDie)",
+    "Schema.encodeEffect(S)(x).pipe(Effect.mapError(String), Effect.orDie)",
+    "Schema.decodeUnknownEffect(S)(x).pipe(Effect.orDie).pipe(Effect.asVoid)",
+    "Schema.decodeUnknownOption(S)(x).pipe(Option.getOrThrow)",
+    "Schema.toEncoderXml(S)(x).pipe(Effect.orDie)",
+    "S.makeEffect(x).pipe(Effect.orDie)",
+    "S.makeOption(x).pipe(Option.getOrThrow)",
+    "x.pipe(Schema.decodeUnknownEffect(S), Effect.orDie)",
+  ])("%s keeps them", (body) => {
+    expect(stepsGone(running(body))).toEqual([]);
+  });
+
+  test.each([
+    ["Schema.String.pipe(Schema.check(isKnown))", "Schema.String"],
+    ["S.pipe(custom)", "S"],
+    ["S.pipe(custom, Schema.brand('S'))", "S.pipe(Schema.brand('S'))"],
+    ["Schema.make(ast).pipe(custom)", "Schema.make(ast)"],
+  ])("%s still loses the step that changes the schema", (body, replacement) => {
+    expect(stepsGone(running(body))).toEqual([replacement]);
+  });
+});
+
+const skipped = (call: string): ReadonlyArray<string> | undefined => {
+  const code = lines(
+    'import { Effect } from "effect";',
+    'import * as other from "./other.ts";',
+    `export const città = ${call};`,
+  );
+  const { skipFields } = schemaMistakes("run.ts", code);
+  return skipFields === undefined
+    ? undefined
+    : Array.map(skipFields, ({ start, end }) => String.slice(start, end)(code));
+};
+
+describe("the fields that say what Effect does by default", () => {
+  test.each([
+    ["Effect.forEach(items, fn, { concurrency: 1 })", "concurrency: 1"],
+    ["Effect.forEach(fn, { concurrency: 1 })", "concurrency: 1"],
+    ["Effect.forEach(items, fn, { concurrency: 1, discard: true })", "concurrency: 1"],
+    ["Effect.forEach(items, fn, { discard: true, 'concurrency': 1 })", "'concurrency': 1"],
+    ["Effect.forEach(items, fn, { concurrency: 1, ...rest })", "concurrency: 1"],
+    ["Effect.all(xs, { concurrency: 1 })", "concurrency: 1"],
+    ["Effect.filter(xs, fn, { concurrency: 1 })", "concurrency: 1"],
+    ["Effect.partition(xs, fn, { concurrency: 1 })", "concurrency: 1"],
+    ["Effect.validate(fn, { concurrency: 1 })", "concurrency: 1"],
+  ])("%s skips %s", (call, field) => {
+    expect(skipped(call)).toEqual([field]);
+  });
+
+  test.each([
+    "Effect.forEach(items, fn, { concurrency: 2 })",
+    'Effect.forEach(items, fn, { concurrency: "unbounded" })',
+    "Effect.forEach(items, fn, { concurrency: ONE })",
+    "Effect.forEach(items, fn, { discard: true })",
+    "Effect.forEach(items, fn, { ...rest, concurrency: 1 })",
+    "Effect.forEach(items, fn, { [name]: 2, concurrency: 1 })",
+    "Effect.forEach([{ concurrency: 1 }], fn)",
+    "Effect.forEach(items, () => ({ concurrency: 1 }), { discard: true })",
+    "Effect.all({ concurrency: 1 })",
+    "Effect.succeed(fn, { concurrency: 1 })",
+    "other.forEach(items, fn, { concurrency: 1 })",
+  ])("%s skips none", (call) => {
+    expect(skipped(call)).toBeUndefined();
   });
 });
 
 describe("the list that the mutation step reads", () => {
+  test("holds a source with only fields to skip", () => {
+    const pkg = scratch.make();
+    const code = lines(
+      'import { Effect } from "effect";',
+      "export const run = Effect.all([], { concurrency: 1 });",
+    );
+    writeFiles(pkg, { "src/run.ts": code });
+
+    writeSchemaMistakes(pkg, ["src/run.ts"]);
+
+    const start = Option.getOrElse(String.indexOf("concurrency")(code), () => -1);
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(
+        readFileSync(join(pkg, SCHEMA_MISTAKES), "utf8"),
+      ).pipe(Result.getOrThrow),
+    ).toEqual({
+      "src/run.ts": {
+        hash: createHash("sha1").update(code).digest("hex"),
+        sites: [],
+        skipFields: [{ start, end: start + "concurrency: 1".length }],
+      },
+    });
+  });
+
   test("holds each source with a schema, by the hash of its text and the place of each call", () => {
     const pkg = scratch.make();
     const code = declaring("Schema.NullOr(Schema.String)", 'export const città = "Forlì 🏛";');
