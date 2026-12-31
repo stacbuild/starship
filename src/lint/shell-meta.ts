@@ -63,7 +63,7 @@ export const SHELL_LINT_RULE_META = {
   },
   "starship/no-pure-modules-in-shell": {
     id: "starship/no-pure-modules-in-shell",
-    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.",
+    why: "Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. It checks every service file and the ui.serverPaths of a ui workspace by default. Browser files in ui pass, since presentation formatting, copy, and visual tokens stay there, unless checkUiBrowserPureModules: true adds them. Async code and a module that composes two or more domain or vendor packages count as shell code.",
     ways: [
       {
         safety: "care",

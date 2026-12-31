@@ -394,11 +394,14 @@ randomness; `domain-core-imports`, `no-domain-mutable-state`, and
     `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
     caps each function's cognitive complexity (8 in `service` and in `ui`),
     Oxlint's `max-depth` caps its nesting (2), `starship/max-lines-per-function`
-    caps its length (60 lines, or 100 when it returns JSX), and `starship/no-pure-modules-in-shell` sends a module that
-    exports functions but reaches no I/O, Effect service, `platform` package,
-    runtime global, or UI out of the shell. Simplify a flagged function or
-    split a private helper in the same file first. Move what remains by
-    concern: a business rule to `domain`, observability and retries to
+    caps its length (60 lines, or 100 when it returns JSX), and
+    `starship/no-pure-modules-in-shell` sends a `service` or `ui.serverPaths`
+    module that exports functions but reaches no I/O, Effect service, `platform`
+    package, runtime global, or UI out of the shell. Presentation formatting,
+    copy, and visual tokens stay in the browser files of `ui`, which the rule
+    checks only with `checkUiBrowserPureModules: true`. Simplify a flagged
+    function or split a private helper in the same file first. Move what remains
+    by concern: a business rule to `domain`, observability and retries to
     `platform`, and a rule two or more workspaces use to `shared`.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
     comments** enforced in the same fast pass; the `prose` check step bans
@@ -510,7 +513,8 @@ that cannot rename every file in one PR stages the rest with a sunset
      `oracle/no-redundant-callee-law` rejects a law that owns only helpers
      another law's code already calls anywhere in the package, and
      `oracle/no-sibling-law-sprawl` rejects several short laws over one
-     harness, over code another law owns, or over a few tiny files.
+     harness, over code another law owns, over one function, or over a few tiny
+     files.
    - **The law lock:** with `Starship.oracle()`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle

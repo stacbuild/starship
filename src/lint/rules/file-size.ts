@@ -50,7 +50,7 @@ function wayFor(kind: StarshipKind | undefined): Way {
     case "ui":
       return {
         safety: "care",
-        text: "Split into focused components or hooks, and move pure state, formatting, or query-plan logic into a shared package where an oracle can own it.",
+        text: "Split into focused components or hooks, and move pure state or query-plan logic into a shared package where an oracle can own it.",
       };
     default:
       return SPLIT_BY_CONCEPT;

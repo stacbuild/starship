@@ -250,9 +250,10 @@ last budget whose paths match a file wins, so list a general budget first and it
 it.
 
 `Starship.thinShell()` needs no option. In every `service` and `ui` workspace it caps each
-function's cognitive complexity, nesting depth, and length, and rejects pure modules, which belong
-in a package an oracle can own. Record a sunset with `waiveLint` for the files that need their own
-PR, or raise a cap for a path with `budgets` while you extract its decisions.
+function's cognitive complexity, nesting depth, and length. It also rejects pure modules in a
+`service` and under `ui.serverPaths`, which belong in a package an oracle can own. Record a sunset
+with `waiveLint` for the files that need their own PR, or raise a cap for a path with `budgets` while
+you extract its decisions.
 
 ## 11. Oracles and E2E
 

@@ -266,7 +266,7 @@ function thinShellRules(
             ...scope,
             ...io,
             packages: resolvablePackageOptions(discovered),
-            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? true,
+            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? false,
             browserPackages:
               pack.browserPackages === undefined ? undefined : [...pack.browserPackages],
             guards: [...guards],

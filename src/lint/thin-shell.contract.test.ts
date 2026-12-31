@@ -520,7 +520,7 @@ describe("file-size fixes by workspace kind", () => {
       "[care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.",
     service:
       "[care] Split runtime wiring, ports, and route or job handlers into focused modules (for example src/runtime/*, src/ports.ts, src/handlers/*), and move pure decisions into a domain, vendor, or shared package.",
-    ui: "[care] Split into focused components or hooks, and move pure state, formatting, or query-plan logic into a shared package where an oracle can own it.",
+    ui: "[care] Split into focused components or hooks, and move pure state or query-plan logic into a shared package where an oracle can own it.",
     concept:
       "[care] Split the module along its domain nouns, one concept or Context.Service per file, named after what it owns.",
   };
@@ -759,6 +759,16 @@ const BROWSER_FILES = {
 };
 
 describe("no-pure-modules-in-shell in browser code", () => {
+  test(
+    "Starship.thinShell() without checkUiBrowserPureModules passes browser files of a ui workspace, and still checks service files and ui.serverPaths",
+    linted(shellProject(BROWSER_FILES), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
+        "apps/web/src/server/total.ts": 1,
+      });
+    }),
+  );
+
   test(
     "the rule checks service files and ui.serverPaths, and passes browser files, when checkUiBrowserPureModules is omitted",
     linted(withPureModuleOptions(shellProject(BROWSER_FILES)), (diags) => {

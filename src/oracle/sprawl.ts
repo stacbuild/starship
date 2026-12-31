@@ -15,6 +15,7 @@ import {
   MAX_MICRO_LAWS,
   MAX_MICRO_LINES,
   MAX_MODULE_LINES,
+  MAX_SYMBOL_LAWS,
   lawKey,
   packageSprawl,
 } from "./package-sprawl.ts";
@@ -188,7 +189,7 @@ export const noSiblingLawSprawl: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
-      description: `Flag laws of one feature that one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose owned files or functions other laws of the package already own, when its files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same code, and the two statements total at most maxCombinedChars; two laws that own code of one same file only, when it has at most ${MAX_MODULE_LINES} non-blank lines and the two statements total at most maxCombinedChars; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, when there are more than ${MAX_MICRO_LAWS}, counted per src/<module> directory when the package is the whole repository. In a shared package that last count applies only to laws that name a feature. Laws of different features are never compared, and files that hold only declarations never count.`,
+      description: `Flag laws of one feature that one readable law could hold: laws of one file that share an owns list and a driver when there are more than ${MAX_HARNESS_LAWS} or the two shortest statements total at most maxCombinedChars (${DEFAULT_MAX_PAIR_CHARS} by default); a law whose owned files or functions other laws of the package already own, when its files total at most ${MAX_MODULE_LINES} non-blank lines or another law owns exactly the same code, and the two statements total at most maxCombinedChars; two laws that own code of one same file only, when it has at most ${MAX_MODULE_LINES} non-blank lines and the two statements total at most maxCombinedChars; laws that own only one same file#symbol, when there are more than ${MAX_SYMBOL_LAWS}, whatever their statements total; and laws whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each, when there are more than ${MAX_MICRO_LAWS}, counted per src/<module> directory when the package is the whole repository. In a shared package that last count applies only to laws that name a feature. Laws of different features are never compared, and files that hold only declarations never count.`,
     },
     schema: [
       {

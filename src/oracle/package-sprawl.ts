@@ -14,7 +14,7 @@ export const MAX_MICRO_LINES = 70;
 
 export const MAX_MICRO_LAWS = 2;
 
-const MAX_SYMBOL_LAWS = 3;
+export const MAX_SYMBOL_LAWS = 3;
 
 export const CONSOLIDATE =
   "Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.";

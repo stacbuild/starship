@@ -63,9 +63,9 @@ repository and Bun runs. [docs/reference/cli.md](docs/reference/cli.md#the-bun-e
   [scripts/build-framework.ts](scripts/build-framework.ts) copies the patched package into
   `dist/oracle/tanstack-oracles/`, and `tanstackDirectory()` in `engine-files.ts` finds either copy.
 - **Mistakes in schemas:** the runner lists them per source (`schema-mistakes.ts`,
-  `schema-rewrites.ts`) in a file that the patched `schemata.mjs` reads. Its `skipFields` are the
-  equivalent `{ concurrency: 1 }` options of `Effect.forEach`, `all`, `filter`, `partition`, and
-  `validate`, which get no mutant. `type-rejections.ts` type checks mistakes that no oracle notices.
+  `schema-rewrites.ts`) in a file that the patched `schemata.mjs` reads. Its `skipSpans` get no
+  mutant: Effect `{ concurrency }` options (`forEach`, `all`, `filter`, `partition`, `validate`) and
+  doc-only schema annotations. `type-rejections.ts` type checks mistakes that no oracle notices.
 - **The hot path:** `lean-sites.ts`, `clocks.ts`, `copy.ts`, `histories.ts`, `kept-modules.ts`,
   `search.ts`, and `plain-data.ts` run for every mutant and history. Validate before them.
 

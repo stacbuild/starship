@@ -50,7 +50,7 @@ const DIRS = {
 const project = (files: Readonly<Record<string, string>>): LintProject => ({
   config: starshipConfig({
     workspaces: { packages: PACKAGES },
-    packs: [{ pack: "core" }, { pack: "thinShell" }],
+    packs: [{ pack: "core" }, { pack: "thinShell", checkUiBrowserPureModules: true }],
   }),
   files: {
     "package.json": ROOT("packages/*", "apps/*"),

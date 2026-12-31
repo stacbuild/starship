@@ -148,8 +148,9 @@ package that declares `ui: { library: true }`:
 - An app that depends on an app, a library that depends on an app or on a `domain`, `vendor`,
   `platform`, or `service`, and a `service` that depends on a library fail `starship/kind-matrix`.
 - Libraries that depend on each other in a circle fail `starship/cycle`.
-- A library is still a `ui`: `Starship.thinShell()` caps its functions and sends pure modules to
-  `shared`, it holds no tests, and `targets` limits the runtime APIs it calls.
+- A library is still a `ui`: `Starship.thinShell()` caps its functions, and sends its pure modules to
+  `shared` only with `checkUiBrowserPureModules: true`. It holds no tests, and `targets` limits the
+  runtime APIs it calls.
 - `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
   an E2E workspace. A library has no page of its own to drive.
 
@@ -635,6 +636,8 @@ Five more rules on laws are errors whenever `Starship.oracle()` is in `packs`:
     that own exactly the same code fail at any file size;
   - two laws that own code of one same file only, even different functions of it, when the file has
     at most 200 non-blank lines and the two statements total at most 1050 characters;
+  - laws that each own only the same `src/file.ts#symbol`, when there are more than 3, at any file
+    size and statement length;
   - laws whose owned files total at most 70 non-blank lines each, from the third on. A `shared`
     package counts only laws that name the same feature. A single-package repository counts them per
     `src/<module>/` directory.
@@ -999,7 +1002,7 @@ exempt):
 | `maxLinesPerFunction` | `60` | Lines per function that returns no JSX. |
 | `maxLinesPerJsxFunction` | `100` | Lines per function that returns JSX, such as a component. |
 | `budgets` | none | `{ maxComplexity, paths }` entries with repository-relative paths. The last budget that matches a file replaces its kind's cap, and a budget may name paths of other kinds. |
-| `checkUiBrowserPureModules` | `true` | Checks every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. Set `false` to limit `ui` checks to `ui.serverPaths`. |
+| `checkUiBrowserPureModules` | `false` | Set `true` to check every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. By default the rule checks only `ui.serverPaths` there, and browser files keep their presentation formatting, copy, and visual tokens. |
 | `browserPackages` | `[]` | Extra browser, WebGL, WASM, DOM, or native adapter package patterns that count as shell modules in `ui` workspaces. React Native, Expo, and Nitro UI packages count without an entry. |
 
 **Fix a finding in the same file first.** Return early, or split a private helper: a nested or
@@ -1027,8 +1030,8 @@ override or a sunset waiver that names Oxlint's `max-lines-per-function` replace
 in its files.
 
 **Pure modules.** The rule checks every `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, and `.cjs` file of a
-`service` or `ui` workspace (or only `ui.serverPaths` when `checkUiBrowserPureModules: false`). A
-function counts as exported directly, inside an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
+`service` workspace and of the `ui.serverPaths` of a `ui` workspace, or every such file of the `ui`
+with `checkUiBrowserPureModules: true`. A function counts as exported directly, inside an object literal (`export const policy = { decide: (x) => ... }`), or wrapped by a call
 (`export const f = memo((x) => ...)`). A file passes when it exports only types, constants, schemas,
 classes, or re-exports. It also passes when it, or a module of the same workspace it value-imports by
 relative path, by its own package name, by a `tsconfig.json` `paths` alias, or by a `#` subpath import,
@@ -1324,7 +1327,7 @@ type ToOxlintOptions = {
 | `quarantinePaths` | Paths no new import may reach (`starship/no-quarantined-imports`); pass `quarantinedPaths(root)`. |
 | `overrides`, `lintOverrides` | Oxlint overrides appended after Starship's, `overrides` first; pass `sunsetLintOverrides(root)` as `lintOverrides`. It returns one override per set of waived rules, with every path that waives that set in `files`. |
 | `jsPlugins` | Extra Oxlint JS plugins. `createEffectJsPlugin()` and `createOracleJsPlugin()` turn on their packs' rules. |
-| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
+| `extraRules` | Rule entries set last, over the packs. Starship adds the workspace table to the kind-aware rules: `starship/external-imports`, `starship/no-ambient-env`, `starship/io-imports`, `starship/no-db-reexport`, `starship/adapter-imports`, `starship/adapter-io`, `starship/adapter-branches`, `starship/contract-boundary`, `starship/require-parser-tests`, `starship/oracle-purity`, `starship/no-test-imports`, `starship/e2e-no-internal-imports`, `oracle/require-oracle-tests`, and the `starship-effect` rules `no-service-constructor-imports`, `no-effect-run`, `no-vendor-transport`, and `no-ambient-time-or-random`. |
 | `ignorePatterns` | Globs added to [the defaults](#oxlint). |
 | `externalImports` | External packages a selected workspace never imports (`starship/external-imports`), besides the built-in framework ban. |
 

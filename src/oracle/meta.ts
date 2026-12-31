@@ -256,7 +256,7 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-sibling-law-sprawl": {
     id: "oracle/no-sibling-law-sprawl",
-    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.",
+    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. Four or more laws that each own only the same src/file.ts#symbol split one function into pieces, so they fail at any file size and statement length. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.",
     ways: [
       {
         safety: "care",

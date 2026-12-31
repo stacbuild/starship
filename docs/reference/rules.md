@@ -1020,7 +1020,7 @@ fixed:   OrderPage renders OrderHeader, OrderLines, and OrderTotals
 
 ### `starship/no-pure-modules-in-shell`
 
-Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
+Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. It checks every service file and the ui.serverPaths of a ui workspace by default. Browser files in ui pass, since presentation formatting, copy, and visual tokens stay there, unless checkUiBrowserPureModules: true adds them. Async code and a module that composes two or more domain or vendor packages count as shell code.
 
 Fixes:
 
@@ -1906,7 +1906,7 @@ fixed:   law "admin" owns src/admin.ts and src/admin-rules.ts#approvalPartner an
 
 ### `oracle/no-sibling-law-sprawl`
 
-Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.
+Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. Four or more laws that each own only the same src/file.ts#symbol split one function into pieces, so they fail at any file size and statement length. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.
 
 Fixes:
 
