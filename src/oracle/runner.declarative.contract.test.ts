@@ -93,6 +93,25 @@ describe("declarativeBindings", () => {
     expect(sorted(bindings)).toEqual(["Plain"]);
   });
 
+  test("counts each annotation method of a declared or imported schema as declarative, never one with a function", () => {
+    const bindings = declarativeBindings(
+      "src/annotated.ts",
+      lines(
+        'import { Schema } from "effect";',
+        'import { Tickets } from "@acme/model";',
+        "const Name = Schema.String;",
+        'export const Told = Name.annotate({ description: "A name" });',
+        'export const Key = Name.annotateKey({ description: "A name" });',
+        'export const Encoded = Name.annotateEncoded({ examples: ["Ada"] });',
+        'export const Described = Name.describe("A name");',
+        'export const Sold = Schema.Struct({ tickets: Tickets.annotateKey({ title: "Tickets" }) });',
+        'export const Loud = Name.annotateKey({ message: () => "bad" });',
+        'export const Other = Name.explain("A name");',
+      ),
+    );
+    expect(sorted(bindings)).toEqual(["Described", "Encoded", "Key", "Name", "Sold", "Told"]);
+  });
+
   test("judges a long method chain once per link", () => {
     const links = Array.join(
       globalThis.Array.from({ length: 60 }, () => ".pipe(run)"),

@@ -104,7 +104,12 @@ const NAMES = lines(
   "export const visit = (raws: ReadonlyArray<string>) =>",
   "  Effect.forEach(raws, readName, { concurrency: 1, discard: true });",
   "export const readAll = (raws: ReadonlyArray<string>) =>",
-  "  Effect.forEach(raws, readAgain, { concurrency: 2 });",
+  '  Effect.forEach(raws, readAgain, { concurrency: "unbounded" });',
+  "export const Told = Schema.String.annotate({",
+  '  description: "A name",',
+  "  examples: [`${1 + 1}`, String({ a: 1, ok: true })],",
+  '  message: "bad",',
+  "});",
 );
 
 const NAMES_ORACLE = lines(
@@ -202,7 +207,7 @@ describe("the schema mistakes of starship oracle", () => {
   );
 
   test.each([false, true])(
-    "leave the steps after a decoder and a concurrency of 1 alone (exhaustive: %p)",
+    "leave the steps after a decoder, a concurrency, and documentation alone (exhaustive: %p)",
     async (exhaustive) => {
       const root = scratch.make();
       const pkg = effectPackage(join(root, "names"), "@fixture/names", {
@@ -223,8 +228,11 @@ describe("the schema mistakes of starship oracle", () => {
         "Schema.decodeUnknownEffect(Name)(raw).pipe(Effect.orDie)",
       );
       expect(originalsOf("value-undefined")).toContain("readJson(raw).pipe(Effect.orDie)");
-      expect(originalsOf("field-drop")).toEqual(["discard: true", "concurrency: 2"]);
-      expect(Array.map(report?.gaps ?? [], ({ original }) => original)).toEqual(["concurrency: 2"]);
+      expect(originalsOf("field-drop")).toEqual(["discard: true", 'message: "bad"']);
+      expect(originalsOf("arithmetic-swap")).toEqual([]);
+      expect(originalsOf("bool-flip")).toEqual(["true"]);
+      expect(originalsOf("value-undefined")).not.toContain("String({ a: 1, ok: true })");
+      expect(Array.map(report?.gaps ?? [], ({ original }) => original)).toEqual(['message: "bad"']);
       expect(report?.unowned).toBe(0);
     },
     E2E_TIMEOUT_MS,

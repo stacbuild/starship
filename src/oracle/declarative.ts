@@ -27,7 +27,14 @@ import { parseProgram } from "./law-calls.ts";
 import type { LoadProgram } from "./module-links.ts";
 import { importedSite, patternNames, programLoader } from "./module-links.ts";
 
-const SCHEMA_METHODS = new Set(["pipe", "check", "annotate"]);
+const SCHEMA_METHODS = new Set([
+  "pipe",
+  "check",
+  "annotate",
+  "annotateKey",
+  "annotateEncoded",
+  "describe",
+]);
 
 const PREDICATE_FILTERS = new Set(["makeFilter", "makeFilterGroup"]);
 

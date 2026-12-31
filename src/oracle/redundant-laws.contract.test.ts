@@ -1,4 +1,4 @@
-import { Array, Result, Schema, String } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -893,6 +893,90 @@ describe("oracle/no-sibling-law-sprawl", () => {
     expect(pair("src/flow.ts", "src/flow.ts#f2")).toEqual(["second"]);
     expect(pair("src/flow.ts#f2", "src/flow.ts")).toEqual(["first"]);
     expect(pair("src/flow.ts#f2", "src/flow.ts#f2")).toEqual(["second"]);
+  });
+
+  describe("laws that own only one same symbol", () => {
+    const ADD = "src/concert-addition.ts#addConcert";
+    const LONG = 900;
+    const LAWS = ["added", "refused", "repeated", "sold-out"] as const;
+    const concerts = (
+      owns: ReadonlyArray<ReadonlyArray<string>>,
+      features: ReadonlyArray<string> = [],
+      length = LONG,
+    ): string =>
+      pkg({
+        "src/concert-addition.ts": lines(
+          moduleOf(201),
+          "export const addConcert = () => 1;",
+          "export type Added = number;",
+        ),
+        "src/helper.ts": moduleOf(100),
+        ...Record.fromEntries(
+          Array.map(
+            owns,
+            (entries, index) =>
+              [
+                `src/${LAWS[index] ?? ""}.oracle.test.ts`,
+                lines(
+                  IMPORT,
+                  sized(LAWS[index] ?? "", {
+                    owns: entries,
+                    length,
+                    feature: features[index] ?? "concerts",
+                  }),
+                ),
+              ] as const,
+          ),
+        ),
+      });
+    const flaggedFiles = (dir: string, count: number = LAWS.length): ReadonlyArray<string> =>
+      Array.flatMap(LAWS.slice(0, count), (id) => flagged(dir, `src/${id}.oracle.test.ts`));
+
+    test("are flagged in every oracle file from the fourth law of a feature on, however long they are", () => {
+      const four = concerts([[ADD], [`./${ADD}`], [ADD, ADD], [ADD]]);
+      expect(flaggedFiles(four)).toEqual([...LAWS]);
+      for (const id of LAWS) {
+        const [message = "", ...rest] = sprawl(four, `src/${id}.oracle.test.ts`);
+        expect(rest).toEqual([]);
+        expect(message).toContain(
+          'Laws "added", "refused", "repeated", "sold-out" each own only src/concert-addition.ts#addConcert: 4 laws of feature "concerts" own that one symbol, and the limit is 3. Consolidate the laws that state one capability',
+        );
+        expect(message).not.toMatch(/fold "/i);
+      }
+      const short = concerts([[ADD], [ADD], [ADD], [ADD]], [], 100);
+      expect(flaggedFiles(short)).toEqual([...LAWS]);
+      expect(sprawl(short, "src/refused.oracle.test.ts")[0]).toContain("own that one symbol");
+    });
+
+    test("pass with three laws, with two features, and with a second owned entry", () => {
+      expect(flaggedFiles(concerts([[ADD], [ADD], [ADD]]), 3)).toEqual([]);
+      expect(
+        flaggedFiles(
+          concerts([[ADD], [ADD], [ADD], [ADD]], ["concerts", "concerts", "concerts", "tickets"]),
+        ),
+      ).toEqual([]);
+      expect(
+        flaggedFiles(
+          concerts(
+            Array.map([0, 1, 2, 3], (index) => [
+              `src/concert-addition.ts#f${index}`,
+              "src/helper.ts#f1",
+            ]),
+          ),
+        ),
+      ).toEqual([]);
+      expect(
+        flaggedFiles(concerts([[ADD], [ADD], [ADD], [ADD, "src/concert-addition.ts#Added"]])),
+      ).toEqual([]);
+      expect(
+        flaggedFiles(
+          concerts(Array.map([0, 1, 2, 3], (index) => [`src/concert-addition.ts#f${index}`])),
+        ),
+      ).toEqual([]);
+      expect(
+        flaggedFiles(concerts(Array.map([0, 1, 2, 3], () => ["src/concert-addition.ts"]))),
+      ).toEqual([]);
+    });
   });
 
   describe("laws over disjoint functions of one file", () => {
