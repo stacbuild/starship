@@ -1,5 +1,6 @@
 import { basename, resolve } from "node:path";
 import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import { isRecord } from "./ast.ts";
 import { codeKey } from "./callee-graph.ts";
@@ -25,7 +26,7 @@ import { OracleWorkspace, WORKSPACES_SCHEMA, owningWorkspace, rootRelative } fro
 
 const MAX_HARNESS_LAWS = 3;
 
-const DEFAULT_MAX_PAIR_CHARS = 1050;
+const DEFAULT_MAX_PAIR_CHARS = DEFAULT_MAX_STATEMENT_CHARS - 50;
 
 const POSITION_KEYS: ReadonlySet<string> = new Set(["start", "end", "loc", "range", "parent"]);
 

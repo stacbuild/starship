@@ -1,6 +1,6 @@
 import { Array, Option } from "effect";
 import type { CompiledWorkspace } from "../core/index.ts";
-import { isTestkitFile, isTestSupportFile, STRICT_KINDS } from "../core/index.ts";
+import { isTestkitFile, isTestSupportFile, matchGlobWithin, STRICT_KINDS } from "../core/index.ts";
 import type { GraphModule, UnusedExport } from "./graph.ts";
 import { ALL_NAMES } from "./graph.ts";
 
@@ -16,6 +16,8 @@ type SharedConsumersInput = {
   readonly workspaceOf: (file: string) => string | undefined;
   readonly movable: (file: string) => ReadonlySet<string>;
   readonly forwarded: (file: string) => ReadonlySet<string>;
+  readonly checkUi?: boolean | undefined;
+  readonly allowSingleUiConsumer?: ReadonlyArray<string> | undefined;
 };
 
 type SharedSingleConsumer = Declared & {
@@ -132,10 +134,18 @@ export function findSharedSingleConsumers(
   const users = usersByExport(input);
   const unused = new Set(Array.map(input.unused, keyOf));
 
+  const { checkUi = true, allowSingleUiConsumer = [] } = input;
+
+  const takesOver = ({ kind }: CompiledWorkspace, file: string): boolean =>
+    STRICT_KINDS.includes(kind) ||
+    (kind === "ui" &&
+      checkUi &&
+      !Array.some(allowSingleUiConsumer, (pattern) => matchGlobWithin(pattern, file)));
+
   const soleConsumer = (declared: Declared): CompiledWorkspace | undefined => {
     const [only, ...others] = users.get(keyOf(declared)) ?? [];
     const consumer = only === undefined || others.length > 0 ? undefined : byDir.get(only);
-    return consumer !== undefined && STRICT_KINDS.includes(consumer.kind) ? consumer : undefined;
+    return consumer !== undefined && takesOver(consumer, declared.file) ? consumer : undefined;
   };
 
   return Array.flatMap(input.modules, ({ file, reportable, exports }) => {

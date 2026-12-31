@@ -37,6 +37,7 @@ export type CheckDeadCodeOptions = {
   readonly files?: ReadonlyArray<string>;
   readonly waivers?: ReadonlyArray<DeadCodeWaiver>;
   readonly inScope?: (file: string) => boolean;
+  readonly allowSingleUiConsumer?: ReadonlyArray<string>;
 };
 
 export type DeadCodeFinding = {
@@ -215,6 +216,10 @@ export const checkDeadCode: {
   (args) => typeof args[0] === "string",
   (root: string, config: StarshipConfig, options: CheckDeadCodeOptions = {}): DeadCodeReport => {
     const pack = packLayers(config).deadCode;
+    const checkUi = !Array.some(
+      config.packs,
+      (candidate) => candidate.pack === "thinShell" && candidate.checkUiBrowserPureModules === true,
+    );
     const inScope = options.inScope ?? ((): boolean => true);
     const files = options.files ?? listRepoFiles(root);
     const workspaces = discoverWorkspaces(root).workspaces;
@@ -321,6 +326,8 @@ export const checkDeadCode: {
             workspaceOf: resolver.workspaceOf,
             movable: (file) => movableExports({ file, text: readText(root, file) }),
             forwarded: (file) => forwardedImports({ file, text: readText(root, file) }),
+            checkUi,
+            allowSingleUiConsumer: options.allowSingleUiConsumer,
           });
     const reported = Array.filter(modules, ({ file, reportable }) => reportable && inScope(file));
     const unreachable = Array.filter([...graph.dead, ...misnamed], inScope);
