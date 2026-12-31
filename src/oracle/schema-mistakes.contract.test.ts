@@ -179,40 +179,58 @@ describe("the steps after a call that leaves the schema", () => {
   });
 });
 
-const skipped = (call: string): ReadonlyArray<string> | undefined => {
-  const code = lines(
-    'import { Effect } from "effect";',
-    'import * as other from "./other.ts";',
-    `export const città = ${call};`,
-  );
-  const { skipFields } = schemaMistakes("run.ts", code);
-  return skipFields === undefined
+const skippedIn = (code: string): ReadonlyArray<string> | undefined => {
+  const { skipSpans } = schemaMistakes("run.ts", code);
+  return skipSpans === undefined
     ? undefined
-    : Array.map(skipFields, ({ start, end }) => String.slice(start, end)(code));
+    : Array.map(skipSpans, ({ start, end }) => String.slice(start, end)(code));
 };
 
-describe("the fields that say what Effect does by default", () => {
+const skipped = (call: string): ReadonlyArray<string> | undefined =>
+  skippedIn(
+    lines(
+      'import { Effect, Schema } from "effect";',
+      'import * as other from "./other.ts";',
+      'import { Colour, tracer } from "./colour.ts";',
+      "const Name = Schema.String;",
+      'const Shade = Colour.pipe(Schema.brand("Shade"));',
+      "const opt = (schema: Schema.Top) => Schema.optionalKey(schema);",
+      "class Row extends Schema.Opaque<Row>()(Schema.Struct({ name: Name })) {}",
+      "class Plain extends Base {}",
+      `export const città = ${call};`,
+    ),
+  );
+
+describe("the concurrency of an Effect call", () => {
   test.each([
     ["Effect.forEach(items, fn, { concurrency: 1 })", "concurrency: 1"],
-    ["Effect.forEach(fn, { concurrency: 1 })", "concurrency: 1"],
-    ["Effect.forEach(items, fn, { concurrency: 1, discard: true })", "concurrency: 1"],
-    ["Effect.forEach(items, fn, { discard: true, 'concurrency': 1 })", "'concurrency': 1"],
+    ["Effect.forEach(items, fn, { concurrency: 64 })", "concurrency: 64"],
+    ['Effect.forEach(items, fn, { concurrency: "unbounded" })', 'concurrency: "unbounded"'],
+    ['Effect.forEach(items, fn, { concurrency: "inherit" })', 'concurrency: "inherit"'],
+    ["Effect.forEach(items, fn, { concurrency: LIMIT })", "concurrency: LIMIT"],
+    ["Effect.forEach(items, fn, { concurrency })", "concurrency"],
+    ["Effect.forEach(items, fn, { concurrency: cores * 2 + 1 })", "concurrency: cores * 2 + 1"],
+    ["Effect.forEach(fn, { concurrency: 3 })", "concurrency: 3"],
+    ["Effect.forEach(fn, { concurrency: 3 })(items)", "concurrency: 3"],
+    ["items.pipe(Effect.forEach(fn, { concurrency: 3 }))", "concurrency: 3"],
+    ["Effect.forEach(items, fn, { discard: true, 'concurrency': 2 })", "'concurrency': 2"],
+    ["Effect.forEach(items, fn, { ...rest, concurrency: 1 })", "concurrency: 1"],
     ["Effect.forEach(items, fn, { concurrency: 1, ...rest })", "concurrency: 1"],
-    ["Effect.all(xs, { concurrency: 1 })", "concurrency: 1"],
-    ["Effect.filter(xs, fn, { concurrency: 1 })", "concurrency: 1"],
-    ["Effect.partition(xs, fn, { concurrency: 1 })", "concurrency: 1"],
-    ["Effect.validate(fn, { concurrency: 1 })", "concurrency: 1"],
-  ])("%s skips %s", (call, field) => {
+    ["Effect.forEach(items, fn, { concurrency: 2, discard: true } as const)", "concurrency: 2"],
+    ['Effect.all(xs, { concurrency: 2, mode: "result" })', "concurrency: 2"],
+    ["Effect.filter(xs, fn, { concurrency: 2 })", "concurrency: 2"],
+    ["Effect.filter(fn, { concurrency: 2 })", "concurrency: 2"],
+    ["Effect.partition(xs, fn, { concurrency: 2 })", "concurrency: 2"],
+    ["Effect.partition(fn, { concurrency: 2 })", "concurrency: 2"],
+    ["Effect.validate(xs, fn, { concurrency: 2 })", "concurrency: 2"],
+    ["Effect.validate(fn, { concurrency: 2 })", "concurrency: 2"],
+  ])("%s skips %s and no other option", (call, field) => {
     expect(skipped(call)).toEqual([field]);
   });
 
   test.each([
-    "Effect.forEach(items, fn, { concurrency: 2 })",
-    'Effect.forEach(items, fn, { concurrency: "unbounded" })',
-    "Effect.forEach(items, fn, { concurrency: ONE })",
-    "Effect.forEach(items, fn, { discard: true })",
-    "Effect.forEach(items, fn, { ...rest, concurrency: 1 })",
-    "Effect.forEach(items, fn, { [name]: 2, concurrency: 1 })",
+    'Effect.forEach(items, fn, { discard: true, batching: true, mode: "result" })',
+    "Effect.forEach(items, fn, { [concurrency]: 1 })",
     "Effect.forEach([{ concurrency: 1 }], fn)",
     "Effect.forEach(items, () => ({ concurrency: 1 }), { discard: true })",
     "Effect.all({ concurrency: 1 })",
@@ -223,8 +241,130 @@ describe("the fields that say what Effect does by default", () => {
   });
 });
 
+const DOCS = [
+  'description: "A name"',
+  'title: "Name"',
+  'documentation: "Told."',
+  "examples: [{ a: 1, ok: true }]",
+  'identifier: "Name"',
+  'summary: "Short."',
+  "deprecated: true",
+];
+
+const BEHAVIOR = [
+  'message: () => "bad"',
+  'messageMissingKey: "missing"',
+  'messageUnexpectedKey: "extra"',
+  'expected: "a name"',
+  'default: "Ada"',
+  "jsonSchema: { a: 1 }",
+  "toJsonSchema: () => ({})",
+  "decodingFallback: fallback",
+  "equivalence: same",
+  "arbitrary: names",
+  "pretty: print",
+  "readOnly: true",
+  "writeOnly: true",
+  'format: "email"',
+  'contentEncoding: "base64"',
+  'contentMediaType: "text/plain"',
+  "contentSchema: Name",
+];
+
+describe("the documentation of a schema", () => {
+  test.each([
+    "Schema.String.annotate(%)",
+    "Schema.String.annotateKey(%)",
+    "Schema.String.annotateEncoded(%)",
+    "Name.annotate(%)",
+    "Schema.Struct({ name: Name }).annotate(%)",
+    "Name.pipe(Schema.annotate(%))",
+    "Name.pipe(Schema.annotateKey(%))",
+    "Name.pipe(Schema.annotateEncoded(%))",
+    "Schema.annotate(%)(Name)",
+    "Colour.annotate(%)",
+    "Colour.annotateKey(%)",
+    "Colour.annotateEncoded(%)",
+    "Colour.fields.red.annotate(%)",
+    "Colour.pipe(Schema.optionalKey).annotate(%)",
+    "Colour.check(isKnown).annotate(%)",
+    "Shade.annotate(%)",
+    "other.Colour.annotate(%)",
+    "Row.annotate(%)",
+    "Schema.Struct({ colour: Colour.annotateKey(%) })",
+    "(what: string) => Colour.annotate(%)",
+    "Schema.isMaxLength(3, %)",
+    "Schema.isTrimmed(%)",
+    "Schema.makeFilter(isKnown, %)",
+    "Schema.String.check(Schema.isPattern(/^a/, %))",
+  ])("%s skips each documentation key and keeps each key that changes behavior", (form) => {
+    const annotated = (fields: ReadonlyArray<string>): string =>
+      String.replace("%", `{ ${Array.join(fields, ", ")} }`)(form);
+    expect(skipped(annotated([...BEHAVIOR, ...DOCS]))).toEqual(DOCS);
+    expect(skipped(annotated(BEHAVIOR))).toBeUndefined();
+  });
+
+  test.each([
+    'Name.describe("A name")',
+    'Schema.String.describe("A name")',
+    'Name.pipe(Schema.describe("A name"))',
+    'Schema.describe("A name")(Name)',
+  ])("%s skips the text, and the call has no mistake", (call) => {
+    expect(skipped(call)).toEqual(['"A name"']);
+    const sites = mistakesIn(declaring(call, "const Name = Schema.String;"));
+    expect(Array.flatten(Record.values(sites))).toEqual([]);
+    expect(Record.keys(sites)).toContain(call);
+  });
+
+  test.each([
+    ["Schema.String.annotate({ description })", "description"],
+    ["Colour.annotate({ message, title })", "title"],
+    [
+      'Schema.Struct({ colour: opt(Colour).annotate({ format: "hex", title: "Colour" }) })',
+      'title: "Colour"',
+    ],
+    ["Schema.isTrimmed({ expected, description })", "description"],
+    ["Colour.annotate({ description: what })", "description: what"],
+  ])("%s skips only %s", (call, field) => {
+    expect(skipped(call)).toEqual([field]);
+  });
+
+  test.each([
+    "Colour.annotate({ description: what })",
+    "Colour.annotate(docs)",
+    "other.Colour.annotateKey({ description: what })",
+    "Row.annotateEncoded({ description: what })",
+  ])("%s never becomes undefined inside a function", (call) => {
+    const code = lines(
+      'import { Schema } from "effect";',
+      'import * as other from "./other.ts";',
+      'import { Colour } from "./colour.ts";',
+      "class Row extends Schema.Opaque<Row>()(Schema.Struct({ name: Schema.String })) {}",
+      `export const told = (what: string) => ${call};`,
+    );
+    expect(mistakesIn(code)[call]).toEqual([]);
+    const plain = String.replace('import { Schema } from "effect";', "")(code);
+    expect(schemaMistakes("run.ts", plain)).toEqual({ sites: [] });
+  });
+
+  test.each([
+    'tracer.annotate("title", { description: "A name" })',
+    'tracer.start().annotate({ description: "A name" })',
+    'Plain.annotate({ description: "A name" })',
+    'Row.make(raw).annotate({ description: "A name" })',
+    'Schema.isSchema({ description: "A name" })',
+    'other.annotate({ description: "A name" })',
+    'other.describe("A name", { description: "A name" })',
+    'Schema.decodeUnknownSync(Name)(raw).annotate({ description: "A name" })',
+    'Schema.Struct({ description: Name, title: Schema.Literal("a") })',
+    'Name.annotate({ [description]: "A name" })',
+  ])("%s skips none", (call) => {
+    expect(skipped(call)).toBeUndefined();
+  });
+});
+
 describe("the list that the mutation step reads", () => {
-  test("holds a source with only fields to skip", () => {
+  test("holds a source with only spans to skip", () => {
     const pkg = scratch.make();
     const code = lines(
       'import { Effect } from "effect";',
@@ -243,7 +383,7 @@ describe("the list that the mutation step reads", () => {
       "src/run.ts": {
         hash: createHash("sha1").update(code).digest("hex"),
         sites: [],
-        skipFields: [{ start, end: start + "concurrency: 1".length }],
+        skipSpans: [{ start, end: start + "concurrency: 1".length }],
       },
     });
   });

@@ -52,6 +52,9 @@ const flags = (code: string, owns: ReadonlyArray<string> = ["src/code.ts"]): boo
 
 const EFFECT = 'import { Layer, Schema } from "effect";';
 
+const annotated = (call: string): string =>
+  lines(EFFECT, "const Name = Schema.String;", `export const Told = ${call};`);
+
 const EVENTS = lines(
   'import { event } from "@acme/event-contracts";',
   "export const started = event<{ requestId: string; code: string }>()(",
@@ -138,6 +141,37 @@ describe("oracle/no-declaration-only-law", () => {
       ),
     ]) {
       expect(flags(code), code).toBe(false);
+    }
+  });
+
+  test("rejects a schema with documentation only, and allows one whose annotation or check holds a function", () => {
+    const docs = 'description: "A name", title: "Name", examples: ["Ada"], deprecated: true';
+    for (const call of [
+      `Name.annotate({ ${docs} })`,
+      `Name.annotateKey({ ${docs} })`,
+      `Name.annotateEncoded({ ${docs} })`,
+      `Name.pipe(Schema.annotateKey({ ${docs} }))`,
+      'Name.describe("A name")',
+      'Name.pipe(Schema.describe("A name"))',
+    ]) {
+      expect(flags(annotated(call)), call).toBe(true);
+      expect(isDeclarativeModule("/repo/src/told.ts", annotated(call)), call).toBe(true);
+      expect(
+        findings({ "src/told.ts": annotated(call), "src/run.ts": "export const run = () => 1;" }, [
+          "src/run.ts",
+          "src/told.ts",
+        ]),
+        call,
+      ).toEqual([expect.stringContaining('Law "law" lists src/told.ts in owns')]);
+    }
+    for (const call of [
+      `Name.annotate({ ${docs}, message: () => "bad" })`,
+      `Name.annotateKey({ ${docs}, message: () => "bad" })`,
+      `Name.annotateEncoded({ ${docs}, message: () => "bad" })`,
+      `Name.annotate({ ${docs} }).check(isKnown)`,
+      'Name.describe("A name").check(isKnown)',
+    ]) {
+      expect(flags(annotated(call)), call).toBe(false);
     }
   });
 

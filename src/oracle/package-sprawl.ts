@@ -5,6 +5,7 @@ import { codeKey } from "./callee-graph.ts";
 import { logicTargets } from "./declaration-only-laws.ts";
 import type { OwnedLaw } from "./package-laws.ts";
 import { nonBlankLines } from "./package-laws.ts";
+import { ownedCode } from "./redundant-laws.ts";
 import type { OracleWorkspace } from "./workspaces.ts";
 
 export const MAX_MODULE_LINES = 200;
@@ -12,6 +13,8 @@ export const MAX_MODULE_LINES = 200;
 export const MAX_MICRO_LINES = 70;
 
 export const MAX_MICRO_LAWS = 2;
+
+const MAX_SYMBOL_LAWS = 3;
 
 export const CONSOLIDATE =
   "Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.";
@@ -227,6 +230,46 @@ function coveredLaws(
   return found;
 }
 
+const isFeatured = ({ law }: MeasuredLaw): boolean => (law.feature ?? "") !== "";
+
+const ofFeature = (law: MeasuredLaw): string =>
+  isFeatured(law) ? ` of feature "${law.law.feature}"` : "";
+
+function onlySymbol({ law }: MeasuredLaw): string | undefined {
+  const [key, ...others] = Array.dedupe(
+    Array.flatMap(law.owns, (entry) => {
+      const code = ownedCode(entry);
+      return code === undefined ? [] : [codeKey(code)];
+    }),
+  );
+  return key !== undefined && String.includes("#")(key) && others.length === 0 ? key : undefined;
+}
+
+function symbolLaws(laws: ReadonlyArray<MeasuredLaw>): ReadonlyMap<string, string> {
+  const symbols = Array.dedupe(
+    Array.flatMap(laws, (law) => {
+      const symbol = onlySymbol(law);
+      return symbol === undefined ? [] : [symbol];
+    }),
+  );
+  return new Map(
+    Array.flatMap(symbols, (symbol) => {
+      const group = Array.sort(
+        Array.filter(laws, (law) => onlySymbol(law) === symbol),
+        byPlace,
+      );
+      return Array.map(
+        group.length > MAX_SYMBOL_LAWS ? group : [],
+        (law) =>
+          [
+            lawKey(law.law),
+            `Laws ${quoted(group)} each own only ${symbol}: ${group.length} laws${ofFeature(law)} own that one symbol, and the limit is ${MAX_SYMBOL_LAWS}. ${CONSOLIDATE}`,
+          ] as const,
+      );
+    }),
+  );
+}
+
 const WHOLE_PACKAGE = "This package";
 
 function modulesOf(
@@ -242,8 +285,6 @@ function modulesOf(
       )
     : [WHOLE_PACKAGE];
 }
-
-const isFeatured = ({ law }: MeasuredLaw): boolean => (law.feature ?? "") !== "";
 
 function microDetails(
   laws: ReadonlyArray<MeasuredLaw>,
@@ -263,13 +304,12 @@ function microDetails(
     Array.map([keep, ...rest], ({ law, lines }) => `"${law.id}" ${lines}`),
     ", ",
   );
-  const feature = isFeatured(keep) ? ` of feature "${keep.law.feature}"` : "";
   return Array.map(
     rest,
     ({ law }) =>
       [
         lawKey(law),
-        `${module} has ${laws.length} laws${feature} whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each (${sizes}), and the limit is ${MAX_MICRO_LAWS}. ${CONSOLIDATE} The rules of a helper can also join the law of the workflow that calls it.`,
+        `${module} has ${laws.length} laws${ofFeature(keep)} whose owned code totals at most ${MAX_MICRO_LINES} non-blank lines each (${sizes}), and the limit is ${MAX_MICRO_LAWS}. ${CONSOLIDATE} The rules of a helper can also join the law of the workflow that calls it.`,
       ] as const,
   );
 }
@@ -315,7 +355,7 @@ export const packageSprawl: {
           Array.filter(all, ({ law }) => !covered.has(lawKey(law))),
           workspace,
         );
-        return [...micro, ...covered];
+        return [...micro, ...covered, ...symbolLaws(all)];
       }),
     ),
 );

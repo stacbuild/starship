@@ -139,6 +139,27 @@ describe("feature-scoped law sprawl", () => {
     ).not.toContain("more than 3 laws");
   });
 
+  test("counts more than 3 laws of one symbol per feature, and names the symbol, the count, and every law", () => {
+    const four = Array.map(["a", "b", "c", "d"], (id) => ({ id, owns: "src/a.ts#f1" }));
+    const symbol = (features: ReadonlyArray<string | undefined>): ReadonlyArray<string> =>
+      Array.filter(
+        Record.values(sprawl(inFeatures(four, features), "shared")),
+        String.includes("own that one symbol"),
+      );
+    const named = symbol(["x", "x", "x", "x"]);
+    expect(named).toHaveLength(4);
+    for (const message of named) {
+      expect(message).toContain(
+        'Laws "a", "b", "c", "d" each own only src/a.ts#f1: 4 laws of feature "x" own that one symbol, and the limit is 3. Consolidate',
+      );
+      expect(message).not.toMatch(/fold "/i);
+    }
+    expect(symbol([])).toHaveLength(4);
+    expect(symbol([])[0]).toContain("4 laws own that one symbol");
+    expect(symbol(["x", "x", "x", "y"])).toEqual([]);
+    expect(symbol(["x", "x", "x", undefined])).toEqual([]);
+  });
+
   test("counts micro-laws per feature", () => {
     expect(flagged(MICRO, "domain")).toEqual(["a", "b", "c"]);
     expect(flagged(inFeatures(MICRO, ["x", "x", "y", "y"]), "domain")).toEqual([]);
