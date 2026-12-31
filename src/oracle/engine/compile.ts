@@ -72,6 +72,9 @@ const parserSource = (): string => {
   );
 };
 
+const everythingOf = (path: string): string =>
+  `export * from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path))};`;
+
 const providedSources = (
   installed: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, () => string> => {
@@ -82,11 +85,8 @@ const providedSources = (
     ),
   );
   return new Map([
-    [
-      "framework",
-      () =>
-        `export * from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(`${oracles}/src/index.ts`))};`,
-    ],
+    ["framework", () => everythingOf(`${oracles}/src/index.ts`)],
+    ["settings", () => everythingOf(`${oracles}/src/oracle-environment.ts`)],
     ["typescript", () => `import library from ${library};\nexport default library;`],
     ["parser", parserSource],
     ["typescript-subset", () => typescriptSubset(oracles)],

@@ -4,12 +4,14 @@ import type { BaselineFile } from "@tanstack/oracles/oracle-gaps/report.mjs";
 import {
   baselineLines,
   blockedLines,
+  replayLines,
   streamLine,
   verdictLine,
 } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 import type { Evidence } from "./evidence.ts";
 import type { Owners } from "./ownership.ts";
 import type { PackageTimings } from "./package-messages.ts";
+import type { SeedRun } from "./seed-runs.ts";
 
 const SLOWEST_TESTS = 10;
 
@@ -37,7 +39,11 @@ export const describeBaseline = ({
   owners,
   relative,
   evidence: { first, broken },
-}: DescribedRun & { readonly file: string; readonly owners: Owners }): BaselineFile => {
+}: Pick<DescribedRun, "relative"> & {
+  readonly evidence: Pick<Evidence, "first" | "broken">;
+  readonly file: string;
+  readonly owners: Owners;
+}): BaselineFile => {
   const tests =
     Option.getOrUndefined(Array.findFirst(first.units, (unit) => unit.file === file))?.tests ?? [];
   const failing = broken.has(file) ? [] : (first.failing.get(file) ?? []);
@@ -53,6 +59,84 @@ export const describeBaseline = ({
     laws: first.failed.has(file) ? laws : undefined,
     tests,
   };
+};
+
+export type FailedSeed = { readonly file: string; readonly seed: string; readonly replay: string };
+
+const REPLAY = "  replay: ";
+
+export const failedSeed = ({
+  file,
+  seed,
+  seedVariable,
+}: Omit<FailedSeed, "replay"> & { readonly seedVariable: string }): FailedSeed => {
+  const [line = ""] = replayLines(["bun", "test", `./${file}`], "posix");
+  return {
+    file,
+    seed,
+    replay: `${seedVariable}=${seed} ${String.slice(REPLAY.length)(line)}`,
+  };
+};
+
+export const describeSeedFailure = ({
+  file,
+  owners,
+  relative,
+  seedVariable,
+  run: { seed, pass },
+}: Pick<DescribedRun, "relative"> & {
+  readonly file: string;
+  readonly owners: Owners;
+  readonly seedVariable: string;
+  readonly run: SeedRun;
+}): BaselineFile => {
+  const broken = new Set(Array.filter([file], (each) => pass.failing.get(each)?.[0] === each));
+  const described = describeBaseline({ file, owners, relative, evidence: { first: pass, broken } });
+  const { failure = "", tests } = described;
+  const onSeed = `with ${seedVariable}=${seed}: `;
+  const failing = Option.getOrUndefined(Array.findFirst(tests, ({ state }) => state === "failed"));
+  const name = failing === undefined ? "" : `${failing.fullName}: `;
+  return {
+    ...described,
+    replays: false,
+    failure: `${name}${onSeed}${String.slice(name.length)(failure)}`,
+    tests: Array.map(tests, (test) =>
+      test.state === "failed" ? { ...test, message: `${onSeed}${test.message}` } : test,
+    ),
+  };
+};
+
+export const seedLines = ({
+  seeds,
+  runs,
+  failed,
+}: {
+  readonly seeds: ReadonlyArray<string>;
+  readonly runs: ReadonlyArray<SeedRun>;
+  readonly failed: ReadonlyArray<FailedSeed>;
+}): ReadonlyArray<string> => {
+  if (runs.length === 0) {
+    return [];
+  }
+  const seconds = Array.reduce(runs, 0, (sum, { copy }) => sum + copy.unit.seconds).toFixed(1);
+  return [
+    streamLine(
+      "progress",
+      `unmutated on ${seeds.length} more seed(s) (${Array.join(seeds, ", ")}): ${runs.length} runs in ${seconds}s, ${failed.length} failed`,
+    ),
+    ...Array.flatMap(failed, ({ file, seed, replay }) => [
+      streamLine("baseline", `fail ${file} on seed ${seed}`),
+      `${REPLAY}${replay}`,
+    ]),
+    ...(failed.length > 0
+      ? [
+          streamLine(
+            "note",
+            "no mutant was judged, because an oracle file fails on a baseline seed",
+          ),
+        ]
+      : []),
+  ];
 };
 
 export const slowestTestsOf = ({

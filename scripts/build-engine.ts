@@ -23,6 +23,9 @@ const patchedFramework: BunPlugin = {
     build.onResolve({ filter: /^starship-engine:framework$/ }, () => ({
       path: join(ROOT, "node_modules/@tanstack/oracles/src/index.ts"),
     }));
+    build.onResolve({ filter: /^starship-engine:settings$/ }, () => ({
+      path: join(ROOT, "node_modules/@tanstack/oracles/src/oracle-environment.ts"),
+    }));
   },
 };
 

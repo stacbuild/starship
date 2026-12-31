@@ -1,5 +1,6 @@
 import { parseArgs } from "@tanstack/oracles/oracle-gaps/args.mjs";
 import { endRun } from "@tanstack/oracles/oracle-gaps/ending.mjs";
+import { withoutBaselineSeeds } from "./baseline-seeds.ts";
 import type { CheckOutput } from "./check-package.ts";
 import { checkPackage } from "./check-package.ts";
 import type { EndedCheck, PackageCheck } from "./checks.ts";
@@ -33,7 +34,7 @@ const endWith = (error: unknown, out: string | undefined): Ended => {
 const run = async (check: PackageCheck, client: PackageClient): Promise<Ended> => {
   let out: string | undefined;
   try {
-    const options = parseArgs(check.args, check.directory);
+    const options = parseArgs(withoutBaselineSeeds(check.args), check.directory);
     out = options.out;
     const output: CheckOutput = await checkPackage(options, check, client);
     return { code: 0, ...output };

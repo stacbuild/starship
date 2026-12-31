@@ -11,6 +11,7 @@ export type OracleCliOptions = {
   authored?: string;
   only?: string;
   seed?: string;
+  baselineSeeds?: number;
   contexts?: number;
   testTimeout?: number;
   envPrefix?: string;
@@ -52,6 +53,8 @@ export const ORACLE_USAGE = Array.join(
     "  --authored <dir>      Authored mutants (oracle-gaps --mutants)",
     "  --only <id,id>        Run only these mutants (a partial run)",
     "  --seed <n>            Campaign seed (default 1)",
+    "  --baseline-seeds <n>  Seeds each oracle file must pass on without a mutant: --seed, and n - 1",
+    "                        more made from it (default 5, or 1 with --only)",
     "  --contexts <n>        Worker threads of the engine (default one per CPU, from 2 to 16)",
     "  --test-timeout <ms>   Time limit per test, for the baseline and every mutant",
     "  --env-prefix <name>   Prefix of the replay variables, as configureOracles sets it (default ORACLE)",
@@ -72,6 +75,7 @@ const VALUE_FLAGS = new Set([
   "--authored",
   "--only",
   "--seed",
+  "--baseline-seeds",
   "--contexts",
   "--test-timeout",
   "--env-prefix",
@@ -161,6 +165,22 @@ function positive(name: string, value: string | undefined): string | undefined {
     : undefined;
 }
 
+const DEFAULT_BASELINE_SEEDS = 5;
+
+export function baselineSeedCount({
+  baselineSeeds,
+  only,
+  ownershipOnly,
+}: {
+  readonly baselineSeeds?: number;
+  readonly only?: string;
+  readonly ownershipOnly?: boolean;
+}): number {
+  return (
+    baselineSeeds ?? (only === undefined && ownershipOnly !== true ? DEFAULT_BASELINE_SEEDS : 1)
+  );
+}
+
 export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   const collected = collectArgs(args);
   if (collected.kind !== "flags") {
@@ -184,7 +204,11 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   }
   const contexts = values.get("--contexts");
   const testTimeout = values.get("--test-timeout");
-  const count = positive("--contexts", contexts) ?? positive("--test-timeout", testTimeout);
+  const baselineSeeds = values.get("--baseline-seeds");
+  const count =
+    positive("--contexts", contexts) ??
+    positive("--test-timeout", testTimeout) ??
+    positive("--baseline-seeds", baselineSeeds);
   if (count !== undefined) {
     return { kind: "invalid", error: count };
   }
@@ -230,6 +254,9 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   }
   if (seed !== undefined) {
     options.seed = seed;
+  }
+  if (baselineSeeds !== undefined) {
+    options.baselineSeeds = Number(baselineSeeds);
   }
   if (contexts !== undefined) {
     options.contexts = Number(contexts);
