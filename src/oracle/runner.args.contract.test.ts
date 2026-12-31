@@ -1,8 +1,16 @@
 import { Array, String } from "effect";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { isOracleFile } from "./files.ts";
 import { baselineSeedCount } from "./runner-args.ts";
-import { inPackage, oracleEnv, parseOracleArgs } from "./runner.ts";
+import { ORACLE_USAGE, inPackage, oracleEnv, parseOracleArgs, runOracle } from "./runner.ts";
+import type { RunOracleOptions } from "./runner.ts";
+import { capture, fixturePackage, scratchDirs } from "./runner.testkit.ts";
+
+const scratch = scratchDirs();
+
+afterEach(() => {
+  scratch.dispose();
+});
 
 describe("starship oracle arguments", () => {
   test("parses targets, flags, and values in both spellings", () => {
@@ -203,6 +211,42 @@ describe("the engine's environment", () => {
     const base = { APP_RUNS_MULTIPLIER: "10", OTHER_RUNS_MULTIPLIER: "10" };
     expect(oracleEnv(base, "APP")).toEqual({ APP_RUNS_MULTIPLIER: "10" });
     expect(oracleEnv(base)).toEqual({});
+  });
+});
+
+const warningOf = async (options: Omit<RunOracleOptions, "cwd" | "io">) => {
+  const { io, stdout, stderr } = capture();
+  const cwd = fixturePackage(scratch.make(), "@fixture/bare", {});
+  const { exitCode } = await runOracle({ cwd, io, ...options });
+  expect(exitCode).toBe(0);
+  expect(stdout()).not.toContain("STARSHIP_SEED");
+  return stderr();
+};
+
+const warning = (name: string) =>
+  `starship oracle: STARSHIP_SEED is ignored: pass --seed <n> to starship oracle, or set ${name}=<n> for a direct bun test run\n`;
+
+describe("the seed variable of a direct bun test run", () => {
+  test("is in the usage, with the other replay variables", () => {
+    expect(ORACLE_USAGE).toContain("ORACLE_SEED=<n> bun test");
+    for (const name of ["ORACLE_SEED", "ORACLE_PATH", "ORACLE_PROPERTY", "ORACLE_UNIT"]) {
+      expect(ORACLE_USAGE).toContain(name);
+    }
+  });
+
+  test("is in the one-line warning that STARSHIP_SEED is ignored, which leaves the exit code at 0", async () => {
+    const env = { STARSHIP_SEED: "7" };
+    expect(await warningOf({ env })).toBe(warning("ORACLE_SEED"));
+    expect(await warningOf({ env, json: true, seed: "7" })).toBe(warning("ORACLE_SEED"));
+    expect(await warningOf({ env, envPrefix: "APP" })).toBe(warning("APP_SEED"));
+  });
+
+  test("is not in a warning when STARSHIP_SEED is unset or empty, when it is the variable of the prefix, or when no seed is used", async () => {
+    expect(await warningOf({ env: { STARSHIP_SEED: undefined, ORACLE_SEED: "7" } })).toBe("");
+    expect(await warningOf({ env: { STARSHIP_SEED: "" } })).toBe("");
+    const env = { STARSHIP_SEED: "7" };
+    expect(await warningOf({ env, envPrefix: "STARSHIP" })).toBe("");
+    expect(await warningOf({ env, ownershipOnly: true })).toBe("");
   });
 });
 

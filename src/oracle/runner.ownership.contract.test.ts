@@ -239,6 +239,151 @@ describe("starship oracle mutates the owned call tree across files", () => {
   );
 });
 
+const FORMAT_ORACLE = lines(
+  'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+  'import { formatBadge } from "./use.ts";',
+  "",
+  "oracleProperty({",
+  '  id: "format-badge",',
+  "  law: {",
+  '    statement: "A badge is shown as its label without the spaces around it.",',
+  '    authority: "Fixture contract.",',
+  '    limits: "Two short labels.",',
+  "  },",
+  '  owns: ["src/use.ts#formatBadge"],',
+  "  model: (label: string) => label.trim(),",
+  '  reached: (label: string) => [label === label.trim() ? "bare" : "padded"],',
+  "  histories: {",
+  '    arbitrary: fc.constantFrom("ada", " ada "),',
+  "    runs: 10,",
+  "    fixedSeeds: [1],",
+  '    states: ["bare", "padded"],',
+  "    constructed: [",
+  '      { name: "bare", enters: ["bare"], build: () => "ada" },',
+  '      { name: "padded", enters: ["padded"], build: () => " ada " },',
+  "    ],",
+  "  },",
+  "  driver: (label, observe) => {",
+  '    observe("shown", formatBadge({ label }));',
+  "  },",
+  "  check: (_label, observations, expected) =>",
+  '    differs("shown", "format-badge", observations[0]?.value, expected) ?? pass,',
+  "  calibrations: [",
+  "    {",
+  '      name: "padded answer",',
+  '      law: "format-badge",',
+  '      history: { constructed: "bare" },',
+  '      corrupt: (trace) => trace.map((o) => ({ ...o, value: "other" })),',
+  "    },",
+  "  ],",
+  "});",
+);
+
+const BADGE = lines(
+  'import { Schema } from "effect";',
+  "export const Badge = Schema.Struct({ label: Schema.String.check(Schema.isMinLength(2 + 1)) });",
+  "export type Badge = typeof Badge.Type;",
+);
+
+const badgePackage = (files: Readonly<Record<string, string>>): string => {
+  const pkg = fixturePackage(scratch.make(), "@fixture/badge", {
+    "src/other.ts": BADGE,
+    "src/use.oracle.test.ts": FORMAT_ORACLE,
+    ...files,
+  });
+  symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
+  return pkg;
+};
+
+const unownedIn = async (pkg: string): Promise<ReadonlyArray<string> | undefined> => {
+  const { packages } = await run(pkg, {
+    cwd: pkg,
+    io: capture().io,
+    ownershipOnly: true,
+    strictPackages: new Map([["@fixture/badge", { exclude: [] }]]),
+  });
+  expect(packages[0]?.problems).not.toContainEqual(expect.stringContaining("refused"));
+  return packages[0]?.unownedFunctions;
+};
+
+describe("the owned call tree and TypeScript types", () => {
+  test(
+    "a type that shares its name with a schema brings no mutant of the schema into the tree of a function that only names the type",
+    async () => {
+      const pkg = badgePackage({
+        "src/use.ts": lines(
+          'import type { Badge } from "./other.ts";',
+          "export function formatBadge(b: Badge): string {",
+          "  const copy: Badge = b;",
+          "  return copy.label.trim();",
+          "}",
+        ),
+      });
+      const { exitCode, packages } = await run(pkg, {
+        cwd: pkg,
+        io: capture().io,
+        strictOwnership: true,
+      });
+      expect(packages[0]?.failures).toEqual([]);
+      expect(packages[0]?.gaps).toEqual([]);
+      expect(packages[0]?.unownedFunctions).toEqual(["src/other.ts#Badge"]);
+      expect(exitCode).toBe(1);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["a variable's type", "const copy: Badge = b; return copy.label.trim();"],
+    ["as", "return (b as Badge).label.trim();"],
+    ["satisfies", "return (b satisfies Badge).label.trim();"],
+    ["a type argument", "return new Set<Badge>([b]).size > 0 ? b.label.trim() : b.label;"],
+    ["typeof in a type", "const copy: typeof Badge.Type = b; return copy.label.trim();"],
+    ["a local type alias", "type Shown = Badge; const copy: Shown = b; return copy.label.trim();"],
+    [
+      "a local interface",
+      "interface Shown extends Badge { readonly next?: Badge } const copy: Shown = b; return copy.label.trim();",
+    ],
+    [
+      "the signature of a nested function",
+      "const show = <T extends Badge>(shown: T): Badge => shown; return show(b).label.trim();",
+    ],
+    [
+      "implements",
+      "class Shown implements Badge { readonly label = b.label; } return new Shown().label.trim();",
+    ],
+  ])("%s does not own the value of the same name, however it is imported", async (_, body) => {
+    for (const keyword of ["import type", "import"]) {
+      const pkg = badgePackage({
+        "src/use.ts": lines(
+          `${keyword} { Badge } from "./other.ts";`,
+          `export function formatBadge(b: Badge): string { ${body} }`,
+        ),
+      });
+      expect(await unownedIn(pkg)).toEqual(["src/other.ts#Badge"]);
+    }
+  });
+
+  test.each([
+    ["a call", "return Schema.decodeUnknownSync(Badge)(b).label.trim();"],
+    [
+      "a value beside as",
+      "return Schema.decodeUnknownSync(Badge as typeof Badge)(b).label.trim();",
+    ],
+    ["typeof at run time", 'return typeof Badge === "string" ? b.label : b.label.trim();'],
+    ["a class it extends", "class Shown extends Badge<Badge> {} return new Shown(b).label.trim();"],
+    ["a function with type arguments", "const make = Badge<Badge>; return make(b).label.trim();"],
+  ])("%s still owns the value it uses", async (_, body) => {
+    const pkg = badgePackage({
+      "src/use.ts": lines(
+        'import { Schema } from "effect";',
+        'import { Badge } from "./other.ts";',
+        `export function formatBadge(b: Badge): string { ${body} }`,
+      ),
+    });
+    expect(await unownedIn(pkg)).toEqual([]);
+  });
+});
+
 describe("starship oracle --source", () => {
   test(
     "judges the named source with its own oracle files and does not ask for the others",
