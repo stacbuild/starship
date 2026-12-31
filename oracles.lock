@@ -180,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-bd45655efafce029"
+  bodyHash: "v1-d130662b97f93bc1"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -255,7 +255,7 @@ starship-config-decode:
     Generated configs use a fixed vocabulary of package names, package patterns (exact
     names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
     path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-f60648c7d1663e4e"
+  bodyHash: "v1-ae743246fe62011b"
 
 strict-ownership:
   package: "@stacbuild/starship"
@@ -263,7 +263,9 @@ strict-ownership:
     Without the oracle pack, no workspace has strict ownership.
     With the oracle pack:
     - Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.
-    - They exclude nothing, except that a vendor with parsers turned on excludes src/parsers/**.
+    - A vendor with parsers turned on excludes src/parsers/**.
+    - A vendor with drivers turned on excludes src/drivers/**.
+    - Always-strict workspaces exclude nothing else.
     - Any other workspace is strict only when a strict rule selects it.
     - A rule selects a workspace by its name or by its kind.
     - A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.
@@ -271,8 +273,8 @@ strict-ownership:
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
     of four, and queries whose name comes from those three or one no rule names. A query
-    of any kind may turn parsers on or off, or leave it out.
-  bodyHash: "v1-5699944e5bc22a63"
+    of any kind may turn parsers and drivers on or off, or leave them out.
+  bodyHash: "v1-851485508c9ebeea"
 
 sunset-revocation:
   package: "@stacbuild/starship"
@@ -332,17 +334,18 @@ test-kind-placement:
     - Platform and tooling allow the rest.
     - Domain and vendor limit contract tests to src/repo and src/http.
     - A vendor with parsers turned on also allows them in src/parsers.
+    - A vendor with drivers turned on also allows them in src/drivers.
     - Shared allows only oracle tests, and service only contract tests.
     - Ui allows only contract tests under its server paths.
     A refusal gives a reason, the file, and allowed paths.
     A generic refusal suggests only allowed kinds.
   limits: >-
-    Paths use forward slashes and come from fixed pools of sixteen directories, thirteen
-    name stems, ten suffixes, and ten extensions in lower, upper, or title case; no
-    basename starts with a dot, since glob engines differ on dotfiles. Globs are judged
-    by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo.
-    ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-a50ce52b6c012309"
+    Paths use forward slashes and come from fixed pools of nineteen directories,
+    thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
+    case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
+    are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
+    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
+  bodyHash: "v1-1e81474b552ce6ab"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
@@ -352,18 +355,20 @@ tsconfig-floor:
     Each floor flag must resolve to true unless relaxed, and no strict sub-flag may resolve to false.
     With the Effect pack, every tsconfig needs the Effect plugin with diagnostics active and suggestions failing tsc.
     Every required rule for the workspace kind must be error, with no override disabling flags or weakening rules.
-    One exception: an override scoped to test and testkit files alone may lower the layer-provision rule and the async-function rule.
+    Two exceptions cover an override whose every glob names one file kind:
+    - Test and testkit files may lower the layer-provision rule and the async-function rule.
+    - Page scripts may lower the fifteen rules that native browser code breaks.
     Each finding names the file and origin.
   limits: >-
     Up to three workspaces with up to two resolved tsconfigs each; option values are
     true, false, the string true, or unset; plugins come from a fixed pool of valid
     strict/hybrid configs, bypass flags, weakened severities, malformed/weakening
-    overrides, and non-lists, or are a strict config with one override that sets one of
-    three rules for up to three globs from a fixed pool of test, testkit, and wider
-    globs, or for a missing or malformed include; origins are known for every set option
-    or for none. The law judges resolved options as given, not how the resolver merges
-    an extends chain.
-  bodyHash: "v1-1c81b0913a4b0e39"
+    overrides, and non-lists, or are a strict config with one override that sets up to
+    three of twenty rules, or all fifteen page-script rules, for up to three globs from
+    a fixed pool of test, testkit, page-script, and wider globs, or for a missing or
+    malformed include; origins are known for every set option or for none. The law
+    judges resolved options as given, not how the resolver merges an extends chain.
+  bodyHash: "v1-74ac7eaadc74e2d0"
 
 workspace-coverage:
   package: "@stacbuild/starship"
