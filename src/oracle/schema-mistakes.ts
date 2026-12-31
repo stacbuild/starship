@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { AstNode } from "./ast.ts";
 import { memberName, programStatements, propertyName, single, unwrap, walk } from "./ast.ts";
 import { declarativeBindings } from "./declarative.ts";
-import { importedEffectModule } from "./declarative-imports.ts";
+import { importedEffectModule, importedValueNames } from "./declarative-imports.ts";
 import { parseProgram, topLevelConsts } from "./law-calls.ts";
 import type { SchemaCall, SchemaMistake, SchemaSource } from "./schema-rewrites.ts";
 import {
@@ -69,6 +69,8 @@ const TYPE_ONLY_STEPS: ReadonlySet<string> = new Set([
   "readonlyKey",
 ]);
 
+const SCHEMA_STEPS: ReadonlySet<string> = new Set([...TYPE_ONLY_STEPS, "check", "pipe"]);
+
 const ANNOTATORS: ReadonlySet<string> = new Set(["annotate", "annotateEncoded", "annotateKey"]);
 
 const DOC_ANNOTATION_KEYS: ReadonlySet<string> = new Set([
@@ -85,7 +87,32 @@ type Reading = SchemaSource & {
   readonly namespaces: ReadonlySet<string>;
   readonly effects: ReadonlySet<string>;
   readonly isDeclared: (node: AstNode) => boolean;
+  readonly imported: ReadonlySet<string>;
+  readonly modules: ReadonlySet<string>;
+  readonly classes: ReadonlyMap<string, AstNode>;
 };
+
+const namespaceImports = (program: AstNode): ReadonlySet<string> =>
+  new Set(
+    Array.flatMap(programStatements(program), ({ type, specifiers }) =>
+      type === "ImportDeclaration"
+        ? Array.flatMap(specifiers ?? [], (specifier) =>
+            specifier?.type === "ImportNamespaceSpecifier" ? [specifier.local?.name ?? ""] : [],
+          )
+        : [],
+    ),
+  );
+
+const superClasses = (program: AstNode): ReadonlyMap<string, AstNode> =>
+  new Map(
+    Array.flatMap(programStatements(program), (raw) => {
+      const statement = single(raw.declaration) ?? raw;
+      const superClass = single(statement.superClass);
+      return statement.type === "ClassDeclaration" && superClass !== undefined
+        ? [[statement.id?.name ?? "", superClass] as const]
+        : [];
+    }),
+  );
 
 const argumentsOf = (call: AstNode): ReadonlyArray<AstNode> =>
   Array.flatMap(call.arguments ?? [], (argument) => (argument === null ? [] : [argument]));
@@ -150,6 +177,48 @@ const hasSchemaRoot = (node: AstNode | null | undefined, reading: Reading): bool
   return false;
 };
 
+const stepReceiver = (call: AstNode): AstNode | null | undefined => {
+  const callee = unwrap(call.callee);
+  return SCHEMA_STEPS.has(memberName(callee) ?? "") ? callee?.object : undefined;
+};
+
+const isNamedSchema = (node: AstNode | null | undefined, reading: Reading): boolean => {
+  const followed = new Set<AstNode>();
+  let current = unwrap(node);
+  while (current !== undefined && !followed.has(current) && !leavesSchema(current, reading)) {
+    followed.add(current);
+    const name = current.type === "Identifier" ? (current.name ?? "") : "";
+    const inModule = reading.modules.has(unwrap(current.object)?.name ?? "");
+    if (inModule || (reading.imported.has(name) && !reading.modules.has(name))) {
+      return true;
+    }
+    const superClass = reading.classes.get(name);
+    if (superClass !== undefined) {
+      return hasSchemaRoot(superClass, reading);
+    }
+    current = unwrap(
+      current.type === "Identifier"
+        ? reading.constOf(current)
+        : current.type === "CallExpression"
+          ? stepReceiver(current)
+          : current.object,
+    );
+  }
+  return false;
+};
+
+const annotatesSchema = (call: AstNode, reading: Reading): boolean => {
+  const callee = unwrap(call.callee);
+  return (
+    reading.namespaces.size > 0 &&
+    ANNOTATORS.has(memberName(callee) ?? "") &&
+    argumentsOf(call).length === 1 &&
+    (hasSchemaRoot(callee?.object, reading) ||
+      reading.isDeclared(call) ||
+      isNamedSchema(callee?.object, reading))
+  );
+};
+
 const changesNothing = (step: AstNode, reading: Reading): boolean => {
   const call = schemaCall(step, reading);
   const name = call?.name ?? (hasSchemaRoot(step, reading) ? memberName(unwrap(step)) : undefined);
@@ -167,11 +236,15 @@ const methodMistakes = (
   const callee = unwrap(call.callee);
   const receiver = callee?.type === "MemberExpression" ? single(callee.object) : undefined;
   const args = argumentsOf(call);
-  if (
-    receiver === undefined ||
-    reading.namespaces.has(unwrap(receiver)?.name ?? "") ||
-    !(hasSchemaRoot(receiver, reading) || Array.some(args, (arg) => hasSchemaRoot(arg, reading)))
-  ) {
+  if (receiver === undefined || reading.namespaces.has(unwrap(receiver)?.name ?? "")) {
+    return undefined;
+  }
+  if (annotatesSchema(call, reading)) {
+    return [];
+  }
+  if (!(
+    hasSchemaRoot(receiver, reading) || Array.some(args, (arg) => hasSchemaRoot(arg, reading))
+  )) {
     return undefined;
   }
   switch (memberName(callee)) {
@@ -265,15 +338,17 @@ const concurrencySpans = (call: AstNode, { effects }: Reading): ReadonlyArray<Sp
 
 const documentationSpans = (call: AstNode, reading: Reading): ReadonlyArray<Span> => {
   const callee = unwrap(call.callee);
-  const name = memberName(callee) ?? "";
   const told = argumentsOf(call).at(-1);
-  if (told === undefined || !hasSchemaRoot(callee?.object, reading)) {
-    return [];
-  }
-  if (name === "describe") {
+  if (
+    told !== undefined &&
+    memberName(callee) === "describe" &&
+    hasSchemaRoot(callee?.object, reading)
+  ) {
     return [spanOf(told)];
   }
-  return ANNOTATORS.has(name) ? fieldsNamed(told, (key) => DOC_ANNOTATION_KEYS.has(key)) : [];
+  return annotatesSchema(call, reading) || isFilter(call, reading)
+    ? fieldsNamed(told, (key) => DOC_ANNOTATION_KEYS.has(key))
+    : [];
 };
 
 export const schemaMistakes: {
@@ -299,6 +374,9 @@ export const schemaMistakes: {
     effects,
     textOf: (node) => String.slice(node.start, node.end)(code),
     constOf: (node) => consts.get(node?.name ?? ""),
+    imported: importedValueNames(program),
+    modules: namespaceImports(program),
+    classes: superClasses(program),
     isDeclared: (node) =>
       Array.some(spans, ({ start, end }) => start <= (node.start ?? 0) && (node.end ?? 0) <= end),
   };

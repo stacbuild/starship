@@ -1,4 +1,4 @@
-import { Array, Result, Schema } from "effect";
+import { Array, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,7 +38,7 @@ const TSCONFIG = Result.getOrThrow(
 const CARD = lines(
   'import { Schema } from "effect";',
   "export const Card = Schema.Struct({",
-  String.raw`  last4: Schema.String.check(Schema.isPattern(/^\d{4}$/)),`,
+  globalThis.String.raw`  last4: Schema.String.check(Schema.isPattern(/^\d{4}$/)),`,
   '  city: Schema.Literals(["Forlì", "Łódź", "Zürich"]),',
   "  tags: Schema.Array(Schema.String),",
   "});",
@@ -97,6 +97,7 @@ const CARD_ORACLE = lines(
 
 const NAMES = lines(
   'import { Effect, Schema } from "effect";',
+  'import { Tag } from "./tag.ts";',
   "const Name = Schema.fromJsonString(Schema.String);",
   "const readJson = Schema.decodeUnknownEffect(Name);",
   "export const readName = (raw: string) => Schema.decodeUnknownEffect(Name)(raw).pipe(Effect.orDie);",
@@ -110,6 +111,9 @@ const NAMES = lines(
   "  examples: [`${1 + 1}`, String({ a: 1, ok: true })],",
   '  message: "bad",',
   "});",
+  "export class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {}",
+  "export const tagged = (description: string) => Tag.annotate({ description });",
+  "export const listed = (what: string) => Row.annotate({ description: what });",
 );
 
 const NAMES_ORACLE = lines(
@@ -212,6 +216,7 @@ describe("the schema mistakes of starship oracle", () => {
       const root = scratch.make();
       const pkg = effectPackage(join(root, "names"), "@fixture/names", {
         "src/names.ts": NAMES,
+        "src/tag.ts": 'import { Schema } from "effect";\nexport const Tag = Schema.String;\n',
         "src/names.oracle.test.ts": NAMES_ORACLE,
       });
       const [report] = (
@@ -232,6 +237,11 @@ describe("the schema mistakes of starship oracle", () => {
       expect(originalsOf("arithmetic-swap")).toEqual([]);
       expect(originalsOf("bool-flip")).toEqual(["true"]);
       expect(originalsOf("value-undefined")).not.toContain("String({ a: 1, ok: true })");
+      expect(
+        Array.filter(originalsOf("value-undefined"), (original) =>
+          String.includes(".annotate(")(original ?? ""),
+        ),
+      ).toEqual([]);
       expect(Array.map(report?.gaps ?? [], ({ original }) => original)).toEqual(['message: "bad"']);
       expect(report?.unowned).toBe(0);
     },

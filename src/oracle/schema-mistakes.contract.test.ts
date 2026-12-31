@@ -191,7 +191,12 @@ const skipped = (call: string): ReadonlyArray<string> | undefined =>
     lines(
       'import { Effect, Schema } from "effect";',
       'import * as other from "./other.ts";',
+      'import { Colour, tracer } from "./colour.ts";',
       "const Name = Schema.String;",
+      'const Shade = Colour.pipe(Schema.brand("Shade"));',
+      "const opt = (schema: Schema.Top) => Schema.optionalKey(schema);",
+      "class Row extends Schema.Opaque<Row>()(Schema.Struct({ name: Name })) {}",
+      "class Plain extends Base {}",
       `export const città = ${call};`,
     ),
   );
@@ -277,6 +282,21 @@ describe("the documentation of a schema", () => {
     "Name.pipe(Schema.annotateKey(%))",
     "Name.pipe(Schema.annotateEncoded(%))",
     "Schema.annotate(%)(Name)",
+    "Colour.annotate(%)",
+    "Colour.annotateKey(%)",
+    "Colour.annotateEncoded(%)",
+    "Colour.fields.red.annotate(%)",
+    "Colour.pipe(Schema.optionalKey).annotate(%)",
+    "Colour.check(isKnown).annotate(%)",
+    "Shade.annotate(%)",
+    "other.Colour.annotate(%)",
+    "Row.annotate(%)",
+    "Schema.Struct({ colour: Colour.annotateKey(%) })",
+    "(what: string) => Colour.annotate(%)",
+    "Schema.isMaxLength(3, %)",
+    "Schema.isTrimmed(%)",
+    "Schema.makeFilter(isKnown, %)",
+    "Schema.String.check(Schema.isPattern(/^a/, %))",
   ])("%s skips each documentation key and keeps each key that changes behavior", (form) => {
     const annotated = (fields: ReadonlyArray<string>): string =>
       String.replace("%", `{ ${Array.join(fields, ", ")} }`)(form);
@@ -297,6 +317,42 @@ describe("the documentation of a schema", () => {
   });
 
   test.each([
+    ["Schema.String.annotate({ description })", "description"],
+    ["Colour.annotate({ message, title })", "title"],
+    [
+      'Schema.Struct({ colour: opt(Colour).annotate({ format: "hex", title: "Colour" }) })',
+      'title: "Colour"',
+    ],
+    ["Schema.isTrimmed({ expected, description })", "description"],
+    ["Colour.annotate({ description: what })", "description: what"],
+  ])("%s skips only %s", (call, field) => {
+    expect(skipped(call)).toEqual([field]);
+  });
+
+  test.each([
+    "Colour.annotate({ description: what })",
+    "Colour.annotate(docs)",
+    "other.Colour.annotateKey({ description: what })",
+    "Row.annotateEncoded({ description: what })",
+  ])("%s never becomes undefined inside a function", (call) => {
+    const code = lines(
+      'import { Schema } from "effect";',
+      'import * as other from "./other.ts";',
+      'import { Colour } from "./colour.ts";',
+      "class Row extends Schema.Opaque<Row>()(Schema.Struct({ name: Schema.String })) {}",
+      `export const told = (what: string) => ${call};`,
+    );
+    expect(mistakesIn(code)[call]).toEqual([]);
+    const plain = String.replace('import { Schema } from "effect";', "")(code);
+    expect(schemaMistakes("run.ts", plain)).toEqual({ sites: [] });
+  });
+
+  test.each([
+    'tracer.annotate("title", { description: "A name" })',
+    'tracer.start().annotate({ description: "A name" })',
+    'Plain.annotate({ description: "A name" })',
+    'Row.make(raw).annotate({ description: "A name" })',
+    'Schema.isSchema({ description: "A name" })',
     'other.annotate({ description: "A name" })',
     'other.describe("A name", { description: "A name" })',
     'Schema.decodeUnknownSync(Name)(raw).annotate({ description: "A name" })',
