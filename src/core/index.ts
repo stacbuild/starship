@@ -97,6 +97,7 @@ export {
   evaluateDependency,
   evaluateImport,
   evaluateWorkspaces,
+  hasVendorDrivers,
   hasVendorParsers,
   isServiceOnly,
   isUiLibrary,

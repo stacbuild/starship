@@ -3170,7 +3170,9 @@ const STRICT_LAW = {
       "Without the oracle pack, no workspace has strict ownership.",
       "With the oracle pack:",
       "- Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.",
-      "- They exclude nothing, except that a vendor with parsers turned on excludes src/parsers/**.",
+      "- A vendor with parsers turned on excludes src/parsers/**.",
+      "- A vendor with drivers turned on excludes src/drivers/**.",
+      "- Always-strict workspaces exclude nothing else.",
       "- Any other workspace is strict only when a strict rule selects it.",
       "- A rule selects a workspace by its name or by its kind.",
       "- A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.",
@@ -3179,9 +3181,9 @@ const STRICT_LAW = {
     "\n",
   ),
   authority:
-    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules); starship#225 (src/parsers/** of a vendor with parsers turned on is checked by contract tests).",
+    "Wave 1 PR 1 brief: declarative strict ownership on Starship.oracle, with kind and package selectors and package-relative exclude globs, resolved per workspace for starship oracle; Starship M3 blueprint, section 5 (kind-derived strict ownership: shared, domain, and vendor packages are always strict, and other kinds opt in through strict rules); starship#225 (src/parsers/** of a vendor with parsers turned on is checked by contract tests); starship#228 (src/drivers/** of a vendor with drivers turned on is checked by lint and contract tests).",
   limits:
-    "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names. A query of any kind may turn parsers on or off, or leave it out.",
+    "Up to four rules over three package names and every kind, exclude globs from a pool of four, and queries whose name comes from those three or one no rule names. A query of any kind may turn parsers and drivers on or off, or leave them out.",
 } satisfies OracleLaw;
 
 const STRICT_NAMES = ["@acme/p0", "@acme/p1", "@acme/p2"];
@@ -3204,7 +3206,7 @@ type StrictRulePlan = {
 type StrictQuery = {
   readonly name: string;
   readonly kind: Kind;
-  readonly vendor?: { readonly parsers?: boolean };
+  readonly vendor?: { readonly parsers?: boolean; readonly drivers?: boolean };
 };
 
 type StrictHistory = {
@@ -3280,15 +3282,24 @@ const selectingRules = (
 
 const ALWAYS_STRICT: ReadonlySet<Kind> = new Set(["shared", "domain", "vendor"]);
 
-const hasParsers = ({ kind, vendor }: StrictQuery): boolean =>
-  kind === "vendor" && vendor?.parsers === true;
+const VENDOR_DIRS = { parsers: "src/parsers/**", drivers: "src/drivers/**" } as const;
+
+type VendorDir = keyof typeof VENDOR_DIRS;
+
+const turnsOn = ({ kind, vendor }: StrictQuery, dir: VendorDir): boolean =>
+  kind === "vendor" && vendor?.[dir] === true;
+
+const vendorExcludes = (query: StrictQuery): ReadonlyArray<string> =>
+  Array.flatMap(["parsers", "drivers"] as const, (dir) =>
+    turnsOn(query, dir) ? [VENDOR_DIRS[dir]] : [],
+  );
 
 const expectedStrictness = (
   history: StrictHistory,
   query: StrictQuery,
 ): { readonly exclude: ReadonlyArray<string> } | undefined => {
   if (history.pack !== "absent" && ALWAYS_STRICT.has(query.kind)) {
-    return { exclude: hasParsers(query) ? ["src/parsers/**"] : [] };
+    return { exclude: vendorExcludes(query) };
   }
   const selecting = selectingRules(history, query);
   if (selecting.length === 0) {
@@ -3318,6 +3329,37 @@ const STATE_STRICT_RULES_IGNORED = "rule-exclude-ignored-for-an-always-strict-ki
 const STATE_STRICT_PARSERS = "vendor-with-parsers-excludes-them";
 const STATE_STRICT_NO_PARSERS = "vendor-with-parsers-off-or-unset";
 const STATE_STRICT_PARSERS_ELSEWHERE = "parsers-ignored-outside-vendor";
+const STATE_STRICT_DRIVERS = "vendor-with-drivers-excludes-them";
+const STATE_STRICT_NO_DRIVERS = "vendor-with-drivers-off-or-unset";
+const STATE_STRICT_DRIVERS_ELSEWHERE = "drivers-ignored-outside-vendor";
+const STATE_STRICT_PARSERS_AND_DRIVERS = "vendor-with-parsers-and-drivers-excludes-both";
+
+const VENDOR_DIR_STATES = {
+  parsers: {
+    on: STATE_STRICT_PARSERS,
+    off: STATE_STRICT_NO_PARSERS,
+    elsewhere: STATE_STRICT_PARSERS_ELSEWHERE,
+  },
+  drivers: {
+    on: STATE_STRICT_DRIVERS,
+    off: STATE_STRICT_NO_DRIVERS,
+    elsewhere: STATE_STRICT_DRIVERS_ELSEWHERE,
+  },
+} as const;
+
+const vendorDirState = (query: StrictQuery, dir: VendorDir): ReadonlyArray<string> => {
+  const { on, off, elsewhere } = VENDOR_DIR_STATES[dir];
+  if (turnsOn(query, dir)) {
+    return [on];
+  }
+  if (query.vendor === undefined) {
+    return [];
+  }
+  if (query.kind === "vendor") {
+    return [off];
+  }
+  return query.vendor[dir] === true ? [elsewhere] : [];
+};
 
 const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
   Array.flatMap(history.queries, (query) => {
@@ -3327,15 +3369,11 @@ const strictStates = (history: StrictHistory): ReadonlyArray<string> =>
     if (ALWAYS_STRICT.has(query.kind)) {
       return [
         STATE_STRICT_BY_KIND_ALWAYS,
-        ...(hasParsers(query)
-          ? [STATE_STRICT_PARSERS]
-          : query.vendor === undefined
-            ? []
-            : query.kind === "vendor"
-              ? [STATE_STRICT_NO_PARSERS]
-              : query.vendor.parsers === true
-                ? [STATE_STRICT_PARSERS_ELSEWHERE]
-                : []),
+        ...vendorDirState(query, "parsers"),
+        ...vendorDirState(query, "drivers"),
+        ...(turnsOn(query, "parsers") && turnsOn(query, "drivers")
+          ? [STATE_STRICT_PARSERS_AND_DRIVERS]
+          : []),
         ...(Array.some(selectingRules(history, query), ({ rule }) => rule.exclude !== null)
           ? [STATE_STRICT_RULES_IGNORED]
           : []),
@@ -3391,6 +3429,11 @@ const STRICT_EVERY_SELECTION: StrictHistory = {
     { name: "@acme/p2", kind: "vendor", vendor: {} },
     { name: "@acme/p2", kind: "domain", vendor: { parsers: true } },
     { name: "@acme/p2", kind: "platform", vendor: { parsers: true } },
+    { name: "@acme/p2", kind: "vendor", vendor: { drivers: true } },
+    { name: "@acme/p2", kind: "vendor", vendor: { parsers: true, drivers: true } },
+    { name: "@acme/p2", kind: "vendor", vendor: { parsers: true, drivers: false } },
+    { name: "@acme/p2", kind: "domain", vendor: { drivers: true } },
+    { name: "@acme/p2", kind: "platform", vendor: { drivers: true } },
   ],
 };
 
@@ -3399,6 +3442,7 @@ oracleProperty({
   owns: [
     "src/core/strict-ownership.ts#strictOwnershipOf",
     "src/core/strict-ownership.ts#hasVendorParsers",
+    "src/core/strict-ownership.ts#hasVendorDrivers",
   ],
   law: STRICT_LAW,
   histories: {
@@ -3410,11 +3454,14 @@ oracleProperty({
           {
             name: fc.constantFrom(...STRICT_NAMES, STRICT_UNNAMED),
             kind: fc.constantFrom(...KINDS),
-            vendor: fc.record({ parsers: fc.boolean() }, { requiredKeys: [] }),
+            vendor: fc.record(
+              { parsers: fc.boolean(), drivers: fc.boolean() },
+              { requiredKeys: [] },
+            ),
           },
           { requiredKeys: ["name", "kind"] },
         ),
-        { minLength: 1, maxLength: 13 },
+        { minLength: 1, maxLength: 18 },
       ),
     }),
     runs: 150,
@@ -3432,6 +3479,10 @@ oracleProperty({
       STATE_STRICT_PARSERS,
       STATE_STRICT_NO_PARSERS,
       STATE_STRICT_PARSERS_ELSEWHERE,
+      STATE_STRICT_DRIVERS,
+      STATE_STRICT_NO_DRIVERS,
+      STATE_STRICT_DRIVERS_ELSEWHERE,
+      STATE_STRICT_PARSERS_AND_DRIVERS,
     ],
     constructed: [
       {
@@ -3447,6 +3498,10 @@ oracleProperty({
           STATE_STRICT_PARSERS,
           STATE_STRICT_NO_PARSERS,
           STATE_STRICT_PARSERS_ELSEWHERE,
+          STATE_STRICT_DRIVERS,
+          STATE_STRICT_NO_DRIVERS,
+          STATE_STRICT_DRIVERS_ELSEWHERE,
+          STATE_STRICT_PARSERS_AND_DRIVERS,
         ],
         build: (): StrictHistory => STRICT_EVERY_SELECTION,
       },

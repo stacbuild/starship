@@ -1,6 +1,7 @@
 import type { CompiledPolicy, StarshipConfig } from "../core/index.ts";
 import {
   compilePolicy,
+  hasVendorDrivers,
   hasVendorParsers,
   isUiLibrary,
   packLayers,
@@ -100,6 +101,7 @@ function scopeOf(root: string, policy: CompiledPolicy): RuleScope {
         uiServerPaths: server === undefined ? undefined : [...server.serverPaths],
         uiLibrary: isUiLibrary(workspace) ? true : undefined,
         vendorParsers: hasVendorParsers(workspace) ? true : undefined,
+        vendorDrivers: hasVendorDrivers(workspace) ? true : undefined,
       });
     }),
   };

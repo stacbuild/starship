@@ -16,6 +16,7 @@ const ScopedWorkspace = Schema.Struct({
   uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   uiLibrary: Schema.optionalKey(Schema.Boolean),
   vendorParsers: Schema.optionalKey(Schema.Boolean),
+  vendorDrivers: Schema.optionalKey(Schema.Boolean),
   targets: RuntimeTarget.pipe(Schema.Array, Schema.optionalKey),
 });
 
@@ -122,6 +123,17 @@ export const isVendorParserPath: {
   2,
   ({ kind, vendorParsers }: ScopedWorkspace, fileRelative: string): boolean =>
     kind === "vendor" && vendorParsers === true && PARSER_PATH.test(fileRelative),
+);
+
+const DRIVER_PATH = /^src\/drivers\//;
+
+export const isVendorDriverPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, vendorDrivers }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "vendor" && vendorDrivers === true && DRIVER_PATH.test(fileRelative),
 );
 
 export const selects: {

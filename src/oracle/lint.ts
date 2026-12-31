@@ -17,6 +17,7 @@ export type OracleWorkspaceOption = {
   readonly db?: string;
   readonly uiServerPaths?: ReadonlyArray<string>;
   readonly vendorParsers?: boolean;
+  readonly vendorDrivers?: boolean;
   readonly featuresFrom?: string;
 };
 

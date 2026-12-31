@@ -219,6 +219,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/shadowed-zone",
       "starship/io-imports",
       "starship/adapter-io",
+      "starship/driver-io",
       "starship/no-test-imports",
       "starship/require-parser-tests",
       "starship/e2e-no-internal-imports",

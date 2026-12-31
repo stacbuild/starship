@@ -82,6 +82,7 @@ export type PlatformWorkspaceConfig = typeof PlatformWorkspaceConfig.Type;
 
 export const VendorWorkspaceConfig = Schema.Struct({
   parsers: Schema.optionalKey(Schema.Boolean),
+  drivers: Schema.optionalKey(Schema.Boolean),
 });
 
 export type VendorWorkspaceConfig = typeof VendorWorkspaceConfig.Type;

@@ -16,6 +16,7 @@ import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
 import { adapterBranches, adapterImports, adapterIo, ioImports } from "./rules/io-walls.ts";
 import { oraclePurity } from "./rules/oracle-purity.ts";
+import { driverIo } from "./rules/driver-io.ts";
 import { requireParserTests } from "./rules/parser-tests.ts";
 import { noProseComments } from "./rules/prose.ts";
 import { noPureModulesInShell } from "./rules/pure-modules.ts";
@@ -85,6 +86,7 @@ export const starshipPlugin: StarshipLintPlugin = {
     "adapter-imports": adapterImports,
     "adapter-io": adapterIo,
     "adapter-branches": adapterBranches,
+    "driver-io": driverIo,
     "no-test-doubles": noTestDoubles,
     "no-snapshot-tests": noSnapshotTests,
     "no-dom-render-tests": noDomRenderTests,

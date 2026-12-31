@@ -62,6 +62,7 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship/adapter-imports",
   "starship/adapter-io",
   "starship/adapter-branches",
+  "starship/driver-io",
   "starship/contract-boundary",
   "starship/require-parser-tests",
   "starship/no-test-imports",
@@ -355,15 +356,14 @@ function ioWallsRules(
     maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
   });
   const options: RuleEntry = ["error", fields];
+  const packages = resolvablePackageOptions(discovered);
   return {
     "starship/io-imports": options,
     "starship/no-db-reexport": ["error", { ...scope, ormPackages: [...policy.ormPackages] }],
-    "starship/adapter-imports": [
-      "error",
-      { ...scope, packages: resolvablePackageOptions(discovered) },
-    ],
+    "starship/adapter-imports": ["error", { ...scope, packages }],
     "starship/adapter-io": options,
     "starship/adapter-branches": ["error", { ...fields, guards: [...guards] }],
+    "starship/driver-io": ["error", definedFields({ ...scope, ...io, packages })],
   };
 }
 

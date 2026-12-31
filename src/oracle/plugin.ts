@@ -1313,6 +1313,7 @@ const requireOracleTests: RuleDefinition = {
         fileRelative: workspaceRelative(workspace.dir, rel),
         uiServerPaths: workspace.uiServerPaths,
         vendorParsers: workspace.vendorParsers,
+        vendorDrivers: workspace.vendorDrivers,
         isE2eWorkspace: option.e2e.has(workspace.name),
       });
       return placement.allowed ? {} : { Program: (node) => report(node, `${placement.detail}.`) };

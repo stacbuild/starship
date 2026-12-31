@@ -19,6 +19,7 @@ import type { IoClass, IoScan, IoSets, ModuleUse } from "./io-modules.ts";
 import {
   BUN_IO_MEMBERS,
   globalIoOf,
+  isBrowserDriverModule,
   isDatabaseModule,
   isHttpModule,
   moduleIoOf,
@@ -30,6 +31,7 @@ import {
   describeWorkspace,
   isLintedFile,
   isRelativeSpecifier,
+  isVendorDriverPath,
   isVendorParserPath,
   owningWorkspace,
   packageRelative,
@@ -125,19 +127,37 @@ function testkitsOf(file: string, scan: IoScan, options: ContractOptions): Reado
   );
 }
 
+type TestScan = { readonly path: string; readonly scan: IoScan };
+
+const testScansOf = (
+  file: string,
+  scan: IoScan,
+  options: ContractOptions,
+): ReadonlyArray<TestScan> => [
+  { path: file, scan },
+  ...Array.flatMap(testkitsOf(file, scan, options), (path) => {
+    const hop = scanFile(path);
+    return hop === undefined ? [] : [{ path, scan: hop }];
+  }),
+];
+
 type ReachedIo = { readonly io: IoClass; readonly name: string };
 
 const LIVE_IO: ReadonlySet<IoClass> = new Set(["database", "HTTP"]);
 
-function liveIoOf(scan: IoScan, options: ContractOptions): ReachedIo | undefined {
-  const reached = [
+function liveIoOf(
+  scans: ReadonlyArray<TestScan>,
+  options: ContractOptions,
+  classes: ReadonlySet<IoClass>,
+): ReachedIo | undefined {
+  const reached = Array.flatMap(scans, ({ scan }) => [
     ...Array.flatMap(scan.modules, (use): ReadonlyArray<ReachedIo> => {
       const io = moduleIoOf(options, use);
       return io === undefined ? [] : [{ io, name: `"${use.specifier}"` }];
     }),
     ...Array.map(scan.globals, (use) => ({ io: globalIoOf(use), name: `\`${use.name}\`` })),
-  ];
-  return Option.getOrUndefined(Array.findFirst(reached, ({ io }) => LIVE_IO.has(io)));
+  ]);
+  return Option.getOrUndefined(Array.findFirst(reached, ({ io }) => classes.has(io)));
 }
 
 function importsParser(
@@ -167,17 +187,8 @@ function parserTestProblem(
   options: ContractOptions,
   workspace: ContractOptions["workspaces"][number],
 ): string | undefined {
-  const scans = [
-    { path: file, scan },
-    ...Array.flatMap(testkitsOf(file, scan, options), (path) => {
-      const hop = scanFile(path);
-      return hop === undefined ? [] : [{ path, scan: hop }];
-    }),
-  ];
-  const [live] = Array.flatMap(scans, (item) => {
-    const found = liveIoOf(item.scan, options);
-    return found === undefined ? [] : [found];
-  });
+  const scans = testScansOf(file, scan, options);
+  const live = liveIoOf(scans, options, LIVE_IO);
   if (live !== undefined) {
     return `reaches ${live.io === "HTTP" ? "HTTP" : "the database"} (${live.name}); a test under src/parsers/** replays saved fixtures`;
   }
@@ -186,12 +197,50 @@ function parserTestProblem(
     : "neither it nor a testkit it imports loads a production file under src/parsers/**";
 }
 
+const NO_BOUNDARY = "neither it nor a testkit it imports reaches a real boundary";
+
+const DATABASE: ReadonlySet<IoClass> = new Set(["database"]);
+
+const reachesBrowser = ({ scan }: TestScan): boolean =>
+  Array.some(
+    scan.modules,
+    ({ typeOnly, specifier }) => !typeOnly && isBrowserDriverModule(specifier),
+  );
+
+function driverTestProblem(
+  scans: ReadonlyArray<TestScan>,
+  options: ContractOptions,
+  { db }: ContractOptions["workspaces"][number],
+): string | undefined {
+  const database = db === undefined ? liveIoOf(scans, options, DATABASE) : undefined;
+  if (database !== undefined) {
+    return `reaches the database (${database.name}); a test under src/drivers/** drives a browser or HTTP, and the workspace declares no db slice`;
+  }
+  return Array.some(scans, (item) => reachesBrowser(item) || reachesBoundary(item.scan, options))
+    ? undefined
+    : NO_BOUNDARY;
+}
+
+function boundaryProblem(
+  file: string,
+  rel: string,
+  scan: IoScan,
+  options: ContractOptions,
+  workspace: ContractOptions["workspaces"][number],
+): string | undefined {
+  const scans = testScansOf(file, scan, options);
+  if (isVendorDriverPath(workspace, packageRelative(workspace, rel))) {
+    return driverTestProblem(scans, options, workspace);
+  }
+  return Array.some(scans, (item) => reachesBoundary(item.scan, options)) ? undefined : NO_BOUNDARY;
+}
+
 export const contractBoundary: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, a value import of playwright, patchright, puppeteer, or a -core package of theirs is a boundary too, and the database fails unless the workspace declares a db slice. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -244,22 +293,16 @@ export const contractBoundary: RuleDefinition = {
           }
           return;
         }
-        if (
-          reachesBoundary(scan, options) ||
-          Array.some(testkitsOf(file, scan, options), (testkit) => {
-            const hop = scanFile(testkit);
-            return hop !== undefined && reachesBoundary(hop, options);
-          })
-        ) {
-          return;
+        const problem = boundaryProblem(file, rel, scan, options, workspace);
+        if (problem !== undefined) {
+          context.report({
+            loc: FILE_START,
+            message: formatOxlintMessage(
+              `${rel} is a contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
+              LINT_RULE_META["starship/contract-boundary"],
+            ),
+          });
         }
-        context.report({
-          loc: FILE_START,
-          message: formatOxlintMessage(
-            `${rel} is a contract test in ${describeWorkspace(workspace)}, but neither it nor a testkit it imports reaches a real boundary.`,
-            LINT_RULE_META["starship/contract-boundary"],
-          ),
-        });
       },
     };
   },

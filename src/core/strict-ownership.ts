@@ -10,13 +10,18 @@ export type StrictOwnership = {
 
 type OwnedWorkspace = Pick<CompiledWorkspace, "name" | "kind" | "vendor">;
 
+type VendorDirs = Pick<CompiledWorkspace, "kind" | "vendor">;
+
 const PARSER_FILES = "src/parsers/**";
 
-export function hasVendorParsers({
-  kind,
-  vendor,
-}: Pick<CompiledWorkspace, "kind" | "vendor">): boolean {
+const DRIVER_FILES = "src/drivers/**";
+
+export function hasVendorParsers({ kind, vendor }: VendorDirs): boolean {
   return kind === "vendor" && vendor?.parsers === true;
+}
+
+export function hasVendorDrivers({ kind, vendor }: VendorDirs): boolean {
+  return kind === "vendor" && vendor?.drivers === true;
 }
 
 const isOraclePack = (pack: Pack): pack is OraclePack => pack.pack === "oracle";
@@ -32,7 +37,12 @@ export const strictOwnershipOf: {
       return undefined;
     }
     if (STRICT_KINDS.includes(workspace.kind)) {
-      return { exclude: hasVendorParsers(workspace) ? [PARSER_FILES] : [] };
+      return {
+        exclude: [
+          ...(hasVendorParsers(workspace) ? [PARSER_FILES] : []),
+          ...(hasVendorDrivers(workspace) ? [DRIVER_FILES] : []),
+        ],
+      };
     }
     const selecting = Array.filter(
       oracle.strict ?? [],
