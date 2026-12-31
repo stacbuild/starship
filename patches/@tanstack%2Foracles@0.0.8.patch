@@ -108,7 +108,7 @@ index 4e3c3faa93ca2b7c281a8b2dd9b1bd56090e383f..a079c1f825da407d0b784946b689babf
  
  // Whether a deterministic owner test, or the loaded code of an owner file,
 diff --git a/oracle-gaps/owners.mjs b/oracle-gaps/owners.mjs
-index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157c5840843 100644
+index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..640fe449c6d763246b37b4b221a299e31f9a5880 100644
 --- a/oracle-gaps/owners.mjs
 +++ b/oracle-gaps/owners.mjs
 @@ -213,6 +213,46 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
@@ -158,7 +158,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
    // The package functions a declaration names: itself, or, for a class used
    // as a value, all its members. `new C()` names only C's constructor; C's
    // members are owned where the tree refers to them. For a data declaration
-@@ -320,6 +360,11 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -320,7 +360,22 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
    // Every package function, method, or class an owned body refers to.
    const referencesOf = (node) => {
      const found = []
@@ -168,9 +168,20 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
 +      ? unitNodesOf(posix(relative(pkg, node.getSourceFile().fileName)))
 +      : undefined
      const visit = (child) => {
++      // A type runs nothing, so it brings no value of the same name into the
++      // tree (`const Foo = Schema.Struct(...); type Foo = typeof Foo.Type`).
++      // `isTypeNode` would also skip the values in `class A extends Base<T>`
++      // and `make<T>`, which do run.
++      if (
++        ts.isPartOfTypeNode(child) ||
++        ts.isTypeAliasDeclaration(child) ||
++        ts.isInterfaceDeclaration(child)
++      )
++        return
        // A property name in an object literal (`{ a: expr }`) declares the
        // property rather than referring to it; a shorthand property (`{ a }`)
-@@ -342,12 +387,13 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+       // also refers to the binding `a`.
+@@ -342,12 +397,13 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            symbol = checker.getAliasedSymbol(symbol)
          found.push(...resolveUsage(symbol, referenceExpression(child)))
        }
@@ -189,7 +200,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
      const text = node.body ?? node.initializer
      if (text) visit(text)
      return found
-@@ -393,18 +439,9 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -393,18 +449,9 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            add(fn, oracle)
            progress()
            // The functions in a function's text follow it in document order.
@@ -211,7 +222,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
            for (const next of referencesFrom(fn)) walk(next)
          }
          // Listing a function lists every function defined in its text, called
-@@ -414,16 +451,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -414,16 +461,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            if (listed.has(fn)) return
            listed.add(fn)
            list(fn, oracle)

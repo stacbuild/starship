@@ -466,11 +466,11 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
 | `--only <id,id>` | Run only these mutants, with only the oracle files that own their code: a partial run. |
-| `--seed <n>` | The campaign seed (default 1). |
+| `--seed <n>` | The campaign seed (default 1). `starship oracle` takes it only from this option. A direct `bun test` run takes it from `ORACLE_SEED`, as in `ORACLE_SEED=<n> bun test ./<file>.oracle.test.ts`, and draws a random seed without it. Neither reads `STARSHIP_SEED`: `starship oracle` prints a warning when it is set. |
 | `--baseline-seeds <n>` | How many seeds each oracle file must pass on before any mutant is judged (default 5, or 1 with `--only`). The first is `--seed`, and the others are made from it, so every run uses the same ones. Mutants are judged on `--seed` alone. A failure on another seed fails the package, judges none of its mutants, and prints the `ORACLE_SEED=<seed> bun test ./<file>` line that replays it. |
 | `--contexts <n>` | Worker threads, shared by all packages (default: one per CPU core, from 2 to 16). |
 | `--test-timeout <ms>` | The time limit of each test, for the baseline and every mutant (default 65000). |
-| `--env-prefix <name>` | The replay variables' prefix, as `configureOracles` sets it (default `ORACLE`). |
+| `--env-prefix <name>` | The prefix of the replay variables, as `configureOracles` sets it (default `ORACLE`): `ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and `ORACLE_UNIT`. When `configureOracles` sets `APP`, pass `--env-prefix APP`, and a direct `bun test` run reads `APP_SEED`. The `Replay:` line of a failure sets the ones it needs. |
 | `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). Only the oracle files that own code in these files run, including those that reach it through calls. |
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |

@@ -138,6 +138,8 @@ const NON_GAP_OUTCOMES = new Set(["killed", "unowned", TYPE_ERROR]);
 
 const DEFAULT_ENV_PREFIX = "ORACLE";
 
+const MISTAKEN_SEED = "STARSHIP_SEED";
+
 const PASSED_ENV = new Set([
   "APPDATA",
   "CI",
@@ -1413,9 +1415,21 @@ function nothingChecked({ ownershipOnly }: RunOracleOptions): string {
     : "starship oracle: no *.oracle.test.ts files found, nothing to check\n";
 }
 
+function ignoredSeed({ env, envPrefix, ownershipOnly }: RunOracleOptions): string | undefined {
+  const seedVariable = `${envPrefix ?? DEFAULT_ENV_PREFIX}_SEED`;
+  const value = { ...process.env, ...env }[MISTAKEN_SEED] ?? "";
+  return value === "" || ownershipOnly === true || seedVariable === MISTAKEN_SEED
+    ? undefined
+    : `starship oracle: ${MISTAKEN_SEED} is ignored: pass --seed <n> to starship oracle, or set ${seedVariable}=<n> for a direct bun test run\n`;
+}
+
 export async function runOracle(options: RunOracleOptions): Promise<OracleRunResult> {
   const io = options.io ?? processIo;
   const cwd = resolve(options.cwd);
+  const warning = ignoredSeed(options);
+  if (warning !== undefined) {
+    io.stderr(warning);
+  }
   const targets = resolveTargets(options);
   let base = options.out === undefined ? undefined : resolve(cwd, options.out);
   const outRoot = (): string => {
