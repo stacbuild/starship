@@ -121,9 +121,13 @@ const HTTP_MODULES: ReadonlyArray<string> = [
   "node:http",
   "node:https",
   "node:http2",
+  "node:dns",
+  "node:dns/promises",
   "http",
   "https",
   "http2",
+  "dns",
+  "dns/promises",
 ];
 
 const OTHER_IO_MODULES: ReadonlyArray<string> = [

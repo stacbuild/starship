@@ -814,7 +814,7 @@ An oracle provides `Layer.succeed(Orders, ...)` with its state in memory, and
 - **HTTP set:** `effect/http`, `effect/unstable/http`, the HTTP modules of `@effect/platform*`,
   `undici`, `node-fetch`, `axios`, `ky`, `got`, `ofetch`, `expo/fetch`, `nitro-networking`,
   `node:http`, `node:https`,
-  `node:http2`, `httpPackages`, and the `HttpApiClient` module of `effect/http-api`,
+  `node:http2`, `node:dns`, `node:dns/promises`, `httpPackages`, and the `HttpApiClient` module of `effect/http-api`,
   `effect/unstable/httpapi`, and `@effect/platform*` (as a subpath or a named import). The other
   HTTP API declarations (`HttpApi`, `HttpApiGroup`, `HttpApiEndpoint`, `HttpApiError`,
   `HttpApiSchema`) are not transport, so a `shared` wire package may import them.

@@ -22,7 +22,11 @@ import {
 
 const preset: OxlintConfig = cloudflarePreset;
 
-const DROPPED_RULES: ReadonlySet<string> = new Set(["vitest/require-awaited-expect-poll"]);
+const DROPPED_RULES: ReadonlySet<string> = new Set([
+  "unicorn/prefer-at",
+  "unicorn/prefer-dom-node-append",
+  "vitest/require-awaited-expect-poll",
+]);
 
 const BUCKETS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
   ["bugs", BUG_RULES],
@@ -85,7 +89,7 @@ describe("upstream lint partition", () => {
     expect(dropped[0]?.rules?.["typescript/no-explicit-any"]).toBe("off");
   });
 
-  test("files every upstream rule, top level and kept overrides, in exactly one of the bugs, style, and testing buckets, except the dropped Vitest rule", () => {
+  test("files every upstream rule, top level and kept overrides, in exactly one of the bugs, style, and testing buckets, except the dropped rules", () => {
     const upstream = namesOf(preset.rules, UPSTREAM_OVERRIDES);
     const names = Array.filter(upstream, (name) => !DROPPED_RULES.has(name));
     expect(upstream.length - names.length).toBe(DROPPED_RULES.size);
@@ -100,6 +104,14 @@ describe("upstream lint partition", () => {
     });
     expect(unclassified).toEqual([]);
     expect(duplicated).toEqual([]);
+  });
+
+  test("the style layer leaves out the unicorn rules whose fixes rewrite DOM code without type information", () => {
+    const enabled = layerNames(styleLayer());
+    for (const name of ["unicorn/prefer-at", "unicorn/prefer-dom-node-append"]) {
+      expect(Record.keys(preset.rules ?? {}), name).toContain(name);
+      expect(enabled, name).not.toContain(name);
+    }
   });
 
   test("keeps the buckets disjoint and every replaced upstream alias out of them", () => {
