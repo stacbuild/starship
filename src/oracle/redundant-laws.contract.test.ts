@@ -2,6 +2,7 @@ import { Array, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import { lawOwnsInProgram, parseProgram } from "./law-calls.ts";
 import { ORACLE_RULES } from "./lint.ts";
@@ -615,6 +616,10 @@ describe("oracle/no-redundant-callee-law", () => {
   });
 });
 
+const LIMIT = DEFAULT_MAX_STATEMENT_CHARS - 50;
+
+const HALF = LIMIT / 2;
+
 type SprawlLaw = {
   readonly owns: ReadonlyArray<string>;
   readonly length: number;
@@ -644,7 +649,7 @@ const tokenLaws = (count: number, second: number): string =>
     "src/b.oracle.test.ts": lines(
       IMPORT,
       sized("code", { owns: ["src/tokens.ts"], length: second }),
-      sized("both", { owns: ["src/tokens.ts", "src/other.ts"], length: 1050 }),
+      sized("both", { owns: ["src/tokens.ts", "src/other.ts"], length: LIMIT }),
       sized("other", { owns: ["src/other.ts#f0"], length: 10 }),
     ),
   });
@@ -761,9 +766,11 @@ const flaggedPair = (
 describe("oracle/no-sibling-law-sprawl", () => {
   test("is on by default and flags laws of one file that share owns and driver when more than 3 do or two short ones fit one law", () => {
     expect(ORACLE_RULES["oracle/no-sibling-law-sprawl"]).toBe("error");
-    expect(flagged(harness([525, 1050, 525]), "src/laws.oracle.test.ts")).toEqual(["law-2"]);
-    expect(flagged(harness([1050, 950, 100]), "src/laws.oracle.test.ts")).toEqual(["law-2"]);
-    expect(flagged(harness([526, 1050, 525]), "src/laws.oracle.test.ts")).toEqual([]);
+    expect(flagged(harness([HALF, LIMIT, HALF]), "src/laws.oracle.test.ts")).toEqual(["law-2"]);
+    expect(flagged(harness([LIMIT, LIMIT - 100, 100]), "src/laws.oracle.test.ts")).toEqual([
+      "law-2",
+    ]);
+    expect(flagged(harness([HALF + 1, LIMIT, HALF]), "src/laws.oracle.test.ts")).toEqual([]);
     expect(
       flagged(harness([200, 200]), "src/laws.oracle.test.ts", [{ maxCombinedChars: 350 }]),
     ).toEqual([]);
@@ -791,11 +798,15 @@ describe("oracle/no-sibling-law-sprawl", () => {
         IMPORT,
         "const drive = async () => undefined;",
         "const other = async () => undefined;",
-        sized("first", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "drive" }),
-        sized("driver", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "other" }),
-        sized("inline", { owns: ["src/a.ts", "src/b.ts"], length: 600, driver: "async () => 1" }),
-        sized("owns", { owns: ["src/a.ts"], length: 600, driver: "drive" }),
-        sized("bare", { owns: ["src/a.ts", "src/b.ts"], length: 600 }),
+        sized("first", { owns: ["src/a.ts", "src/b.ts"], length: HALF + 1, driver: "drive" }),
+        sized("driver", { owns: ["src/a.ts", "src/b.ts"], length: HALF + 1, driver: "other" }),
+        sized("inline", {
+          owns: ["src/a.ts", "src/b.ts"],
+          length: HALF + 1,
+          driver: "async () => 1",
+        }),
+        sized("owns", { owns: ["src/a.ts"], length: HALF + 1, driver: "drive" }),
+        sized("bare", { owns: ["src/a.ts", "src/b.ts"], length: HALF + 1 }),
         'oracleProperty({ id: "opaque", owns: ["src/a.ts", "src/b.ts"], driver: drive, law: { statement: make() } });',
       ),
     });
@@ -803,14 +814,14 @@ describe("oracle/no-sibling-law-sprawl", () => {
   });
 
   test("flags laws in any oracle file of the package that own only one module of at most 200 non-blank lines", () => {
-    const small = tokenLaws(200, 550);
+    const small = tokenLaws(200, LIMIT - 500);
     expect(flagged(small, "src/a.oracle.test.ts")).toEqual(["hash"]);
     expect(flagged(small, "src/b.oracle.test.ts")).toEqual([]);
     expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
       'Law "hash" owns only src/tokens.ts#f0, src/tokens.ts#f1 (a module of 200 non-blank lines), which laws "code", "both" already own',
     );
-    expect(flagged(tokenLaws(200, 551), "src/a.oracle.test.ts")).toEqual([]);
-    expect(flagged(small, "src/a.oracle.test.ts", [{ maxCombinedChars: 1049 }])).toEqual([]);
+    expect(flagged(tokenLaws(200, LIMIT - 499), "src/a.oracle.test.ts")).toEqual([]);
+    expect(flagged(small, "src/a.oracle.test.ts", [{ maxCombinedChars: LIMIT - 1 }])).toEqual([]);
   });
 
   test("compares laws of sibling files only inside one law.feature", () => {
@@ -849,8 +860,8 @@ describe("oracle/no-sibling-law-sprawl", () => {
       ...small,
       "src/laws.oracle.test.ts": lines(
         IMPORT,
-        sized("fees", { owns: ["src/fees.ts"], length: 650 }),
-        sized("rates", { owns: ["src/rates.ts"], length: 640 }),
+        sized("fees", { owns: ["src/fees.ts"], length: HALF + 125 }),
+        sized("rates", { owns: ["src/rates.ts"], length: HALF + 115 }),
         sized("ghost", { owns: ["src/rates.ts", "src/fees.ts"], length: 60 }),
       ),
     });
@@ -870,9 +881,9 @@ describe("oracle/no-sibling-law-sprawl", () => {
       'which laws "flow", "rates" already own',
     );
 
-    expect(halves(526)).toEqual([]);
-    expect(halves(525)).toEqual(["second-half"]);
-    expect(halves(525, "#f1", "#f1")).toEqual(["second-half"]);
+    expect(halves(HALF + 1)).toEqual([]);
+    expect(halves(HALF)).toEqual(["second-half"]);
+    expect(halves(HALF, "#f1", "#f1")).toEqual(["second-half"]);
     expect(halves(10, "#f1", "#f2")).toEqual([]);
 
     const large = pkg({
@@ -897,7 +908,7 @@ describe("oracle/no-sibling-law-sprawl", () => {
 
   describe("laws that own only one same symbol", () => {
     const ADD = "src/concert-addition.ts#addConcert";
-    const LONG = 900;
+    const LONG = LIMIT;
     const LAWS = ["added", "refused", "repeated", "sold-out"] as const;
     const concerts = (
       owns: ReadonlyArray<ReadonlyArray<string>>,
@@ -985,15 +996,15 @@ describe("oracle/no-sibling-law-sprawl", () => {
       expect(flagged(small, "src/a.oracle.test.ts")).toEqual(["invite"]);
       expect(flagged(small, "src/b.oracle.test.ts")).toEqual([]);
       expect(sprawl(small, "src/a.oracle.test.ts")[0]).toContain(
-        'Laws "invite", "remove" each own only code of src/team.ts, a module of 123 non-blank lines, and at least two of these laws take 820 characters combined, within the 1050 one readable law holds. Consolidate the laws that state one capability',
+        `Laws "invite", "remove" each own only code of src/team.ts, a module of 123 non-blank lines, and at least two of these laws take 820 characters combined, within the ${LIMIT} one readable law holds. Consolidate the laws that state one capability`,
       );
       expect(flagged(siblings(196, [500, 502]), "src/a.oracle.test.ts")).toEqual(["invite"]);
-      expect(flagged(siblings(200, [525, 525]), "src/a.oracle.test.ts")).toEqual(["invite"]);
+      expect(flagged(siblings(200, [HALF, HALF]), "src/a.oracle.test.ts")).toEqual(["invite"]);
     });
 
     test("stay apart in a larger file, over the character limit, or across several files", () => {
       expect(flaggedInBoth(siblings(201, [400, 420]))).toEqual([]);
-      expect(flaggedInBoth(siblings(200, [525, 526]))).toEqual([]);
+      expect(flaggedInBoth(siblings(200, [HALF, HALF + 1]))).toEqual([]);
       expect(flaggedInBoth(siblings(123, [400, 420]), [{ maxCombinedChars: 819 }])).toEqual([]);
       expect(flaggedInBoth(siblings(123, [400, 420], ["src/shared.ts#f1"]))).toEqual([]);
     });
@@ -1021,7 +1032,10 @@ describe("oracle/no-sibling-law-sprawl", () => {
         ),
       ),
     });
-    expect(flagged(dir, "src/laws.oracle.test.ts")).toEqual(["law-2", "law-3"]);
+    expect(flagged(dir, "src/laws.oracle.test.ts", [{ maxCombinedChars: 1050 }])).toEqual([
+      "law-2",
+      "law-3",
+    ]);
   });
 
   describe("micro-laws", () => {

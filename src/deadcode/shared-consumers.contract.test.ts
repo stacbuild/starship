@@ -1,9 +1,9 @@
-import { Array, Record, Result, Schema } from "effect";
+import { Array, Order, Record, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DeadCodePack, WorkspaceDecl } from "../core/index.ts";
+import type { DeadCodePack, ThinShellPack, WorkspaceDecl } from "../core/index.ts";
 import { Starship } from "../core/index.ts";
 import type { CheckDeadCodeOptions, DeadCodeFinding } from "./index.ts";
 import { checkDeadCode, DEADCODE_RULE_META } from "./index.ts";
@@ -14,6 +14,7 @@ type Repo = {
   readonly files: Files;
   readonly kinds?: Readonly<Record<string, WorkspaceDecl>>;
   readonly deadCode?: Omit<DeadCodePack, "pack">;
+  readonly thinShell?: Omit<ThinShellPack, "pack">;
   readonly options?: CheckDeadCodeOptions;
 };
 
@@ -32,6 +33,7 @@ const KINDS: Readonly<Record<string, WorkspaceDecl>> = {
   runtime: { kind: "platform" },
   api: { kind: "service" },
   web: { kind: "ui" },
+  kit: { kind: "ui", ui: { library: true } },
   suite: { kind: "tooling" },
 };
 
@@ -57,6 +59,7 @@ function findingsOf({
   files,
   kinds = KINDS,
   deadCode = {},
+  thinShell,
   options = {},
 }: Repo): ReadonlyArray<DeadCodeFinding> {
   const dir = mkdtempSync(join(tmpdir(), "starship-shared-consumers-"));
@@ -78,7 +81,11 @@ function findingsOf({
   }
   const config = Starship.define({
     workspaces: { packages: Record.mapKeys(kinds, (name) => `@x/${name}`) },
-    packs: [Starship.core(), Starship.deadCode(deadCode)],
+    packs: [
+      Starship.core(),
+      Starship.deadCode(deadCode),
+      ...(thinShell === undefined ? [] : [Starship.thinShell(thinShell)]),
+    ],
   });
   return checkDeadCode(dir, config, options).findings;
 }
@@ -99,6 +106,8 @@ describe("starship/shared-single-consumer", () => {
     ["orders", "domain"],
     ["stripe", "vendor"],
     ["dates", "shared"],
+    ["web", "ui"],
+    ["kit", "ui"],
   ])(
     "reports a function that only %s imports, at its declaration behind the barrel",
     (name, kind) => {
@@ -111,13 +120,65 @@ describe("starship/shared-single-consumer", () => {
     },
   );
 
-  test.each(["api", "web", "suite", "runtime"])(
-    "never reports a function that only the shell or infrastructure package %s imports",
+  test.each(["api", "suite", "runtime"])(
+    "never reports a function that only the service or infrastructure package %s imports",
     (name) => {
       const files = { ...MONEY, [`packages/${name}/src/index.ts`]: USE_ROUND };
       expect(findingsOf({ files })).toEqual([]);
+      expect(findingsOf({ files, thinShell: { checkUiBrowserPureModules: false } })).toEqual([]);
     },
   );
+
+  test.each(["web", "kit"])(
+    "exempts the ui package %s only while thinShell bans pure modules in browser files",
+    (name) => {
+      const files = { ...MONEY, [`packages/${name}/src/index.ts`]: USE_ROUND };
+      for (const thinShell of [{}, { checkUiBrowserPureModules: false }]) {
+        expect(summary(findingsOf({ files, thinShell }))).toEqual([alone(name, "ui")]);
+      }
+      expect(findingsOf({ files, thinShell: { checkUiBrowserPureModules: true } })).toEqual([]);
+    },
+  );
+
+  test("still reports a function that only a domain imports while thinShell bans pure modules in browser files", () => {
+    const files = { ...MONEY, "packages/orders/src/index.ts": USE_ROUND };
+    expect(summary(findingsOf({ files, thinShell: { checkUiBrowserPureModules: true } }))).toEqual([
+      alone("orders", "domain"),
+    ]);
+  });
+
+  test.each([
+    ["the exact file", "packages/money/src/card/frame.ts"],
+    ["a file glob", "packages/*/src/card/*.ts"],
+    ["a directory", "packages/money/src/card"],
+  ])("allowSingleUiConsumer exempts ui importers of %s and nothing else", (_form, pattern) => {
+    const files = {
+      ...MONEY,
+      "packages/money/src/card/frame.ts": "export const frame = (value: number) => value + 1;\n",
+    };
+    const use = lines(
+      'import { round } from "@x/money";',
+      'import { frame } from "@x/money/card/frame";',
+      "round(frame(1));",
+    );
+    const movedFor = (consumer: string, allow: ReadonlyArray<string>): ReadonlyArray<string> =>
+      Array.sort(
+        movedNames(
+          findingsOf({
+            files: { ...files, [`packages/${consumer}/src/index.ts`]: use },
+            options: { allowSingleUiConsumer: allow },
+          }),
+        ),
+        Order.String,
+      );
+    for (const ui of ["web", "kit"]) {
+      expect(movedFor(ui, [])).toEqual(["frame", "round"]);
+      expect(movedFor(ui, [pattern])).toEqual(["round"]);
+    }
+    for (const strict of ["orders", "stripe", "dates"]) {
+      expect(movedFor(strict, [pattern])).toEqual(["frame", "round"]);
+    }
+  });
 
   test.each([
     ["another domain", "packages/refunds/src/index.ts"],

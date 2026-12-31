@@ -45,7 +45,7 @@ export const DEADCODE_RULE_META = {
   },
   "starship/shared-single-consumer": {
     id: "starship/shared-single-consumer",
-    why: "A shared package holds code that several workspaces run. A function that one domain, vendor, or shared package alone imports belongs in that package, next to the code it serves. A service or ui package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.",
+    why: "A shared package holds code that several workspaces run. A function that one domain, vendor, shared, or ui package alone imports belongs in that package, next to the code it serves. A service package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. So may a ui package when Starship.thinShell({ checkUiBrowserPureModules: true }) bans pure modules there, or when Starship.deadCode({ allowSingleUiConsumer }) lists the file. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.",
     ways: [
       {
         safety: "safe",
@@ -54,6 +54,10 @@ export const DEADCODE_RULE_META = {
       {
         safety: "care",
         text: "If another workspace holds its own copy of the function, import the shared one there and delete the copy.",
+      },
+      {
+        safety: "care",
+        text: "If the file is a browser security module that strict oracles own and one ui package wraps on purpose, such as card-capture messaging or session isolation, add its path to Starship.deadCode({ allowSingleUiConsumer }). The list exempts ui importers only.",
       },
       {
         safety: "person",

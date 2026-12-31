@@ -1,6 +1,7 @@
 import { Array, Order, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
 import { parseProgram } from "./law-calls.ts";
 import { ORACLE_RULE_META } from "./meta.ts";
 import { clearPackageLawCaches, lawsInProgram } from "./package-laws.ts";
@@ -15,7 +16,7 @@ afterEach(() => {
   scratch.dispose();
 });
 
-const LIMIT = 1050;
+const LIMIT = DEFAULT_MAX_STATEMENT_CHARS - 50;
 
 type FeatureLaw = {
   readonly id: string;
