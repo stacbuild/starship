@@ -6,6 +6,7 @@ import { renderReport, renderStdout } from "@tanstack/oracles/oracle-gaps/report
 import type { BaselineFile, JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
 import { escapeControls, streamLine } from "@tanstack/oracles/oracle-gaps/stream.mjs";
 import type { TypecheckReport } from "@tanstack/oracles/oracle-gaps/typecheck.mjs";
+import type { FailedSeed } from "./baseline-report.ts";
 import type { Evidence } from "./evidence.ts";
 import type { FreeRider } from "./free-riders.ts";
 import { freeRidersSection } from "./free-riders.ts";
@@ -21,6 +22,8 @@ type FinishedRun = {
   readonly relative: (file: string) => string;
   readonly evidence: Evidence;
   readonly baseline: ReadonlyArray<BaselineFile>;
+  readonly extraSeeds: ReadonlyArray<string>;
+  readonly failedSeeds: ReadonlyArray<FailedSeed>;
   readonly typecheck: TypecheckReport;
   readonly tally: Tally;
   readonly results: ReadonlyArray<JudgedMutant>;
@@ -92,8 +95,10 @@ const resultsJson = (run: FinishedRun, id: string, inputs: string): string => {
     Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 1 }))({
       run: { id, inputs },
       options: { ...options, sources, only: options.only && [...options.only] },
-      provisional: evidence.first.failed.size > 0,
+      provisional: evidence.first.failed.size > 0 || run.failedSeeds.length > 0,
       baseline: Array.map(run.baseline, countTests),
+      extraSeeds: run.extraSeeds,
+      failedSeeds: run.failedSeeds,
       excluded: [],
       nondeterministic: [...evidence.baseline.nondeterministic],
       typecheck: found ? { config, checked, uncovered, skipped, diagnostics } : undefined,
@@ -106,6 +111,17 @@ const resultsJson = (run: FinishedRun, id: string, inputs: string): string => {
   );
 };
 
+const REST_JUDGED = "; the rest are judged.";
+const NONE_JUDGED = "; an oracle file fails on a baseline seed, so no mutant was judged.";
+
+const failedSeedsSection = (failed: ReadonlyArray<FailedSeed>): string =>
+  failed.length === 0
+    ? ""
+    : `\n\n## Failed baseline seeds\n\n${Array.join(
+        Array.map(failed, ({ file, seed, replay }) => `- ${file}, seed ${seed}: \`${replay}\``),
+        "\n",
+      )}\n`;
+
 export const writeReport: {
   (stream: Stream): (run: FinishedRun) => string;
   (run: FinishedRun, stream: Stream): string;
@@ -115,6 +131,8 @@ export const writeReport: {
   const id = runId(run);
   const inputs = inputsOf(run);
   const report = { results, run: { id, inputs }, excluded: [], baseline, typecheck };
+  const describe = (text: string): string =>
+    run.failedSeeds.length === 0 ? text : String.replace(REST_JUDGED, NONE_JUDGED)(text);
   const write = (name: string, text: string): void => {
     writeFileSync(join(out, name), text);
   };
@@ -130,13 +148,21 @@ export const writeReport: {
       "",
     ),
   );
-  write("summary.md", `${renderReport(report)}${freeRidersSection(run.freeRiders)}`);
+  write(
+    "summary.md",
+    `${describe(renderReport(report))}${failedSeedsSection(run.failedSeeds)}${freeRidersSection(run.freeRiders)}`,
+  );
   write("test-output.log", tally.output());
-  const summary = renderStdout({
-    ...report,
-    pkg,
-    paths: { report: escapeControls(join(out, "summary.md")), results: join(out, "results.json") },
-  });
+  const summary = describe(
+    renderStdout({
+      ...report,
+      pkg,
+      paths: {
+        report: escapeControls(join(out, "summary.md")),
+        results: join(out, "results.json"),
+      },
+    }),
+  );
   const seconds = mutantSeconds.toFixed(1);
   stream.log(streamLine("progress", `mutant phase: ${results.length} mutants in ${seconds}s`));
   stream.log(streamLine("note", `test output in ${escapeControls(join(out, "test-output.log"))}`));

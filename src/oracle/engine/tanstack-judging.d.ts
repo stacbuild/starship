@@ -269,6 +269,10 @@ declare module "@tanstack/oracles/oracle-gaps/stream.mjs" {
     readonly gaps: number;
   }): string;
   export function baselineLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
+  export function replayLines(
+    words: ReadonlyArray<string>,
+    platform: string,
+  ): ReadonlyArray<string>;
   export function verdictLine(files: ReadonlyArray<BaselineFile>): string;
   export function blockedLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
 }

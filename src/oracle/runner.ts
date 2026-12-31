@@ -15,6 +15,7 @@ import { matchGlobWithin } from "../core/index.ts";
 import type { Answer, Answers, PreparedCheck } from "./answers.ts";
 import { answerChecks } from "./answers.ts";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
+import { BASELINE_SEEDS } from "./engine/baseline-seeds.ts";
 import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
@@ -25,6 +26,7 @@ import { askOwnership } from "./ownership-only.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { writeSchemaMistakes } from "./schema-mistakes.ts";
+import { baselineSeedCount } from "./runner-args.ts";
 import type { OracleSignals, SignalRelay } from "./signals.ts";
 import { createRelay, processSignals } from "./signals.ts";
 import { byOracleLoads } from "./source-order.ts";
@@ -57,6 +59,7 @@ export type RunOracleOptions = {
   readonly authored?: string;
   readonly only?: string;
   readonly seed?: string;
+  readonly baselineSeeds?: number;
   readonly contexts?: number;
   readonly testTimeout?: number;
   readonly envPrefix?: string;
@@ -207,8 +210,15 @@ const MutantResult = Schema.Struct({
   probeGuard: Schema.optionalKey(Schema.Boolean),
 });
 
+const FailedSeed = Schema.Struct({
+  file: Schema.String,
+  seed: Schema.String,
+  replay: Schema.String,
+});
+
 const GapResults = Schema.Struct({
   provisional: Schema.optionalKey(Schema.Boolean),
+  failedSeeds: FailedSeed.pipe(Schema.Array, Schema.optionalKey),
   baseline: Schema.Array(BaselineEntry),
   results: Schema.Array(MutantResult),
   freeRiders: FreeRider.pipe(Schema.Array, Schema.optionalKey),
@@ -787,6 +797,8 @@ function gapsArgs(
     Array.join(sources, ","),
     "--seed",
     options.seed ?? DEFAULT_SEED,
+    BASELINE_SEEDS,
+    globalThis.String(baselineSeedCount(options)),
     "--out",
     out,
   ];
@@ -1156,7 +1168,8 @@ function judge(
     excludedUnowned: ownership.excluded,
     unownedFunctions: ownership.functions,
   };
-  if (partial && results.results.length === 0) {
+  const { failedSeeds = [] } = results;
+  if (partial && results.results.length === 0 && failedSeeds.length === 0) {
     return emptyReport(target, "refused", 2, {
       ...report,
       problems: [
@@ -1172,7 +1185,15 @@ function judge(
   if (Array.some(gaps, (gap) => gap.outcome === "setup-error")) {
     problems.push(SETUP_ERROR_HINT);
   }
-  problems.push(...undecidedHint(gaps), ...freeRiderProblems(results.freeRiders ?? []));
+  problems.push(
+    ...Array.map(
+      failedSeeds,
+      ({ file, seed, replay }) =>
+        `baseline seed: ${file} passes on seed ${options.seed ?? DEFAULT_SEED} and fails on seed ${seed}, so no mutant was judged. ${inPackage(`Replay: ${replay}`, target.dir)}`,
+    ),
+    ...undecidedHint(gaps),
+    ...freeRiderProblems(results.freeRiders ?? []),
+  );
   if (report.provisional && failures.length === 0) {
     problems.push("oracle-gaps marked the report provisional: a baseline oracle file failed");
   }

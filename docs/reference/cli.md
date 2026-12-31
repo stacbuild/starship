@@ -467,6 +467,7 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
 | `--only <id,id>` | Run only these mutants, with only the oracle files that own their code: a partial run. |
 | `--seed <n>` | The campaign seed (default 1). |
+| `--baseline-seeds <n>` | How many seeds each oracle file must pass on before any mutant is judged (default 5, or 1 with `--only`). The first is `--seed`, and the others are made from it, so every run uses the same ones. Mutants are judged on `--seed` alone. A failure on another seed fails the package, judges none of its mutants, and prints the `ORACLE_SEED=<seed> bun test ./<file>` line that replays it. |
 | `--contexts <n>` | Worker threads, shared by all packages (default: one per CPU core, from 2 to 16). |
 | `--test-timeout <ms>` | The time limit of each test, for the baseline and every mutant (default 65000). |
 | `--env-prefix <name>` | The replay variables' prefix, as `configureOracles` sets it (default `ORACLE`). |

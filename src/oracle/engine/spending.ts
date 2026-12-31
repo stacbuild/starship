@@ -18,7 +18,7 @@ const inSeconds = ({ wallMs, cpuMs }: Spent): SpentSeconds => ({
 });
 
 const isBaseline = (task: Task): boolean =>
-  task.kind === "share" || (task.kind === "whole" && task.records);
+  task.kind === "share" || (task.kind === "whole" && (task.records || task.seed !== undefined));
 
 const nameOfCopy = ({ mutant, file, bundle }: MutantCopy): string =>
   mutant < 0 ? String.slice(file.length + 1)(bundle) : globalThis.String(mutant);

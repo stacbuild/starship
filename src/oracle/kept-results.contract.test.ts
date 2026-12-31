@@ -495,6 +495,22 @@ describe("a result kept between runs", () => {
   );
 
   test(
+    "checked on one baseline seed does not answer for more of them, of the package or of a file",
+    async () => {
+      const root = packageOf();
+      await reuses(root, { baselineSeeds: 1 });
+      const captured = capture();
+      const { packages } = await run(root, { io: captured.io, cwd: root });
+
+      expect([packages[0]?.reused, packages[0]?.reusedFiles ?? []]).toEqual([false, []]);
+      expect(captured.stderr()).toContain("cache miss for @fixture/kept: settings changed");
+      expect(await reuses(root)).toBe(true);
+      expect(await reuses(root, { baselineSeeds: 5 })).toBe(true);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test(
     "never replaces a run that asks to judge every mutant or only some",
     async () => {
       const root = packageOf();

@@ -33,6 +33,7 @@ export type WholeRun = OnBundle & {
   readonly kind: "whole";
   readonly select: ReadonlyArray<string> | null;
   readonly records: boolean;
+  readonly seed?: string;
 };
 
 export type MutantCopy = OnBundle & {

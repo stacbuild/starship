@@ -1,6 +1,7 @@
 import { Array, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import { isOracleFile } from "./files.ts";
+import { baselineSeedCount } from "./runner-args.ts";
 import { inPackage, oracleEnv, parseOracleArgs } from "./runner.ts";
 
 describe("starship oracle arguments", () => {
@@ -111,6 +112,35 @@ describe("starship oracle arguments", () => {
     });
     expect(parseOracleArgs(["--help"])).toEqual({ kind: "help" });
     expect(parseOracleArgs(["--docs"])).toEqual({ kind: "docs" });
+  });
+});
+
+const effectiveSeeds = (...args: ReadonlyArray<string>): number | string => {
+  const parsed = parseOracleArgs(args);
+  return parsed.kind === "run" ? baselineSeedCount(parsed.options) : parsed.kind;
+};
+
+describe("--baseline-seeds", () => {
+  test("is 5 by default, and each count from 1 up in both spellings", () => {
+    expect(effectiveSeeds()).toBe(5);
+    expect(effectiveSeeds("--source", "src/a.ts")).toBe(5);
+    expect(effectiveSeeds("--baseline-seeds", "1")).toBe(1);
+    expect(effectiveSeeds("--baseline-seeds=10")).toBe(10);
+  });
+
+  test("is 1 with --only and --ownership-only, unless --only comes with a count", () => {
+    expect(effectiveSeeds("--only", "src/a.ts:M1")).toBe(1);
+    expect(effectiveSeeds("--ownership-only")).toBe(1);
+    expect(effectiveSeeds("--only", "src/a.ts:M1", "--baseline-seeds", "3")).toBe(3);
+    expect(parseOracleArgs(["--ownership-only", "--baseline-seeds", "3"])).toEqual({
+      kind: "invalid",
+      error: "--ownership-only runs no mutant, so it takes no --baseline-seeds",
+    });
+  });
+
+  test.each(["0", "-1", "x", "1.5", ""])("refuses %p", (count) => {
+    const parsed = parseOracleArgs([`--baseline-seeds=${count}`]);
+    expect(parsed.kind === "invalid" ? parsed.error : "").toContain("--baseline-seeds");
   });
 });
 
