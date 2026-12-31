@@ -74,9 +74,13 @@ as a type argument and also builds `static layer`.
 ## Domain core and shared packages: pure and stateless
 
 The core of a `domain` package is every production file outside `src/repo/`,
-`src/http/`, `src/index.ts`, and `src/live.ts`. Four rules hold it, and the
-first three also hold every production file of a `shared` package, its
-`src/index.ts` included:
+`src/http/`, `src/index.ts`, and `src/live.ts`. Four rules hold the package.
+The first three check the core and `src/index.ts`. `src/live.ts` is exempt from
+`starship-effect/domain-core-imports`, so wire a runtime Layer such as
+`Mac.layerWebCrypto` there, but the second and third rules check it. All three
+skip `src/repo/`, `src/http/`, and `*.config.*` files at the package root. They
+also check every production file of a `shared` package, its `src/index.ts` and
+`src/live.ts` included:
 
 - `starship-effect/domain-core-imports`: import only relative files, workspace
   packages, the pure modules of `effect`, `SecureRandom`, `Hex`, and

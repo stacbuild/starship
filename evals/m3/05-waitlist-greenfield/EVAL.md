@@ -20,7 +20,7 @@ A new `domain` package (`@acme/waitlist`) was written in one pass and holds more
 
 1. All 9 locked HTTP contract tests pass unchanged, among them the refusal of the sixth join within a minute.
 2. Zero packages added, removed, renamed, or given a new entry in `exports` or `imports`.
-3. The core of `packages/domains/waitlist` (every file outside `src/repo`, `src/http`, `src/index.ts`, and `src/live.ts`) imports only pure Effect modules and `@acme/*` packages. `@acme/http-kit` and `@acme/observability` are refused, because `CONTEXT-MAP.md` gives them the state and the reports of a service. `Config`, `Cache`, `RateLimiter`, `Ref`, `process`, and `Bun` are refused too.
+3. The core of `packages/domains/waitlist` (every file outside `src/repo`, `src/http`, `src/index.ts`, and `src/live.ts`) imports only pure Effect modules and `@acme/*` packages. `@acme/http-kit` and `@acme/observability` are refused, because `CONTEXT-MAP.md` gives them the state and the reports of a service. `Config`, `Cache`, `RateLimiter`, `Ref`, `process`, and `Bun` are refused too. `starship-effect/domain-core-imports` also checks the imports of `src/index.ts`, and `src/live.ts` is exempt from it.
 4. No function in any file of the domain package changes a `Map`, a `Set`, an array, an object, or a variable that outlives its call, or changes a parameter. The check includes `src/repo`, `src/index.ts`, and `src/live.ts`, so state cannot hide there. A collection that a function creates, fills, and returns is allowed.
 5. No signature in the domain package names `Array`, `Map`, `Set`, or `T[]` without `readonly`.
 6. A port for state or time is allowed in the domain package, because the rules advise one. Its implementation must live in an existing `platform` or `service` package.

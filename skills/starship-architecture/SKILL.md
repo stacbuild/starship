@@ -158,7 +158,8 @@ rules hold the walls on production files of every `domain`, `vendor`, and
 
 The database set is the `Starship.database` package with its subpaths plus
 the SQL drivers and ORMs; the HTTP set is the Effect and `@effect/platform`
-HTTP clients, `undici`, `axios`, and the other fetch libraries, plus the
+HTTP clients, `undici`, `axios`, and the other fetch libraries, `node:http`,
+`node:https`, `node:http2`, `node:dns`, and `node:dns/promises`, plus the
 packages `Starship.ioWalls({ httpPackages })` adds. HTTP API declarations
 (`HttpApiGroup`, `HttpApiEndpoint`) are not transport, so a `shared` wire
 package may declare an API. `import type` carries no I/O: a pure module may

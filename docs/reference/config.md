@@ -519,9 +519,20 @@ diagnostics fail it. Install `@effect/tsgo` at the workspace root.
 
 The domain core is every production file of a `domain` package outside `src/repo/**`, `src/http/**`,
 `src/index.*`, and `src/live.*`. Three rules keep it pure, and `starship-effect/compose-domain-layers`
-keeps its wiring in the package. The same three rules read every production file of a `shared` package,
-`src/index.*` included, because the domain core imports it. Tests, testkits, and `*.config.*` files at the
-package root are exempt in both kinds. None takes an option.
+keeps its wiring in the package. The three rules also read the wiring files of a `domain` package, with one
+exception: `starship-effect/domain-core-imports` skips `src/live.*`, which may import a runtime Layer such as
+`Mac.layerWebCrypto` from `effect/crypto`.
+
+| Files of a `domain` package | `domain-core-imports` | `immutable-domain-signatures` | `no-domain-mutable-state` |
+| :--- | :--- | :--- | :--- |
+| Domain core | checked | checked | checked |
+| `src/index.*` | checked | checked | checked |
+| `src/live.*` | exempt | checked | checked |
+| `src/repo/**`, `src/http/**`, and `*.config.*` at the package root | exempt | exempt | exempt |
+
+The same three rules read every production file of a `shared` package, `src/index.*` and `src/live.*`
+included, because the domain core imports it. Its `*.config.*` files at the package root are exempt. So are
+tests and testkits in both kinds. None of the rules takes an option.
 
 | Rule | Reports |
 | :--- | :--- |

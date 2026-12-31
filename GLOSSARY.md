@@ -46,6 +46,8 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 - **Domain core:** the production files of a `domain` package outside its
   adapters and wiring files. It is pure: no state that outlives a call, no
   runtime service, and no mutable collection in a signature.
+  `immutable-domain-signatures` and `no-domain-mutable-state` also read both
+  wiring files, and `domain-core-imports` also reads `src/index.*`.
 - **Runtime target:** a runtime (`node`, `workerd`, `browser`, or `hermes`) that
   a `shared` or `ui` workspace declares in `targets`. Its code uses only the
   APIs every declared target has.
