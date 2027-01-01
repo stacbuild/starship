@@ -336,7 +336,7 @@ test-kind-placement:
     - A vendor with drivers turned on also allows them in src/drivers.
     - Shared allows only oracle tests, and service only contract tests.
     - Shared with schemas turned on also allows contract tests in src/schemas.
-    - Ui allows only contract tests under its server paths.
+    - Ui allows only contract tests. When browser pure modules are banned, they go only under its server paths.
     A refusal gives a reason, the file, and allowed paths.
     A generic refusal suggests only allowed kinds.
   limits: >-
@@ -344,8 +344,9 @@ test-kind-placement:
     thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
     case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
     are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
-    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-1b0f32095367bce5"
+    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob. The ban
+    on pure modules in browser files is on, off, or left out.
+  bodyHash: "v1-549c23a35a5d019e"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
