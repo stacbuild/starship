@@ -485,7 +485,10 @@ mutant in code no oracle owns fails the run. Each run leaves out of ownership th
 `exclude` paths, every production file under `src/repo/**` or `src/http/**` of a `domain` or
 `vendor` package that passes Lock B1 and Lock B2 (`evaluateAdapterLocks`, the predicate behind
 `starship/adapter-io` and `starship/adapter-branches`), and the `waiveOwnership` paths of the
-sunsets ledger. An adapter that fails either lock is owned, even when lint has not run. See
+sunsets ledger. An adapter that fails either lock is owned, even when lint has not run. An owned
+function can call code in an excluded file: a mutant there that no law kills counts under
+`more in excluded files` and is no gap, unless an `owns` entry names its code or it is an authored
+mutant. In any other file, such a mutant is a gap. See
 [Strict ownership](config.md#strict-ownership).
 
 Exit codes: 0 when every oracle file loads and runs a law, every law passes, every calibration

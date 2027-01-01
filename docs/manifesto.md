@@ -572,8 +572,9 @@ that cannot rename every file in one PR stages the rest with a sunset
      `platform` and `tooling` packages opt in through
      `Starship.oracle({ strict })` rules or `--strict-ownership`, and a rule's
      `exclude` paths hold only thin I/O adapters; a rule that selects any
-     other kind fails the config. Starship still
-     judges every mutant an oracle reaches in an excluded file. A staged
+     other kind fails the config. In an excluded file, a surviving mutant
+     fails the run only when an `owns` entry names its code or when it is
+     authored. A staged
      migration leaves paths out through a sunset's `waiveOwnership`, which
      retires with the entry, and `oracles-review` reports a widened `exclude`
      or a decision moved into an adapter.

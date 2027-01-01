@@ -165,8 +165,10 @@ HTTP set, another `vendor` workspace, or `fetch`. Lock B2 (`starship/adapter-bra
 branch points per function and 12 per file. `starship oracle` evaluates both
 on every run, so a pure file parked in an adapter directory, or an adapter
 that grew decisions, becomes owned and fails the run until an oracle owns it.
-Starship still mutates every excluded file and judges every mutant an oracle
-reaches there, so a gap in an excluded file still fails.
+Starship still mutates every excluded file. A surviving mutant there fails the
+run when an `owns` entry names its code or when it is an authored mutant. When
+an owned function only calls the excluded code, a mutant that no law kills
+counts as unowned in an excluded file and does not fail the run.
 
 A `platform` or `tooling` package that holds an `*.oracle.test.*` file needs a
 `strict` rule, or a sunset whose `waiveOwnership` covers the package:
@@ -189,10 +191,10 @@ Starship.oracle({
 
 Exclude only thin I/O adapters: files that build a query or request, decode
 the result, and return it. Every business decision (a limit, a state
-transition, a price, a permission) stays in a pure module an oracle owns, so
-an excluded path never hides logic from the gap check. Widen `exclude` only
-when a new adapter file appears, never to make a run pass; `oracles-review`
-reports either change as a quiet exclusion.
+transition, a price, a permission) stays in a pure module an oracle owns,
+because the gap check does not fail on excluded code that an oracle only
+calls. Widen `exclude` only when a new adapter file appears, never to make a
+run pass; `oracles-review` reports either change as a quiet exclusion.
 
 A `shared`, `domain`, or `vendor` package that oracles do not own yet, such
 as a vendor client with no oracles, stages its exclusion in `sunsets.yaml`

@@ -20,8 +20,10 @@ import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
-import { FreeRider, freeRiderGaps, freeRiderProblems } from "./free-riders.ts";
+import { freeRiderGaps, freeRiderProblems } from "./free-riders.ts";
 import type { OwnershipAnswer } from "./engine/ownership-answers.ts";
+import type { GapResults, MutantResult } from "./gap-results.ts";
+import { readResults } from "./gap-results.ts";
 import { askOwnership } from "./ownership-only.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
@@ -38,6 +40,7 @@ import { timingsOf, timingsSection, timingsText, withTimings } from "./timings.t
 export { declarativeBindings } from "./declarative.ts";
 export { ORACLE_USAGE, parseOracleArgs } from "./runner-args.ts";
 export type { OracleCliOptions, ParsedOracleArgs } from "./runner-args.ts";
+export type { GapResults } from "./gap-results.ts";
 export { discoverOracleFiles } from "./package-files.ts";
 export type { OracleSignal, OracleSignals } from "./signals.ts";
 export type { OracleIo } from "./streams.ts";
@@ -184,51 +187,6 @@ const PROBLEM_LINE = /^(?:refused: |fix: |oracle-gaps: error )/;
 
 const REPLAY_LINE = /^(\s*)(replay|Replay|Rerun): (.*)$/;
 
-const BaselineEntry = Schema.Struct({
-  file: Schema.String,
-  ordinary: Schema.optionalKey(Schema.Boolean),
-  failure: Schema.optionalKey(Schema.String),
-  laws: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  passed: Schema.optionalKey(Schema.Finite),
-  failed: Schema.optionalKey(Schema.Finite),
-  skipped: Schema.optionalKey(Schema.Finite),
-});
-
-const MutantResult = Schema.Struct({
-  id: Schema.String,
-  number: Schema.optionalKey(Schema.Finite),
-  key: Schema.optionalKey(Schema.String),
-  source: Schema.optionalKey(Schema.String),
-  function: Schema.optionalKey(Schema.String),
-  schema: Schema.optionalKey(Schema.Boolean),
-  position: Schema.optionalKey(Schema.Finite),
-  line: Schema.optionalKey(Schema.Finite),
-  original: Schema.optionalKey(Schema.String),
-  replacement: Schema.optionalKey(Schema.String),
-  outcome: Schema.String,
-  class: Schema.optionalKey(Schema.String),
-  detectedOutcome: Schema.optionalKey(Schema.String),
-  authored: Schema.optionalKey(Schema.Boolean),
-  probeGuard: Schema.optionalKey(Schema.Boolean),
-});
-
-const FailedSeed = Schema.Struct({
-  file: Schema.String,
-  seed: Schema.String,
-  replay: Schema.String,
-});
-
-const GapResults = Schema.Struct({
-  provisional: Schema.optionalKey(Schema.Boolean),
-  failedSeeds: FailedSeed.pipe(Schema.Array, Schema.optionalKey),
-  baseline: Schema.Array(BaselineEntry),
-  results: Schema.Array(MutantResult),
-  freeRiders: FreeRider.pipe(Schema.Array, Schema.optionalKey),
-  reusedFiles: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-});
-
-export type GapResults = typeof GapResults.Type;
-
 const DependencyMap = Schema.Record(Schema.String, Schema.String);
 
 const PackageManifest = Schema.Struct({
@@ -247,8 +205,6 @@ const PackageManifest = Schema.Struct({
 type PackageManifest = typeof PackageManifest.Type;
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(PackageManifest));
-
-const decodeResults = Schema.decodeUnknownResult(Schema.fromJsonString(GapResults));
 
 function readManifest(dir: string): PackageManifest | undefined {
   const path = join(dir, "package.json");
@@ -579,8 +535,6 @@ export const baselineFailures: {
   },
 );
 
-type MutantResult = GapResults["results"][number];
-
 function isGap(result: MutantResult): boolean {
   return (
     result.probeGuard !== true &&
@@ -597,18 +551,37 @@ function inDeclarativeBinding(result: MutantResult, declarative: ReadonlySet<str
   return result.authored !== true && declarative.has(functionKey(result));
 }
 
-export function resultGaps(results: GapResults): ReadonlyArray<OracleGap> {
-  const gaps = Array.map(Array.filter(results.results, isGap), (result) => ({
-    id: result.id,
-    key: result.key ?? result.id,
-    outcome: result.outcome,
-    source: result.source ?? "",
-    line: result.line ?? null,
-    original: result.original ?? null,
-    replacement: result.replacement ?? null,
-  }));
-  return [...gaps, ...freeRiderGaps(results.freeRiders ?? [])];
+type SourceMatcher = (source: string) => boolean;
+
+function isExcludedCallTree(result: MutantResult, excluded: SourceMatcher): boolean {
+  return (
+    result.outcome === "uncovered" && result.authored !== true && excluded(result.source ?? "")
+  );
 }
+
+export const resultGaps: {
+  (exclude?: ReadonlyArray<string>): (results: GapResults) => ReadonlyArray<OracleGap>;
+  (results: GapResults, exclude?: ReadonlyArray<string>): ReadonlyArray<OracleGap>;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null && "results" in args[0],
+  (results: GapResults, exclude: ReadonlyArray<string> = []): ReadonlyArray<OracleGap> => {
+    const excluded = sourceExcluder(exclude);
+    const found = Array.filter(
+      results.results,
+      (result) => isGap(result) && !isExcludedCallTree(result, excluded),
+    );
+    const gaps = Array.map(found, (result) => ({
+      id: result.id,
+      key: result.key ?? result.id,
+      outcome: result.outcome,
+      source: result.source ?? "",
+      line: result.line ?? null,
+      original: result.original ?? null,
+      replacement: result.replacement ?? null,
+    }));
+    return [...gaps, ...freeRiderGaps(results.freeRiders ?? [])];
+  },
+);
 
 export type OracleOwnership = {
   readonly unowned: number;
@@ -633,7 +606,7 @@ function declarativeSetFor(
   return keys;
 }
 
-function sourceExcluder(globs: ReadonlyArray<string>): (source: string) => boolean {
+function sourceExcluder(globs: ReadonlyArray<string>): SourceMatcher {
   const patterns = Array.filter(
     Array.map(globs, (glob) => normalizePattern(glob)),
     (pattern) => pattern.length > 0,
@@ -849,7 +822,10 @@ function prepareOut(out: string): string | undefined {
   }
 }
 
-function outcomeOf(result: MutantResult): string {
+function outcomeOf(result: MutantResult, excluded: SourceMatcher): string {
+  if (isExcludedCallTree(result, excluded)) {
+    return "unowned";
+  }
   if (
     result.class === "indeterminate" &&
     (result.outcome === "survived" || result.outcome === "uncovered")
@@ -876,26 +852,15 @@ function undecidedHint(gaps: ReadonlyArray<OracleGap>): ReadonlyArray<string> {
   ];
 }
 
-function withCallTreeGaps(results: GapResults): GapResults {
+function withCallTreeGaps(results: GapResults, exclude: ReadonlyArray<string> = []): GapResults {
+  const excluded = sourceExcluder(exclude);
   return {
     ...results,
-    results: Array.map(results.results, (result) => ({ ...result, outcome: outcomeOf(result) })),
+    results: Array.map(results.results, (result) => ({
+      ...result,
+      outcome: outcomeOf(result, excluded),
+    })),
   };
-}
-
-function readResults(path: string): Result.Result<GapResults, string> {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    return Result.fail(`the engine finished, but ${path} is unreadable: ${describeError(error)}`);
-  }
-  const decoded = decodeResults(text);
-  return Result.isFailure(decoded)
-    ? Result.fail(
-        `the engine finished, but ${path} is not a gap report: ${decoded.failure.message}`,
-      )
-    : Result.succeed(withCallTreeGaps(decoded.success));
 }
 
 function isDeclarativeSource(dir: string, source: string): boolean {
@@ -1106,7 +1071,8 @@ function timed(
   ) {
     return { ...report, timings: null };
   }
-  const timings = timingsOf(reply.timings, results.success.results);
+  const judged = withCallTreeGaps(results.success, report.strictExclude);
+  const timings = timingsOf(reply.timings, judged.results);
   writeFileSync(path, withTimings(readFileSync(path, "utf8"), timings));
   appendFileSync(join(out, "summary.md"), timingsSection(timings));
   return { ...report, timings };
@@ -1143,8 +1109,10 @@ function judge(
     readonly out: string;
     readonly problems: ReadonlyArray<string>;
   },
-  results: GapResults,
+  rawResults: GapResults,
 ): OraclePackageReport {
+  const strictness = strictnessOf(options, target);
+  const results = withCallTreeGaps(rawResults, strictness.exclude);
   const partial = options.only !== undefined;
   const oracleFiles = shared.oracleFiles ?? [];
   const declarative = declarativeSetFor(target.dir, shared.sources ?? []);
@@ -1154,7 +1122,6 @@ function judge(
       result.probeGuard !== true &&
       !(result.outcome === "unowned" && inDeclarativeBinding(result, declarative)),
   );
-  const strictness = strictnessOf(options, target);
   const ownership = unownedMutants(results, declarative, strictness.exclude);
   const report = {
     ...shared,
