@@ -48,13 +48,16 @@ const judgementOf = ({
   laws,
   randomAlso,
   changedTests,
-}: JudgedMutant): KeptResult["judgement"] => ({
-  outcome: outcome === TYPE_ERROR ? TYPE_ERROR : "killed",
-  ...Record.filter(
-    { class: reason, by, laws, randomAlso, changedTests },
-    (each) => each !== undefined,
-  ),
-});
+}: JudgedMutant): KeptResult["judgement"] =>
+  outcome === "killed" || outcome === TYPE_ERROR
+    ? {
+        outcome,
+        ...Record.filter(
+          { class: reason, by, laws, randomAlso, changedTests },
+          (each) => each !== undefined,
+        ),
+      }
+    : undefined;
 
 const NOTHING_KEPT: Reuse = { judged: () => [], mutants: new Set(), opens: () => true };
 
@@ -196,10 +199,11 @@ export const fileResultsText = ({
     const names = Array.flatMap(files, (file) => [nameOf(file) ?? []].flat());
     for (const file of files) {
       const results = found.get(file);
-      const judgement =
-        result.outcome === TYPE_ERROR || killedIn === file
-          ? judgementOf(result)
-          : results?.get(place)?.judgement;
+      const before = results?.get(place)?.judgement;
+      const isKilled = result.outcome === "killed";
+      const earlierKill = isKilled && before?.outcome === "killed" ? before : undefined;
+      const isJudgedHere = result.outcome === TYPE_ERROR || (isKilled && killedIn === file);
+      const judgement = isJudgedHere ? judgementOf(result) : earlierKill;
       results?.set(place, {
         place,
         isReached: oracleFiles.includes(file),

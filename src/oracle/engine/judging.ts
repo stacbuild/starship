@@ -182,6 +182,14 @@ export const createJudge = (input: JudgeInput): Judge => {
   const judgementOf = (judged: Judged, units: ReadonlyArray<Unit>) =>
     judgeMutant(judged.mutant, { ...judged, units, baseline: input.evidence().baseline });
 
+  const killerOf = (judged: Judged, units: ReadonlyArray<Unit>): string | undefined => {
+    if (units.at(-1)?.cause === WORK_BUDGET) {
+      return undefined;
+    }
+    const isKiller = (unit: Unit): boolean => judgementOf(judged, [unit]).outcome === "killed";
+    return Option.getOrUndefined(Array.findFirst(units, isKiller))?.file;
+  };
+
   const finish = (judged: Judged, units: ReadonlyArray<Unit>, cut?: MutantCut): void => {
     const { mutant, owners, targets } = judged;
     const { first, baseline } = input.evidence();
@@ -199,8 +207,7 @@ export const createJudge = (input: JudgeInput): Judge => {
     if (isUndecided(result) && !judged.isExclusive) {
       undecided.push({ judged, result });
     } else {
-      const last = units.at(-1);
-      input.onResult(result, last?.cause === WORK_BUDGET ? undefined : last?.file);
+      input.onResult(result, result.outcome === "killed" ? killerOf(judged, units) : undefined);
     }
   };
 

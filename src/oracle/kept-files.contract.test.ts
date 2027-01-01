@@ -1,12 +1,18 @@
 import { Array, Order, Result, Schema, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { KeptFile } from "./engine/kept-file-schema.ts";
+import { KeptFilesText } from "./engine/kept-file-schema.ts";
+import { fileResultsText } from "./engine/kept-files.ts";
+import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { remoteEnv, startRemoteCache } from "./remote-cache.testkit.ts";
 import {
   ADULT,
+  CLAMP,
   E2E_TIMEOUT_MS,
   adultOracle,
   capture,
+  clampOracle,
   fixturePackage,
   lines,
   run,
@@ -249,4 +255,134 @@ describe("the results of oracle files kept between runs", () => {
     },
     E2E_TIMEOUT_MS,
   );
+});
+
+const CLAMP_FILE = "src/clamp.oracle.test.ts";
+const CLAMP_BY_BOUNDS = lines(
+  'import { lowest } from "./bounds.ts";',
+  "export function clamp(value: number, low: number, high: number): number {",
+  "  return value > high ? high : lowest(value, low);",
+  "}",
+);
+const BOUNDS = lines(
+  "export function lowest(value: number, low: number): number {",
+  "  if (value < low) {",
+  "    return low;",
+  "  }",
+  "  return value;",
+  "}",
+);
+
+describe("a run again of a package whose mutants survive", () => {
+  test.each([
+    ["in listed code", { "src/clamp.ts": CLAMP }, "survived clamp.ts:"],
+    [
+      "in a helper that an owned function calls",
+      { "src/clamp.ts": CLAMP_BY_BOUNDS, "src/bounds.ts": BOUNDS },
+      "survived bounds.ts:",
+    ],
+  ])(
+    "finds the same gaps %s, and still reuses the oracle file that kills all its mutants",
+    async (_name, files, gap) => {
+      const root = packageOf({ ...files, [CLAMP_FILE]: clampOracle() });
+      const first = await check(root);
+      const second = await check(root);
+      const third = await check(root);
+      const whole = await check(root, { cache: false });
+
+      expect(first.totals.exitCode).toBe(1);
+      expect(Array.some(first.totals.gaps, String.startsWith(gap))).toBe(true);
+      expect(first.totals).toEqual(whole.totals);
+      for (const again of [second, third]) {
+        expect(again.totals).toEqual(first.totals);
+        expect(again.ran).toEqual([CLAMP_FILE]);
+        expect(again.reusedFiles).toEqual(BOTH);
+      }
+    },
+    E2E_TIMEOUT_MS,
+  );
+});
+
+const MUTANT = {
+  id: "adult.ts:M1",
+  number: 1,
+  source: "src/adult.ts",
+  position: 10,
+  operator: "binary-swap",
+};
+const PLACE = Array.join([MUTANT.source, `${MUTANT.position}`, MUTANT.operator, "0"], "\0");
+const OWNED = { owners: new Set(BOTH), listed: new Set(BOTH), name: "isAdult" };
+
+type Judgement = KeptFile["results"][number]["judgement"];
+
+const keptAfter = (
+  outcome: string,
+  killedIn: string | undefined,
+  before?: NonNullable<Judgement>,
+): ReadonlyArray<Judgement> => {
+  const baseline = { file: ADULT_FILE, replays: true, tests: [] };
+  const kept = new Map<string, KeptFile>(
+    before === undefined
+      ? []
+      : [
+          [
+            ADULT_FILE,
+            {
+              file: ADULT_FILE,
+              baseline,
+              results: [{ place: PLACE, isReached: true, judgement: before }],
+            },
+          ],
+        ],
+  );
+  const text = fileResultsText({
+    kept,
+    mutants: [MUTANT],
+    owners: { at: () => OWNED, ofSources: () => new Set(), ownsFunction: () => true },
+    baseline: new Map(
+      Array.map(BOTH, (file) => [
+        file,
+        { ...baseline, file, ordinary: false, failure: undefined, laws: undefined },
+      ]),
+    ),
+    judged: [{ result: { ...MUTANT, outcome, oracleFiles: BOTH }, killedIn }],
+  });
+  return Array.flatMap(Result.getOrThrow(Schema.decodeResult(KeptFilesText)(text)), ({ results }) =>
+    Array.map(results, ({ judgement }) => judgement),
+  );
+};
+
+describe("the judgement kept for an oracle file", () => {
+  test.each([
+    "survived",
+    "unreached",
+    "uncovered",
+    "timeout",
+    "crashed",
+    "random-only-kill",
+    "agreement-only-kill",
+    "unregistered-kill",
+    "setup-error",
+    "framework-error",
+    "blocked",
+  ])("is none for a mutant that ends as %s, whatever file ran last or kept before", (outcome) => {
+    expect(keptAfter(outcome, ADULT_FILE)).toEqual([undefined, undefined]);
+    for (const before of ["killed", TYPE_ERROR] as const) {
+      expect(keptAfter(outcome, ADULT_FILE, { outcome: before })).toEqual([undefined, undefined]);
+    }
+  });
+
+  test("is a kill only for the file that killed the mutant, now or before", () => {
+    const killed = { outcome: "killed" } as const;
+    expect(keptAfter("killed", ADULT_FILE)).toEqual([killed, undefined]);
+    expect(keptAfter("killed", SENIOR_FILE)).toEqual([undefined, killed]);
+    expect(keptAfter("killed", undefined)).toEqual([undefined, undefined]);
+    expect(keptAfter("killed", SENIOR_FILE, killed)).toEqual([killed, killed]);
+    expect(keptAfter("killed", SENIOR_FILE, { outcome: TYPE_ERROR })).toEqual([undefined, killed]);
+  });
+
+  test("is a type error for every owner of a mutant that TypeScript rejects", () => {
+    const rejected = { outcome: TYPE_ERROR } as const;
+    expect(keptAfter(TYPE_ERROR, undefined)).toEqual([rejected, rejected]);
+  });
 });
