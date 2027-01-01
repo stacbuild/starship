@@ -71,6 +71,9 @@ This test waited 150 ms for real time; the limit is 100 ms. Timers that fired:
 - It adds up the delays asked for, not the time that passed, so a slow machine gives the same result.
 - A timer that is cleared, fires after its test ended, or is unref'd does not count.
 - Waiting for a process, a socket, or a database does not count.
+- The `setTimeout` that Playwright and Patchright arm in their internal `_startNetworkIdleTimer` does not
+  count, because it runs on every frame navigation, also when no test waits for `networkidle`. Explicit
+  waits such as `page.waitForTimeout` still count.
 - Timers armed in `beforeAll`, `afterAll`, or a `describe` block count for the hooks. The next test, or
   the end of the run, fails.
 - Concurrent tests (`test.concurrent`, `--concurrent`) fail, because Bun does not say which of them

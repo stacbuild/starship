@@ -1,8 +1,8 @@
 import { Array } from "effect";
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runSample } from "./samples.testkit.ts";
 
 const dirs: Array<string> = [];
@@ -93,4 +93,176 @@ test("rejects a timer without a function at once, as Bun does, and not in a late
     "refuses setTimeout without a function",
     "runs after them untouched",
   ]);
+});
+
+const BROWSER_SERVER = `
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const armLater = (resolve, ms) => {
+  const arm = () => setTimeout(resolve, ms);
+  arm();
+};
+export class Frame {
+  _startNetworkIdleTimer(ms) {
+    return new Promise((resolve) => this._arm(resolve, ms));
+  }
+  _arm(resolve, ms) {
+    setTimeout(resolve, ms);
+  }
+  waitForTimeout(ms) {
+    return sleep(ms);
+  }
+}
+export class DirectFrame {
+  _startNetworkIdleTimer(ms) {
+    const { promise, resolve } = Promise.withResolvers();
+    setTimeout(resolve, ms);
+    return promise;
+  }
+}
+export class NestedFrame {
+  _startNetworkIdleTimer(ms) {
+    return new Promise((resolve) => armLater(resolve, ms));
+  }
+}
+export class AsyncFrame {
+  async _startNetworkIdleTimer(ms) {
+    await undefined;
+    await sleep(ms);
+  }
+}
+export class IntervalFrame {
+  _startNetworkIdleTimer(ms) {
+    const { promise, resolve } = Promise.withResolvers();
+    const timer = setInterval(() => {
+      clearInterval(timer);
+      resolve();
+    }, ms);
+    return promise;
+  }
+}
+export class SleepFrame {
+  _startNetworkIdleTimer(ms) {
+    return Bun.sleep(ms);
+  }
+}
+export class CallbackFrame {
+  _startNetworkIdleTimer(callback) {
+    return callback();
+  }
+}
+`;
+
+const SNEAKY = `
+export function _startNetworkIdleTimer(ms) {
+  const { promise, resolve } = Promise.withResolvers();
+  setTimeout(resolve, ms);
+  return promise;
+}
+`;
+
+const PLAYWRIGHT = "node_modules/playwright-core/lib/coreBundle.js";
+const PATCHRIGHT = "node_modules/patchright-core/lib/coreBundle.js";
+const NESTED_PLAYWRIGHT =
+  "node_modules/.bun/playwright-core@1.60.0/node_modules/playwright-core/lib/coreBundle.js";
+
+function browserProject(lines: ReadonlyArray<string>, prefix = "starship-guard-"): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  dirs.push(dir);
+  const sample = join(dir, "browser.sample.js");
+  const files: ReadonlyArray<readonly [string, string]> = [
+    [join(dir, PLAYWRIGHT), BROWSER_SERVER],
+    [join(dir, PATCHRIGHT), BROWSER_SERVER],
+    [join(dir, NESTED_PLAYWRIGHT), BROWSER_SERVER],
+    [join(dir, "src/sneaky.ts"), SNEAKY],
+    [
+      sample,
+      Array.join(
+        [
+          'import { afterAll, beforeAll, test } from "bun:test";',
+          `import * as playwright from "./${PLAYWRIGHT}";`,
+          `import * as patchright from "./${PATCHRIGHT}";`,
+          `import * as nested from "./${NESTED_PLAYWRIGHT}";`,
+          'import { _startNetworkIdleTimer } from "./src/sneaky.ts";',
+          ...lines,
+          "",
+        ],
+        "\n",
+      ),
+    ],
+  ];
+  for (const [file, text] of files) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+  return sample;
+}
+
+const NETWORK_IDLE_TESTS: ReadonlyArray<string> = [
+  'test("playwright, direct", () => new playwright.DirectFrame()._startNetworkIdleTimer(150));',
+  'test("playwright, through a method", () => new playwright.Frame()._startNetworkIdleTimer(150));',
+  'test("playwright, through nested helpers", () => new playwright.NestedFrame()._startNetworkIdleTimer(150));',
+  'test("playwright, after an await", () => new playwright.AsyncFrame()._startNetworkIdleTimer(150));',
+  'test("playwright, in the .bun store", () => new nested.DirectFrame()._startNetworkIdleTimer(150));',
+  'test("patchright, direct", () => new patchright.DirectFrame()._startNetworkIdleTimer(150));',
+];
+const NETWORK_IDLE_NAMES: ReadonlyArray<string> = [
+  "patchright, direct",
+  "playwright, after an await",
+  "playwright, direct",
+  "playwright, in the .bun store",
+  "playwright, through a method",
+  "playwright, through nested helpers",
+];
+
+test("ignores the network idle setTimeout that Playwright and Patchright arm on navigation", async () => {
+  const run = await runSample(browserProject(NETWORK_IDLE_TESTS));
+  expect(run.failed).toEqual([]);
+  expect(run.passed).toEqual(NETWORK_IDLE_NAMES);
+  expect(run.exitCode).toBe(0);
+});
+
+test("ignores the network idle setTimeout in a project whose path has spaces", async () => {
+  const run = await runSample(browserProject(NETWORK_IDLE_TESTS, "starship guard (1) "));
+  expect(run.failed).toEqual([]);
+  expect(run.passed).toEqual(NETWORK_IDLE_NAMES);
+});
+
+test("ignores the network idle setTimeout in beforeAll and afterAll", async () => {
+  const run = await runSample(
+    browserProject([
+      "beforeAll(() => new playwright.DirectFrame()._startNetworkIdleTimer(150));",
+      "afterAll(() => new playwright.NestedFrame()._startNetworkIdleTimer(150));",
+      'test("runs between hooks that navigate", () => undefined);',
+    ]),
+  );
+  expect(run.failed).toEqual([]);
+  expect(run.passed).toEqual(["runs between hooks that navigate"]);
+  expect(run.exitCode).toBe(0);
+});
+
+test("charges every other wait that resembles the network idle timer", async () => {
+  const run = await runSample(
+    browserProject([
+      'test("playwright waitForTimeout", () => new playwright.Frame().waitForTimeout(150));',
+      'test("patchright waitForTimeout", () => new patchright.Frame().waitForTimeout(151));',
+      'test("user _startNetworkIdleTimer", () => _startNetworkIdleTimer(152));',
+      'test("setInterval in _startNetworkIdleTimer", () => new playwright.IntervalFrame()._startNetworkIdleTimer(153));',
+      'test("Bun.sleep in _startNetworkIdleTimer", () => new playwright.SleepFrame()._startNetworkIdleTimer(154));',
+      'test("user code called from _startNetworkIdleTimer", () => new playwright.CallbackFrame()._startNetworkIdleTimer(() => _startNetworkIdleTimer(155)));',
+    ]),
+  );
+  expect(run.passed).toEqual([]);
+  expect(run.failed).toEqual([
+    "Bun.sleep in _startNetworkIdleTimer",
+    "patchright waitForTimeout",
+    "playwright waitForTimeout",
+    "setInterval in _startNetworkIdleTimer",
+    "user _startNetworkIdleTimer",
+    "user code called from _startNetworkIdleTimer",
+  ]);
+  for (const ms of [150, 151, 152, 153, 154, 155]) {
+    expect(run.output).toContain(`This test waited ${ms} ms for real time`);
+  }
+  expect(run.output).toMatch(/152 ms armed at \S*src\/sneaky\.ts:4\n/);
+  expect(run.output).toMatch(/155 ms armed at \S*src\/sneaky\.ts:4\n/);
 });

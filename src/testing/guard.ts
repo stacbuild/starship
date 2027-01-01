@@ -9,31 +9,59 @@ const LIMIT_MS = 100;
 
 type Wait = { ms: number; where: string };
 type Ledger = { waits: Array<Wait>; open: boolean };
+type StackFrame = { readonly call: string; readonly file: string };
 
 let runningTest: Ledger | undefined;
 const hooks: Ledger = { waits: [], open: true };
 
-function armedAt(): string {
-  const files = Array.filter(
-    Array.map(
-      String.split(new Error().stack ?? "", "\n"),
-      (line) => /(\/[^\s()]+:\d+):\d+\)?$/.exec(String.trim(line))?.[1],
-    ),
-    (file): file is string => file !== undefined && !String.startsWith(import.meta.path)(file),
-  );
-  const file =
-    Option.getOrUndefined(
-      Array.findFirst(files, (path) => !String.includes("/node_modules/")(path)),
-    ) ?? files[0];
-  return file === undefined ? "a place the stack does not show" : relative(process.cwd(), file);
+const STACK_LINE = /^at\s+(?:async\s+)?(?:(.+?)\s+\()?(?:file:\/\/)?(\/.+:\d+):\d+\)?$/;
+const BROWSER_SERVER_PACKAGE = /\/node_modules\/(?:playwright-core|patchright-core)\//;
+const NETWORK_IDLE_METHOD = /(?:^|[.\s])_startNetworkIdleTimer$/;
+
+function stackFrames(): ReadonlyArray<StackFrame> {
+  const frames: Array<StackFrame> = [];
+  for (const line of String.split(new Error().stack ?? "", "\n")) {
+    const match = STACK_LINE.exec(String.trim(line));
+    const file = match?.[2];
+    if (file !== undefined && !String.startsWith(import.meta.path)(file)) {
+      frames.push({ call: match?.[1] ?? "", file });
+    }
+  }
+  return frames;
 }
 
-function arm(ms: number): (held?: boolean) => void {
+function armedAt(frames: ReadonlyArray<StackFrame>): string {
+  const frame =
+    Option.getOrUndefined(
+      Array.findFirst(frames, ({ file }) => !String.includes("/node_modules/")(file)),
+    ) ?? frames[0];
+  return frame === undefined
+    ? "a place the stack does not show"
+    : relative(process.cwd(), frame.file);
+}
+
+function isIgnoredBookkeeping(frames: ReadonlyArray<StackFrame>): boolean {
+  for (const frame of frames) {
+    if (!BROWSER_SERVER_PACKAGE.test(frame.file)) {
+      return false;
+    }
+    if (NETWORK_IDLE_METHOD.test(frame.call)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function arm(ms: number, allowBookkeeping = false): (held?: boolean) => void {
   if (ms <= 0) {
     return () => undefined;
   }
+  const frames = stackFrames();
+  if (allowBookkeeping && isIgnoredBookkeeping(frames)) {
+    return () => undefined;
+  }
   const ledger = runningTest ?? hooks;
-  const wait = { ms, where: armedAt() };
+  const wait = { ms, where: armedAt(frames) };
   return (held = true) => {
     if (ledger.open && held) {
       ledger.waits.push(wait);
@@ -139,7 +167,7 @@ const guardedSetTimeout = (callback: TimerCallback, ms?: number, ...args: Array<
   if (typeof callback !== "function") {
     return realSetTimeout(callback, ms, ...args);
   }
-  const fired = arm(delayOf(ms));
+  const fired = arm(delayOf(ms), true);
   const timer = realSetTimeout(
     (...values: Array<unknown>) => {
       fired(holds(timer));
