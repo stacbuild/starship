@@ -98,9 +98,10 @@ Canonical vocabulary for Starship's code, docs, skills, and rule messages.
 
 - **Test kind:** one of the three test file names Starship accepts:
   `*.oracle.test.*` (law and model checks), `*.contract.test.*` (boundary
-  tests), or `*.e2e.test.*` (real-runtime flows in an E2E workspace).
+  tests, and presentation tests in a `ui`), or `*.e2e.test.*` (real-runtime flows in an E2E workspace).
 - **Contract test:** a `*.contract.test.*` file that tests code against a real
-  database, HTTP, process, or filesystem boundary rather than a unit mock.
+  database, HTTP, process, or filesystem boundary rather than a unit mock, or the
+  formatting, copy, and visual tokens in the browser files of a `ui`.
 - **Testkit:** a `*.testkit.*` helper module shared by tests; never discovered
   as a test, never mutated as production code, and never imported by non-tooling
   production code.

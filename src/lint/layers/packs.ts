@@ -17,6 +17,7 @@ import type { WorkspaceGuard } from "../guards.ts";
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
+import { POSTGRES_HARNESS } from "../rules/contract-scans.ts";
 import type { IoPackages } from "../rules/file-anatomy.ts";
 import {
   DEFAULT_MAX_FUNCTION_LINES,
@@ -26,7 +27,6 @@ import {
   DEFAULT_ADAPTER_MAX_BRANCHES,
   DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
 } from "../rules/io-walls.ts";
-import { POSTGRES_HARNESS } from "../rules/test-imports.ts";
 import { DEFAULT_SERVICE_MAX_COMPLEXITY, DEFAULT_UI_MAX_COMPLEXITY } from "../rules/thin-shell.ts";
 import { TEST_SUPPORT_FILES } from "../test-files.ts";
 import type { LintWorkspace } from "../workspaces.ts";
@@ -170,10 +170,12 @@ function lawFeatureRule(pack: OraclePack, root: string, policy: CompiledPolicy):
     : "off";
 }
 
+const bansUiBrowserPureModules = (config: StarshipConfig): true | undefined =>
+  packOf(config, "thinShell")?.checkUiBrowserPureModules === true ? true : undefined;
+
 function oracleRules(
   pack: OraclePack,
-  scope: RuleScope,
-  policy: CompiledPolicy,
+  { config, scope, policy }: PacksLayerOptions,
   e2eWorkspaces: ReadonlyArray<string>,
 ): RuleTable {
   const harnesses = pack.testHarnesses;
@@ -192,6 +194,7 @@ function oracleRules(
       definedFields({
         ...scope,
         e2e: [...e2eWorkspaces],
+        checkUiBrowserPureModules: bansUiBrowserPureModules(config),
         harnesses: harnesses === undefined ? undefined : [...harnesses],
       }),
     ],
@@ -408,6 +411,7 @@ function testKindRules(
         ...io,
         packages,
         contractBoundaries,
+        checkUiBrowserPureModules: bansUiBrowserPureModules(config),
       }),
     ],
   };
@@ -493,12 +497,7 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     effect === undefined ? none : effectRules(effect, scope, options.discovered),
     oracle === undefined
       ? none
-      : oracleRules(
-          oracle,
-          scope,
-          policy,
-          e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces,
-        ),
+      : oracleRules(oracle, options, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
   ];
   return {
     rules: Record.fromEntries(Array.flatMap(tables, (table) => Record.toEntries(table))),

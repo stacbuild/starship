@@ -83,7 +83,7 @@ export const ORACLE_RULE_META = {
   },
   "oracle/require-oracle-tests": {
     id: "oracle/require-oracle-tests",
-    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: anywhere in service, platform, and tooling workspaces, under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in ui workspaces, and nowhere in shared workspaces. Service and ui workspaces hold no oracle test, because pure logic belongs in a package an oracle can own. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
+    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, or the presentation code in the browser files of a ui workspace, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests go anywhere in service, ui, platform, and tooling workspaces, and under src/repo or src/http in domain and vendor workspaces. They go in src/reads, src/parsers, src/drivers, or src/schemas only where the workspace turns that directory on, and nowhere else in shared workspaces. Starship.thinShell({ checkUiBrowserPureModules: true }) keeps the contract tests of a ui workspace under ui.serverPaths. Service and ui workspaces hold no oracle test, because business logic belongs in a package an oracle can own. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
     ways: [
       {
         safety: "safe",
@@ -91,7 +91,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty. In a service or ui workspace, move the pure logic and its oracle into a domain, vendor, platform, or shared package first.",
+        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty. In a service or ui workspace, move the business logic and its oracle into a domain, vendor, platform, or shared package first. A test of the formatting, copy, or visual tokens in a ui stays there as a contract test, unless checkUiBrowserPureModules is true.",
       },
       {
         safety: "care",

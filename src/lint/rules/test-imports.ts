@@ -1,31 +1,36 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { RuleMeta, StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { Array, Option, Schema } from "effect";
-import { parseSync } from "oxc-parser";
-import { PARSER_TEST_WAYS, READ_TEST_WAYS, SCHEMA_TEST_WAYS } from "../contract-meta.ts";
-import { LINT_RULE_META } from "../meta.ts";
 import {
-  isContractFile,
-  isProductionFile,
-  isTestkitFile,
-  isTestSupportFile,
-} from "../test-files.ts";
+  PARSER_TEST_WAYS,
+  READ_TEST_WAYS,
+  SCHEMA_TEST_WAYS,
+  UI_BROWSER_TEST_WAYS,
+} from "../contract-meta.ts";
+import { LINT_RULE_META } from "../meta.ts";
+import { isContractFile, isProductionFile, isTestSupportFile } from "../test-files.ts";
 import type { RuleDefinition } from "./ast.ts";
 import { moduleSourceListeners } from "./ast.ts";
-import { isAstNode } from "./branches.ts";
-import type { IoClass, IoScan, IoSets, ModuleUse } from "./io-modules.ts";
+import type { ContractTest, ContractWorkspace, TestScan } from "./contract-scans.ts";
+import {
+  ContractOptions,
+  DATABASE,
+  HTTP,
+  LIVE_IO,
+  liveIoOf,
+  loadedProductionFiles,
+  testScansOf,
+} from "./contract-scans.ts";
+import type { IoScan, IoSets, ModuleUse } from "./io-modules.ts";
 import {
   BUN_IO_MEMBERS,
-  globalIoOf,
   isBrowserDriverModule,
   isDatabaseModule,
   isHttpModule,
-  moduleIoOf,
   scanIo,
 } from "./io-modules.ts";
-import { repositoryTargets, ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
+import { ResolvablePackage, resolveModuleFiles } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
@@ -41,19 +46,7 @@ import {
   SCOPE_SCHEMA_PROPERTIES,
   ScopeFields,
 } from "./scope.ts";
-
-const ContractOptions = Schema.Struct({
-  ...ScopeFields,
-  databasePackage: Schema.optionalKey(Schema.String),
-  ormPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  httpPackages: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  contractBoundaries: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
-});
-
-type ContractOptions = typeof ContractOptions.Type;
-
-type Workspace = ContractOptions["workspaces"][number];
+import { isUiBrowserTest, uiBrowserTestProblem } from "./ui-browser-tests.ts";
 
 const contractOptionsOf = cachedOptions(Schema.decodeUnknownOption(ContractOptions));
 
@@ -90,8 +83,6 @@ const BOUNDARY_MODULES: ReadonlyArray<string> = [
   "wrangler",
 ];
 
-export const POSTGRES_HARNESS = "@stacbuild/starship/testing/postgres";
-
 const BOUNDARY_PACKAGES: ReadonlyArray<string> = ["@alchemy.run/*"];
 
 function isBoundaryModule(options: ContractOptions & IoSets, use: ModuleUse): boolean {
@@ -115,72 +106,11 @@ function reachesBoundary(scan: IoScan, options: ContractOptions): boolean {
   );
 }
 
-function scanFile(path: string): IoScan | undefined {
-  try {
-    const parsed = parseSync(path, readFileSync(path, "utf8"), { preserveParens: false });
-    const program: unknown = parsed.program;
-    return isAstNode(program) ? scanIo(program) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function testkitsOf(file: string, scan: IoScan, options: ContractOptions): ReadonlyArray<string> {
-  return Array.flatMap(scan.modules, (use) =>
-    use.typeOnly
-      ? []
-      : Array.filter(repositoryTargets(options, file, use.specifier), isTestkitFile),
-  );
-}
-
-type TestScan = { readonly path: string; readonly scan: IoScan };
-
-const testScansOf = (
-  file: string,
-  scan: IoScan,
-  options: ContractOptions,
-): ReadonlyArray<TestScan> => [
-  { path: file, scan },
-  ...Array.flatMap(testkitsOf(file, scan, options), (path) => {
-    const hop = scanFile(path);
-    return hop === undefined ? [] : [{ path, scan: hop }];
-  }),
-];
-
-const DATABASE: ReadonlySet<IoClass> = new Set(["database"]);
-
-const HTTP: ReadonlySet<IoClass> = new Set(["HTTP"]);
-
-type ReachedIo = { readonly io: IoClass; readonly name: string };
-
-function testIoOf(options: ContractOptions, use: ModuleUse): IoClass | undefined {
-  return !use.typeOnly && use.specifier === POSTGRES_HARNESS
-    ? "database"
-    : moduleIoOf(options, use);
-}
-
-const LIVE_IO: ReadonlySet<IoClass> = new Set(["database", "HTTP"]);
-
-function liveIoOf(
-  scans: ReadonlyArray<TestScan>,
-  options: ContractOptions,
-  classes: ReadonlySet<IoClass>,
-): ReachedIo | undefined {
-  const reached = Array.flatMap(scans, ({ scan }) => [
-    ...Array.flatMap(scan.modules, (use): ReadonlyArray<ReachedIo> => {
-      const io = testIoOf(options, use);
-      return io === undefined ? [] : [{ io, name: `"${use.specifier}"` }];
-    }),
-    ...Array.map(scan.globals, (use) => ({ io: globalIoOf(use), name: `\`${use.name}\`` })),
-  ]);
-  return Option.getOrUndefined(Array.findFirst(reached, ({ io }) => classes.has(io)));
-}
-
 type FixtureDir = {
   readonly dir: string;
   readonly subject: string;
   readonly tests: string;
-  readonly holds: (workspace: Workspace, fileRelative: string) => boolean;
+  readonly holds: (workspace: ContractWorkspace, fileRelative: string) => boolean;
   readonly takesDatabase: boolean;
   readonly ways: RuleMeta["ways"];
 };
@@ -212,59 +142,31 @@ const FIXTURE_DIRS: ReadonlyArray<FixtureDir> = [
   },
 ];
 
-const fixtureDirOf = (workspace: Workspace, fileRelative: string): FixtureDir | undefined =>
+const fixtureDirOf = (workspace: ContractWorkspace, fileRelative: string): FixtureDir | undefined =>
   Option.getOrUndefined(
     Array.findFirst(FIXTURE_DIRS, ({ holds }) => holds(workspace, fileRelative)),
   );
-
-function importsFrom(
-  { holds }: FixtureDir,
-  file: string,
-  scan: IoScan,
-  options: ContractOptions,
-  workspace: Workspace,
-): boolean {
-  return Array.some(
-    Array.filter(scan.modules, ({ typeOnly }) => !typeOnly),
-    ({ specifier }) =>
-      Array.some(repositoryTargets(options, file, specifier), (target) => {
-        const rel = repoRelative(options.root, target);
-        return (
-          rel !== undefined &&
-          isProductionFile(target) &&
-          owningWorkspace(options.workspaces, rel) === workspace &&
-          holds(workspace, packageRelative(workspace, rel))
-        );
-      }),
-  );
-}
 
 const isDeclaredHarness = (options: ContractOptions, { typeOnly, specifier }: ModuleUse): boolean =>
   !typeOnly &&
   Array.some(options.contractBoundaries ?? [], (pattern) => matchModulePattern(pattern, specifier));
 
 const opensDatabase = (scans: ReadonlyArray<TestScan>, options: ContractOptions): boolean =>
-  liveIoOf(scans, options, DATABASE) !== undefined ||
+  liveIoOf({ scans, options, classes: DATABASE }) !== undefined ||
   Array.some(scans, ({ scan }) =>
     Array.some(scan.modules, (use) => isDeclaredHarness(options, use)),
   );
 
-function fixtureTestProblem(
-  fixtures: FixtureDir,
-  file: string,
-  scan: IoScan,
-  options: ContractOptions,
-  workspace: Workspace,
-): string | undefined {
-  const { dir, tests, takesDatabase } = fixtures;
-  const scans = testScansOf(file, scan, options);
+function fixtureTestProblem(fixtures: FixtureDir, contract: ContractTest): string | undefined {
+  const { dir, tests, takesDatabase, holds } = fixtures;
+  const { scans, options, workspace } = contract;
   const hasSlice = takesDatabase && workspace.db !== undefined;
-  const live = liveIoOf(scans, options, hasSlice ? HTTP : LIVE_IO);
+  const live = liveIoOf({ scans, options, classes: hasSlice ? HTTP : LIVE_IO });
   if (live !== undefined) {
     return `reaches ${live.io === "HTTP" ? "HTTP" : "the database"} (${live.name}); a test under ${dir} ${tests}`;
   }
   return (hasSlice && opensDatabase(scans, options)) ||
-    Array.some(scans, (item) => importsFrom(fixtures, item.path, item.scan, options, workspace))
+    Array.some(loadedProductionFiles(contract), (path) => holds(workspace, path))
     ? undefined
     : `neither it nor a testkit it imports loads a production file under ${dir}`;
 }
@@ -277,12 +179,12 @@ const reachesBrowser = ({ scan }: TestScan): boolean =>
     ({ typeOnly, specifier }) => !typeOnly && isBrowserDriverModule(specifier),
   );
 
-function driverTestProblem(
-  scans: ReadonlyArray<TestScan>,
-  options: ContractOptions,
-  { db }: Workspace,
-): string | undefined {
-  const database = db === undefined ? liveIoOf(scans, options, DATABASE) : undefined;
+function driverTestProblem({
+  scans,
+  options,
+  workspace: { db },
+}: ContractTest): string | undefined {
+  const database = db === undefined ? liveIoOf({ scans, options, classes: DATABASE }) : undefined;
   if (database !== undefined) {
     return `reaches the database (${database.name}); a test under src/drivers/** drives a browser or HTTP, and the workspace declares no db slice`;
   }
@@ -291,18 +193,36 @@ function driverTestProblem(
     : NO_BOUNDARY;
 }
 
-function boundaryProblem(
-  file: string,
-  rel: string,
-  scan: IoScan,
-  options: ContractOptions,
-  workspace: Workspace,
-): string | undefined {
-  const scans = testScansOf(file, scan, options);
-  if (isVendorDriverPath(workspace, packageRelative(workspace, rel))) {
-    return driverTestProblem(scans, options, workspace);
+function boundaryProblem(contract: ContractTest): string | undefined {
+  const { scans, options, workspace, fileRelative } = contract;
+  if (isVendorDriverPath(workspace, fileRelative)) {
+    return driverTestProblem(contract);
   }
   return Array.some(scans, (item) => reachesBoundary(item.scan, options)) ? undefined : NO_BOUNDARY;
+}
+
+type ContractFinding = {
+  readonly subject: string;
+  readonly problem: string;
+  readonly ways?: RuleMeta["ways"];
+};
+
+function contractFinding(contract: ContractTest): ContractFinding | undefined {
+  const fixtures = fixtureDirOf(contract.workspace, contract.fileRelative);
+  if (fixtures !== undefined) {
+    const problem = fixtureTestProblem(fixtures, contract);
+    return problem === undefined
+      ? undefined
+      : { subject: `${fixtures.subject} contract test`, problem, ways: fixtures.ways };
+  }
+  if (isUiBrowserTest(contract)) {
+    const problem = uiBrowserTestProblem(contract);
+    return problem === undefined
+      ? undefined
+      : { subject: "browser contract test", problem, ways: UI_BROWSER_TEST_WAYS };
+  }
+  const problem = boundaryProblem(contract);
+  return problem === undefined ? undefined : { subject: "contract test", problem };
 }
 
 export const contractBoundary: RuleDefinition = {
@@ -310,7 +230,7 @@ export const contractBoundary: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. src/schemas/** of a shared workspace that declares shared: { schemas: true } follows the same rule. Under src/reads/** of a domain workspace that declares domain: { reads: true }, the file reaches no HTTP and either value-imports a production file under src/reads/** the same way or opens the database, which fails unless the workspace declares a db slice. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, a value import of playwright, patchright, puppeteer, or a -core package of theirs is a boundary too, and the database fails unless the workspace declares a db slice. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
+        "Require each *.contract.test.* file in a service, ui, domain, vendor, or shared workspace to reach a real boundary (the database and HTTP sets, file system, process, network, Bun I/O, Cloudflare test runtimes, or a contractBoundaries module), directly or through one testkit it imports by a relative path, a tsconfig paths alias, a # subpath import, or a workspace package's exports. Under src/parsers/** of a vendor workspace that declares vendor: { parsers: true }, the file replays fixtures instead: it value-imports a production file under src/parsers/**, directly or through one testkit, and reaches no database or HTTP. src/schemas/** of a shared workspace that declares shared: { schemas: true } follows the same rule. Under src/reads/** of a domain workspace that declares domain: { reads: true }, the file reaches no HTTP and either value-imports a production file under src/reads/** the same way or opens the database, which fails unless the workspace declares a db slice. Under src/drivers/** of a vendor workspace that declares vendor: { drivers: true }, a value import of playwright, patchright, puppeteer, or a -core package of theirs is a boundary too, and the database fails unless the workspace declares a db slice. Outside ui.serverPaths of a ui workspace, the file follows another rule unless checkUiBrowserPureModules is true: directly or through one testkit, it value-imports a production file of its own workspace, none under ui.serverPaths, and reaches no database. Platform and tooling workspaces are exempt: their boundary is an SDK, a host runtime, or the toolchain.",
     },
     schema: [
       {
@@ -321,6 +241,7 @@ export const contractBoundary: RuleDefinition = {
           ormPackages: { type: "array", items: { type: "string" } },
           httpPackages: { type: "array", items: { type: "string" } },
           contractBoundaries: { type: "array", items: { type: "string" } },
+          checkUiBrowserPureModules: { type: "boolean" },
           packages: { type: "array", items: { type: "object" } },
         },
         additionalProperties: false,
@@ -346,31 +267,20 @@ export const contractBoundary: RuleDefinition = {
     }
     return {
       Program(node) {
-        const scan = scanIo(node);
-        const fixtures = fixtureDirOf(workspace, packageRelative(workspace, rel));
-        if (fixtures !== undefined) {
-          const problem = fixtureTestProblem(fixtures, file, scan, options, workspace);
-          if (problem !== undefined) {
-            context.report({
-              loc: FILE_START,
-              message: formatOxlintMessage(
-                `${rel} is a ${fixtures.subject} contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
-                {
-                  ...LINT_RULE_META["starship/contract-boundary"],
-                  ways: fixtures.ways,
-                },
-              ),
-            });
-          }
-          return;
-        }
-        const problem = boundaryProblem(file, rel, scan, options, workspace);
-        if (problem !== undefined) {
+        const finding = contractFinding({
+          scans: testScansOf({ file, scan: scanIo(node), options }),
+          options,
+          workspace,
+          fileRelative: packageRelative(workspace, rel),
+        });
+        if (finding !== undefined) {
+          const { subject, problem, ways } = finding;
+          const meta = LINT_RULE_META["starship/contract-boundary"];
           context.report({
             loc: FILE_START,
             message: formatOxlintMessage(
-              `${rel} is a contract test in ${describeWorkspace(workspace)}, but ${problem}.`,
-              LINT_RULE_META["starship/contract-boundary"],
+              `${rel} is a ${subject} in ${describeWorkspace(workspace)}, but ${problem}.`,
+              ways === undefined ? meta : { ...meta, ways },
             ),
           });
         }

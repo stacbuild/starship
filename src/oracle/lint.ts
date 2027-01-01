@@ -33,6 +33,7 @@ export type RequireOracleTestsOptions = {
   readonly workspaces?: ReadonlyArray<OracleWorkspaceOption>;
   readonly e2e?: ReadonlyArray<string>;
   readonly harnesses?: ReadonlyArray<string>;
+  readonly checkUiBrowserPureModules?: boolean;
 };
 
 export type OracleLintOptions = {
@@ -108,6 +109,7 @@ type MutableRequireOracleTestsOption = {
   workspaces?: ReadonlyArray<OracleWorkspaceOption>;
   e2e?: ReadonlyArray<string>;
   harnesses?: ReadonlyArray<string>;
+  checkUiBrowserPureModules?: boolean;
 };
 
 function requireOracleTestsEntry(
@@ -127,6 +129,9 @@ function requireOracleTestsEntry(
   const harnesses = options.harnesses ?? testHarnesses;
   if (harnesses !== undefined) {
     option.harnesses = [...harnesses];
+  }
+  if (options.checkUiBrowserPureModules !== undefined) {
+    option.checkUiBrowserPureModules = options.checkUiBrowserPureModules;
   }
   return ["error", option];
 }

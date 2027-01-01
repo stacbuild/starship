@@ -137,10 +137,11 @@ function placed(
   root: string,
   workspaces: ReadonlyArray<OracleWorkspaceOption>,
   e2e: ReadonlyArray<string> = [],
+  browserBan: { readonly checkUiBrowserPureModules?: boolean } = {},
 ): Placed {
   return (file, source = "export {};\n") =>
     lint("require-oracle-tests", join(root, file), source, [
-      { root, workspaces, e2e, harnesses: ["@acme/testing"] },
+      { root, workspaces, e2e, harnesses: ["@acme/testing"], ...browserBan },
     ]);
 }
 
@@ -198,6 +199,13 @@ describe("oracle Oxlint plugin", () => {
         "oracle/require-oracle-tests"
       ],
     ).toEqual(["error", { root: "/repo", workspaces, e2e: ["@a/e2e"] }]);
+    for (const checkUiBrowserPureModules of [true, false]) {
+      expect(
+        oracleRules({ requireOracleTests: { checkUiBrowserPureModules } })[
+          "oracle/require-oracle-tests"
+        ],
+      ).toEqual(["error", { checkUiBrowserPureModules }]);
+    }
     expect(oracleRules({ maxWords: 24 })["oracle/law-readability"]).toEqual([
       "error",
       { maxWords: 24 },
@@ -845,6 +853,7 @@ describe("oracle Oxlint plugin", () => {
     const WORKSPACES: ReadonlyArray<OracleWorkspaceOption> = [
       { name: "@example/web", dir: "apps/web", kind: "ui", uiServerPaths: ["src/server"] },
       { name: "@example/spa", dir: "apps/spa", kind: "ui" },
+      { name: "@example/kit", dir: "packages/kit", kind: "ui" },
       { name: "@example/api", dir: "apps/api", kind: "service" },
       { name: "@example/orders", dir: "packages/orders", kind: "domain", db: "orders" },
       { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
@@ -863,6 +872,11 @@ describe("oracle Oxlint plugin", () => {
 
     const repo = (): Placed =>
       placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"]);
+
+    const strictRepo = (): Placed =>
+      placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"], {
+        checkUiBrowserPureModules: true,
+      });
 
     const EXPLAIN = "(run `starship explain oracle/require-oracle-tests`)";
 
@@ -945,12 +959,11 @@ describe("oracle Oxlint plugin", () => {
     test("a generic test name gets the rename its workspace kind allows", () => {
       const check = repo();
       const hint = (dir: string): string | undefined => check(`${dir}/src/a.test.ts`)[0];
-      for (const dir of ["apps/api", "apps/web"]) {
-        expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>");
+      for (const dir of ["apps/api", "apps/web", "apps/spa", "packages/kit"]) {
+        expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>, or move pure");
         expect(hint(dir), dir).not.toContain(".oracle.test.");
+        expect(hint(dir), dir).not.toContain("ui.serverPaths");
       }
-      expect(hint("apps/spa")).toContain("move pure logic into a shared package");
-      expect(hint("apps/spa")).not.toContain(".contract.test.<ext>");
       expect(hint("packages/model")).toContain("rename it to <name>.oracle.test.<ext>.");
       expect(hint("packages/wire")).toContain(
         "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
@@ -960,13 +973,18 @@ describe("oracle Oxlint plugin", () => {
       );
     });
 
-    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, under src/parsers, src/drivers, or src/reads too where the workspace turns them on, in shared only under src/schemas when it turns that on", () => {
+    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, anywhere in a ui workspace, under src/repo or src/http in domain and vendor, under src/parsers, src/drivers, or src/reads too where the workspace turns them on, in shared only under src/schemas when it turns that on", () => {
       const check = repo();
       const allowed = [
         "apps/api/src/a.contract.test.ts",
         "apps/api/a.contract.test.ts",
         "apps/web/src/server/a.contract.test.ts",
         "apps/web/src/server/api/a.contract.test.ts",
+        "apps/web/src/a.contract.test.ts",
+        "apps/web/src/features/a.contract.test.ts",
+        "apps/web/src/serverless/a.contract.test.ts",
+        "apps/spa/src/server/a.contract.test.ts",
+        "packages/kit/src/a.contract.test.ts",
         "packages/db/src/a.contract.test.ts",
         "packages/testing/src/postgres/a.contract.test.ts",
         "tooling/ci/src/a.contract.test.ts",
@@ -988,10 +1006,6 @@ describe("oracle Oxlint plugin", () => {
         "packages/wire/src/schemas/orders/a.contract.test.ts",
       ];
       const refused = [
-        "apps/spa/src/server/a.contract.test.ts",
-        "apps/web/src/a.contract.test.ts",
-        "apps/web/src/features/a.contract.test.ts",
-        "apps/web/src/serverless/a.contract.test.ts",
         "packages/orders/src/a.contract.test.ts",
         "packages/orders/src/shell/a.contract.test.ts",
         "packages/orders/src/repository/a.contract.test.ts",
@@ -1031,7 +1045,53 @@ describe("oracle Oxlint plugin", () => {
       expect(check("packages/orders/src/a.contract.test.ts")[0]).toContain("src/repo");
       expect(check("packages/browser/src/a.contract.test.ts")[0]).toContain("src/drivers");
       expect(check("packages/sellers/src/a.contract.test.ts")[0]).not.toContain("src/drivers");
-      expect(check("apps/web/src/a.contract.test.ts")[0]).toContain("src/server");
+    });
+
+    test("checkUiBrowserPureModules: false places ui tests like the default", () => {
+      const check = placed(packageDir({ name: "@example/repo" }), WORKSPACES, [], {
+        checkUiBrowserPureModules: false,
+      });
+      for (const dir of ["apps/web", "apps/spa", "packages/kit"]) {
+        expect(check(`${dir}/src/a.contract.test.ts`), dir).toEqual([]);
+        expect(check(`${dir}/src/a.oracle.test.ts`), dir).toHaveLength(1);
+        expect(check(`${dir}/src/a.test.ts`), dir).toHaveLength(1);
+      }
+    });
+
+    test("checkUiBrowserPureModules: true keeps ui contract tests under ui.serverPaths, allows none without them, and leaves every other kind alone", () => {
+      const check = strictRepo();
+      for (const file of [
+        "apps/web/src/server/a.contract.test.ts",
+        "apps/web/src/server/api/a.contract.test.ts",
+        "apps/api/src/a.contract.test.ts",
+        "packages/db/src/a.contract.test.ts",
+        "packages/orders/src/repo/a.contract.test.ts",
+      ]) {
+        expect(check(file), file).toEqual([]);
+      }
+      for (const file of [
+        "apps/web/src/a.contract.test.ts",
+        "apps/web/src/serverless/a.contract.test.ts",
+      ]) {
+        expect(check(file), file).toHaveLength(1);
+        expect(check(file)[0], file).toContain("outside src/server, where a ui workspace keeps");
+      }
+      for (const dir of ["apps/spa", "packages/kit"]) {
+        expect(check(`${dir}/src/server/a.contract.test.ts`)[0], dir).toContain(
+          "is a contract test, and this ui workspace allows none",
+        );
+        const generic = check(`${dir}/src/a.test.ts`)[0];
+        expect(generic, dir).toContain(
+          "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace",
+        );
+        expect(generic, dir).not.toContain(".contract.test.<ext>");
+      }
+      expect(check("apps/web/src/a.test.ts")[0]).toContain(
+        "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+      );
+      for (const dir of ["apps/web", "apps/spa"]) {
+        expect(check(`${dir}/src/a.oracle.test.ts`), dir).toHaveLength(1);
+      }
     });
 
     test("an E2E workspace holds e2e tests only, and an undeclared tooling workspace holds none", () => {
@@ -1126,6 +1186,7 @@ describe("oracle Oxlint plugin", () => {
         (workspace) => workspace.kind !== "tooling" && workspace.name !== "@acme/testing",
       );
       expect(Array.map(checked, (workspace) => workspace.kind)).toEqual([
+        "ui",
         "ui",
         "ui",
         "service",

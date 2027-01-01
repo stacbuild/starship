@@ -151,8 +151,9 @@ package that declares `ui: { library: true }`:
   `platform`, or `service`, and a `service` that depends on a library fail `starship/kind-matrix`.
 - Libraries that depend on each other in a circle fail `starship/cycle`.
 - A library is still a `ui`: `Starship.thinShell()` caps its functions, and sends its pure modules to
-  `shared` only with `checkUiBrowserPureModules: true`. It holds no tests, and `targets` limits the
-  runtime APIs it calls.
+  `shared` only with `checkUiBrowserPureModules: true`. Contract tests check its formatting and
+  tokens, unless that option is on: then it holds no tests. `targets` limits the runtime APIs it
+  calls.
 - `starship next` asks for `Starship.e2e()` only when the repository has a `service`, an app `ui`, or
   an E2E workspace. A library has no page of its own to drive.
 
@@ -825,13 +826,14 @@ term that the root `GLOSSARY.md` defines.
 
 `oracle/require-oracle-tests` is an error whenever `Starship.oracle()` is in `packs`, and takes no
 options of its own: Starship passes it the workspace table (with each `ui.serverPaths`), the
-`Starship.e2e` workspaces, and `testHarnesses`. Every test file names its kind in the segment
+`Starship.e2e` workspaces, `testHarnesses`, and `checkUiBrowserPureModules` of
+[thinShell](#thinshell). Every test file names its kind in the segment
 before `.test.<ext>`:
 
 | File | Kind | Run by |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.<ext>` | oracle: laws over pure behavior | `starship oracle` |
-| `<name>.contract.test.<ext>` | contract: our code against a real boundary | the host's test command |
+| `<name>.contract.test.<ext>` | contract: our code against a real boundary, or the presentation code in the browser files of a `ui` | the host's test command |
 | `<name>.e2e.test.<ext>` | E2E: a running stack, driven from outside | the host's E2E runner |
 | `<name>.testkit.<ext>` | test support: fixtures, models, drivers, fakes | nothing; `bun test` skips it |
 
@@ -843,7 +845,7 @@ checks each kind's place:
 | `shared` | anywhere | never, except under `src/schemas/**` with `schemas: true` | never |
 | `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, in a `domain` under `src/reads/**` with `reads: true`, and in a `vendor` under `src/parsers/**` with `parsers: true` and `src/drivers/**` with `drivers: true` | never |
 | `service` | never | anywhere | never |
-| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `ui` | never | anywhere; only under `ui.serverPaths` with `checkUiBrowserPureModules: true` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e` lists | never | never | anywhere |
 
@@ -860,6 +862,19 @@ an SDK, a host runtime, or the toolchain. The boundary modules are the database 
 [ioWalls](#iowalls), `node:fs`, `node:net`, `node:child_process`, `node:http`, `node:https`, Bun
 I/O (`Bun.spawn`, `Bun.file`, `Bun.write`, `Bun.serve`, `Bun.$`), `cloudflare:test`, `miniflare`,
 `wrangler`, `@alchemy.run/*`, and `contractBoundaries`.
+
+In the browser files of a `ui`, everything outside `ui.serverPaths`, `starship/contract-boundary`
+asks for something else, since presentation formatting, copy, and visual tokens stay there. Directly
+or through one testkit, the contract test:
+
+- imports a production file of its own workspace, so an empty test or a test of another package
+  fails;
+- loads no production file under `ui.serverPaths`, so a test of server code moves there and reaches a
+  real boundary;
+- reaches no database.
+
+With `Starship.thinShell({ checkUiBrowserPureModules: true })`, `ui` contract tests go only under
+`ui.serverPaths`, each one reaches a real boundary, and a `ui` without `serverPaths` holds no tests.
 
 Stage a migration with a sunset entry whose `waiveLint` lists `oracle/require-oracle-tests` for the
 files still waiting to be renamed or ported.
@@ -1138,7 +1153,7 @@ exempt):
 | `maxLinesPerFunction` | `60` | Lines per function that returns no JSX. |
 | `maxLinesPerJsxFunction` | `100` | Lines per function that returns JSX, such as a component. |
 | `budgets` | none | `{ maxComplexity, paths }` entries with repository-relative paths. The last budget that matches a file replaces its kind's cap, and a budget may name paths of other kinds. |
-| `checkUiBrowserPureModules` | `false` | Set `true` to check every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. By default the rule checks only `ui.serverPaths` there, and browser files keep their presentation formatting, copy, and visual tokens. |
+| `checkUiBrowserPureModules` | `false` | Set `true` to check every non-JSX file of a `ui` workspace with `no-pure-modules-in-shell`. By default the rule checks only `ui.serverPaths` there, and browser files keep their presentation formatting, copy, and visual tokens, which contract tests check there. `true` also keeps `ui` contract tests under `ui.serverPaths`, where each one reaches a real boundary (see [Test kinds](#test-kinds)). |
 | `browserPackages` | `[]` | Extra browser, WebGL, WASM, DOM, or native adapter package patterns that count as shell modules in `ui` workspaces. React Native, Expo, and Nitro UI packages count without an entry. |
 
 **Fix a finding in the same file first.** Return early, or split a private helper: a nested or

@@ -37,6 +37,25 @@ export const READ_TEST_WAYS: RuleMeta["ways"] = [
   },
 ];
 
+export const UI_BROWSER_TEST_WAYS: RuleMeta["ways"] = [
+  {
+    safety: "care",
+    text: "Import the browser module under test, such as ./format.ts, and compare the text, tokens, or values it returns.",
+  },
+  {
+    safety: "care",
+    text: "Move a test of a file under ui.serverPaths next to that file, and reach a real boundary there.",
+  },
+  {
+    safety: "care",
+    text: "Move a test that needs the database to the package that owns the queries.",
+  },
+  {
+    safety: "care",
+    text: "Move a test of another package's code to that package, and state a business rule there as an oracle law.",
+  },
+];
+
 const READ_COVERAGE_WAYS: RuleMeta["ways"] = [
   {
     safety: "care",
@@ -74,7 +93,7 @@ const PARSER_COVERAGE_WAYS: RuleMeta["ways"] = [
 export const CONTRACT_LINT_RULE_META = {
   "starship/contract-boundary": {
     id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/** of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/**: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. src/schemas/** of a shared package that declares shared: { schemas: true } works the same way with schemas. Under src/reads/** of a domain package that declares domain: { reads: true }, a contract test runs a read on fixtures or on the database, which it may open only when the package declares a db slice, and reaches no HTTP. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
+    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/** of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/**: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. src/schemas/** of a shared package that declares shared: { schemas: true } works the same way with schemas. Under src/reads/** of a domain package that declares domain: { reads: true }, a contract test runs a read on fixtures or on the database, which it may open only when the package declares a db slice, and reaches no HTTP. In the browser files of a ui workspace, everything outside ui.serverPaths, a contract test checks presentation code such as formatting, copy, and visual tokens instead: it imports a browser production file of that workspace and no file under ui.serverPaths, and reaches no database. Starship.thinShell({ checkUiBrowserPureModules: true }) bans that code from ui, so a contract test there needs a real boundary again. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
     ways: [
       {
         safety: "safe",
@@ -82,7 +101,7 @@ export const CONTRACT_LINT_RULE_META = {
       },
       {
         safety: "care",
-        text: "In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.",
+        text: "In a service workspace or under ui.serverPaths, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.",
       },
       {
         safety: "care",

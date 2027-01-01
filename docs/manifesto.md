@@ -476,7 +476,7 @@ lint rules:
 | File | Proves | Runs under |
 | :--- | :--- | :--- |
 | `*.oracle.test.*` | Laws over pure behavior, against an independent model | `starship oracle` only |
-| `*.contract.test.*` | Our code against a real boundary: Postgres, HTTP, the file system, a process, a Worker runtime | the host's ordinary test command |
+| `*.contract.test.*` | Our code against a real boundary: Postgres, HTTP, the file system, a process, a Worker runtime; or the presentation code in the browser files of a `ui` | the host's ordinary test command |
 | `*.e2e.test.*` | Real user journeys against a running stack, from a declared E2E workspace | the host's E2E runner |
 | `*.testkit.*` | Nothing: fixtures, models, drivers, and fakes that tests share | never run, never mutated |
 
@@ -497,7 +497,7 @@ places each kind by workspace kind:
 | `shared` | anywhere | never, except under `src/schemas/**` when it turns them on | never |
 | `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, in a `domain` under `src/reads/**` when it turns them on, and in a `vendor` under `src/parsers/**` or `src/drivers/**` when it turns them on | never |
 | `service` | never | anywhere | never |
-| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `ui` | never | anywhere; only under `ui.serverPaths` with `checkUiBrowserPureModules: true` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e()` lists | never | never | anywhere |
 
@@ -597,6 +597,14 @@ that cannot rename every file in one PR stages the rest with a sunset
      an oracle in disguise: its rules belong in laws. `platform` and
      `tooling` are exempt, since their boundary is an SDK, a host runtime,
      or the toolchain itself.
+   - The browser files of a `ui`, everything outside `ui.serverPaths`, keep
+     their presentation formatting, copy, and visual tokens, so a contract test
+     there checks those instead of a boundary. It imports a browser production
+     file of its own workspace, directly or through one testkit, loads no file
+     under `ui.serverPaths`, and reaches no database. With
+     `Starship.thinShell({ checkUiBrowserPureModules: true })` that code leaves
+     `ui`, and every `ui` contract test sits under `ui.serverPaths` and reaches
+     a real boundary.
    - Four directories follow their own rule, each in a package that turns it on. Under
      `src/parsers/**` with `vendor: { parsers: true }`, a contract test runs a
      parser on saved fixtures and reaches no database or HTTP, and

@@ -272,8 +272,8 @@ The pack also turns on two rules that reach past oracle files:
 
 - `oracle/require-oracle-tests`: every test file names its kind (`*.oracle.test.*`,
   `*.contract.test.*`, or `*.e2e.test.*`), contract tests sit at the boundary (under `src/repo/`
-  and `src/http/` in `domain` and `vendor` packages), `service` and `ui` workspaces hold no oracle
-  test, and shared fixtures move into
+  and `src/http/` in `domain` and `vendor` packages) or beside the browser files of a `ui`,
+  `service` and `ui` workspaces hold no oracle test, and shared fixtures move into
   `*.testkit.*` files. Rename what you can in the same PR, and record a sunset whose `waiveLint`
   lists `oracle/require-oracle-tests` once for each file still waiting, by its exact path. A directory
   or a glob fails setup (`starship/broad-oracle-test-waiver`).

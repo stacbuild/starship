@@ -108,6 +108,7 @@ export type TestPlacementInput = {
   readonly kind: StarshipKind;
   readonly fileRelative: string;
   readonly uiServerPaths?: ReadonlyArray<string> | undefined;
+  readonly checkUiBrowserPureModules?: boolean | undefined;
   readonly domainReads?: boolean | undefined;
   readonly sharedSchemas?: boolean | undefined;
   readonly vendorParsers?: boolean | undefined;
@@ -155,7 +156,7 @@ function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undef
     case "tooling":
       return undefined;
     case "ui":
-      return input.uiServerPaths ?? [];
+      return input.checkUiBrowserPureModules === true ? (input.uiServerPaths ?? []) : undefined;
     case "domain":
       return domainPaths(input);
     case "vendor":
@@ -171,7 +172,7 @@ const ORACLE_OR_CONTRACT_ADVICE =
 const KIND_TEST_ADVICE: Readonly<Record<StarshipKind, string>> = {
   service:
     "rename it to <name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
-  ui: "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+  ui: "rename it to <name>.contract.test.<ext>, or move pure business logic into a package that owns oracle tests",
   shared: "rename it to <name>.oracle.test.<ext>",
   domain: ORACLE_OR_CONTRACT_ADVICE,
   vendor: ORACLE_OR_CONTRACT_ADVICE,
@@ -179,12 +180,15 @@ const KIND_TEST_ADVICE: Readonly<Record<StarshipKind, string>> = {
   tooling: ORACLE_OR_CONTRACT_ADVICE,
 };
 
+const UI_SERVER_ADVICE =
+  "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests";
+
 const BROWSER_ONLY_ADVICE =
   "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace";
 
 function renameAdvice(input: TestPlacementInput): string {
-  if (input.kind === "ui" && (input.uiServerPaths ?? []).length === 0) {
-    return BROWSER_ONLY_ADVICE;
+  if (input.kind === "ui" && input.checkUiBrowserPureModules === true) {
+    return (input.uiServerPaths ?? []).length === 0 ? BROWSER_ONLY_ADVICE : UI_SERVER_ADVICE;
   }
   return input.kind === "shared" && input.sharedSchemas === true
     ? ORACLE_OR_CONTRACT_ADVICE

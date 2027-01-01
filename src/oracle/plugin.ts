@@ -1213,6 +1213,7 @@ type RequireOracleTestsOption = {
   readonly workspaces: ReadonlyArray<OracleWorkspace>;
   readonly e2e: ReadonlySet<string>;
   readonly harnesses: ReadonlySet<string>;
+  readonly checkUiBrowserPureModules: boolean;
 };
 
 const RequireOracleTestsOptions = Schema.Struct({
@@ -1220,6 +1221,7 @@ const RequireOracleTestsOptions = Schema.Struct({
   workspaces: OracleWorkspace.pipe(Schema.Array, Schema.optionalKey),
   e2e: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
 });
 
 const decodeRequireOracleTestsOptions = Schema.decodeUnknownOption(RequireOracleTestsOptions);
@@ -1232,6 +1234,7 @@ function requireOracleTestsOption(
     workspaces: decoded?.workspaces ?? [],
     e2e: new Set(decoded?.e2e ?? []),
     harnesses: harnessesOf(options),
+    checkUiBrowserPureModules: decoded?.checkUiBrowserPureModules === true,
   };
   return decoded?.root === undefined ? base : { ...base, root: decoded.root };
 }
@@ -1288,6 +1291,7 @@ const requireOracleTests: RuleDefinition = {
           workspaces: WORKSPACES_SCHEMA,
           e2e: { type: "array", items: { type: "string" } },
           harnesses: HARNESSES_SCHEMA,
+          checkUiBrowserPureModules: { type: "boolean" },
         },
         additionalProperties: false,
       },
@@ -1312,6 +1316,7 @@ const requireOracleTests: RuleDefinition = {
         kind: workspace.kind,
         fileRelative: workspaceRelative(workspace.dir, rel),
         uiServerPaths: workspace.uiServerPaths,
+        checkUiBrowserPureModules: option.checkUiBrowserPureModules,
         domainReads: workspace.domainReads,
         sharedSchemas: workspace.sharedSchemas,
         vendorParsers: workspace.vendorParsers,

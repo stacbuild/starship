@@ -254,13 +254,14 @@ one off, and only the developer decides that.
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
 `starship.config.ts` (each workspace's kind and `ui.serverPaths`), the
-`Starship.e2e` workspaces, and `testHarnesses`, so it takes no options. Every
+`Starship.e2e` workspaces, `testHarnesses`, and `checkUiBrowserPureModules` of
+`Starship.thinShell`, so it takes no options. Every
 test file names its kind in the segment before `.test.<ext>`:
 
 | File | Proves | Run by |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | `starship oracle` |
-| `<name>.contract.test.ts` | our code against a real boundary (Postgres, HTTP, files, a process) | the ordinary test command |
+| `<name>.contract.test.ts` | our code against a real boundary (Postgres, HTTP, files, a process), or the presentation code in the browser files of a `ui` | the ordinary test command |
 | `<name>.e2e.test.ts` | a running stack, driven from outside | the host's E2E runner |
 | `<name>.testkit.ts` | nothing: shared fixtures, models, drivers, fakes | nothing |
 
@@ -272,7 +273,7 @@ Each kind then has its places:
 | `shared` | anywhere | never, except under a turned-on `src/schemas/**` | never |
 | `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and under a turned-on `src/reads/**` of a `domain`, or `src/parsers/**` or `src/drivers/**` of a `vendor` | never |
 | `service` | never | anywhere | never |
-| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `ui` | never | anywhere; only under `ui.serverPaths` with `checkUiBrowserPureModules: true` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e` lists | never | never | anywhere |
 
@@ -286,7 +287,10 @@ fails a production file outside `tooling` that imports a test file or a
 testkit, and `starship/contract-boundary` fails a contract test in a `service`,
 `ui`, `domain`, `vendor`, or `shared` workspace that reaches no real boundary,
 directly or through one testkit it imports; `platform` and `tooling` are
-exempt. `@stacbuild/starship/testing/postgres` counts as a boundary. Name a
+exempt. Outside `ui.serverPaths`, a `ui` contract test needs no boundary unless
+`checkUiBrowserPureModules` is `true`: it imports a browser production file of
+its own workspace, loads no file under `ui.serverPaths`, and reaches no
+database. `@stacbuild/starship/testing/postgres` counts as a boundary. Name a
 repository's own boundary harness, such as another Postgres test package, in
 `Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
 
@@ -300,7 +304,8 @@ Never list a package to make a run pass.
 When you classify an existing test: a test that checks a real boundary is a
 contract test, and moves under the workspace's contract paths; a test of pure
 behavior becomes laws in an oracle file (`oracles-design`), after the logic
-leaves a `service` or `ui` workspace; a fixture module
+leaves a `service` or `ui` workspace; a test of the formatting, copy, or visual
+tokens in a `ui` becomes a contract test beside that code; a fixture module
 becomes a testkit. A suite that cannot move in one PR stays where it is under
 a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
 and the exact path of each file still waiting, never a directory or a glob

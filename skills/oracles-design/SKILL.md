@@ -81,9 +81,10 @@ file that workflow uses.
   `starship-architecture` skill), so no domain law mentions them.
 - Never write a law for UI presentation. Display formatting, copy, and visual
   tokens, such as tooltip truncation, hover labels, and default theme swatch
-  names, stay in the `ui` workspace and out of `oracles.lock`. Domain and
-  view-model state rules, such as transitions, prices, permissions, and
-  invariants, go to `domain` or `shared` with a law. Browser code may import
+  names, stay in the `ui` workspace and out of `oracles.lock`. Check one that
+  needs a test in a `<name>.contract.test.ts` file beside it, outside
+  `ui.serverPaths`. Domain and view-model state rules, such as transitions,
+  prices, permissions, and invariants, go to `domain` or `shared` with a law. Browser code may import
   only `shared` of the two.
 - With `Starship.oracle({ features: true })`, each law belongs to one feature of
   the `## Features` section in the package's `GLOSSARY.md`, or in that of the

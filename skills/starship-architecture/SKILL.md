@@ -54,7 +54,8 @@ into a `domain` or `shared` (`*-contracts`) package. A scrubber such as
 `scrubEvent` belongs in `@acme/observability`, even though it is pure.
 
 To place a pure UI helper, ask what breaks when its result changes. If only the
-look or the wording changes, it stays in the `ui` workspace and gets no law: a
+look or the wording changes, it stays in the `ui` workspace and gets no law, at
+most a contract test beside it: a
 48-character tooltip limit, an "Add to" hover label, a default swatch named
 `"sand"`. If a user can do, see, or pay something they should not, it is a rule:
 move it to `shared`, or to `domain` when only server code calls it, and state it
@@ -411,7 +412,8 @@ package that declares `ui: { library: true }`:
   third library (`starship/cycle`).
 - A library is a thin shell too: validation and view models go to `shared`,
   where an oracle owns them, while presentation formatting, copy, and visual
-  tokens stay in the library. List every runtime of its apps in `targets`.
+  tokens stay in the library, with contract tests beside them. List every
+  runtime of its apps in `targets`.
 
 Never copy a component between apps, and never declare a component package
 `shared`: `starship/external-imports` bans React there.
@@ -459,7 +461,7 @@ kind decides where it may live (`oracle/require-oracle-tests`, on with
 | File | Holds | Allowed in |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | every workspace except a `service`, a `ui`, or an E2E workspace |
-| `<name>.contract.test.ts` | our code against a real boundary | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/reads/**` of a `domain` with `domain: { reads: true }`; `src/schemas/**` of a `shared` with `shared: { schemas: true }`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `src/drivers/**` of one with `vendor: { drivers: true }`; `ui.serverPaths` of a `ui`; anywhere in a `service`, `platform`, or `tooling`; nowhere else in `shared` |
+| `<name>.contract.test.ts` | our code against a real boundary, or the presentation code in the browser files of a `ui` | `src/repo/**` and `src/http/**` of `domain` and `vendor`; `src/reads/**` of a `domain` with `domain: { reads: true }`; `src/schemas/**` of a `shared` with `shared: { schemas: true }`; `src/parsers/**` of a `vendor` with `vendor: { parsers: true }`; `src/drivers/**` of one with `vendor: { drivers: true }`; anywhere in a `service`, `ui`, `platform`, or `tooling`, but only under `ui.serverPaths` of a `ui` with `checkUiBrowserPureModules: true`; nowhere else in `shared` |
 | `<name>.e2e.test.ts` | a running stack, driven from outside with `e2e` (`@e2e-dev/web`) | only an E2E workspace `Starship.e2e` lists (set `tests: ["tests/**/*.e2e.test.ts"]` in `e2e.config.ts`) |
 | `<name>.testkit.ts` | fixtures, models, drivers, and fakes tests share | anywhere |
 
@@ -482,7 +484,12 @@ value import of Playwright, Patchright, or Puppeteer is a boundary too. Under
 `src/schemas/**` with `shared: { schemas: true }`, a contract test decodes and
 encodes fixtures, and reaches no database or HTTP. Under `src/reads/**` with
 `domain: { reads: true }`, it imports a read model or opens the package's `db`
-slice, and reaches no HTTP. `platform` and `tooling`
+slice, and reaches no HTTP. In the browser files of a `ui`, outside
+`ui.serverPaths`, it imports a browser production file of that `ui`, loads no
+file under `ui.serverPaths`, and reaches no database: put `format.contract.test.ts`
+beside `format.ts`, and a test of server code under `ui.serverPaths`. With
+`checkUiBrowserPureModules: true`, a `ui` contract test sits under
+`ui.serverPaths` and reaches a real boundary. `platform` and `tooling`
 contract tests are exempt, since their boundary is an SDK, a host runtime, or
 the toolchain; the test-kind bans (`starship/no-module-mock`,
 `starship/no-dom-render-tests`, `starship/no-real-timers-in-tests`) and

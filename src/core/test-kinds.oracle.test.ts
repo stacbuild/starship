@@ -31,16 +31,16 @@ const LAW = {
       "- A vendor with drivers turned on also allows them in src/drivers.",
       "- Shared allows only oracle tests, and service only contract tests.",
       "- Shared with schemas turned on also allows contract tests in src/schemas.",
-      "- Ui allows only contract tests under its server paths.",
+      "- Ui allows only contract tests. When browser pure modules are banned, they go only under its server paths.",
       "A refusal gives a reason, the file, and allowed paths.",
       "A generic refusal suggests only allowed kinds.",
     ],
     "\n",
   ),
   authority:
-    "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace); starship#48, items 3 and 4 (service and ui kinds, which hold no oracle tests); starship#225 (contract tests in src/parsers of a vendor with parsers turned on); starship#228 (contract tests in src/drivers of a vendor with drivers turned on); starship#231 (contract tests in src/reads of a domain with reads turned on); starship#232 (contract tests in src/schemas of a shared package with schemas turned on).",
+    "Starship M3 blueprint, sections 1 (file-kind grammar: oracle, contract, e2e, generic, testkit, and production files, case-insensitive as today) and 2 (the placement table of oracle/require-oracle-tests v2 by workspace kind, ui.serverPaths, and declared E2E workspace); starship#48, items 3 and 4 (service and ui kinds, which hold no oracle tests); starship#225 (contract tests in src/parsers of a vendor with parsers turned on); starship#228 (contract tests in src/drivers of a vendor with drivers turned on); starship#231 (contract tests in src/reads of a domain with reads turned on); starship#232 (contract tests in src/schemas of a shared package with schemas turned on); starship#234 (contract tests anywhere in a ui workspace, unless the thin-shell pack bans pure modules in its browser files).",
   limits:
-    "Paths use forward slashes and come from fixed pools of twenty-five directories, thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title case; no basename starts with a dot, since glob engines differ on dotfiles. Globs are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.",
+    "Paths use forward slashes and come from fixed pools of twenty-five directories, thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title case; no basename starts with a dot, since glob engines differ on dotfiles. Globs are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint, or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob. The ban on pure modules in browser files is on, off, or left out.",
 } satisfies OracleLaw;
 
 const SOURCE_EXTENSIONS = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
@@ -86,6 +86,8 @@ const DRIVER_DIRS = ["src/drivers", "src/drivers/shopify", "src/driversx"];
 const READ_DIRS = ["src/reads", "src/reads/orders", "src/readsx"];
 
 const SCHEMA_DIRS = ["src/schemas", "src/schemas/orders", "src/schemasx"];
+
+const BROWSER_DIRS = ["", "src", "src/repo", "src/server", "src/server/api", "src/serverless"];
 
 const OPT_IN_DIRS = [...PARSER_DIRS, ...DRIVER_DIRS, ...READ_DIRS, ...SCHEMA_DIRS];
 
@@ -147,6 +149,7 @@ type Query = {
   readonly drivers: boolean | null;
   readonly reads: boolean | null;
   readonly schemas: boolean | null;
+  readonly browser: boolean | null;
   readonly e2e: boolean | null;
 };
 
@@ -230,14 +233,20 @@ const globVerdictsOf = (grammar: Grammar): ReadonlyArray<boolean> => [
   grammar.testkit,
 ];
 
-type Column = "e2e-workspace" | StarshipKind;
+type Column = "e2e-workspace" | "ui-with-browser-ban" | StarshipKind;
 
 type Place = "anywhere" | "server-paths" | "adapter-paths" | "schema-paths" | "nowhere";
 
 const PLACEMENT_TABLE: Readonly<Record<Column, Readonly<Record<Kind, Place>>>> = {
   "e2e-workspace": { oracle: "nowhere", contract: "nowhere", e2e: "anywhere", generic: "nowhere" },
   service: { oracle: "nowhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
-  ui: { oracle: "nowhere", contract: "server-paths", e2e: "nowhere", generic: "nowhere" },
+  ui: { oracle: "nowhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
+  "ui-with-browser-ban": {
+    oracle: "nowhere",
+    contract: "server-paths",
+    e2e: "nowhere",
+    generic: "nowhere",
+  },
   domain: { oracle: "anywhere", contract: "adapter-paths", e2e: "nowhere", generic: "nowhere" },
   vendor: { oracle: "anywhere", contract: "adapter-paths", e2e: "nowhere", generic: "nowhere" },
   platform: { oracle: "anywhere", contract: "anywhere", e2e: "nowhere", generic: "nowhere" },
@@ -283,7 +292,12 @@ const within = (prefix: string, path: string): boolean => {
   );
 };
 
-const columnOf = (query: Query): Column => (query.e2e === true ? "e2e-workspace" : query.kind);
+const columnOf = ({ e2e, kind, browser }: Query): Column => {
+  if (e2e === true) {
+    return "e2e-workspace";
+  }
+  return kind === "ui" && browser === true ? "ui-with-browser-ban" : kind;
+};
 
 type PlacementVerdict =
   | { readonly allowed: true }
@@ -297,7 +311,8 @@ type PlacementVerdict =
 const CONTRACT_PATHS: Readonly<Record<Column, (query: Query) => ReadonlyArray<string>>> = {
   "e2e-workspace": () => [],
   service: () => [],
-  ui: (query) => query.ui ?? [],
+  ui: () => [],
+  "ui-with-browser-ban": (query) => query.ui ?? [],
   domain: (query) => adapterDirs(query),
   vendor: (query) => adapterDirs(query),
   platform: () => [],
@@ -311,6 +326,8 @@ type Mentions = {
 };
 
 const SUGGESTED_KINDS: ReadonlyArray<Kind> = ["oracle", "contract"];
+
+const SERVER_PATHS_FIELD = "ui.serverPaths";
 
 const mentionsOf = (query: Query): Mentions => {
   const path = pathOf(query.file);
@@ -334,8 +351,12 @@ const mentionsOf = (query: Query): Mentions => {
     );
   const names = suggested(true);
   return {
-    needs: [path, ...(names.length === 0 ? ["shared", "E2E workspace"] : names)],
-    bans: suggested(false),
+    needs: [
+      path,
+      ...(names.length === 0 ? ["shared", "E2E workspace"] : names),
+      ...(column === "ui-with-browser-ban" ? [SERVER_PATHS_FIELD] : []),
+    ],
+    bans: [...suggested(false), ...(column === "ui" ? [SERVER_PATHS_FIELD] : [])],
   };
 };
 
@@ -481,6 +502,7 @@ type PlacementInput = {
   vendorDrivers?: boolean;
   domainReads?: boolean;
   sharedSchemas?: boolean;
+  checkUiBrowserPureModules?: boolean;
   isE2eWorkspace?: boolean;
 };
 
@@ -500,6 +522,9 @@ const inputOf = (query: Query): PlacementInput => {
   }
   if (query.schemas !== null) {
     input.sharedSchemas = query.schemas;
+  }
+  if (query.browser !== null) {
+    input.checkUiBrowserPureModules = query.browser;
   }
   if (query.e2e !== null) {
     input.isE2eWorkspace = query.e2e;
@@ -544,6 +569,10 @@ const P_CONTRACT_NO_READS = "contract-under-reads-of-other-workspace-refused";
 const P_CONTRACT_SCHEMA = "contract-under-schemas-of-schema-shared-allowed";
 const P_CONTRACT_OFF_SCHEMA = "contract-outside-schemas-of-schema-shared-refused";
 const P_UI_IGNORED = "ui-server-paths-ignored-outside-ui";
+const P_GENERIC_UI = "generic-name-in-ui-without-browser-ban-refused";
+const P_CONTRACT_BROWSER = "contract-outside-server-paths-without-browser-ban-allowed";
+const P_CONTRACT_BROWSER_ONLY = "contract-in-ui-without-server-paths-or-browser-ban-allowed";
+const P_BAN_IGNORED = "browser-ban-ignored-outside-ui";
 
 const grammarStates = (query: Query, grammar: Grammar): ReadonlyArray<string> => {
   const extension = query.file.extension;
@@ -582,9 +611,24 @@ const placementStates = (query: Query, grammar: Grammar): ReadonlyArray<string> 
     query.e2e !== true && grammar.kind === "generic" ? P_GENERIC : "",
     query.e2e !== true &&
     grammar.kind === "generic" &&
-    query.kind === "ui" &&
+    columnOf(query) === "ui-with-browser-ban" &&
     (query.ui ?? []).length === 0
       ? P_GENERIC_NO_KIND
+      : "",
+    columnOf(query) === "ui" && grammar.kind === "generic" ? P_GENERIC_UI : "",
+    columnOf(query) === "ui" && grammar.kind === "contract"
+      ? (query.ui ?? []).length === 0
+        ? P_CONTRACT_BROWSER_ONLY
+        : Array.some(query.ui ?? [], (prefix) => within(prefix, path))
+          ? ""
+          : P_CONTRACT_BROWSER
+      : "",
+    query.e2e !== true &&
+    query.kind !== "ui" &&
+    query.browser === true &&
+    grammar.kind === "contract" &&
+    expected.allowed === true
+      ? P_BAN_IGNORED
       : "",
     query.e2e !== true && grammar.kind === "e2e" ? P_E2E_OUTSIDE : "",
     query.e2e !== true && grammar.kind === "oracle"
@@ -676,6 +720,7 @@ const queryArbitrary: fc.Arbitrary<Query> = fc.record({
   drivers: fc.option(fc.boolean(), { nil: null }),
   reads: fc.option(fc.boolean(), { nil: null }),
   schemas: fc.option(fc.boolean(), { nil: null }),
+  browser: fc.option(fc.boolean(), { nil: null }),
   e2e: fc.oneof(
     { weight: 3, arbitrary: fc.constant(null) },
     { weight: 1, arbitrary: fc.boolean() },
@@ -702,6 +747,7 @@ const HOOK: History = {
       drivers: null,
       reads: null,
       schemas: null,
+      browser: null,
       e2e: null,
     },
     {
@@ -712,6 +758,7 @@ const HOOK: History = {
       drivers: null,
       reads: null,
       schemas: null,
+      browser: null,
       e2e: null,
     },
     {
@@ -722,6 +769,7 @@ const HOOK: History = {
       drivers: null,
       reads: null,
       schemas: null,
+      browser: null,
       e2e: null,
     },
     {
@@ -732,6 +780,7 @@ const HOOK: History = {
       drivers: null,
       reads: null,
       schemas: null,
+      browser: null,
       e2e: null,
     },
     {
@@ -742,6 +791,7 @@ const HOOK: History = {
       drivers: null,
       reads: null,
       schemas: null,
+      browser: null,
       e2e: null,
     },
   ],
@@ -758,6 +808,7 @@ const BROWSER_ONLY: History = {
     drivers: null,
     reads: null,
     schemas: null,
+    browser: true,
     e2e: null,
   })),
 };
@@ -773,6 +824,7 @@ const EVERY_NAME: History = {
         drivers: null,
         reads: null,
         schemas: null,
+        browser: null,
         e2e: null,
       })),
     ),
@@ -802,6 +854,7 @@ const EVERY_PLACEMENT: History = {
             drivers: null,
             reads: null,
             schemas: null,
+            browser: null,
             e2e,
           })),
         ),
@@ -811,6 +864,28 @@ const EVERY_PLACEMENT: History = {
 };
 
 const FLAG_CHOICES: ReadonlyArray<boolean | null> = [null, false, true];
+
+const EVERY_BROWSER_PLACEMENT: History = {
+  queries: Array.flatMap(WORKSPACE_KINDS, (kind) =>
+    Array.flatMap(UI_CHOICES, (ui) =>
+      Array.flatMap(FLAG_CHOICES, (browser) =>
+        Array.flatMap(BROWSER_DIRS, (dir) =>
+          Array.map(PLACEMENT_FILES, ([stem, suffix]): Query => ({
+            file: file(dir, stem, suffix),
+            kind,
+            ui,
+            parsers: null,
+            drivers: null,
+            reads: null,
+            schemas: null,
+            browser,
+            e2e: null,
+          })),
+        ),
+      ),
+    ),
+  ),
+};
 
 const EVERY_READ_AND_SCHEMA_PLACEMENT: History = {
   queries: Array.flatMap(WORKSPACE_KINDS, (kind) =>
@@ -825,6 +900,7 @@ const EVERY_READ_AND_SCHEMA_PLACEMENT: History = {
             drivers: null,
             reads,
             schemas,
+            browser: null,
             e2e: null,
           })),
         ),
@@ -846,12 +922,24 @@ const EVERY_VENDOR_PLACEMENT: History = {
             drivers,
             reads: null,
             schemas: null,
+            browser: null,
             e2e: null,
           })),
         ),
       ),
     ),
   ),
+};
+
+const placementRecordOf = (query: Query): PlacementRecord => {
+  const verdict = placementOf(query);
+  return verdict.allowed === true
+    ? { allowed: true, reason: null, detail: null }
+    : {
+        allowed: false,
+        reason: verdict.reason,
+        detail: Array.join(mentionsOf(query).needs, " "),
+      };
 };
 
 const replaced =
@@ -910,6 +998,10 @@ oracleProperty({
       P_CONTRACT_SCHEMA,
       P_CONTRACT_OFF_SCHEMA,
       P_UI_IGNORED,
+      P_GENERIC_UI,
+      P_CONTRACT_BROWSER,
+      P_CONTRACT_BROWSER_ONLY,
+      P_BAN_IGNORED,
     ],
     constructed: [
       {
@@ -918,7 +1010,7 @@ oracleProperty({
         build: (): History => HOOK,
       },
       {
-        name: "a generic test in a ui workspace without server paths",
+        name: "a generic test in a ui workspace with the browser ban, with and without server paths",
         enters: [P_GENERIC, P_GENERIC_NO_KIND],
         build: (): History => BROWSER_ONLY,
       },
@@ -947,21 +1039,34 @@ oracleProperty({
           P_E2E_HOME,
           P_E2E_FOREIGN,
           P_GENERIC,
-          P_GENERIC_NO_KIND,
           P_E2E_OUTSIDE,
           P_ORACLE,
           P_ORACLE_SHELL,
-          P_CONTRACT_NO_SERVER,
           P_CONTRACT_FREE,
-          P_CONTRACT_SERVER,
-          P_CONTRACT_OFF_SERVER,
           P_CONTRACT_ADAPTER,
           P_CONTRACT_OFF_ADAPTER,
           P_CONTRACT_LOOKALIKE,
           P_CONTRACT_SHARED,
           P_UI_IGNORED,
+          P_GENERIC_UI,
+          P_CONTRACT_BROWSER,
+          P_CONTRACT_BROWSER_ONLY,
         ],
         build: (): History => EVERY_PLACEMENT,
+      },
+      {
+        name: "every test kind with the browser ban on, off, and unset",
+        enters: [
+          P_GENERIC_NO_KIND,
+          P_GENERIC_UI,
+          P_CONTRACT_NO_SERVER,
+          P_CONTRACT_SERVER,
+          P_CONTRACT_OFF_SERVER,
+          P_CONTRACT_BROWSER,
+          P_CONTRACT_BROWSER_ONLY,
+          P_BAN_IGNORED,
+        ],
+        build: (): History => EVERY_BROWSER_PLACEMENT,
       },
       {
         name: "every test kind under src/parsers and src/drivers, with each on, off, and unset",
@@ -1151,13 +1256,36 @@ oracleProperty({
     {
       name: "suggesting a contract test in a ui workspace without server paths fails",
       law: "placement",
-      history: { constructed: "a generic test in a ui workspace without server paths" },
+      history: {
+        constructed:
+          "a generic test in a ui workspace with the browser ban, with and without server paths",
+      },
       corrupt: replaced("placements", (plan) =>
         Array.map(plan.queries, (query) => ({
           allowed: false,
           reason: "generic-name",
           detail: `${Array.join(mentionsOf(query).needs, " ")} <name>.contract.test.<ext>`,
         })),
+      ),
+    },
+    {
+      name: "allowing a contract test in a browser file while the ban is on fails",
+      law: "placement",
+      history: { constructed: "every test kind with the browser ban on, off, and unset" },
+      corrupt: replaced("placements", (plan) =>
+        Array.map(plan.queries, (query) =>
+          placementRecordOf(query.kind === "ui" ? { ...query, browser: null } : query),
+        ),
+      ),
+    },
+    {
+      name: "refusing a contract test in a browser file while the ban is off fails",
+      law: "placement",
+      history: { constructed: "every test kind with the browser ban on, off, and unset" },
+      corrupt: replaced("placements", (plan) =>
+        Array.map(plan.queries, (query) =>
+          placementRecordOf(query.kind === "ui" ? { ...query, browser: true } : query),
+        ),
       ),
     },
     {
