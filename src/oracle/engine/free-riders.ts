@@ -1,7 +1,7 @@
 import { Array, Function, Order, String } from "effect";
 import { posix } from "node:path";
 import { judgeMutant, targetsOf } from "@tanstack/oracles/oracle-gaps/classify.mjs";
-import type { TestRow, Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
+import type { Unit } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { splitEntry } from "@tanstack/oracles/oracle-gaps/owners.mjs";
 import { countOnly, cutByTime } from "@tanstack/oracles/oracle-gaps/plan.mjs";
 import type { JudgedMutant } from "@tanstack/oracles/oracle-gaps/report.mjs";
@@ -45,11 +45,17 @@ type Claim = {
   readonly law: string;
   readonly source: string;
   readonly claimed: ReadonlyArray<JudgedMutant>;
+  readonly inSource: ReadonlyArray<JudgedMutant>;
 };
 
 type LawTests = {
   readonly keys: ReadonlyArray<string>;
-  readonly reachedBy: ReadonlyMap<number, ReadonlyArray<string>>;
+  readonly keySet: ReadonlySet<string>;
+};
+
+type ProbeTarget = {
+  readonly mutant: Mutant;
+  readonly reaching: ReadonlySet<string> | "background";
 };
 
 export type FreeRiders = {
@@ -101,7 +107,9 @@ const functionsBySource = (
   for (const entry of owns) {
     const [path, name = ANY_FUNCTION] = splitEntry(entry);
     const source = posix.normalize(path);
-    functions.set(source, [...(functions.get(source) ?? []), name]);
+    const names = functions.get(source) ?? [];
+    names.push(name);
+    functions.set(source, names);
   }
   return functions;
 };
@@ -117,33 +125,103 @@ const claimsOf = (
   bySource: ReadonlyMap<string, ReadonlyArray<JudgedMutant>>,
 ): ReadonlyArray<Claim> =>
   Array.flatMap([...functionsBySource(owns)], ([source, functions]) => {
+    const inSource = bySource.get(source) ?? [];
     const claimed = Array.filter(
-      bySource.get(source) ?? [],
+      inSource,
       (mutant) => mutant.outcome !== "unowned" && isIn(functions, mutant.function),
     );
-    return claimed.length === 0 ? [] : [{ file, law: id, source, claimed }];
+    return claimed.length === 0 ? [] : [{ file, law: id, source, claimed, inSource }];
   });
 
-const testsOfLaw = (law: string, path: string, evidence: Evidence): LawTests => {
-  const unit = evidence.unmutated.get(path);
-  const keys = Array.flatMap(unit?.tests ?? [], ({ key, names }) =>
-    names?.[0] === law ? [key] : [],
-  );
-  const reachedBy = new Map<number, Array<string>>();
-  const add = (row: TestRow | undefined, reaching: ReadonlyArray<string>): void => {
-    for (const mutant of row?.infected ?? []) {
-      reachedBy.set(mutant, [...new Set([...(reachedBy.get(mutant) ?? []), ...reaching])]);
+const reachability = (
+  path: string,
+  evidence: Evidence,
+  keys: ReadonlyArray<string>,
+  claims: ReadonlyArray<Claim>,
+  credited: ReadonlySet<string>,
+) => {
+  const relevant = new Set<number>();
+  const uncreditedRelevant = new Set<number>();
+  const earned = new Set<string>();
+  for (const { source, inSource } of claims) {
+    const hasCredit = Array.some(keys, (key) => credited.has(creditKey(key, source)));
+    if (hasCredit) {
+      earned.add(source);
     }
-  };
-  if (keys.length > 0) {
-    for (const { rows } of [evidence.first, evidence.second]) {
-      for (const key of keys) {
-        add(rows.get(key), [key]);
+    for (const { number } of inSource) {
+      if (number !== undefined) {
+        relevant.add(number);
+        if (!hasCredit) {
+          uncreditedRelevant.add(number);
+        }
       }
-      add(rows.get(backgroundOf(path)), keys);
     }
   }
-  return { keys, reachedBy };
+
+  const passes = [evidence.first, evidence.second];
+  const background = new Set<number>();
+  for (const { rows } of passes) {
+    for (const mutant of rows.get(backgroundOf(path))?.infected ?? []) {
+      if (relevant.has(mutant)) {
+        background.add(mutant);
+      }
+    }
+  }
+
+  const direct = new Map<number, Set<string>>();
+  const reachedOnly = new Set<number>();
+  for (const { rows } of passes) {
+    for (const key of keys) {
+      for (const mutant of rows.get(key)?.infected ?? []) {
+        if (!relevant.has(mutant) || background.has(mutant)) {
+          continue;
+        }
+        if (!uncreditedRelevant.has(mutant)) {
+          reachedOnly.add(mutant);
+          continue;
+        }
+        let reaching = direct.get(mutant);
+        if (reaching === undefined) {
+          reaching = new Set();
+          direct.set(mutant, reaching);
+        }
+        reaching.add(key);
+      }
+    }
+  }
+  return {
+    earned,
+    isReached: ({ number }: JudgedMutant) =>
+      number !== undefined &&
+      (background.has(number) || direct.has(number) || reachedOnly.has(number)),
+    reaching: (number: number): ProbeTarget["reaching"] | undefined =>
+      background.has(number) ? "background" : direct.get(number),
+  };
+};
+
+const probeOrder = (
+  candidates: ReadonlyArray<JudgedMutant>,
+  byNumber: ReadonlyMap<number, Mutant>,
+  reach: ReturnType<typeof reachability>,
+  tests: LawTests,
+): ReadonlyArray<ProbeTarget> => {
+  const targets = Array.flatMap(candidates, ({ number }): ReadonlyArray<ProbeTarget> => {
+    const mutant = number === undefined ? undefined : byNumber.get(number);
+    if (mutant === undefined) {
+      return [];
+    }
+    const reaching = reach.reaching(mutant.number);
+    return reaching === undefined ? [] : [{ mutant, reaching }];
+  });
+  const count = ({ reaching }: ProbeTarget) =>
+    reaching === "background" ? tests.keys.length : reaching.size;
+  return Array.sort(
+    targets,
+    Order.combineAll([
+      Order.flip(Order.mapInput(Order.Number, count)),
+      Order.mapInput(Order.Number, ({ mutant }: ProbeTarget) => mutant.number),
+    ]),
+  );
 };
 
 const onlyTests = (unit: Unit, keys: ReadonlySet<string>, path: string): Unit =>
@@ -162,10 +240,10 @@ const onlyTests = (unit: Unit, keys: ReadonlySet<string>, path: string): Unit =>
       };
 
 const inWaves = (
-  mutants: ReadonlyArray<Mutant>,
+  mutants: ReadonlyArray<ProbeTarget>,
   widest: number,
-): ReadonlyArray<ReadonlyArray<Mutant>> => {
-  const waves: Array<ReadonlyArray<Mutant>> = [];
+): ReadonlyArray<ReadonlyArray<ProbeTarget>> => {
+  const waves: Array<ReadonlyArray<ProbeTarget>> = [];
   let size = 1;
   for (let start = 0; start < mutants.length; start += waves.at(-1)?.length ?? size) {
     waves.push(mutants.slice(start, start + size));
@@ -251,13 +329,13 @@ const createProbe = (input: FreeRidersInput) => {
   };
 
   return async (
-    mutant: Mutant,
+    { mutant, reaching }: ProbeTarget,
     path: string,
     tests: LawTests,
     isExclusive: boolean,
   ): Promise<ProbeAnswer> => {
-    const keys = new Set(tests.keys);
-    const select = tests.reachedBy.get(mutant.number) ?? [];
+    const keys = tests.keySet;
+    const select = reaching === "background" ? tests.keys : [...reaching];
     const answer = readUnit(mutant, path, keys, await runCopy(mutant, path, select, isExclusive));
     return answer !== "kills" || (await passesOnce(path, select))
       ? answer
@@ -288,14 +366,14 @@ export const findFreeRiders = async (input: FreeRidersInput): Promise<FreeRiders
   };
 
   const answerFor = async (
-    mutants: ReadonlyArray<Mutant>,
+    mutants: ReadonlyArray<ProbeTarget>,
     path: string,
     tests: LawTests,
   ): Promise<ProbeAnswer> => {
-    const undecided: Array<Mutant> = [];
+    const undecided: Array<ProbeTarget> = [];
     for (const wave of inWaves(mutants, client.workers)) {
       const answers = await Promise.all(
-        Array.map(wave, (mutant) => probe(mutant, path, tests, false)),
+        Array.map(wave, (target) => probe(target, path, tests, false)),
       );
       if (answers.includes("kills")) {
         return "kills";
@@ -303,8 +381,8 @@ export const findFreeRiders = async (input: FreeRidersInput): Promise<FreeRiders
       undecided.push(...Array.filter(wave, (_, at) => answers[at] === "undecided"));
     }
     const again: Array<ProbeAnswer> = [];
-    for (const mutant of undecided) {
-      const answer = await probe(mutant, path, tests, true);
+    for (const target of undecided) {
+      const answer = await probe(target, path, tests, true);
       if (answer === "kills") {
         return answer;
       }
@@ -313,42 +391,14 @@ export const findFreeRiders = async (input: FreeRidersInput): Promise<FreeRiders
     return answerOf(again);
   };
 
-  const check = async ({ file, law, source, claimed }: Claim): Promise<Verdict> => {
-    const path = paths.get(file);
-    if (path === undefined) {
-      return "unproven";
-    }
-    const tests = testsOfLaw(law, path, input.evidence());
-    if (tests.keys.length === 0) {
-      return "unproven";
-    }
-    const reached = Array.filter(
-      bySource.get(source) ?? [],
-      ({ number }) => number !== undefined && tests.reachedBy.has(number),
-    );
-    const found: FreeRider = { file, law, source, reached: reached.length };
-    if (reached.length === 0) {
-      return (await isExecutable(claimed)) ? found : "unproven";
-    }
-    if (Array.some(tests.keys, (key) => credited.has(creditKey(key, source)))) {
-      return "earned";
-    }
-    const candidates = Array.filter(reached, ({ outcome }) => SETTLED.has(outcome));
-    if (candidates.length === 0) {
-      return "unproven";
-    }
+  const checkProbes = async (
+    path: string,
+    tests: LawTests,
+    inOrder: ReadonlyArray<ProbeTarget>,
+    candidates: ReadonlyArray<JudgedMutant>,
+    found: FreeRider,
+  ): Promise<Verdict> => {
     await input.settleWork([path]);
-    const reaching = (mutant: Mutant): number => tests.reachedBy.get(mutant.number)?.length ?? 0;
-    const inOrder = Array.sort(
-      Array.flatMap(candidates, ({ number }) => {
-        const mutant = number === undefined ? undefined : byNumber.get(number);
-        return mutant === undefined ? [] : [mutant];
-      }),
-      Order.combineAll([
-        Order.flip(Order.mapInput(Order.Number, reaching)),
-        Order.mapInput(Order.Number, ({ number }: Mutant) => number),
-      ]),
-    );
     const answer = await answerFor(inOrder, path, tests);
     if (answer === "kills") {
       return "earned";
@@ -364,14 +414,66 @@ export const findFreeRiders = async (input: FreeRidersInput): Promise<FreeRiders
     return found;
   };
 
+  const verdicts: Array<Verdict> = [];
+  const pending: Array<Promise<void>> = [];
+  const record = async (at: number, result: Promise<Verdict>): Promise<void> => {
+    verdicts[at] = await result;
+  };
+  const check = (
+    { file, law, source, claimed, inSource, at }: Claim & { readonly at: number },
+    path: string,
+    tests: LawTests,
+    reach: ReturnType<typeof reachability>,
+  ): void => {
+    const reached = Array.filter(inSource, reach.isReached);
+    const found = { file, law, source, reached: reached.length };
+    if (reached.length === 0) {
+      const result = isExecutable(claimed).then((ok): Verdict => (ok ? found : "unproven"));
+      pending.push(record(at, result));
+      return;
+    }
+    if (reach.earned.has(source)) {
+      verdicts[at] = "earned";
+      return;
+    }
+    const candidates = Array.filter(reached, ({ outcome }) => SETTLED.has(outcome));
+    if (candidates.length === 0) {
+      verdicts[at] = "unproven";
+      return;
+    }
+    const inOrder = probeOrder(candidates, byNumber, reach, tests);
+    pending.push(record(at, checkProbes(path, tests, inOrder, candidates, found)));
+  };
+
   const claims = Array.flatMap(input.laws, (law) =>
     paths.has(law.file) ? claimsOf(law, bySource) : [],
   );
-  const checked = await Promise.all(Array.map(claims, check));
+  const evidence = input.evidence();
+  const indexed = Array.map(claims, (claim, at) => ({ ...claim, at }));
+  for (const [file, group] of Map.groupBy(indexed, (claim) => claim.file)) {
+    const path = paths.get(file);
+    const unit = path === undefined ? undefined : evidence.unmutated.get(path);
+    const byLaw = Map.groupBy(unit?.tests ?? [], ({ names }) => names?.[0]);
+    for (const [law, entries] of Map.groupBy(group, (claim) => claim.law)) {
+      const keys = Array.dedupe(Array.map(byLaw.get(law) ?? [], ({ key }) => key));
+      if (path === undefined || keys.length === 0) {
+        for (const { at } of entries) {
+          verdicts[at] = "unproven";
+        }
+        continue;
+      }
+      const tests = { keys, keySet: new Set(keys) };
+      const reach = reachability(path, evidence, keys, entries, credited);
+      for (const claim of entries) {
+        check(claim, path, tests, reach);
+      }
+    }
+  }
+  await Promise.all(pending);
   return {
-    found: Array.flatMap(checked, (verdict) => (typeof verdict === "string" ? [] : [verdict])),
+    found: Array.flatMap(verdicts, (verdict) => (typeof verdict === "string" ? [] : [verdict])),
     unproven: new Set(
-      Array.flatMap(claims, ({ file }, at) => (checked[at] === "earned" ? [] : [file])),
+      Array.flatMap(claims, ({ file }, at) => (verdicts[at] === "earned" ? [] : [file])),
     ),
   };
 };
