@@ -1,6 +1,6 @@
 # Rules reference
 
-Starship ships 116 rules, grouped below by the export that reports them.
+Starship ships 137 rules, grouped below by the export that reports them.
 `bun run docs:rules` generates this page from each rule's `RuleMeta`, and
 `bun run docs:rules:check` fails CI when it drifts. `starship explain <rule-id>`
 prints the same text in a terminal, and `starship explain` lists every rule,
@@ -8,20 +8,20 @@ including the custom rules a repository declares with `Starship.rules([...])`.
 
 | Module | Rules |
 | :--- | ---: |
-| `@stacbuild/starship/core` | 25 |
+| `@stacbuild/starship/core` | 26 |
 | `@stacbuild/starship/dag` | 5 |
-| `@stacbuild/starship/context` | 8 |
-| `@stacbuild/starship/deadcode` | 3 |
-| `@stacbuild/starship/lint` | 33 |
-| `@stacbuild/starship/effect` | 16 |
-| `@stacbuild/starship/oracle` | 12 |
-| `@stacbuild/starship/cli` | 14 |
+| `@stacbuild/starship/context` | 11 |
+| `@stacbuild/starship/deadcode` | 4 |
+| `@stacbuild/starship/lint` | 39 |
+| `@stacbuild/starship/effect` | 21 |
+| `@stacbuild/starship/oracle` | 15 |
+| `@stacbuild/starship/cli` | 16 |
 
 ## `@stacbuild/starship/core`
 
 ### `starship/kind-matrix`
 
-Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
+Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it. A platform package that declares platform: { serviceOnly: true } serves only service packages, ui server paths, tooling, and other serviceOnly platform packages, so retries and error reporting stay out of domain code.
 
 Fixes:
 
@@ -326,6 +326,22 @@ finding: tooling/ci matches globs "tooling/*" and "tooling/**"
 fixed:   only "tooling/**" remains in globs
 ```
 
+### `starship/features-from`
+
+featuresFrom lets the laws of one workspace use the features of another workspace's GLOSSARY.md. It names a declared workspace that lists its own features, so every law reaches its feature list in one step.
+
+Fixes:
+
+- `[safe]` Name the workspace whose GLOSSARY.md holds the features, and never one that has featuresFrom itself.
+- `[safe]` Remove featuresFrom when the workspace lists features in its own GLOSSARY.md.
+
+Example:
+
+```text
+finding: @acme/ids has featuresFrom @acme/model, which has featuresFrom @acme/accounts
+fixed:   "@acme/ids": { kind: "shared", featuresFrom: "@acme/accounts" } in starship.config.ts
+```
+
 ### `starship/cycle`
 
 Production dependencies form a DAG, so every package can build, test, and change without its dependents.
@@ -409,17 +425,17 @@ fixed:   the override is gone, so the flag resolves to true from @stacbuild/star
 
 ### `starship/tsconfig-effect-plugin`
 
-With Starship.effect(), the Effect language service fails tsc on its suggestions in every tsconfig, so Effect diagnostics gate the build.
+With Starship.effect(), every tsconfig runs @effect/language-service with all required rules at error severity and exit-code flags enabled, so Effect diagnostics gate the build.
 
 Fixes:
 
-- `[safe]` Extend @stacbuild/starship/effect/tsconfig.json, which sets the plugin.
-- `[care]` Add the @effect/language-service plugin with ignoreEffectSuggestionsInTscExitCode false.
+- `[safe]` Extend @stacbuild/starship/effect/tsconfig.json (or @stacbuild/starship/effect/tsconfig.hybrid.json for ui and tooling packages).
+- `[care]` Remove any plugin flags, diagnosticSeverity entries, or overrides that disable diagnostics or weaken required rules below error. An override whose include globs all end in a test or testkit suffix, such as \*\*/\*.test.ts, may still turn off strictEffectProvide and asyncFunction.
 
 Example:
 
 ```text
-finding: apps/api/tsconfig.json: no @effect/language-service plugin sets ignoreEffectSuggestionsInTscExitCode to false
+finding: apps/api/tsconfig.json: plugins is unset: @effect/language-service no @effect/language-service plugin is configured
 fixed:   apps/api/tsconfig.json extends "@stacbuild/starship/effect/tsconfig.json"
 ```
 
@@ -505,6 +521,57 @@ fixed:   serverPaths: ["src/server.ts"]
 ```
 
 ## `@stacbuild/starship/context`
+
+### `starship/context`
+
+Agents read AGENTS.md, CONTEXT-MAP.md, and the glossaries before they read code. Each domain package and each vendor package that owns a db slice therefore keeps a GLOSSARY.md of its nouns and a row in CONTEXT-MAP.md, and the context files stay short, filled in, and free of broken links.
+
+Fixes:
+
+- `[safe]` Run `bunx starship init` to write the starter files that are missing, then replace their placeholders. Fix or remove each broken link.
+- `[care]` Write the package's GLOSSARY.md from the nouns its schemas and API types already use, and add a row with the package's directory or name to CONTEXT-MAP.md.
+- `[person]` Ask the owner for a sunsets.yaml entry while legacy packages get their docs one by one: add waiveLint: \[{ rule: starship/context, path: contexts/legacy-orders }\]. It waives only the missing GLOSSARY.md and the missing CONTEXT-MAP.md row of the packages its path matches, never the root files, broken links, or line caps, and it stops when the entry expires.
+
+Example:
+
+```text
+finding: domain workspace `packages/orders` is missing from CONTEXT-MAP.md
+fixed:   CONTEXT-MAP.md has a row for packages/orders, and packages/orders/GLOSSARY.md defines Refund
+```
+
+### `starship/allowed-markdown`
+
+Markdown lives only where Starship checks it: the root context files, docs/, .github/, skills/, templates/, the agent skill directories, and the GLOSSARY.md of a domain or stateful vendor package, of a package that holds oracle files, or of a package that featuresFrom names. A README.md, CONTEXT.md, SPEC.md, or RULES.md anywhere else restates rules that the oracle laws already hold, and no check keeps the two in step.
+
+Fixes:
+
+- `[safe]` Delete the file when the code, its oracle laws, and the glossaries already say what it says.
+- `[care]` Route each fact to its home, then delete the file: domain nouns to GLOSSARY.md, behavioral rules to \*.oracle.test.ts files (recorded in oracles.lock), and architecture to CONTEXT-MAP.md or docs/.
+- `[person]` Ask the owner to list the path in Starship.context({ allowMarkdown }) when a tool needs the file there, or for a sunset waiveLint entry while its content moves.
+
+Example:
+
+```text
+finding: packages/orders/README.md is not one of the Markdown files Starship allows
+fixed:   packages/orders/README.md is deleted; packages/orders/GLOSSARY.md defines Refund, and refund.oracle.test.ts states when one is allowed
+```
+
+### `starship/glossary-redefinition`
+
+The root GLOSSARY.md defines each shared term once. A package GLOSSARY.md that defines the same term again gives one word two meanings, and a reader of either file never learns about the other.
+
+Fixes:
+
+- `[safe]` Delete the package entry and use the term as the root GLOSSARY.md defines it. An entry that only points there, such as `See the root GLOSSARY.md`, passes.
+- `[care]` Rename the package entry, and its uses in the code, when the package means a different concept.
+- `[person]` Ask the owner to change the root definition when the package entry is the right one.
+
+Example:
+
+```text
+finding: packages/orders/GLOSSARY.md redefines "Account", which the root GLOSSARY.md already defines
+fixed:   packages/orders/GLOSSARY.md defines Billing Account, and Account keeps its root meaning
+```
 
 ### `starship/no-em-dash`
 
@@ -667,6 +734,24 @@ finding: apps/web/e2e/login.e2e.ts is a test file under a name Starship does not
 fixed:   apps/web/e2e/login.e2e.ts is renamed to apps/web/e2e/login.e2e.test.ts
 ```
 
+### `starship/shared-single-consumer`
+
+A shared package holds code that several workspaces run. A function that one domain, vendor, shared, or ui package alone imports belongs in that package, next to the code it serves. A service package may be the only importer, because it extracts pure logic into a shared package for strict oracle ownership. So may a ui package when Starship.thinShell({ checkUiBrowserPureModules: true }) bans pure modules there, or when Starship.deadCode({ allowSingleUiConsumer }) lists the file. Types, schemas, errors, service tags, constants, wire packages, and code the shared package itself uses are never reported.
+
+Fixes:
+
+- `[safe]` Move the declaration and its tests into the package that imports it, then delete the export from the shared package.
+- `[care]` If another workspace holds its own copy of the function, import the shared one there and delete the copy.
+- `[care]` If the file is a browser security module that strict oracles own and one ui package wraps on purpose, such as card-capture messaging or session isolation, add its path to Starship.deadCode({ allowSingleUiConsumer }). The list exempts ui importers only.
+- `[person]` Ask the owner for a sunset waiveLint entry while a second consumer is on its way.
+
+Example:
+
+```text
+finding: packages/money/src/round.ts exports roundCents, which @acme/orders (domain) alone uses; move it from shared package @acme/money into @acme/orders
+fixed:   packages/orders/src/round.ts declares roundCents, and @acme/money no longer exports it
+```
+
 ### `starship/unused-export`
 
 A module exports only what another reached module imports, so its public surface shows what callers rely on and a refactor never keeps an export alive for nobody.
@@ -773,7 +858,7 @@ Every fact has one home that a check keeps true; prose comments drift from the c
 
 Fixes:
 
-- `[care]` Route the fact to its home: domain rules to oracle files, architecture to CONTEXT.md, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.
+- `[care]` Route the fact to its home: domain rules to oracle files, architecture to CONTEXT-MAP.md or docs/, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.
 - `[safe]` Delete the comment when the code already says it.
 
 Example:
@@ -901,19 +986,19 @@ fixed:   type Order = { readonly id: string }
 
 ### `starship/thin-shell`
 
-Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 6 in service and 8 in ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
+Service and ui code is a shell: it calls ports, decodes results, and hands values to pure functions. No oracle owns it, so a decision there goes unchecked. Starship.thinShell() caps each function's cognitive complexity, 8 in service and ui workspaces by default: if, switch, loops, catch, and ?: add 1 plus their nesting depth, while else, else if, each change of && or || operator, and labeled jumps add 1. Nested functions score on their own, and a file's code outside functions scores as one unit.
 
 Fixes:
 
-- `[care]` Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns.
-- `[care]` In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.
-- `[care]` Flatten the nesting that is left: return early, and map over data instead of branching inside loops.
+- `[care]` First simplify in place: return early, map over data instead of branching inside loops, or split a private helper in the same file. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` In .tsx ui components, split conditional JSX sections into focused subcomponents, keep the labels and predicates of one component in its own file, and extract only view-model rules into a shared package.
+- `[care]` When a business rule moves out, own it with an oracle, and have the shell call it and run the I/O it returns.
 - `[person]` Ask the owner to change the cap or add a path budget in Starship.thinShell(), or to record a sunset waiveLint entry while the extraction lands.
 
 Example:
 
 ```text
-finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 6. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
+finding: `syncPlacement` in apps/worker/src/placement.ts has cognitive complexity 9, over its thin-shell service cap of 8. Increments: line 12 (for...of +1), 13 (if +2), 14 (if +3), 15 (switch +3).
 fixed:   packages/market/src/placement-rules.ts#placementDecision decides, an oracle owns it, and syncPlacement calls it and runs the I/O it names.
 ```
 
@@ -923,8 +1008,8 @@ A service or ui function past one screen mixes wiring with decisions no oracle o
 
 Fixes:
 
-- `[care]` Extract each decision into a pure function in a domain, vendor, or shared package, and each I/O step into a named function.
-- `[care]` Split a component along its visible sections into focused subcomponents, and move state and effects into a hook.
+- `[care]` First split the function in place: give each I/O or wiring step a named private helper in the same module. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` Split a component along its visible sections into focused subcomponents, starting in the same module, and move state and effects into a hook. Keep the labels and copy of one component beside it, never in a shared package.
 - `[person]` Ask the owner to change maxLinesPerFunction or maxLinesPerJsxFunction in Starship.thinShell(), or to record a sunset waiveLint entry while the split lands.
 
 Example:
@@ -936,24 +1021,24 @@ fixed:   OrderPage renders OrderHeader, OrderLines, and OrderTotals
 
 ### `starship/no-pure-modules-in-shell`
 
-Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file of a service or ui workspace that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. Async code and a module that composes two or more domain or vendor packages count as shell code.
+Service and ui workspaces hold no oracle tests, so a pure module there is a set of rules nothing checks, however small. Starship.thinShell() rejects a non-JSX file that exports functions while neither it nor a module of its workspace that it imports reaches I/O, an Effect service, a platform package, a browser adapter library, a runtime global, or UI. It checks every service file and the ui.serverPaths of a ui workspace by default. Browser files in ui pass, since presentation formatting, copy, and visual tokens stay there, unless checkUiBrowserPureModules: true adds them. Async code and a module that composes two or more domain or vendor packages count as shell code.
 
 Fixes:
 
-- `[care]` Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically.
-- `[care]` Fold a helper only one handler uses into that handler's file when it is wiring, not a rule.
+- `[care]` First fold a helper that one file uses into that file as a private function, when it is wiring, a CLI flag, or a label or predicate of one component. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (\*-contracts) package.
+- `[care]` Move view models and local-first { sql, params } query plans into a shared package, where strict oracle ownership covers them automatically.
 - `[person]` Ask the owner to add a browser adapter package to Starship.thinShell({ browserPackages }), or record a sunset waiveLint entry while the move lands.
 
 Example:
 
 ```text
-finding: apps/worker/src/jobs-policy.ts is a pure module in @acme/worker (service): it exports `retryDelay` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.
-fixed:   packages/jobs/src/retry-policy.ts exports retryDelay, an oracle owns it, and apps/worker imports it from @acme/jobs
+finding: apps/worker/src/scrub-event.ts is a pure module in @acme/worker (service): it exports `scrubEvent` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here.
+fixed:   packages/observability/src/scrub-event.ts exports scrubEvent from @acme/observability, a platform package with serviceOnly, and apps/worker imports it from there. It never moves to a domain or shared package.
 ```
 
 ### `starship/io-imports`
 
-I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
+I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and so does src/drivers/ of a vendor package that declares vendor: { drivers: true }, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.
 
 Fixes:
 
@@ -1007,21 +1092,22 @@ fixed:   export const clip = (segment: (text: string) => Iterable<string>, text:
 
 ### `starship/adapter-imports`
 
-Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.
+Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too. In a domain package that declares domain: { reads: true }, src/reads/\*\* depends on the core and on no adapter, and core and oracle files never import it, so a read model can follow a screen without changing a rule.
 
 Fixes:
 
-- `[safe]` Change an import used only for types to `import type`.
-- `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.
-- `[care]` Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.
-- `[care]` Move a constant or a pure function the core needs out of the adapter, and import it from both sides.
+- `[care]` Move a type the core shares with the adapter, such as the port's shape or a row, into a core module, and import it from both sides.
+- `[care]` Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.
+- `[care]` Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.
+- `[care]` Move a constant or a pure function the core needs out of the adapter or src/reads/\*\*, and import it from both sides.
+- `[care]` Declare the port of a read in src/reads/\*\*, and let the adapter under src/repo/\*\* import and implement it.
 - `[person]` Ask the owner for a sunset waiveLint entry while the ports move.
 
 Example:
 
 ```text
 finding: packages/orders/src/checkout.ts imports "./repo/orders.ts"
-fixed:   src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, and src/index.ts re-exports both
+fixed:   src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, src/live.ts composes it into OrdersLive, and src/index.ts re-exports Orders and OrdersLive
 ```
 
 ### `starship/adapter-io`
@@ -1032,12 +1118,49 @@ Fixes:
 
 - `[care]` Move the pure file out of src/repo/ or src/http/ into the package's core, where an oracle owns it.
 - `[care]` Merge the file into the adapter that does the I/O it supports.
+- `[care]` When the file calls a third-party SDK, move the SDK client into a `vendor` package, or list the SDK in `Starship.ioWalls({ httpPackages: [...] })` so src/http/ may wrap it.
 
 Example:
 
 ```text
 finding: packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module
 fixed:   packages/tickets/src/parse.ts holds the parser, and an oracle owns it
+```
+
+### `starship/driver-io`
+
+A vendor package that declares vendor: { drivers: true } takes src/drivers/\*\* out of strict oracle ownership because a driver steers a browser or a web protocol; a file there that reaches neither, itself or through src/drivers/\*\* and src/http/\*\*, is a parser or a rule hiding from its checks.
+
+Fixes:
+
+- `[care]` Move a pure parser to src/parsers/\*\* under vendor: { parsers: true }, where contract tests run it on saved fixtures, and other pure logic into the package's core, where an oracle owns it.
+- `[care]` Merge the file into the driver that does the I/O it supports.
+- `[person]` When the file calls a third-party SDK over HTTP, or takes an HTTP or browser port as an argument, ask the owner to list the SDK or the port's module, such as @acme/browser/driver/read, in Starship.ioWalls httpPackages. A type-only import of a listed module counts here.
+
+Example:
+
+```text
+finding: packages/sellers/src/drivers/price.ts only formats a price
+fixed:   packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page
+```
+
+### `starship/page-script-isolation`
+
+Playwright serializes the functions of a \*.page-script.{ts,mts,cts} file with toString() and runs them in a remote browser page, where no import of this repository exists. Those files may use fetch, timers, async, and other native APIs that Effect code may not. They stay in platform and tooling packages, in src/http/\*\* of a vendor package, and in src/drivers/\*\* of one that declares vendor: { drivers: true }, and load only other page scripts, so the suffix never hides ordinary code from those rules.
+
+Fixes:
+
+- `[safe]` Write `import type` for a type that the page script needs.
+- `[care]` Pass the value in as a serializable argument of page.evaluate or addInitScript.
+- `[care]` Move the code that needs the import into the adapter that runs the page script, and give the page script only the code that runs in the browser.
+- `[care]` Move the page script to a platform or tooling package, or to src/http/\*\* of the vendor package that drives the page, or to its src/drivers/\*\* when it declares vendor: { drivers: true }.
+- `[care]` Drop the .page-script suffix when the code runs in this repository's own process.
+
+Example:
+
+```text
+finding: packages/shop/src/http/cart.page-script.ts: import { Effect } from "effect"; export const readCart = () => Effect.promise(() => fetch("/cart.js"))
+fixed:   packages/shop/src/http/cart.page-script.ts: export const readCart = async () => (await fetch("/cart.js")).text()
 ```
 
 ### `starship/adapter-branches`
@@ -1107,13 +1230,13 @@ fixed:   src/features/cards/card-view.ts#spendActionsOf decides, and an oracle o
 
 ### `starship/contract-boundary`
 
-A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
+A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Under src/drivers/\*\* of a vendor package that declares vendor: { drivers: true }, a value import of Playwright, Patchright, or Puppeteer is a boundary too, and the database is one only when the package declares a db slice. A vendor package that declares vendor: { parsers: true } is different under src/parsers/\*\*: no oracle owns those files, so a contract test there imports a parser, runs it on saved fixtures, and reaches no database or HTTP. src/schemas/\*\* of a shared package that declares shared: { schemas: true } works the same way with schemas. Under src/reads/\*\* of a domain package that declares domain: { reads: true }, a contract test runs a read on fixtures or on the database, which it may open only when the package declares a db slice, and reaches no HTTP. In the browser files of a ui workspace, everything outside ui.serverPaths, a contract test checks presentation code such as formatting, copy, and visual tokens instead: it imports a browser production file of that workspace and no file under ui.serverPaths, and reaches no database. Starship.thinShell({ checkUiBrowserPureModules: true }) bans that code from ui, so a contract test there needs a real boundary again. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.
 
 Fixes:
 
 - `[safe]` In a domain, vendor, or shared workspace, rename the file to \<name>.oracle.test.\<ext> and state its rules as oracle laws.
-- `[care]` In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.
-- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it, such as a database from @stacbuild/starship/testing/postgres.
+- `[care]` In a service workspace or under ui.serverPaths, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.
+- `[care]` Exercise the real boundary directly, or through a \*.testkit.\* module that opens it, such as a database from @stacbuild/starship/testing/postgres, or a browser from Playwright for a driver under src/drivers/\*\*.
 - `[person]` Ask the owner to list the harness module in Starship.oracle contractBoundaries.
 
 Example:
@@ -1121,6 +1244,76 @@ Example:
 ```text
 finding: src/repo/orders.contract.test.ts imports only the pure pricing module
 fixed:   src/repo/orders.contract.test.ts opens a test database through the Postgres harness
+```
+
+### `starship/require-parser-tests`
+
+A vendor package that declares vendor: { parsers: true } takes src/parsers/\*\* out of strict oracle ownership, so a parser that no contract test loads has no check at all. Every production file there that holds runtime code has to be imported by a \*.contract.test.\* file under src/parsers/\*\*, directly or through other files of the package. A file that declares only types passes.
+
+Fixes:
+
+- `[care]` Add \<name>.contract.test.\<ext> beside the parser, and run the parser there on saved pages, responses, or documents.
+- `[safe]` Delete the file when nothing uses it.
+- `[care]` Move a rule that every parser shares out of src/parsers/\*\*, such as to src/\_shared/\*\*, and let an oracle own it.
+
+Example:
+
+```text
+finding: packages/sellers/src/parsers/shopify/json-ld.ts, which no contract test imports
+fixed:   packages/sellers/src/parsers/shopify/shopify.contract.test.ts runs ./index.ts, which imports ./json-ld.ts, on a saved page
+```
+
+### `starship/require-read-tests`
+
+A domain package that declares domain: { reads: true } takes src/reads/\*\* out of strict oracle ownership, so a read model that no contract test loads has no check at all. Every production file there that holds runtime code has to be imported by a \*.contract.test.\* file under src/reads/\*\* or src/repo/\*\*, directly or through other files of the package. A file that declares only types passes.
+
+Fixes:
+
+- `[care]` Add \<name>.contract.test.\<ext> beside the read, and run its projection there on fixture rows or against the package's db slice.
+- `[care]` Import the read from the adapter under src/repo/\*\* that implements its port, and check both in that adapter's contract test.
+- `[safe]` Delete the file when nothing uses it.
+- `[care]` Move a business rule out of src/reads/\*\* into the domain core, and let an oracle own it.
+
+Example:
+
+```text
+finding: packages/orders/src/reads/totals.ts, which no contract test imports
+fixed:   packages/orders/src/repo/dashboard.contract.test.ts runs ./dashboard.ts, which imports ../reads/dashboard.ts and, through it, ../reads/totals.ts
+```
+
+### `starship/require-schema-tests`
+
+No oracle owns src/schemas/\*\* of a shared package that declares shared: { schemas: true }, so contract tests there are the only check that each schema accepts and rejects the right input.
+
+Fixes:
+
+- `[care]` Add a \*.contract.test.ts file under src/schemas/ that imports the schema, decodes valid input, and expects invalid input to fail.
+- `[care]` Import the schema file from a contract test under src/schemas/ that exists, directly or through a testkit or an index file.
+- `[care]` Delete the schema when nothing uses it.
+
+Example:
+
+```text
+finding: src/schemas/fee.ts exports Fee, and no contract test under src/schemas/ loads it
+fixed:   src/schemas/fee.contract.test.ts imports Fee from "./fee.ts" and decodes a valid and an invalid fee
+```
+
+### `starship/schema-module-only`
+
+No oracle owns src/schemas/\*\* of a shared package that declares shared: { schemas: true }, so a business function exported there goes unchecked. The rest of the package builds on those schemas, so an import back into it, a type included, makes the two depend on each other.
+
+Fixes:
+
+- `[safe]` Export the curried runner, `export const decodeFee = Schema.decodeUnknownOption(Fee)`, instead of a function that calls it.
+- `[care]` Move a business function, a service, a Layer, or an Effect out of src/schemas/ into the core of the shared package, where an oracle owns it, and import the schema there.
+- `[care]` Keep a function that only a schema needs private, and pass it to Schema.makeFilter, SchemaTransformation.transform, or SchemaGetter.
+- `[care]` Move a schema or constant that src/schemas/ imports from the core into src/schemas/, and import it from both sides.
+
+Example:
+
+```text
+finding: src/schemas/fee.ts: export const feeOf = (cents: number) => cents * 0.03
+fixed:   src/schemas/fee.ts exports the Fee schema, src/fee.ts exports feeOf, and an oracle owns src/fee.ts
 ```
 
 ### `starship/no-test-imports`
@@ -1141,12 +1334,14 @@ fixed:   src/orders.testkit.ts imports src/orders.ts, never the reverse
 
 ### `starship/oracle-purity`
 
-An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code.
+An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code. Adapters under src/repo/\*\* and src/http/\*\*, src/reads/\*\* of a domain package that declares domain: { reads: true }, src/schemas/\*\* of a shared package that declares shared: { schemas: true }, and src/parsers/\*\* or src/drivers/\*\* of a vendor package that declares vendor: { parsers: true } or vendor: { drivers: true }, are checked by contract tests, so no oracle owns them.
 
 Fixes:
 
 - `[care]` Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.
-- `[care]` Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.
+- `[care]` Move the decision out of src/repo/, src/http/, or src/drivers/ into a pure function, and let the oracle own that.
+- `[care]` Remove the src/parsers/\*\* entry from `owns`, and check that parser on saved fixtures in a \*.contract.test.\* file under src/parsers/\*\*. A rule that every seller has to keep belongs in a module outside src/parsers/\*\*, such as src/\_shared/\*\*, and an oracle owns it there.
+- `[care]` Remove the src/reads/\*\* or src/schemas/\*\* entry from `owns`, and check that file in a \*.contract.test.\* file beside it. A business rule belongs outside those directories, where an oracle owns it.
 - `[care]` Check SQL, triggers, and row security in a \*.contract.test.\* file against a real database.
 - `[person]` Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.
 
@@ -1248,14 +1443,14 @@ Schema.TaggedError and Data.TaggedError own the \_tag, so a hand-written one can
 Fixes:
 
 - `[safe]` Delete the \_tag field and let the tagged base class define it.
-- `[safe]` Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the \_tag field.
+- `[safe]` Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X, { readonly brand: unique symbol }>()("X", fields, annotations) {}`, and drop the \_tag field.
 - `[care]` Turn the `extends Error` class into a Schema.TaggedError.
 
 Example:
 
 ```text
 finding: class Missing extends Error { readonly _tag = "Missing" }
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {}
 ```
 
 ### `starship-effect/no-manual-tag-comparison`
@@ -1285,17 +1480,17 @@ Example:
 
 ```text
 finding: Effect.fail({ _tag: "Missing" } as const)
-fixed:   Effect.fail(new Missing())
+fixed:   Effect.fail(Missing.make())
 ```
 
 ### `starship-effect/no-service-constructor-imports`
 
-Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.
+Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. The wiring files src/index.\* and src/live.\* of a domain or vendor package may import their own Layers from ./repo/\*, ./http/\*, and ./live\*, because they only compose and export them. Oracle tests may not, and `new` on a service class stays banned everywhere.
 
 Fixes:
 
 - `[safe]` Access the service with `yield* Service` instead of `new`.
-- `[care]` Import the service tag, and provide the live Layer in the service package.
+- `[care]` Import the service tag, and provide the live Layer in the service package. Compose a package's own live Layers in its src/live.ts or src/index.ts.
 
 Example:
 
@@ -1325,14 +1520,31 @@ Schema.Class and Schema.TaggedClass decode into class instances that spread, com
 
 Fixes:
 
-- `[safe]` Declare `class X extends Schema.Opaque<X>()(Schema.Struct({ ... })) {}` with the same fields.
+- `[safe]` Declare `class X extends Schema.Opaque<X, { readonly brand: unique symbol }>()(Schema.Struct({ ... })) {}` with the same fields.
 - `[care]` Wrap a Schema.TaggedStruct in Schema.Opaque for a tagged value, and build values with `X.make(...)` instead of `new X(...)`.
 
 Example:
 
 ```text
-finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Number }) {}
-fixed:   class Pulse extends Schema.Opaque<Pulse>()(Schema.Struct({ at: Schema.Number })) {}
+finding: class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}
+fixed:   class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}
+```
+
+### `starship-effect/no-error-in-success-channel`
+
+An error in the success channel A of Effect\<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch\* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. A Result, Exit, or Cause may be the whole success value, because the type then states both outcomes to the caller. Nested in an object, array, tuple, Record, or Option it hides the failure again, so the rule rejects it there, and it rejects `Result.Failure` and `Exit.Failure` types everywhere.
+
+Fixes:
+
+- `[care]` Fail with the error, `return yield* error` or `Effect.fail(error)`, so it stays in E and the caller chooses to retry, report, or recover.
+- `[care]` Return plain data about the failure, such as a count, an id, or a status literal.
+- `[care]` Return the Result from Effect.result, or the Exit from Effect.exit, as the whole success value when the caller needs both outcomes: `return read`, never `return { read }`.
+
+Example:
+
+```text
+finding: const read = yield* Effect.result(readBio(channel)); return { bio: null, failure: Result.isFailure(read) ? read.failure : null }
+fixed:   return { bio: yield* readBio(channel) }
 ```
 
 ### `starship-effect/no-effect-run`
@@ -1399,8 +1611,8 @@ Fixes:
 Example:
 
 ```text
-finding: class Invoices extends Context.Service<Invoices, { total: ... }>()("acme/Invoices") { static readonly layer = Layer.effect(Invoices, make) }
-fixed:   class Invoices extends Context.Service<Invoices>()("acme/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }
+finding: class Invoices extends Context.Service<Invoices, { total: ... }>()("@acme/billing/Invoices") { static readonly layer = Layer.effect(Invoices, make) }
+fixed:   class Invoices extends Context.Service<Invoices>()("@acme/billing/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }
 ```
 
 ### `starship-effect/one-http-api-group`
@@ -1431,8 +1643,8 @@ Fixes:
 Example:
 
 ```text
-finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
+finding: class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {}
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }
 ```
 
 ### `starship-effect/no-raw-crypto`
@@ -1454,7 +1666,7 @@ fixed:   const digest = yield* Digest.Digest; const hex = yield* digest.digestHe
 
 ### `starship-effect/no-raw-fetch`
 
-HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call it only while the file imports no value from effect, such as a service worker. Local bindings named fetch and methods such as worker.fetch(request) pass.
+HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call fetch, even when it imports effect; a server file (ui.serverPaths) may not. Local bindings named fetch and methods such as worker.fetch(request) pass.
 
 Fixes:
 
@@ -1496,8 +1708,76 @@ Fixes:
 Example:
 
 ```text
-finding: class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
-fixed:   class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
+finding: class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders
+fixed:   class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404
+```
+
+### `starship-effect/domain-core-imports`
+
+The domain core and the shared packages it imports hold decisions and models that oracles replay, so everything they can reach has to be pure. The rule reads production files of domain packages outside src/repo/\*\*, src/http/\*\*, and src/live.\*, and every production file of shared packages, src/index.\* included in both. The src/live.\* of a domain package is exempt because it wires live Layers, such as Mac.layerWebCrypto from effect/crypto. It also reads src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, where contract tests replay fixtures. It lists what all of these files may import, in value and type imports alike: relative files, `#` subpaths, workspace packages (starship/boundary-imports judges those), the pure modules of effect, SecureRandom from effect/crypto, and Base64Url and Hex from effect/encoding. A shared package that no-http-api-below-shell lets declare the HTTP contract (one with `wire: true`, or any while no package declares it) may also import HttpApi, HttpApiGroup, HttpApiEndpoint, HttpApiError, HttpApiSchema, HttpApiMiddleware, and HttpApiSecurity. Files in src/parsers/\*\* may also import Base64 from effect/encoding and third-party packages such as cheerio, linkedom, and unpdf, but no @effect/\* package. Streams, caches, schedules, refs, queues, fibers, scopes, config, Node builtins, and, outside src/parsers/\*\*, third-party packages belong to the packages that run the program. So do combinators that wait, time out, retry, repeat, cache, fork, or hold a resource, and reads of crypto.subtle, process.env, and process.argv. A Promise starts work when it is created, hides its error type, and ignores interruption, so Effect.promise, Effect.tryPromise, Effect.callback\*, Effect.async\*, `new Promise`, and Promise.\* belong in the adapter that calls the SDK.
+
+Fixes:
+
+- `[care]` Move the code that needs this to an existing `platform` or `service` package, and reach it from here through a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Read the value in an existing `platform` or `service` package, and take it here as an argument or through a Context.Service port. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Return an Effect or a plain value here. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there with Effect.tryPromise. When a src/http/ file wraps a third-party SDK and calls neither `fetch` nor `HttpClient` itself, list the SDK in Starship.ioWalls({ httpPackages: \[...\] }). Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[safe]` Import each pure module by name, and move code that needs any other module to an existing `platform` or `service` package. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Declare the few fields the code reads as its own type or Schema instead of importing a third-party type.
+
+Example:
+
+```text
+finding: charge(order).pipe(Effect.retry(policy)) in the core of @acme/orders
+fixed:   @acme/orders returns charge(order), and the service package retries it
+```
+
+### `starship-effect/no-domain-mutable-state`
+
+State that outlives a call makes a domain or shared function depend on earlier calls, so an oracle that replays one history no longer predicts the next. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, and in src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, the rule bans module-scope `let` and `var`, changes to module-scope bindings, module-scope Map, Set, WeakMap, and WeakSet instances, and returned closures, returned object methods, and class methods that change what they captured. A `const` typed ReadonlyMap or ReadonlySet that nothing changes passes, and so does an accumulator that one call creates, fills, and returns.
+
+Fixes:
+
+- `[care]` Compute the value in one `const` expression, or keep a local accumulator inside the function that returns it.
+- `[safe]` Type a static table as `const NAMES: ReadonlySet<string> = new Set([...])` or `ReadonlyMap<K, V>`, and never change it.
+- `[care]` Pass the state in and return the next value, or put it behind a Context.Service port that an existing `platform` or `service` package implements. Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+
+Example:
+
+```text
+finding: const HOSTS = new Set(["acme.test"])
+fixed:   const HOSTS: ReadonlySet<string> = new Set(["acme.test"])
+```
+
+### `starship-effect/immutable-domain-signatures`
+
+A mutable collection in a signature lets the caller and the function change each other's data after the call, and a raw Promise hides the error type and starts work outside Effect. In production files of a domain package outside src/repo/\*\* and src/http/\*\*, and in every production file of a shared package, src/index.\* and src/live.\* included in both, and in src/parsers/\*\* of a vendor package that declares vendor: { parsers: true }, the rule bans Map, Set, WeakMap, WeakSet, Array\<T>, T\[\], Promise, and PromiseLike at any depth of parameter types, return types, exported types, interfaces, and constants, and Context.Service shapes. It also bans writing to or deleting a property of a parameter. Method calls pass, so a repository port keeps its `delete` and `set` methods.
+
+Fixes:
+
+- `[safe]` Write the read-only type in the signature, and keep mutable collections local to one function body.
+- `[care]` Write `Effect.Effect<A, E>` or the plain value in the signature. Move the imperative SDK client into src/http/ or src/repo/ of a `domain` package, or into an existing `vendor` or `platform` package, and turn its Promise into an Effect there. When a src/http/ file wraps a third-party SDK and calls neither `fetch` nor `HttpClient` itself, list the SDK in Starship.ioWalls({ httpPackages: \[...\] }). Do not create a new package. Any previously locked law removed during cleanup still goes through oracles.lock human review.
+- `[care]` Return a new value, such as `{ ...order, status }` or Array.map(items, update), instead of writing to the argument.
+
+Example:
+
+```text
+finding: (lines: Line[]) => Effect.Effect<Array<Refund>>
+fixed:   (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Refund>>
+```
+
+### `starship-effect/compose-domain-layers`
+
+When a domain package's src/index.\* exports three or more repository Layers one by one, every service package has to list and wire them all, and a new repository breaks each caller. One composed Layer keeps that wiring in the domain package. The rule counts the `*Live` Layers that src/index.\* re-exports from src/repo/\*\* and allows two at most, beside a composed Layer or alone. A composed Layer does not excuse a third raw one, and src/live.\* is never checked.
+
+Fixes:
+
+- `[care]` Compose the repository Layers once, `export const OrdersReposLive = Layer.mergeAll(OrdersRepoLive, RefundsRepoLive, ...)`, in src/live.ts or src/index.ts, and export that Layer with at most two raw ones for tests or overrides.
+
+Example:
+
+```text
+finding: export { OrdersRepoLive } from "./repo/orders.ts", and two more like it
+fixed:   export { OrdersReposLive } from "./live.ts"
 ```
 
 ## `@stacbuild/starship/oracle`
@@ -1596,12 +1876,12 @@ fixed:   globalThis.__oracleProbe?.(id, true)
 
 ### `oracle/require-oracle-tests`
 
-A test file's name says what it proves: \*.oracle.test.\* states laws over pure behavior, \*.contract.test.\* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and \*.e2e.test.\* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: anywhere in service, platform, and tooling workspaces, under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in ui workspaces, and nowhere in shared workspaces. Service and ui workspaces hold no oracle test, because pure logic belongs in a package an oracle can own. Shared test support lives in \*.testkit.\* files, which register no tests, so production files hold no test code.
+A test file's name says what it proves: \*.oracle.test.\* states laws over pure behavior, \*.contract.test.\* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, or the presentation code in the browser files of a ui workspace, and \*.e2e.test.\* drives a running stack from a declared E2E workspace. Contract tests go anywhere in service, ui, platform, and tooling workspaces, and under src/repo or src/http in domain and vendor workspaces. They go in src/reads, src/parsers, src/drivers, or src/schemas only where the workspace turns that directory on, and nowhere else in shared workspaces. Starship.thinShell({ checkUiBrowserPureModules: true }) keeps the contract tests of a ui workspace under ui.serverPaths. Service and ui workspaces hold no oracle test, because business logic belongs in a package an oracle can own. Shared test support lives in \*.testkit.\* files, which register no tests, so production files hold no test code.
 
 Fixes:
 
 - `[safe]` Rename a support module that registers no test to \<name>.testkit.\<ext>, and move a test registration out of a testkit into a test file that imports it.
-- `[care]` Rename a test that checks a real boundary to \<name>.contract.test.\<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a \<name>.oracle.test.\<ext> file with oracleProperty. In a service or ui workspace, move the pure logic and its oracle into a domain, vendor, platform, or shared package first.
+- `[care]` Rename a test that checks a real boundary to \<name>.contract.test.\<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a \<name>.oracle.test.\<ext> file with oracleProperty. In a service or ui workspace, move the business logic and its oracle into a domain, vendor, platform, or shared package first. A test of the formatting, copy, or visual tokens in a ui stays there as a contract test, unless checkUiBrowserPureModules is true.
 - `[care]` Move test code out of a production file into a test file, and its shared fixtures into a \*.testkit.\* file.
 - `[person]` Ask the owner for a sunsets.yaml entry whose waiveLint lists oracle/require-oracle-tests and the paths of a suite still being migrated.
 
@@ -1625,7 +1905,7 @@ Fixes:
 Example:
 
 ```text
-finding: This law.statement has 1240 characters, over the 750-character limit.
+finding: This law.statement has 2090 characters, over the 1600-character limit.
 fixed:   statement: A refund returns the paid amount once. It never exceeds that amount.
 ```
 
@@ -1635,24 +1915,41 @@ An agent cannot prove who approved a law, so a person's name or GitHub login in 
 
 Fixes:
 
-- `[safe]` Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.
-- `[person]` Ask the developer to write an undocumented decision into GLOSSARY.md, a CONTEXT.md, or an ADR first.
+- `[safe]` Point authority at where the rule is written: GLOSSARY.md, an ADR, or an external spec.
+- `[person]` Ask the developer to write an undocumented decision into GLOSSARY.md or an ADR first.
 
 Example:
 
 ```text
 finding: authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"
-fixed:   authority: "packages/orders/CONTEXT.md, Refunds"
+fixed:   authority: "packages/orders/GLOSSARY.md, Refund"
+```
+
+### `oracle/no-readme-authority`
+
+A README that a package writes about itself is not an independent authority. The author writes it next to the law, so the two agree even when both are wrong, and it becomes a second rulebook beside oracles.lock.
+
+Fixes:
+
+- `[care]` Cite a source that already exists: an upstream spec, an issue or ticket, an external standard or contract, or the GLOSSARY.md definition of the term, which holds nouns and scope only.
+- `[care]` Delete the README rules that the law already states. Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns: that is the same README under another name.
+- `[person]` When only the README states the rule, ask a person for the authoritative source and cite that.
+
+Example:
+
+```text
+finding: authority: "packages/membership/README.md, A check of the bios"
+fixed:   authority: "GLOSSARY.md, Verification Code"
 ```
 
 ### `oracle/law-readability`
 
-A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs, and internal names hide the promise or make them read the implementation first.
+A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs that hide who acts, and internal names hide the promise or make them read the implementation first.
 
 Fixes:
 
 - `[safe]` Write `law`, `law.statement`, and any `law.limits` inline in the oracle file or as top-level `const` literals there instead of importing or computing them, so lint and `starship oracle lock` can read them.
-- `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`
+- `[care]` Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.` A state (`the code is expired`) or an ability (`the bio cannot be read`) needs no actor.
 - `[care]` Say formulas in words and replace internal names with the GLOSSARY.md term.
 - `[person]` Ask the owner to add a public protocol or product name to Starship.oracle({ allowTerms }).
 
@@ -1663,6 +1960,24 @@ finding: For every order, refundMinor <= paidMinor; repeated requests are ignore
 fixed:   A refund never exceeds the paid amount. The ledger ignores a repeated request.
 ```
 
+### `oracle/no-declaration-only-law`
+
+Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner, so listing one next to real logic claims coverage the law cannot give.
+
+Fixes:
+
+- `[safe]` Remove the declarative entry from owns when the law also owns logic. Delete the law when it owns nothing else.
+- `[care]` When strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form: Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge over named Layers.
+- `[care]` When the law states a real decision, own the function that makes it. Never add a branch or a function to a declaration to satisfy this rule.
+- `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: law "two-events" owns src/events.ts, which only holds `event<Started>()("verification.started")`
+fixed:   src/events.ts holds `Schema.TaggedStruct("verification.started", { requestId: Schema.String })`, and "two-events" is gone
+```
+
 ### `oracle/no-redundant-callee-law`
 
 A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.
@@ -1671,7 +1986,7 @@ Fixes:
 
 - `[safe]` Fold the callee law into the law that owns its caller: move any promise its statement adds into the caller law's statement or model, delete the callee law, and let `starship oracle` confirm no mutant of the callee survives.
 - `[safe]` When the caller law owns a whole file and the helper lives in another one, add the helper to the caller law's owns list before you delete the callee law.
-- `[care]` When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.
+- `[care]` When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file. A whole-file owns entry passes when two or more other laws reach the file, or when package.json exports the file or something in it.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
 Example:
@@ -1683,11 +1998,12 @@ fixed:   law "admin" owns src/admin.ts and src/admin-rules.ts#approvalPartner an
 
 ### `oracle/no-sibling-law-sprawl`
 
-Several short laws over one harness or one tiny module split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. One law with a bullet per promise reads better and runs once.
+Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. Four or more laws that each own only the same src/file.ts#symbol split one function into pieces, so they fail at any file size and statement length. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.
 
 Fixes:
 
-- `[care]` Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.
+- `[care]` Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.
+- `[care]` Move the rules of a few tiny helpers into the law of the workflow that calls them, and rewrite its headline so the first line still names the whole law.
 - `[care]` When two laws over a larger module state different workflows, give each its own driver or owns list so each harness covers one workflow.
 - `[person]` Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
 
@@ -1695,7 +2011,25 @@ Example:
 
 ```text
 finding: laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines
-fixed:   law "tokens" owns src/tokens.ts and states the three promises as bullets
+fixed:   law "tokens" owns src/tokens.ts, and its headline names how tokens and codes are hashed
+```
+
+### `oracle/law-feature`
+
+With Starship.oracle({ features: true }), a person reviews oracles.lock one feature at a time. The ## Features section of the package's GLOSSARY.md, or of the workspace featuresFrom names, lists the features. Each law names one in law.feature and starts its id with it, as in `<feature>.<slug>`. One oracle file holds one feature, and every listed feature has a law, so a reader finds all laws of a feature and no feature is only a promise.
+
+Fixes:
+
+- `[safe]` Set law.feature to one of the slugs the finding lists, and write the law id as `<feature>.<slug>` with a lowercase kebab-case slug, such as `bio-verification.check-and-expire`.
+- `[safe]` Name the file `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, and move each law of another feature into that feature's file.
+- `[care]` Add the missing feature to ## Features as `### <Feature Name>` with a one-sentence summary below it, and only with a law that uses it. Delete a feature no law needs.
+- `[person]` A new law id is a new entry in oracles.lock. Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.
+
+Example:
+
+```text
+finding: law "check-and-expire" in packages/accounts/src/checks.oracle.test.ts has no law.feature
+fixed:   packages/accounts/src/bio-verification.oracle.test.ts holds law "bio-verification.check-and-expire" with law.feature "bio-verification", and packages/accounts/GLOSSARY.md lists ### Bio verification
 ```
 
 ## `@stacbuild/starship/cli`
@@ -1809,6 +2143,39 @@ finding: Starship.oxlint({ rules }) names the retired lint rule starship/no-em-d
 fixed:   Starship.prose({ exclude: ["changes/**"] })
 ```
 
+### `starship/unhonored-waiver`
+
+A sunset waiveLint entry switches off Oxlint rules and the few check rules that read waivers. An entry that names any other starship rule waives nothing, so the ledger would record an exception that the check never makes.
+
+Fixes:
+
+- `[safe]` Correct the rule ID when it is a typo. `starship explain` lists every rule.
+- `[care]` Delete the waiveLint entry and fix the finding it was meant to waive.
+- `[person]` Ask the owner to use the setting that covers the rule: waiveDagEdges for one dependency edge between workspaces, Starship.tsconfig({ relax }) for a compiler flag of starship/tsconfig-floor, or Starship.prose({ exclude }) for a tree of imported text.
+
+Example:
+
+```text
+finding: sunset legacy-tsconfig waiveLint for contexts/** names starship/tsconfig-floor, which waiveLint cannot waive
+fixed:   the entry is gone, and contexts/orders/tsconfig.json extends @stacbuild/starship/tsconfig.json
+```
+
+### `starship/broad-oracle-test-waiver`
+
+A directory or glob waiver for oracle/require-oracle-tests also covers every test file added later, so a new unit test under it would never have to become an oracle or a contract test.
+
+Fixes:
+
+- `[safe]` Replace the directory or glob with one waiveLint entry for each test file that still waits for its migration. `git ls-files <directory>` lists them.
+- `[care]` Migrate the test files to oracle or contract tests and delete the waiveLint entry.
+
+Example:
+
+```text
+finding: sunset legacy-tests waiveLint for packages/orders/** covers more than one file: oracle/require-oracle-tests waivers must list explicit file paths
+fixed:   waiveLint: [{ rule: oracle/require-oracle-tests, path: packages/orders/src/refund.test.ts }]
+```
+
 ### `starship/unstrict-oracles`
 
 An oracle file in a platform or tooling package promises owned decisions, but without a strict rule `starship oracle` only warns about the code of that package that no oracle owns.
@@ -1908,12 +2275,12 @@ One formatter with one config keeps layout out of every diff and review.
 
 Fixes:
 
-- `[safe]` Run `bun fmt --no-script` at the repository root and commit the result.
-- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`.
+- `[safe]` Run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**' --ignore-pattern='.codex/skills/**'` at the repository root and commit the result. A plain `bun fmt` can rewrite the skill copies, and then `starship/skill-copies` fails.
+- `[care]` List generated files in `ignorePatterns` of the `[fmt]` section in `bunfig.toml`. Add `.agents/skills/**`, `.claude/skills/**`, and `.codex/skills/**` there to keep a plain `bun fmt` out of the skill copies.
 
 Example:
 
 ```text
 finding: packages/model/src/order.ts needs formatting
-fixed:   bun fmt --no-script rewrites packages/model/src/order.ts
+fixed:   the command rewrites packages/model/src/order.ts and leaves .agents/skills as it is
 ```

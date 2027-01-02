@@ -1,3 +1,4 @@
+import { Array, Function, Option, Result, Schema, String } from "effect";
 import type { NextFinding } from "../core/index.ts";
 import type { CheckStep } from "./check-args.ts";
 
@@ -24,11 +25,12 @@ export type LabeledFindings = {
 
 const LOOSE_NUMBER = /(?<![\w.-])\d+(?![\w-])/g;
 
-export function fromNext(
-  step: CheckStep,
-  { rule, group, scope, sample }: NextFinding,
-): SinceFinding {
-  return {
+export const fromNext: {
+  (arg1: NextFinding): (step: CheckStep) => SinceFinding;
+  (step: CheckStep, arg1: NextFinding): SinceFinding;
+} = Function.dual(
+  2,
+  (step: CheckStep, { rule, group, scope, sample }: NextFinding): SinceFinding => ({
     step,
     rule,
     group,
@@ -36,15 +38,17 @@ export function fromNext(
     line: sample.line,
     message: sample.message,
     workspace: scope.workspace,
-  };
-}
+  }),
+);
 
 type Lines = (file: string) => ReadonlyArray<string>;
 
 function linesOf(textOf: TreeFindings["textOf"]): Lines {
   const files = new Map<string, ReadonlyArray<string>>();
   return (file) => {
-    const known = files.get(file) ?? (textOf(file) ?? "").split("\n").map((line) => line.trim());
+    const known =
+      files.get(file) ??
+      Array.map(String.split(textOf(file) ?? "", "\n"), (line) => String.trim(line));
     files.set(file, known);
     return known;
   };
@@ -52,14 +56,16 @@ function linesOf(textOf: TreeFindings["textOf"]): Lines {
 
 function placeKey(roots: ReadonlyArray<string>, finding: SinceFinding): string {
   const inRepo = (text: string): string =>
-    roots.reduce((current, root) => current.replaceAll(`${root}/`, ""), text);
-  return JSON.stringify([
-    finding.step,
-    finding.rule ?? "",
-    inRepo(finding.group),
-    inRepo(finding.file ?? ""),
-    inRepo(finding.message).replaceAll(LOOSE_NUMBER, "#"),
-  ]);
+    Array.reduce(roots, text, (current, root) => String.replaceAll(`${root}/`, "")(current));
+  return Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))([
+      finding.step,
+      finding.rule ?? "",
+      inRepo(finding.group),
+      inRepo(finding.file ?? ""),
+      String.replaceAll(LOOSE_NUMBER, "#")(inRepo(finding.message)),
+    ]),
+  );
 }
 
 function take(
@@ -68,7 +74,7 @@ function take(
   matches: (text: string | undefined) => boolean,
 ): boolean {
   const left = pool.get(key) ?? [];
-  const at = left.findIndex(matches);
+  const at = Option.getOrElse(Array.findFirstIndex(left, matches), () => -1);
   if (at < 0) {
     return false;
   }
@@ -76,7 +82,10 @@ function take(
   return true;
 }
 
-export function labelFindings(current: TreeFindings, base: TreeFindings): LabeledFindings {
+export const labelFindings: {
+  (base: TreeFindings): (current: TreeFindings) => LabeledFindings;
+  (current: TreeFindings, base: TreeFindings): LabeledFindings;
+} = Function.dual(2, (current: TreeFindings, base: TreeFindings): LabeledFindings => {
   const currentLines = linesOf(current.textOf);
   const baseLines = linesOf(base.textOf);
   const lineText = (lines: Lines, { file, line }: SinceFinding): string | undefined =>
@@ -87,7 +96,7 @@ export function labelFindings(current: TreeFindings, base: TreeFindings): Labele
     const key = placeKey(base.roots, finding);
     pool.set(key, [...(pool.get(key) ?? []), lineText(baseLines, finding)]);
   }
-  const keyed = current.findings.map((finding) => ({
+  const keyed = Array.map(current.findings, (finding) => ({
     finding,
     key: placeKey(current.roots, finding),
     text: lineText(currentLines, finding),
@@ -106,7 +115,7 @@ export function labelFindings(current: TreeFindings, base: TreeFindings): Labele
     }
   }
   return {
-    fresh: current.findings.filter((finding) => !inherited.has(finding)),
-    inherited: current.findings.filter((finding) => inherited.has(finding)),
+    fresh: Array.filter(current.findings, (finding) => !inherited.has(finding)),
+    inherited: Array.filter(current.findings, (finding) => inherited.has(finding)),
   };
-}
+});

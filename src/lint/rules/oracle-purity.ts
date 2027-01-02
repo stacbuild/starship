@@ -1,20 +1,25 @@
 import { resolve } from "node:path";
-import { Schema } from "effect";
+import { Array, Schema, String } from "effect";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchModulePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isOracleFile, isTestSupportFile } from "../test-files.ts";
+import { adapterOf } from "./adapter-paths.ts";
 import type { AstNode, RuleContext, RuleDefinition } from "./ast.ts";
 import { propertyName, stringLiteralValue } from "./ast.ts";
 import { isAstNode } from "./branches.ts";
 import type { DatabaseEngine, GlobalUse, IoScan, ModuleUse } from "./io-modules.ts";
-import { adapterOf, databaseEngineOf, globalEngineOf, isOrm, scanIo } from "./io-modules.ts";
+import { databaseEngineOf, globalEngineOf, isOrm, scanIo } from "./io-modules.ts";
 import { scanOf } from "./known-scans.ts";
 import { repositoryTargets, ResolvablePackage } from "./resolve.ts";
 import {
   cachedOptions,
   describeWorkspace,
+  isDomainReadPath,
   isLintedFile,
+  isSharedSchemaPath,
+  isVendorDriverPath,
+  isVendorParserPath,
   owningWorkspace,
   repoRelative,
   SCOPE_SCHEMA_PROPERTIES,
@@ -23,9 +28,9 @@ import {
 
 const PurityOptions = Schema.Struct({
   ...ScopeFields,
-  packages: Schema.optionalKey(Schema.Array(ResolvablePackage)),
-  contractBoundaries: Schema.optionalKey(Schema.Array(Schema.String)),
-  allowEmbeddedSqlite: Schema.optionalKey(Schema.Array(Schema.String)),
+  packages: ResolvablePackage.pipe(Schema.Array, Schema.optionalKey),
+  contractBoundaries: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  allowEmbeddedSqlite: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type PurityOptions = typeof PurityOptions.Type;
@@ -56,7 +61,7 @@ function engineImpurity(
 }
 
 function moduleImpurity(oracle: Oracle, from: string, use: ModuleUse): string | undefined {
-  const isBoundary = (oracle.options.contractBoundaries ?? []).some((pattern) =>
+  const isBoundary = Array.some(oracle.options.contractBoundaries ?? [], (pattern) =>
     matchModulePattern(pattern, use.specifier),
   );
   if (isBoundary) {
@@ -99,7 +104,7 @@ function reachedFrom(oracle: Oracle, use: ModuleUse): Reached | undefined {
   }
   const { root } = oracle.options;
   const cameFrom = new Map<string, string | undefined>(
-    repositoryTargets(oracle.options, oracle.file, use.specifier).map((target) => [
+    Array.map(repositoryTargets(oracle.options, oracle.file, use.specifier), (target) => [
       target,
       undefined,
     ]),
@@ -113,10 +118,10 @@ function reachedFrom(oracle: Oracle, use: ModuleUse): Reached | undefined {
     if (what !== undefined) {
       return {
         what,
-        through: pathTo(cameFrom, file).map((step) => repoRelative(root, step) ?? step),
+        through: Array.map(pathTo(cameFrom, file), (step) => repoRelative(root, step) ?? step),
       };
     }
-    for (const next of scan.modules.filter(({ typeOnly }) => !typeOnly)) {
+    for (const next of Array.filter(scan.modules, ({ typeOnly }) => !typeOnly)) {
       for (const target of repositoryTargets(oracle.options, file, next.specifier)) {
         if (!cameFrom.has(target)) {
           cameFrom.set(target, file);
@@ -138,16 +143,35 @@ function pathTo(
   return steps;
 }
 
-function ownedAdapters(property: AstNode): ReadonlyArray<string> {
+function ownedEntries(property: AstNode): ReadonlyArray<string> {
   const { value } = property;
   const isOwns = property.computed !== true && propertyName(property.key) === "owns";
   if (!isOwns || !isAstNode(value) || value.type !== "ArrayExpression") {
     return [];
   }
-  return (value.elements ?? []).flatMap((element) => {
+  return Array.flatMap(value.elements ?? [], (element) => {
     const entry = stringLiteralValue(element);
-    return entry === undefined || adapterOf(entry) === undefined ? [] : [entry];
+    return entry === undefined ? [] : [entry];
   });
+}
+
+function ownedProblem(workspace: Workspace, entry: string): string | undefined {
+  if (ADAPTER_KINDS.has(workspace.kind) && adapterOf(entry) !== undefined) {
+    return `the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`;
+  }
+  const path = String.replace(/^\.\//, "")(entry);
+  if (isDomainReadPath(workspace, path)) {
+    return `the read model "${entry}"; ${describeWorkspace(workspace)} declares domain: { reads: true }, so contract tests on fixtures or the package's db slice check src/reads/**, not oracle laws.`;
+  }
+  if (isSharedSchemaPath(workspace, path)) {
+    return `the schema module "${entry}"; ${describeWorkspace(workspace)} declares shared: { schemas: true }, so contract tests that decode and encode fixtures check src/schemas/**, not oracle laws.`;
+  }
+  if (isVendorDriverPath(workspace, path)) {
+    return `the driver "${entry}"; ${describeWorkspace(workspace)} declares vendor: { drivers: true }, so src/drivers/** is imperative I/O, which a contract test checks.`;
+  }
+  return isVendorParserPath(workspace, path)
+    ? `the parser "${entry}"; ${describeWorkspace(workspace)} declares vendor: { parsers: true }, so deterministic contract tests on fixtures check src/parsers/**, not oracle laws.`
+    : undefined;
 }
 
 function oracleOf(context: RuleContext): Oracle | undefined {
@@ -169,7 +193,7 @@ export const oraclePurity: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**. allowEmbeddedSqlite lets the packages it lists use SQLite.",
+        "Keep databases out of *.oracle.test.* files: no module that the file imports, directly or through testkits, production modules, and workspace packages, may value-import a database engine, client, or driver, use Bun.SQL, Bun.sql, or Bun.redis, or import a contractBoundaries module; the oracle and its testkits import no ORM; and in domain and vendor workspaces `owns` never names src/repo/** or src/http/**, nor src/reads/** in a domain workspace that declares domain: { reads: true }, src/schemas/** in a shared workspace that declares shared: { schemas: true }, or src/parsers/** or src/drivers/** in a vendor workspace that declares vendor: { parsers: true } or vendor: { drivers: true }. allowEmbeddedSqlite lets the packages it lists use SQLite.",
     },
     schema: [
       {
@@ -202,7 +226,7 @@ export const oraclePurity: RuleDefinition = {
         return;
       }
       reported.add(what);
-      const path = through.length === 0 ? "" : ` through ${through.join(" -> ")}`;
+      const path = through.length === 0 ? "" : ` through ${Array.join(through, " -> ")}`;
       report(node, `${rel} reaches ${what}${path}.`);
     };
     return {
@@ -222,11 +246,11 @@ export const oraclePurity: RuleDefinition = {
         }
       },
       Property(node) {
-        for (const entry of ADAPTER_KINDS.has(workspace.kind) ? ownedAdapters(node) : []) {
-          report(
-            node,
-            `${rel} owns the adapter "${entry}"; in ${describeWorkspace(workspace)} src/repo/** and src/http/** are I/O, which a contract test checks.`,
-          );
+        for (const entry of ownedEntries(node)) {
+          const problem = ownedProblem(workspace, entry);
+          if (problem !== undefined) {
+            report(node, `${rel} owns ${problem}`);
+          }
         }
       },
     };

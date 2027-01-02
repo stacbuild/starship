@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ afterEach(() => {
 function makeRepo(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-deadcode-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -26,7 +27,8 @@ function makeRepo(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-const json = (value: unknown): string => JSON.stringify(value);
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 const ROOT = json({ name: "root", private: true, workspaces: ["packages/*", "apps/*"] });
 
@@ -36,7 +38,12 @@ const configOf = (
 ): StarshipConfig =>
   Starship.define({
     workspaces: {
-      packages: Object.fromEntries(names.map((name) => [name, { kind: "tooling" }])),
+      packages: Record.fromEntries(
+        Array.map(names, (name): readonly [string, { readonly kind: "tooling" }] => [
+          name,
+          { kind: "tooling" },
+        ]),
+      ),
     },
     packs: [Starship.core(), Starship.deadCode(deadCode)],
   });
@@ -51,12 +58,12 @@ function run(
 }
 
 function linesOf(report: DeadCodeReport): ReadonlyArray<string> {
-  return report.findings.map((finding) =>
+  return Array.map(report.findings, (finding) =>
     finding.rule === "starship/dead-file"
       ? `${finding.level} dead ${finding.file}`
       : finding.rule === "starship/misnamed-test-file"
         ? `${finding.level} misnamed ${finding.file}`
-        : `${finding.level} ${finding.detail.split(",")[0] ?? ""}`,
+        : `${finding.level} ${String.split(finding.detail, ",")[0] ?? ""}`,
   );
 }
 
@@ -71,12 +78,15 @@ describe("checkDeadCode", () => {
         "package.json": ROOT,
         ...LIB,
         "packages/lib/src/index.ts": "export const api = 1;\n",
-        "packages/lib/src/orders.testkit.ts": [
-          'import { api } from "./index.ts";',
-          "export const seed = api;",
-          "export const spareFixture = 2;",
-          "",
-        ].join("\n"),
+        "packages/lib/src/orders.testkit.ts": Array.join(
+          [
+            'import { api } from "./index.ts";',
+            "export const seed = api;",
+            "export const spareFixture = 2;",
+            "",
+          ],
+          "\n",
+        ),
         "packages/lib/src/orders.contract.test.ts":
           'import { seed } from "./orders.testkit.ts";\nexport const t = seed;\n',
         "packages/lib/src/stale.testkit.ts":
@@ -99,14 +109,17 @@ describe("checkDeadCode", () => {
         "package.json": ROOT,
         ...LIB,
         "packages/lib/src/index.ts": 'import { used } from "./a.ts";\nexport const api = used;\n',
-        "packages/lib/src/a.ts": [
-          "export const used = 1;",
-          "export const helper = 2;",
-          "export const dropped = 3;",
-          "export type Shape = { readonly id: number };",
-          "export const total = helper + 1;",
-          "",
-        ].join("\n"),
+        "packages/lib/src/a.ts": Array.join(
+          [
+            "export const used = 1;",
+            "export const helper = 2;",
+            "export const dropped = 3;",
+            "export type Shape = { readonly id: number };",
+            "export const total = helper + 1;",
+            "",
+          ],
+          "\n",
+        ),
         "packages/lib/src/orphan.ts": "export const lost = 1;\n",
         "packages/lib/src/cycle-a.ts": 'import { b } from "./cycle-b.ts";\nexport const a = b;\n',
         "packages/lib/src/cycle-b.ts": 'import { a } from "./cycle-a.ts";\nexport const b = a;\n',
@@ -160,18 +173,21 @@ describe("checkDeadCode", () => {
       {
         "package.json": ROOT,
         ...LIB,
-        "packages/lib/src/index.ts": [
-          'export { inner as renamed } from "./renamed.ts";',
-          'export * from "./public-star.ts";',
-          'import { one } from "./barrel.ts";',
-          'import { z } from "./loop-a.ts";',
-          'import * as ns from "./ns.ts";',
-          'const lazy = await import("./lazy.ts");',
-          'const cjs = require("./cjs.ts");',
-          'type Shape = import("./types.ts").Shape;',
-          "export const api = [one, z, ns, lazy, cjs];",
-          "",
-        ].join("\n"),
+        "packages/lib/src/index.ts": Array.join(
+          [
+            'export { inner as renamed } from "./renamed.ts";',
+            'export * from "./public-star.ts";',
+            'import { one } from "./barrel.ts";',
+            'import { z } from "./loop-a.ts";',
+            'import * as ns from "./ns.ts";',
+            'const lazy = await import("./lazy.ts");',
+            'const cjs = require("./cjs.ts");',
+            'type Shape = import("./types.ts").Shape;',
+            "export const api = [one, z, ns, lazy, cjs];",
+            "",
+          ],
+          "\n",
+        ),
         "packages/lib/src/renamed.ts": "export const inner = 1;\nexport const other = 2;\n",
         "packages/lib/src/public-star.ts": "export const starred = 1;\n",
         "packages/lib/src/barrel.ts": 'export * from "./x.ts";\n',
@@ -199,11 +215,14 @@ describe("checkDeadCode", () => {
     const files = {
       "package.json": ROOT,
       ...LIB,
-      "packages/lib/src/index.ts": [
-        "export const load = (name: string) => import(`./locales/${name}.ts`);",
-        'export const pages = import.meta.glob("./pages/*.ts");',
-        "",
-      ].join("\n"),
+      "packages/lib/src/index.ts": Array.join(
+        [
+          "export const load = (name: string) => import(`./locales/${name}.ts`);",
+          'export const pages = import.meta.glob("./pages/*.ts");',
+          "",
+        ],
+        "\n",
+      ),
       "packages/lib/src/locales/en.ts": "export const hello = 1;\n",
       "packages/lib/src/pages/home.ts": "export const page = 1;\n",
       "packages/lib/src/orphan.ts": "export {};\n",
@@ -273,15 +292,18 @@ describe("checkDeadCode", () => {
         "packages/db/drizzle.config.ts": 'export default { schema: "./src/schema.ts" };\n',
         "packages/db/src/schema.ts": 'export * from "./schema/orders.ts";\n',
         "packages/db/src/schema/orders.ts": "export const orders = 1;\nexport const refunds = 2;\n",
-        "packages/db/src/index.ts": [
-          'import { orders } from "./schema/orders.ts";',
-          'import { guard } from "./guard.ts";',
-          'const preload = `--preload=${join(import.meta.dir, "guard.ts")}`;',
-          'runSample("effects.sample.ts");',
-          'const worker = new URL("./worker.ts", import.meta.url);',
-          "export const api = [orders, guard, preload, worker];",
-          "",
-        ].join("\n"),
+        "packages/db/src/index.ts": Array.join(
+          [
+            'import { orders } from "./schema/orders.ts";',
+            'import { guard } from "./guard.ts";',
+            'const preload = `--preload=${join(import.meta.dir, "guard.ts")}`;',
+            'runSample("effects.sample.ts");',
+            'const worker = new URL("./worker.ts", import.meta.url);',
+            "export const api = [orders, guard, preload, worker];",
+            "",
+          ],
+          "\n",
+        ),
         "packages/db/src/guard.ts": "export const guard = 1;\nexport const unused = 2;\n",
         "packages/db/src/samples/effects.sample.ts": "export const sample = 1;\n",
         "packages/db/src/worker.ts": "export const onMessage = 1;\n",
@@ -308,7 +330,12 @@ describe("checkDeadCode", () => {
         checkDeadCode(
           makeRepo({
             ...files,
-            "package.json": json({ ...JSON.parse(files["package.json"]), main: "./src/main.ts" }),
+            "package.json": json({
+              ...Schema.decodeResult(
+                Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+              )(files["package.json"]).pipe(Result.getOrThrow),
+              main: "./src/main.ts",
+            }),
           }),
           configOf(["solo"], deadCode),
         ),
@@ -351,6 +378,24 @@ describe("checkDeadCode", () => {
       "fail packages/lib/src/a.ts exports spare",
     ]);
     expect(report.findings[0]?.sunset).toBe("legacy-cleanup");
+  });
+
+  test("waives a finding at a path with literal brackets, by file and by directory", () => {
+    const page = "packages/lib/src/app/(shop)/[...slug]/page.ts";
+    const files = {
+      "package.json": ROOT,
+      ...LIB,
+      "packages/lib/src/index.ts": "export const api = 1;\n",
+      [page]: "export {};\n",
+      "packages/lib/src/app/(shop)/s/page.ts": "export {};\n",
+    };
+    for (const path of [page, "packages/lib/src/app/(shop)/[...slug]"]) {
+      const waivers = [{ path, rule: "starship/dead-file", sunset: "slug-page" }];
+      expect(linesOf(run(files, ["@x/lib"], {}, { waivers }))).toEqual([
+        `waived dead ${page}`,
+        "fail dead packages/lib/src/app/(shop)/s/page.ts",
+      ]);
+    }
   });
 });
 
@@ -399,7 +444,7 @@ describe("misnamed test files", () => {
     const { "packages/lib/e2e/login.e2e.ts": login, ...renamed } = files;
     const listed = {
       ...files,
-      "packages/lib/e2e/login.e2e.ts": login.replace("export const suite = 1;\n", ""),
+      "packages/lib/e2e/login.e2e.ts": String.replace("export const suite = 1;\n", "")(login),
     };
 
     expect(run(listed, ["@x/lib"], { entry: ["packages/lib/e2e/login.e2e.ts"] }).findings).toEqual(
@@ -509,18 +554,21 @@ describe("scanModule", () => {
   test("reads imports and exports from the module record and the specifiers it misses", () => {
     const scan = scanModule(
       "src/x.ts",
-      [
-        'import type { A } from "./a.ts";',
-        'import { b as local } from "./b.ts";',
-        'import eq = require("./eq.ts");',
-        'export { c as d } from "./c.ts";',
-        'export * from "./star.ts";',
-        "export default function () {}",
-        "export const v = local;",
-        'import.meta.resolve("./resolved.ts");',
-        'const path = "./config/app.ts";',
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          'import type { A } from "./a.ts";',
+          'import { b as local } from "./b.ts";',
+          'import eq = require("./eq.ts");',
+          'export { c as d } from "./c.ts";',
+          'export * from "./star.ts";',
+          "export default function () {}",
+          "export const v = local;",
+          'import.meta.resolve("./resolved.ts");',
+          'const path = "./config/app.ts";',
+          "",
+        ],
+        "\n",
+      ),
     );
 
     expect(scan.references).toEqual([

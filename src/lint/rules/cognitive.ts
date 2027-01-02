@@ -1,3 +1,4 @@
+import { Array, Order } from "effect";
 import type { AstNode } from "./ast.ts";
 import { childNodes, FUNCTION_TYPES, LOOP_KINDS } from "./branches.ts";
 
@@ -27,7 +28,7 @@ function rendersJsx(operand: AstNode | null | undefined): boolean {
     case "JSXFragment":
       return true;
     case "ConditionalExpression":
-      return childNodes(node).some((child) => child !== node.test && rendersJsx(child));
+      return Array.some(childNodes(node), (child) => child !== node.test && rendersJsx(child));
     case "LogicalExpression":
       return rendersJsx(node.left) || rendersJsx(node.right);
     default:
@@ -146,19 +147,23 @@ export function complexitySites(fn: AstNode): ReadonlyArray<ComplexitySite> {
   for (const child of childNodes(fn)) {
     visit(child, 0);
   }
-  return sites.toSorted((a, b) => a.line - b.line);
+  return Array.sort(
+    sites,
+    Order.make<ComplexitySite>((left, right) =>
+      left.line < right.line ? -1 : left.line > right.line ? 1 : 0,
+    ),
+  );
 }
 
 export function complexityOf(sites: ReadonlyArray<ComplexitySite>): number {
-  return sites.reduce((sum, site) => sum + site.points, 0);
+  return Array.reduce(sites, 0, (sum, site) => sum + site.points);
 }
 
 export function formatComplexitySites(sites: ReadonlyArray<ComplexitySite>): string {
-  const listed = sites
-    .slice(0, MAX_LISTED_SITES)
-    .map(
-      (site, index) => `${index === 0 ? "line " : ""}${site.line} (${site.kind} +${site.points})`,
-    );
+  const listed = Array.map(
+    sites.slice(0, MAX_LISTED_SITES),
+    (site, index) => `${index === 0 ? "line " : ""}${site.line} (${site.kind} +${site.points})`,
+  );
   const more = sites.length - MAX_LISTED_SITES;
-  return `Increments: ${[...listed, ...(more > 0 ? [`and ${more} more`] : [])].join(", ")}.`;
+  return `Increments: ${Array.join([...listed, ...(more > 0 ? [`and ${more} more`] : [])], ", ")}.`;
 }

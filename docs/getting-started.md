@@ -173,7 +173,8 @@ Run `bunx starship lint --print-config <file>` to inspect the compiled Oxlint co
 
 Replace the starter `<...>` placeholders in `AGENTS.md`, `CONTEXT-MAP.md`, and `GLOSSARY.md`.
 Give each workspace that holds TypeScript a `tsconfig.json` that extends
-`@stacbuild/starship/tsconfig.json` (or `@stacbuild/starship/effect/tsconfig.json`) and lists its
+`@stacbuild/starship/tsconfig.json` (or `@stacbuild/starship/effect/tsconfig.json` with Effect,
+and `@stacbuild/starship/effect/tsconfig.hybrid.json` for `ui` and `tooling` workspaces) and lists its
 runtime `types` (for example `"types": ["bun"]`), then run:
 
 ```sh
@@ -207,7 +208,7 @@ Declaring real kinds usually surfaces the first finding. Here `@acme/model` (`sh
 ```text
 ✗ dag starship/kind-matrix: @acme/model (shared) must not use @acme/db (platform); dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package
     file: packages/model/package.json
-    why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
+    why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it. A platform package that declares platform: { serviceOnly: true } serves only service packages, ui server paths, tooling, and other serviceOnly platform packages, so retries and error reporting stay out of domain code.
     fix:
       [care] Keep @acme/model (shared) pure: move the values it needs from @acme/db (platform) into @acme/model (shared), and make @acme/db (platform) depend on @acme/model (shared) instead.
       [care] Move the code both packages need into a package of a lower kind.
@@ -271,6 +272,18 @@ for your lockfile. The `oracles-setup` skill walks through the rest of the setup
 - **`starship check` reports `starship/retired-lint-rule`.** `Starship.oxlint` or a sunset
   `waiveLint` still names `starship/no-em-dash`. Delete the entry; the `prose` step reports
   em-dashes, and `Starship.prose({ exclude })` takes whole content trees out of it.
+- **`starship check` reports `starship/unhonored-waiver`.** A sunset `waiveLint` names a `starship/`
+  rule that no waiver can switch off, such as `starship/tsconfig-floor`. The finding lists the check
+  rules `waiveLint` covers. Correct the rule ID, or delete the entry and fix the finding.
+- **`starship check` reports `starship/broad-oracle-test-waiver`.** A sunset `waiveLint` for
+  `oracle/require-oracle-tests` names a directory or a glob. List each test file that still waits by
+  its exact path.
+- **A new file fails a rule that its directory waives.** A `waiveLint` for a directory or a glob
+  never covers [a file you just added](reference/cli.md#new-files-under-a-waived-directory). Fix the
+  finding in the new file.
+- **`starship check` reports `starship/unused-export` in the entry file of a private package.** No
+  other package imports the export, so delete it. When the package is published, set
+  `Starship.deadCode({ packageExports: "public" })`.
 - **`starship check` reports `starship/dead-file` for a file a tool loads by name.** Add its path
   to `Starship.deadCode({ entry })`.
 

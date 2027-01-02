@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import type { FixWay, RuleMeta, StarshipKind } from "../core/index.ts";
 import { describeWorkspace } from "./rules/scope.ts";
 
@@ -30,6 +31,18 @@ const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
     from: ["platform"],
     to: ["domain", "vendor", "service", "ui"],
     text: "Invert the edge: {from} exposes a generic service or port, and {to} or the service supplies the business-specific part.",
+  },
+  {
+    rule: "starship/kind-matrix",
+    from: ["domain", "vendor"],
+    to: ["platform"],
+    text: "Return a typed failure or a value from {from}, and let the service that calls it retry, poll, or report with {to}. Do not declare a port in {from} that copies {to}.",
+  },
+  {
+    rule: "starship/kind-matrix",
+    from: ["platform"],
+    to: ["platform"],
+    text: "Take what {from} needs from {to} as a parameter or a Layer that the service provides, or declare platform: { serviceOnly: true } on {from} too when only services use it.",
   },
   {
     rule: "starship/kind-matrix",
@@ -87,27 +100,37 @@ const KIND_MOVES: ReadonlyArray<KindMoveRow> = [
   },
 ];
 
-export function kindMove(rule: string, from: KindEnd, to: KindEnd): FixWay | undefined {
-  const row = KIND_MOVES.find(
-    (move) => move.rule === rule && move.from.includes(from.kind) && move.to.includes(to.kind),
+export const kindMove: {
+  (from: KindEnd, to: KindEnd): (rule: string) => FixWay | undefined;
+  (rule: string, from: KindEnd, to: KindEnd): FixWay | undefined;
+} = Function.dual(3, (rule: string, from: KindEnd, to: KindEnd): FixWay | undefined => {
+  const row = Option.getOrUndefined(
+    Array.findFirst(
+      KIND_MOVES,
+      (move) => move.rule === rule && move.from.includes(from.kind) && move.to.includes(to.kind),
+    ),
   );
   return row === undefined
     ? undefined
     : {
         safety: "care",
-        text: row.text
-          .replaceAll("{from}", describeWorkspace(from))
-          .replaceAll("{to}", describeWorkspace(to)),
+        text: String.replaceAll(
+          "{to}",
+          describeWorkspace(to),
+        )(String.replaceAll("{from}", describeWorkspace(from))(row.text)),
       };
-}
+});
 
-export function withKindMove(meta: RuleMeta, edge: KindEdge): RuleMeta {
+export const withKindMove: {
+  (edge: KindEdge): (meta: RuleMeta) => RuleMeta;
+  (meta: RuleMeta, edge: KindEdge): RuleMeta;
+} = Function.dual(2, (meta: RuleMeta, edge: KindEdge): RuleMeta => {
   const move = kindMove(meta.id, edge.from, edge.to);
   if (move === undefined) {
     return meta;
   }
-  const safe = meta.ways.filter((way) => way.safety === "safe");
-  const rest = meta.ways.filter((way) => way.safety !== "safe");
+  const safe = Array.filter(meta.ways, (way) => way.safety === "safe");
+  const rest = Array.filter(meta.ways, (way) => way.safety !== "safe");
   const [first, ...others] = [...safe, move, ...rest];
   return first === undefined ? meta : { ...meta, ways: [first, ...others] };
-}
+});

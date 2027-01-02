@@ -1,3 +1,4 @@
+import { Array, Option, Order, String } from "effect";
 import { reproducibleRoutes } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import type {
   CutTest,
@@ -105,17 +106,27 @@ const startTest = (key: string): void => {
 };
 
 export const failsLaw = (seen: TestObservations): boolean =>
-  [...seen.verdicts.values()].some(
+  Array.some(
+    [...seen.verdicts.values()],
     ({ law, route }) => law !== AGREEMENT_LAW && reproducibleRoutes.has(route ?? seen.route ?? ""),
   );
 
 function* claimedTests(claim: (tests: number) => number | undefined): Iterable<OrderedTest> {
   const rank = ({ test }: OrderedTest): number => {
-    const at = LONGEST_FIRST.findIndex((names) => names.test(test.name));
+    const at = Option.getOrElse(
+      Array.findFirstIndex(LONGEST_FIRST, (names) => names.test(test.name)),
+      () => -1,
+    );
     return at < 0 ? LONGEST_FIRST.length : at;
   };
-  const tests = registeredTests().map((test, position) => ({ test, position }));
-  const inOrder = tests.toSorted((a, b) => rank(a) - rank(b) || a.position - b.position);
+  const tests = Array.map(registeredTests(), (test, position) => ({ test, position }));
+  const inOrder = Array.sort(
+    tests,
+    Order.make<OrderedTest>((a, b) => {
+      const diff = rank(a) - rank(b) || a.position - b.position;
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
   for (let at = claim(inOrder.length); at !== undefined; at = claim(inOrder.length)) {
     yield* inOrder.slice(at, at + 1);
   }
@@ -180,7 +191,7 @@ const runOne = async (
       work: seen.workBound,
       ms: Math.round(ms),
       state: ending.kind === "passed" ? "pass" : "fail",
-      message: message.slice(0, LONGEST_MESSAGE),
+      message: String.slice(0, LONGEST_MESSAGE)(message),
     },
   ]);
   if (recording !== undefined) {
@@ -194,7 +205,7 @@ const runTests = async (copy: Copy, progress: Progress): Promise<void> => {
   const chosen = copy.select === null ? undefined : new Set(copy.select);
   const tests =
     copy.claim === undefined
-      ? registeredTests().map((test, position) => ({ test, position }))
+      ? Array.map(registeredTests(), (test, position) => ({ test, position }))
       : claimedTests(copy.claim);
   for (const { test, position } of tests) {
     if (copy.isCancelled()) {

@@ -1,5 +1,6 @@
+import { Array, Record } from "effect";
 import { isAbsolute, join, resolve } from "node:path";
-import { FILE_READ, enterReader, noteFileCall, noteUntracedRead } from "./file-reads.ts";
+import { FILE_READ, noteFileCall, noteUntracedRead } from "./file-reads.ts";
 import type { Wrap } from "./wrap.ts";
 import { wrapMember } from "./wrap.ts";
 
@@ -13,7 +14,6 @@ let directory = process.cwd();
 
 export const enterPackage = (entered: string): void => {
   directory = entered;
-  enterReader(entered);
 };
 
 const resolvePlaces =
@@ -71,7 +71,7 @@ export const installPackageDirectory = (): void => {
   process.cwd = () => directory;
   for (const name of ["fs", "fs/promises"]) {
     const module = process.getBuiltinModule(`node:${name}`) ?? {};
-    for (const call of Object.keys(module).filter((key) => FILE_CALL.test(key))) {
+    for (const call of Array.filter(Record.keys(module), (key) => FILE_CALL.test(key))) {
       if (FILE_READ.test(call)) {
         wrapMember(module, call, notingReads(call));
       }

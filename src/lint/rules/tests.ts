@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { formatOxlintMessage, matchModulePattern, matchPackagePattern } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import { isOracleFile, isTestkitFile, isTestSupportFile } from "../test-files.ts";
@@ -96,7 +97,7 @@ function containsTsSourcePath(node: AstNode | null | undefined): boolean {
   }
   return (
     node.type === "CallExpression" &&
-    (node.arguments ?? []).some((arg) => containsTsSourcePath(arg))
+    Array.some(node.arguments ?? [], (arg) => containsTsSourcePath(arg))
   );
 }
 
@@ -192,7 +193,10 @@ export const noRealTimersInTests: RuleDefinition = {
       },
       MemberExpression(node) {
         const member = memberAccess(node);
-        if (member !== undefined && BANNED_TIMER_MEMBERS.get(member.obj)?.has(member.prop)) {
+        if (
+          member !== undefined &&
+          BANNED_TIMER_MEMBERS.get(member.obj)?.has(member.prop) === true
+        ) {
           context.report({ node, message: timer });
         }
       },
@@ -438,8 +442,8 @@ export const noDomRenderTests: RuleDefinition = {
     }
     return moduleSourceListeners((node, specifier) => {
       if (
-        DOM_RENDER_MODULES.some((pattern) => matchModulePattern(pattern, specifier)) ||
-        DOM_RENDER_PACKAGES.some((pattern) => matchPackagePattern(pattern, specifier))
+        Array.some(DOM_RENDER_MODULES, (pattern) => matchModulePattern(pattern, specifier)) ||
+        Array.some(DOM_RENDER_PACKAGES, (pattern) => matchPackagePattern(pattern, specifier))
       ) {
         context.report({
           node,

@@ -1,3 +1,4 @@
+import { Array, Order } from "effect";
 import type { Mutant } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
 import { reachesFile } from "./case-table.ts";
 import { createHints, declaredBy } from "./hints.ts";
@@ -125,11 +126,11 @@ export const createTrials = (input: TrialsInput): Trials => {
   };
 
   const checkTypes = async (some: ReadonlyArray<Trial>): Promise<void> => {
-    const mistyped = await input.findMistyped(some.map(({ mutant }) => mutant));
-    for (const trial of some.filter(({ mutant }) => mistyped.has(mutant))) {
+    const mistyped = await input.findMistyped(Array.map(some, ({ mutant }) => mutant));
+    for (const trial of Array.filter(some, ({ mutant }) => mistyped.has(mutant))) {
       settle(trial, "mistyped");
     }
-    startNextRound(some.filter(({ mutant }) => !mistyped.has(mutant)));
+    startNextRound(Array.filter(some, ({ mutant }) => !mistyped.has(mutant)));
   };
 
   const checkTypesIfReady = (): void => {
@@ -147,9 +148,16 @@ export const createTrials = (input: TrialsInput): Trials => {
   };
 
   const ownerFilesOf = (owners: ReadonlySet<string>): ReadonlyArray<OracleFile> =>
-    [...owners]
-      .flatMap((owner) => files.get(owner) ?? [])
-      .toSorted((a, b) => a.size - b.size || (a.file < b.file ? -1 : 1));
+    Array.sort(
+      Array.flatMap([...owners], (owner) => {
+        const found = files.get(owner);
+        return found === undefined ? [] : [found];
+      }),
+      Order.make<OracleFile>((a, b) => {
+        const diff = a.size - b.size;
+        return diff < 0 ? -1 : diff > 0 ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : 0;
+      }),
+    );
 
   const canReach = ({ mutant, next }: Trial, file: OracleFile): boolean => {
     const cases = file.cases();
@@ -190,9 +198,9 @@ export const createTrials = (input: TrialsInput): Trials => {
       parked.push(rest);
       return;
     }
-    const again = rest.filter((trial) => {
+    const again = Array.filter(rest, (trial) => {
       const hasMore =
-        trial.round + 1 < ROUNDS.length && trial.files.some((file) => canReach(trial, file));
+        trial.round + 1 < ROUNDS.length && Array.some(trial.files, (file) => canReach(trial, file));
       if (trial.needsTypes && (!hasMore || trial.round + 1 === TYPES_BEFORE_ROUND)) {
         holdForTypes(trial);
         return false;
@@ -235,7 +243,7 @@ export const createTrials = (input: TrialsInput): Trials => {
         kind: "search",
         file: file.file,
         bundle: file.file,
-        mutants: group.map((trial) => searchedMutant(trial, file, cases)),
+        mutants: Array.map(group, (trial) => searchedMutant(trial, file, cases)),
         tries,
         until: Infinity,
         checksWork: first.round > 0,
@@ -256,7 +264,7 @@ export const createTrials = (input: TrialsInput): Trials => {
     { rejected, left: notRejected, unclear, notStarted, tried }: FinishedSearch,
   ): void => {
     tally.countTried(tried);
-    const byNumber = new Map(group.map((trial) => [trial.mutant.number, trial]));
+    const byNumber = new Map(Array.map(group, (trial) => [trial.mutant.number, trial]));
     for (const number of notStarted) {
       const trial = byNumber.get(number);
       if (trial !== undefined) {
@@ -275,10 +283,13 @@ export const createTrials = (input: TrialsInput): Trials => {
         settle(trial, "cut");
       }
     }
-    const again = notRejected.flatMap(({ mutant, next }) => {
+    const again = Array.flatMap(notRejected, ({ mutant, next }) => {
       const trial = byNumber.get(mutant);
-      trial?.next.set(file, next);
-      return trial ?? [];
+      if (trial === undefined) {
+        return [];
+      }
+      trial.next.set(file, next);
+      return [trial];
     });
     for (const trial of again) {
       trial.file += 1;
@@ -304,7 +315,7 @@ export const createTrials = (input: TrialsInput): Trials => {
     const wanted = Math.round(((end - from) * msPerCase) / PIECE_MS);
     const pieces = Math.max(1, Math.min(client.workers, wanted));
     const startOf = (piece: number): number => from + Math.floor(((end - from) * piece) / pieces);
-    const running = Array.from({ length: pieces }, (_, piece) => {
+    const running = globalThis.Array.from({ length: pieces }, (_, piece) => {
       const at = startOf(piece);
       return client.search(
         {
@@ -376,7 +387,7 @@ export const createTrials = (input: TrialsInput): Trials => {
         const known = trials.get(mutant.number);
         const [first] = owned;
         if (known !== undefined) {
-          known.files.push(...owned.filter((file) => !known.files.includes(file)));
+          known.files.push(...Array.filter(owned, (file) => !known.files.includes(file)));
         } else if (first !== undefined) {
           const trial: Trial = {
             mutant,

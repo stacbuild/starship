@@ -1,3 +1,4 @@
+import { Array, Record, Result, Schema, String } from "effect";
 import { afterAll, describe, expect, test } from "bun:test";
 import type { StarshipConfigInput } from "../core/index.ts";
 import {
@@ -34,15 +35,15 @@ const KINDS = ["domain", "vendor", "platform", "shared", "tooling", "service", "
 
 type Kind = (typeof KINDS)[number];
 
-const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = Object.fromEntries(
-  KINDS.map((kind) => [`@acme/${kind}`, { kind }]),
+const PACKAGES: StarshipConfigInput["workspaces"]["packages"] = Record.fromEntries(
+  Array.map(KINDS, (kind) => [`@acme/${kind}`, { kind }]),
 );
 
 const MANIFESTS = {
   "package.json": ROOT("packages/*", "apps/*"),
   "tsconfig.json": TSCONFIG,
-  ...Object.fromEntries(
-    KINDS.map((kind) => [`${KIND_DIRS[kind]}/package.json`, pkg(`@acme/${kind}`)]),
+  ...Record.fromEntries(
+    Array.map(KINDS, (kind) => [`${KIND_DIRS[kind]}/package.json`, pkg(`@acme/${kind}`)]),
   ),
 };
 
@@ -51,19 +52,24 @@ const inKinds = (
   file: string,
   text: string,
 ): Readonly<Record<string, string>> =>
-  Object.fromEntries(kinds.map((kind) => [`${KIND_DIRS[kind]}/${file}`, text]));
+  Record.fromEntries(Array.map(kinds, (kind) => [`${KIND_DIRS[kind]}/${file}`, text]));
 
 const hitsIn = (kinds: ReadonlyArray<Kind>, file: string): Readonly<Record<string, number>> =>
-  Object.fromEntries(kinds.map((kind) => [`${KIND_DIRS[kind]}/${file}`, 1]));
+  Record.fromEntries(Array.map(kinds, (kind) => [`${KIND_DIRS[kind]}/${file}`, 1]));
 
 const usesFind = (specifier: string): string =>
   `import { find } from "${specifier}";\nexport const use = () => find;\n`;
 
 const statements = (count: number): string =>
-  Array.from({ length: count }, (_, index) => `  use(${index});\n`).join("");
+  Array.join(
+    globalThis.Array.from({ length: count }, (_, index) => `  use(${index});\n`),
+    "",
+  );
 
 const inWeb = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/web/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/web/src/${name}`, text]),
+  );
 
 const thinShell = (options: Readonly<Record<string, number>>): StarshipConfigInput => ({
   workspaces: { packages: PACKAGES },
@@ -144,7 +150,7 @@ describe("a package's own entry behind adapter-imports", () => {
   const WALL = "starship(adapter-imports)";
 
   test(
-    "core and oracle files cannot reach an adapter through src/index.ts by path or package name, and type-only imports, adapters, contract tests, and services can",
+    "core and oracle files cannot reach an adapter through src/index.ts by path or package name, not even for types, and adapters, contract tests, and services can",
     linted(
       {
         config: starshipConfig(CORE_ONLY(PACKAGES)),
@@ -179,18 +185,19 @@ describe("a package's own entry behind adapter-imports", () => {
           "packages/orders/src/relative.ts": 1,
           "packages/orders/src/named.ts": 1,
           "packages/orders/src/lazy.ts": 1,
+          "packages/orders/src/typed.ts": 1,
           "packages/orders/src/total.oracle.test.ts": 1,
           "packages/stripe/src/charge.ts": 1,
         });
         expect(messageOf(diags, WALL, "packages/orders/src/named.ts")).toContain(
-          "packages/orders/src/named.ts imports its own package's entry packages/orders/src/index.ts, which loads the adapter packages/orders/src/repo/orders.ts; in @acme/domain (domain) core and oracle files import the module that declares the value instead.",
+          "packages/orders/src/named.ts imports its own package's entry packages/orders/src/index.ts, which reaches the adapter packages/orders/src/repo/orders.ts; in @acme/domain (domain) core and oracle files import the core module that declares the value or type instead.",
         );
       },
     ),
   );
 
   test(
-    "an entry that loads no adapter, or only an adapter's types, stays importable",
+    "an entry that reaches no adapter stays importable, and one that passes on an adapter's types does not",
     linted(
       {
         config: starshipConfig(CORE_ONLY(PACKAGES)),
@@ -201,10 +208,13 @@ describe("a package's own entry behind adapter-imports", () => {
           "packages/orders/src/find.ts": "export const find = 1;\n",
           "packages/orders/src/repo/orders.ts": "export type Row = { readonly id: string };\n",
           "packages/orders/src/use.ts": usesFind("./index.ts"),
+          "packages/stripe/src/index.ts": 'export { find } from "./find.ts";\n',
+          "packages/stripe/src/find.ts": "export const find = 1;\n",
+          "packages/stripe/src/use.ts": usesFind("./index.ts"),
         },
       },
       (diags) => {
-        expect(hitsFrom(diags, WALL)).toEqual({});
+        expect(hitsFrom(diags, WALL)).toEqual({ "packages/orders/src/use.ts": 1 });
       },
     ),
   );
@@ -356,7 +366,9 @@ describe("consistent-type-definitions --fix", () => {
   test("rewrites an interface to a type that keeps its bases and parameters, and leaves one that TypeScript merges, or that names this, to a person", () => {
     const dir = scratchProject({
       "tsconfig.json": TSCONFIG,
-      ".oxlintrc.json": JSON.stringify(baseConfig()()),
+      ".oxlintrc.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(baseConfig()()),
+      ),
       "src/order.ts": lines(
         "interface Base<T> { readonly value: T }",
         "interface Tagged { readonly tag: string }",
@@ -380,8 +392,10 @@ describe("consistent-type-definitions --fix", () => {
     const run = (...args: ReadonlyArray<string>) =>
       Bun.spawnSync([process.execPath, ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
     const flagged = (file: string): number =>
-      run("lint", "--format=unix", file).stdout.toString().split("consistent-type-definitions)")
-        .length - 1;
+      String.split(
+        run("lint", "--format=unix", file).stdout.toString(),
+        "consistent-type-definitions)",
+      ).length - 1;
     expect([flagged("src/order.ts"), flagged("src/kept.ts")]).toEqual([3, 4]);
     run("lint", "--fix", "src");
     expect([flagged("src/order.ts"), flagged("src/kept.ts")]).toEqual([0, 4]);

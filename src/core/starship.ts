@@ -1,4 +1,4 @@
-import { Predicate, Schema } from "effect";
+import { Array, Predicate, Record, Result, Schema } from "effect";
 import { Pack } from "./packs.ts";
 import type {
   AmbientEnvPack,
@@ -42,12 +42,12 @@ const StarshipConfigShape = Schema.Struct({
 });
 
 function zoneProblems(key: string, zones: ReadonlyArray<ZoneRule>): ReadonlyArray<string> {
-  const names = zones.map((zone) => zone.name);
-  return zones.flatMap((zone, index) => [
+  const names = Array.map(zones, (zone) => zone.name);
+  return Array.flatMap(zones, (zone, index) => [
     ...(names.indexOf(zone.name) === index
       ? []
       : [`"${key}": zone "${zone.name}" is declared more than once`]),
-    ...[...(zone.allowZones ?? []), ...(zone.denyZones ?? [])].flatMap((name) =>
+    ...Array.flatMap([...(zone.allowZones ?? []), ...(zone.denyZones ?? [])], (name) =>
       names.includes(name) ? [] : [`"${key}": zone "${zone.name}" names undeclared zone "${name}"`],
     ),
   ]);
@@ -61,6 +61,18 @@ function declarationProblems(key: string, decl: WorkspaceDecl): ReadonlyArray<st
     ...(decl.ui === undefined || decl.kind === "ui"
       ? []
       : [`"${key}": "ui" is allowed only on kind "ui", not "${decl.kind}"`]),
+    ...(decl.platform === undefined || decl.kind === "platform"
+      ? []
+      : [`"${key}": "platform" is allowed only on kind "platform", not "${decl.kind}"`]),
+    ...(decl.vendor === undefined || decl.kind === "vendor"
+      ? []
+      : [`"${key}": "vendor" is allowed only on kind "vendor", not "${decl.kind}"`]),
+    ...(decl.domain === undefined || decl.kind === "domain"
+      ? []
+      : [`"${key}": "domain" is allowed only on kind "domain", not "${decl.kind}"`]),
+    ...(decl.shared === undefined || decl.kind === "shared"
+      ? []
+      : [`"${key}": "shared" is allowed only on kind "shared", not "${decl.kind}"`]),
     ...(decl.wire === undefined || decl.kind === "shared"
       ? []
       : [`"${key}": "wire" is allowed only on kind "shared", not "${decl.kind}"`]),
@@ -99,11 +111,11 @@ function strictRuleProblems(
     ...(rule.kind === undefined && rule.packages === undefined
       ? [`${label} selects no package: give it "kind" or "packages"`]
       : []),
-    ...(rule.kind ?? []).flatMap((kind) => {
+    ...Array.flatMap(rule.kind ?? [], (kind) => {
       const hint = strictKindHint(kind);
       return hint === undefined ? [] : [`${label} selects kind "${kind}": ${hint}`];
     }),
-    ...(rule.packages ?? []).flatMap((name) => {
+    ...Array.flatMap(rule.packages ?? [], (name) => {
       const kind = declared.get(name)?.kind;
       const hint = strictKindHint(kind);
       return hint === undefined ? [] : [`${label} names ${name}, a ${kind} package: ${hint}`];
@@ -117,7 +129,7 @@ function coveragePackages(coverage: E2eEnabledPack["coverage"]): ReadonlyArray<s
     : [
         ...(coverage.api === undefined ? [] : [coverage.api.package]),
         ...(coverage.routes === undefined ? [] : [coverage.routes.package]),
-        ...(coverage.unions ?? []).map((union) => union.package),
+        ...Array.map(coverage.unions ?? [], (union) => union.package),
       ];
 }
 
@@ -126,7 +138,7 @@ function e2eProblems(pack: E2ePack, declared: Declared): ReadonlyArray<string> {
     return [];
   }
   return [
-    ...pack.workspaces.flatMap((name) => {
+    ...Array.flatMap(pack.workspaces, (name) => {
       const kind = declared.get(name)?.kind;
       return kind === undefined
         ? [`Starship.e2e workspace ${name} is not declared in workspaces.packages`]
@@ -136,7 +148,7 @@ function e2eProblems(pack: E2ePack, declared: Declared): ReadonlyArray<string> {
               `Starship.e2e workspace ${name} is kind "${kind}"; an E2E workspace is kind "tooling"`,
             ];
     }),
-    ...coveragePackages(pack.coverage).flatMap((name) =>
+    ...Array.flatMap(coveragePackages(pack.coverage), (name) =>
       declared.has(name)
         ? []
         : [`Starship.e2e coverage names ${name}, which is not declared in workspaces.packages`],
@@ -145,34 +157,36 @@ function e2eProblems(pack: E2ePack, declared: Declared): ReadonlyArray<string> {
 }
 
 function configProblems(config: typeof StarshipConfigShape.Type): ReadonlyArray<string> {
-  const tags = config.packs.map((pack) => pack.pack);
+  const tags = Array.map(config.packs, (pack) => pack.pack);
   const declarations = [
-    ...Object.entries(config.workspaces.packages),
-    ...Object.entries(config.workspaces.globs ?? {}),
+    ...Record.toEntries(config.workspaces.packages),
+    ...Record.toEntries(config.workspaces.globs ?? {}),
   ];
-  const ruleIds = config.packs.flatMap((pack) =>
-    pack.pack === "rules" ? pack.rules.map((rule) => rule.id) : [],
+  const ruleIds = Array.flatMap(config.packs, (pack) =>
+    pack.pack === "rules" ? Array.map(pack.rules, (rule) => rule.id) : [],
   );
-  const strictRules = config.packs.flatMap((pack) =>
+  const strictRules = Array.flatMap(config.packs, (pack) =>
     pack.pack === "oracle" ? (pack.strict ?? []) : [],
   );
-  const declared: Declared = new Map(Object.entries(config.workspaces.packages));
+  const declared: Declared = new Map(Record.toEntries(config.workspaces.packages));
   return [
-    ...declarations.flatMap(([key, decl]) => declarationProblems(key, decl)),
+    ...Array.flatMap(declarations, ([key, decl]) => declarationProblems(key, decl)),
     ...(tags.includes("core") || tags.includes("boundaries")
       ? []
       : ["packs must include Starship.core() (every layer) or Starship.boundaries() (Layer 1)"]),
-    ...tags.flatMap((tag, index) =>
+    ...Array.flatMap(tags, (tag, index) =>
       tags.indexOf(tag) === index ? [] : [`pack "${tag}" appears more than once`],
     ),
-    ...(tags.includes("database") || declarations.every(([, decl]) => decl.db === undefined)
+    ...(tags.includes("database") || Array.every(declarations, ([, decl]) => decl.db === undefined)
       ? []
       : ['a workspace declares "db", so packs must include Starship.database()']),
-    ...ruleIds.flatMap((id, index) =>
+    ...Array.flatMap(ruleIds, (id, index) =>
       ruleIds.indexOf(id) === index ? [] : [`rule "${id}" is declared more than once`],
     ),
-    ...strictRules.flatMap((rule, index) => strictRuleProblems(rule, index, declared)),
-    ...config.packs.flatMap((pack) => (pack.pack === "e2e" ? e2eProblems(pack, declared) : [])),
+    ...Array.flatMap(strictRules, (rule, index) => strictRuleProblems(rule, index, declared)),
+    ...Array.flatMap(config.packs, (pack) =>
+      pack.pack === "e2e" ? e2eProblems(pack, declared) : [],
+    ),
   ];
 }
 
@@ -184,7 +198,7 @@ export type StarshipConfigInput = typeof StarshipConfig.Encoded;
 
 export const Starship = {
   define: (input: StarshipConfigInput): StarshipConfig =>
-    Schema.decodeSync(StarshipConfig, { onExcessProperty: "error" })(input),
+    Result.getOrThrow(Schema.decodeResult(StarshipConfig, { onExcessProperty: "error" })(input)),
   core: (): CorePack => ({ pack: "core" }),
   boundaries: (): BoundariesPack => ({ pack: "boundaries" }),
   tsconfig: (options: Omit<TsconfigPack, "pack"> = {}): TsconfigPack => ({

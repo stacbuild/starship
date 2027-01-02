@@ -1,0 +1,17 @@
+{
+  "name": "@acme/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts"
+  },
+  "dependencies": {
+    "@acme/http-kit": "workspace:*",
+    "@acme/observability": "workspace:*",
+    "@acme/waitlist": "workspace:*",
+    "@acme/waitlist-contracts": "workspace:*",
+    "@effect/sql-sqlite-bun": "4.1.5",
+    "effect": "4.1.5"
+  }
+}

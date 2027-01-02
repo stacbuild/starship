@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
 import { digestOf, sha256 } from "./digests.ts";
 import { FRAMEWORK_OWNER, starshipKey, starshipPackageRoot } from "./engine/build.ts";
+import type { RunModules } from "./engine/installed-imports.ts";
 import { findRunModules } from "./engine/installed-imports.ts";
 import type { Environment } from "./environment.ts";
 import type { DependencyContext } from "./installed-packages.ts";
@@ -33,6 +34,7 @@ export type PackageInputs = {
   readonly packageId: string;
   readonly files: ReadonlyArray<string>;
   readonly parts: InputParts;
+  readonly run: RunModules;
 };
 
 type PackageInputsLookup =
@@ -91,8 +93,14 @@ const DeclaredManifest = Schema.fromJsonString(
 const decodeExtending = Schema.decodeUnknownOption(Extending);
 const decodeDeclaredManifest = Schema.decodeUnknownOption(DeclaredManifest);
 
-const isWithin = (path: string, directory: string): boolean =>
-  path === directory || path.startsWith(`${directory}${sep}`);
+export const isWithin: {
+  (directory: string): (path: string) => boolean;
+  (path: string, directory: string): boolean;
+} = Function.dual(
+  2,
+  (path: string, directory: string): boolean =>
+    path === directory || String.startsWith(`${directory}${sep}`)(path),
+);
 
 const canonicalPath = (path: string): string => {
   try {
@@ -115,10 +123,10 @@ const declaredIn = (directory: string): typeof DeclaredManifest.Type | undefined
 const declaredDependencyNames = (directory: string): ReadonlySet<string> => {
   const manifest = declaredIn(directory);
   return new Set([
-    ...Object.keys(manifest?.dependencies ?? {}),
-    ...Object.keys(manifest?.devDependencies ?? {}),
-    ...Object.keys(manifest?.peerDependencies ?? {}),
-    ...Object.keys(manifest?.optionalDependencies ?? {}),
+    ...Record.keys(manifest?.dependencies ?? {}),
+    ...Record.keys(manifest?.devDependencies ?? {}),
+    ...Record.keys(manifest?.peerDependencies ?? {}),
+    ...Record.keys(manifest?.optionalDependencies ?? {}),
   ]);
 };
 
@@ -134,7 +142,7 @@ const typeProgram = async (config: string): Promise<ReadonlyArray<string> | unde
   );
   const listed = await new Response(child.stdout).text();
   return (await child.exited) === 0
-    ? listed.split("\n").filter((line) => isAbsolute(line))
+    ? Array.filter(String.split(listed, "\n"), (line) => isAbsolute(line))
     : undefined;
 };
 
@@ -142,7 +150,7 @@ const directoriesUpTo = (root: string, files: Iterable<string>): ReadonlySet<str
   const directories = new Set([root]);
   for (const file of files) {
     let directory = dirname(file);
-    while (!directories.has(directory) && !relative(root, directory).startsWith("..")) {
+    while (!directories.has(directory) && !String.startsWith("..")(relative(root, directory))) {
       directories.add(directory);
       directory = dirname(directory);
     }
@@ -167,7 +175,10 @@ const extendedBy = (config: string): ReadonlyArray<string> => {
     return Option.match(parsed, {
       onNone: () => [],
       onSome: ({ extends: bases = [] }) =>
-        [bases].flat().flatMap((base) => resolveConfig(base, config) ?? []),
+        Array.flatMap([bases].flat(), (base) => {
+          const resolved = resolveConfig(base, config);
+          return resolved === undefined ? [] : [resolved];
+        }),
     });
   } catch {
     return [];
@@ -185,7 +196,7 @@ const withBases = (root: string, configs: ReadonlyArray<string>): ConfigGraph =>
   const installed = new Set<string>();
   for (const config of seen) {
     const canonical = canonicalPath(config);
-    if (!canonical.includes(INSTALLED) && isWithin(canonical, root)) {
+    if (!String.includes(INSTALLED)(canonical) && isWithin(canonical, root)) {
       local.add(canonical);
     } else {
       installed.add(config);
@@ -198,15 +209,19 @@ const withBases = (root: string, configs: ReadonlyArray<string>): ConfigGraph =>
 };
 
 const settingsOfEnv = (env: InputsRequest["env"]): ReadonlyArray<string> =>
-  Object.entries(env)
-    .filter(
-      ([name, value]) =>
-        value !== undefined &&
-        !MACHINE_ENV.has(name.toUpperCase()) &&
-        !name.toUpperCase().startsWith(LOCALE),
-    )
-    .map(([name, value]) => `${name}=${value}`)
-    .toSorted();
+  Array.sort(
+    Array.map(
+      Array.filter(
+        Record.toEntries(env),
+        ([name, value]) =>
+          value !== undefined &&
+          !MACHINE_ENV.has(String.toUpperCase(name)) &&
+          !String.startsWith(LOCALE)(String.toUpperCase(name)),
+      ),
+      ([name, value]) => `${name}=${value}`,
+    ),
+    Order.String,
+  );
 
 export const inputsOf = async ({
   judged,
@@ -221,7 +236,7 @@ export const inputsOf = async ({
   if (!existsSync(config)) {
     return { kind: "unkeyed", reason: "no tsconfig.json" };
   }
-  const judgedPaths = judged.map((file) => join(directory, file));
+  const judgedPaths = Array.map(judged, (file) => join(directory, file));
   const [listed, runModules] = await Promise.all([
     typeProgram(config),
     findRunModules(judgedPaths),
@@ -231,27 +246,40 @@ export const inputsOf = async ({
     return { kind: "unkeyed", reason: "tsconfig.json check failed" };
   }
   const starshipRoot = starshipPackageRoot();
-  const program = listed.filter(
-    (path) => !path.includes(INSTALLED) && (isWithin(path, root) || !isWithin(path, starshipRoot)),
+  const program = Array.filter(
+    listed,
+    (path) =>
+      !String.includes(INSTALLED)(path) && (isWithin(path, root) || !isWithin(path, starshipRoot)),
   );
   const known = new Set(program);
-  if (!judgedPaths.every((file) => known.has(file))) {
+  if (!Array.every(judgedPaths, (file) => known.has(file))) {
     return { kind: "unkeyed", reason: "tsconfig.json omits an oracle or source file" };
   }
   const directories = [...directoriesUpTo(root, program)];
-  const tsconfigs = directories.map((path) => join(path, "tsconfig.json"));
-  const manifests = directories.map((path) => join(path, "package.json")).toSorted();
+  const tsconfigs = Array.map(directories, (path) => join(path, "tsconfig.json"));
+  const manifests = Array.sort(
+    Array.map(directories, (path) => join(path, "package.json")),
+    Order.String,
+  );
   const { local: localConfigs, installed: installedConfigs } = withBases(root, tsconfigs);
 
-  const sourceFiles = [...new Set([...program, join(directory, SCHEMA_MISTAKES)])].toSorted();
-  const configFiles = [...new Set([...localConfigs, join(root, "bunfig.toml")])].toSorted();
-  const files = [...new Set([...sourceFiles, ...configFiles])].toSorted();
+  const sourceFiles = Array.sort(
+    [...new Set([...program, join(directory, SCHEMA_MISTAKES)])],
+    Order.String,
+  );
+  const configFiles = Array.sort(
+    [...new Set([...localConfigs, join(root, "bunfig.toml")])],
+    Order.String,
+  );
+  const files = Array.sort([...new Set([...sourceFiles, ...configFiles])], Order.String);
 
   const resolvedContext = context ?? dependencyContext([root]);
-  const owner = [...runtimeInstalled].find(([key]) => FRAMEWORK_OWNER.test(key))?.[1];
+  const owner = Option.getOrUndefined(
+    Array.findFirst([...runtimeInstalled], ([key]) => FRAMEWORK_OWNER.test(key)),
+  )?.[1];
   const extraDirs = owner === undefined ? [] : [dirname(owner)];
   const dependencySeeds = [
-    ...listed.filter((path) => path.includes(INSTALLED)),
+    ...Array.filter(listed, (path) => String.includes(INSTALLED)(path)),
     ...runtimeInstalled.values(),
     ...installedConfigs,
   ];
@@ -280,17 +308,28 @@ export const inputsOf = async ({
       platformIndependent: true,
       extraDirs,
     }),
-    dependencies: sha256(JSON.stringify(dependencies)),
+    dependencies: Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+      dependencies,
+    ).pipe(Result.getOrThrow, sha256),
     sources: sha256(
-      JSON.stringify(judged),
-      ...sourceFiles.map((file) => `${relative(root, file)} ${digestOf(file)}`),
+      Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(judged)),
+      ...Array.map(sourceFiles, (file) => `${relative(root, file)} ${digestOf(file)}`),
     ),
     config: sha256(
-      ...configFiles.map((file) => `${relative(root, file)} ${digestOf(file)}`),
-      ...manifests.map((file) => `${relative(root, file)} ${digests.get(file) ?? "missing"}`),
+      ...Array.map(configFiles, (file) => `${relative(root, file)} ${digestOf(file)}`),
+      ...Array.map(
+        manifests,
+        (file) => `${relative(root, file)} ${digests.get(file) ?? "missing"}`,
+      ),
     ),
-    settings: sha256(JSON.stringify(settings)),
-    env: sha256(JSON.stringify(settingsOfEnv(env))),
+    settings: Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(settings).pipe(
+      Result.getOrThrow,
+      sha256,
+    ),
+    env: Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(settingsOfEnv(env)).pipe(
+      Result.getOrThrow,
+      sha256,
+    ),
   };
   const relativeDir = relative(root, directory);
   const key = sha256(
@@ -302,11 +341,10 @@ export const inputsOf = async ({
     parts.settings,
     parts.env,
   );
-  const packageId = sha256(
-    declaredIn(root)?.name ?? "",
-    declaredIn(directory)?.name ?? "",
-    relativeDir,
-  ).slice(0, PACKAGE_ID_LENGTH);
+  const packageId = String.slice(
+    0,
+    PACKAGE_ID_LENGTH,
+  )(sha256(declaredIn(root)?.name ?? "", declaredIn(directory)?.name ?? "", relativeDir));
 
-  return { kind: "ready", inputs: { key, packageId, files, parts } };
+  return { kind: "ready", inputs: { key, packageId, files, parts, run: runModules } };
 };

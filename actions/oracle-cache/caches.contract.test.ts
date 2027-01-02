@@ -1,3 +1,4 @@
+import { Array, Option, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ afterEach(() => {
 function workspaceWith(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-oracle-caches-"));
   dirs.push(dir);
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, text] of Record.toEntries(files)) {
     write(dir, path, text);
   }
   return dir;
@@ -31,8 +32,11 @@ function write(dir: string, path: string, text: string): string {
 
 function engineCacheOf(workspace: string, machine = "Linux-X64"): OracleCache {
   const env = { STARSHIP_CACHE_DIR: "cache" };
-  const found = oracleCaches({ key: "oracle", machine, workspace, env }).find(
-    ({ name }) => name === "engine",
+  const found = Option.getOrUndefined(
+    Array.findFirst(
+      oracleCaches({ key: "oracle", machine, workspace, env }),
+      ({ name }) => name === "engine",
+    ),
   );
   if (found === undefined) {
     throw new Error("no engine cache");
@@ -55,13 +59,16 @@ describe("the engine's cache", () => {
 
   test("shares no key with the results of a job, whatever its key", () => {
     const workspace = workspaceWith({});
-    const prefixes = ["engine", "oracle-engine"].flatMap((key) =>
-      oracleCaches({ key, machine: "Linux-X64", workspace, env: {} }).map(({ prefix }) => prefix),
+    const prefixes = Array.flatMap(["engine", "oracle-engine"], (key) =>
+      Array.map(
+        oracleCaches({ key, machine: "Linux-X64", workspace, env: {} }),
+        ({ prefix }) => prefix,
+      ),
     );
     const [engine = ""] = prefixes;
-    const results = prefixes.filter((prefix) => prefix !== engine);
+    const results = Array.filter(prefixes, (prefix) => prefix !== engine);
     expect(results).toHaveLength(2);
-    expect(results.filter((prefix) => engine.startsWith(prefix))).toEqual([]);
+    expect(Array.filter(results, (prefix) => String.startsWith(prefix)(engine))).toEqual([]);
   });
 
   test("has news only when the job built an engine, and then holds only that one", () => {

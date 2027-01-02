@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import { BULLET } from "./law-wrap.ts";
 
 type Mark = "same" | "loud" | "quiet";
@@ -64,40 +65,50 @@ const CONTINUATION = /^\p{Ll}/u;
 const CLOSED = /[.;:!?]$/;
 
 const FILLERS: ReadonlySet<string> = new Set(
-  "a an the is are be it its that which this these those they their them".split(" "),
+  String.split("a an the is are be it its that which this these those they their them", " "),
 );
 
 const LIMITERS: ReadonlySet<string> = new Set(
-  [
-    "not no never none nothing only unless except without until exactly most least more less",
-    "below above under over first last each every any all always both before after zero one two",
-    "three four five six seven eight nine ten once twice must may cannot else otherwise",
-  ]
-    .join(" ")
-    .split(" "),
+  String.split(
+    Array.join(
+      [
+        "not no never none nothing only unless except without until exactly most least more less",
+        "below above under over first last each every any all always both before after zero one two",
+        "three four five six seven eight nine ten once twice must may cannot else otherwise",
+      ],
+      " ",
+    ),
+    " ",
+  ),
 );
 
 function stemOf(word: string): string {
-  const lower = word.toLowerCase();
+  const lower = String.toLowerCase(word);
   return LIMITERS.has(lower) || FILLERS.has(lower) || lower.length < 4
     ? lower
-    : lower.replace(/ies$/, "y").replace(/([^s])s$/, "$1");
+    : String.replace(/([^s])s$/, "$1")(String.replace(/ies$/, "y")(lower));
 }
 
 export function visibleText(text: string): string {
-  return text.replaceAll(
-    HIDDEN,
-    (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`,
-  );
+  let out = "";
+  let lastIndex = 0;
+  for (const match of String.matchAll(HIDDEN)(text)) {
+    const index = match.index ?? lastIndex;
+    const char = match[0];
+    out += String.slice(lastIndex, index)(text);
+    out += `\\u{${String.toUpperCase((Option.getOrUndefined(String.codePointAt(0)(char)) ?? 0).toString(16))}}`;
+    lastIndex = index + char.length;
+  }
+  return out + String.slice(lastIndex)(text);
 }
 
 function ruleOf(text: string): Rule {
-  const bullet = text.startsWith(BULLET);
-  const words = bullet ? text.slice(BULLET.length) : text;
+  const bullet = String.startsWith(BULLET)(text);
+  const words = bullet ? String.slice(BULLET.length)(text) : text;
   return {
     text: words,
     bullet,
-    tokens: [...words.matchAll(TOKEN)].map(([, lead = "", word = ""]) => ({
+    tokens: Array.map([...String.matchAll(TOKEN)(words)], ([, lead = "", word = ""]) => ({
       text: word,
       lead,
       stem: stemOf(word),
@@ -108,7 +119,7 @@ function ruleOf(text: string): Rule {
 function rulesOf(text: string): ReadonlyArray<string> {
   const lines: Array<string> = [];
   let open = false;
-  for (const line of visibleText(text).split("\n")) {
+  for (const line of String.split(visibleText(text), "\n")) {
     const last = lines.at(-1);
     if (open && last !== undefined && CONTINUATION.test(line)) {
       lines[lines.length - 1] = `${last} ${line}`;
@@ -117,7 +128,9 @@ function rulesOf(text: string): ReadonlyArray<string> {
     }
     open = line.length > 0 && !CLOSED.test(line);
   }
-  return lines.flatMap((line) => (line.startsWith(BULLET) ? [line] : line.split(SENTENCE_END)));
+  return Array.flatMap(lines, (line) =>
+    String.startsWith(BULLET)(line) ? [line] : String.split(line, SENTENCE_END),
+  );
 }
 
 function isWord({ text }: Token): boolean {
@@ -133,7 +146,7 @@ function hasContent(token: Token): boolean {
 }
 
 function contentStems(rule: Rule): ReadonlyArray<string> {
-  return rule.tokens.filter(hasContent).map(({ stem }) => stem);
+  return Array.map(Array.filter(rule.tokens, hasContent), ({ stem }) => stem);
 }
 
 function take(pool: Array<string>, stem: string): boolean {
@@ -152,7 +165,7 @@ function likeness(before: Rule, after: Rule): number {
   const left = contentStems(before);
   const right = contentStems(after);
   const pool = [...right];
-  const shared = left.filter((stem) => take(pool, stem)).length;
+  const shared = Array.filter(left, (stem) => take(pool, stem)).length;
   const scale = before.bullet === after.bullet ? 2 : 2 * OTHER_BULLET_LIKENESS;
   return shared < MIN_SHARED_WORDS ? 0 : (scale * shared) / (left.length + right.length);
 }
@@ -193,9 +206,9 @@ function marksOf(
   side: ReadonlyArray<MarkedToken>,
   other: ReadonlyArray<MarkedToken>,
 ): ReadonlyArray<Mark> {
-  const elsewhere = other.flatMap(({ token, changed }) => (changed ? [token.stem] : []));
-  const marks = side.map((item) => markOf(item, elsewhere));
-  return marks.map((mark, index) =>
+  const elsewhere = Array.flatMap(other, ({ token, changed }) => (changed ? [token.stem] : []));
+  const marks = Array.map(side, (item) => markOf(item, elsewhere));
+  return Array.map(marks, (mark, index) =>
     mark !== "loud" && joinsLoudWords(side, marks, index) ? "loud" : mark,
   );
 }
@@ -203,17 +216,17 @@ function marksOf(
 function wordChange(old: Rule, next: Rule): WordChange {
   const before: Array<MarkedToken> = [];
   const after: Array<MarkedToken> = [];
-  const texts = (rule: Rule) => rule.tokens.map(({ text }) => text);
+  const texts = (rule: Rule) => Array.map(rule.tokens, ({ text }) => text);
   for (const run of Bun.diff.arrays(texts(old), texts(next))) {
     if (!run.added) {
       const start = before.length;
       const tokens = old.tokens.slice(start, start + run.value.length);
-      before.push(...tokens.map((token) => ({ token, changed: run.removed })));
+      before.push(...Array.map(tokens, (token) => ({ token, changed: run.removed })));
     }
     if (!run.removed) {
       const start = after.length;
       const tokens = next.tokens.slice(start, start + run.value.length);
-      after.push(...tokens.map((token) => ({ token, changed: run.added })));
+      after.push(...Array.map(tokens, (token) => ({ token, changed: run.added })));
     }
   }
   return {
@@ -225,37 +238,53 @@ function wordChange(old: Rule, next: Rule): WordChange {
 }
 
 function lengthOf(side: ReadonlyArray<MarkedToken>): number {
-  return side.reduce((sum, { token }) => sum + token.text.length, 0);
+  return Array.reduce(side, 0, (sum, { token }) => sum + token.text.length);
 }
 
 function editsIn(marks: ReadonlyArray<Mark>): number {
-  return marks.filter((mark, index) => mark !== "same" && (marks[index - 1] ?? "same") === "same")
-    .length;
+  return Array.filter(
+    marks,
+    (mark, index) => mark !== "same" && (marks[index - 1] ?? "same") === "same",
+  ).length;
 }
 
 function isReadable({ before, after, beforeMarks, afterMarks }: WordChange): boolean {
   const kept =
-    lengthOf(before.filter((_, index) => beforeMarks[index] === "same")) +
-    lengthOf(after.filter((_, index) => afterMarks[index] === "same"));
+    lengthOf(Array.filter(before, (_, index) => beforeMarks[index] === "same")) +
+    lengthOf(Array.filter(after, (_, index) => afterMarks[index] === "same"));
   const share = kept / Math.max(1, lengthOf(before) + lengthOf(after));
   const many = Math.max(editsIn(beforeMarks), editsIn(afterMarks)) > MANY_EDITS;
   return share >= (many ? MIN_KEPT_OF_MANY_EDITS : MIN_KEPT);
 }
 
+const compareNum = (diff: number): -1 | 0 | 1 => (diff < 0 ? -1 : diff > 0 ? 1 : 0);
+
+type RuleCandidate = {
+  readonly before: number;
+  readonly after: number;
+  readonly score: number;
+  readonly drift: number;
+};
+
 function pairRules(old: ReadonlyArray<Rule>, next: ReadonlyArray<Rule>): ReadonlyArray<Pair> {
-  const candidates = old
-    .flatMap((rule, before) =>
-      next.map((other, after) => ({
-        before,
-        after,
-        score: likeness(rule, other),
-        drift: Math.abs(before / old.length - after / next.length),
-      })),
-    )
-    .filter(({ score }) => score >= MIN_LIKENESS)
-    .toSorted(
-      (a, b) => b.score - a.score || a.drift - b.drift || a.before - b.before || a.after - b.after,
-    );
+  const candidates = Array.sort(
+    Array.filter(
+      Array.flatMap(old, (rule, before) =>
+        Array.map(next, (other, after) => ({
+          before,
+          after,
+          score: likeness(rule, other),
+          drift: Math.abs(before / old.length - after / next.length),
+        })),
+      ),
+      ({ score }) => score >= MIN_LIKENESS,
+    ),
+    Order.make<RuleCandidate>((a, b) =>
+      compareNum(
+        b.score - a.score || a.drift - b.drift || a.before - b.before || a.after - b.after,
+      ),
+    ),
+  );
   const pairs: Array<Pair> = [];
   for (const { before, after } of candidates) {
     const from = old[before];
@@ -263,7 +292,7 @@ function pairRules(old: ReadonlyArray<Rule>, next: ReadonlyArray<Rule>): Readonl
     if (
       from === undefined ||
       to === undefined ||
-      pairs.some((pair) => pair.before === before || pair.after === after)
+      Array.some(pairs, (pair) => pair.before === before || pair.after === after)
     ) {
       continue;
     }
@@ -272,16 +301,16 @@ function pairRules(old: ReadonlyArray<Rule>, next: ReadonlyArray<Rule>): Readonl
       pairs.push({ before, after, words });
     }
   }
-  return pairs.toSorted((a, b) => a.after - b.after);
+  return Array.sort(
+    pairs,
+    Order.make<Pair>((a, b) => compareNum(a.after - b.after)),
+  );
 }
 
 function movedRules(pairs: ReadonlyArray<Pair>): ReadonlySet<number> {
-  const order = pairs.map((pair) => pair.before);
-  const runs = Bun.diff.arrays(
-    order.toSorted((a, b) => a - b),
-    order,
-  );
-  return new Set(runs.flatMap((run) => (run.added ? run.value : [])));
+  const order = Array.map(pairs, (pair) => pair.before);
+  const runs = Bun.diff.arrays(Array.sort(order, Order.Number), order);
+  return new Set(Array.flatMap(runs, (run) => (run.added ? run.value : [])));
 }
 
 function sideOf(rule: Rule, marks: ReadonlyArray<Mark> = []): RuleSide {
@@ -312,12 +341,12 @@ function isSubsequence(part: ReadonlyArray<string>, whole: ReadonlyArray<string>
 
 function isTrim(old: Rule, next: Rule, words: WordChange): boolean {
   const kept = contentStems(next);
-  const changed = [...words.before, ...words.after].filter((item) => item.changed);
+  const changed = Array.filter([...words.before, ...words.after], (item) => item.changed);
   return (
     old.bullet === next.bullet &&
     next.text.length <= old.text.length &&
-    !changed.some(({ token }) => isLimiter(token)) &&
-    contentStems(old).every((stem) => kept.includes(stem)) &&
+    !Array.some(changed, ({ token }) => isLimiter(token)) &&
+    Array.every(contentStems(old), (stem) => kept.includes(stem)) &&
     isSubsequence(kept, contentStems(old))
   );
 }
@@ -337,17 +366,17 @@ function pairedRow(old: Rule, next: Rule, pair: Pair, moved: boolean): RuleRow {
 }
 
 function diffLawText(before: string, after: string): ReadonlyArray<RuleRow> {
-  const old = rulesOf(before).map(ruleOf);
-  const next = rulesOf(after).map(ruleOf);
+  const old = Array.map(rulesOf(before), ruleOf);
+  const next = Array.map(rulesOf(after), ruleOf);
   const pairs = pairRules(old, next);
   const moved = movedRules(pairs);
   const goneAfter = (index: number): ReadonlyArray<RuleRow> =>
-    old.flatMap((rule, at) => {
-      if (pairs.some((pair) => pair.before === at)) {
+    Array.flatMap(old, (rule, at) => {
+      if (Array.some(pairs, (pair) => pair.before === at)) {
         return [];
       }
-      const above = pairs.filter((pair) => pair.before < at && !moved.has(pair.before));
-      return Math.max(-1, ...above.map((pair) => pair.after)) === index
+      const above = Array.filter(pairs, (pair) => pair.before < at && !moved.has(pair.before));
+      return Math.max(-1, ...Array.map(above, (pair) => pair.after)) === index
         ? [
             {
               change: "gone",
@@ -361,8 +390,8 @@ function diffLawText(before: string, after: string): ReadonlyArray<RuleRow> {
     });
   return [
     ...goneAfter(-1),
-    ...next.flatMap((rule, index) => {
-      const pair = pairs.find((item) => item.after === index);
+    ...Array.flatMap(next, (rule, index) => {
+      const pair = Option.getOrUndefined(Array.findFirst(pairs, (item) => item.after === index));
       const from = pair === undefined ? undefined : old[pair.before];
       const row: RuleRow =
         pair === undefined || from === undefined
@@ -389,13 +418,16 @@ export const UNCHANGED_TEXT: Readonly<Record<Exclude<TextChange["state"], "chang
   layout: "same words; only line breaks or bullets changed",
 };
 
-export function changeOf(before = "", after = ""): TextChange {
+export const changeOf: {
+  (after: string | undefined): (before: string | undefined) => TextChange;
+  (before: string | undefined, after: string | undefined): TextChange;
+} = Function.dual(2, (before: string = "", after: string = ""): TextChange => {
   const rows = diffLawText(before, after);
   return {
     rows,
-    state: before === after ? "same" : rows.some(isRowChanged) ? "changed" : "layout",
+    state: before === after ? "same" : Array.some(rows, isRowChanged) ? "changed" : "layout",
   };
-}
+});
 
 export function rowNote({ change, movedFrom, before, after }: RuleRow): string {
   const notes = [
@@ -404,7 +436,7 @@ export function rowNote({ change, movedFrom, before, after }: RuleRow): string {
       ? [after.bullet ? "now a bullet" : "no longer a bullet"]
       : []),
   ];
-  return notes.length === 0 ? "" : ` (${notes.join(", ")})`;
+  return notes.length === 0 ? "" : ` (${Array.join(notes, ", ")})`;
 }
 
 export function isRowChanged(row: RuleRow): boolean {
@@ -412,14 +444,18 @@ export function isRowChanged(row: RuleRow): boolean {
 }
 
 export function countRules(rows: ReadonlyArray<RuleRow>): string {
-  const count = (change: RuleChange): number => rows.filter((row) => row.change === change).length;
+  const count = (change: RuleChange): number =>
+    Array.filter(rows, (row) => row.change === change).length;
   const parts: ReadonlyArray<readonly [number, string]> = [
     [count("new"), "new"],
     [count("gone"), "gone"],
-    [rows.filter((row) => row.movedFrom !== undefined).length, "moved"],
+    [Array.filter(rows, (row) => row.movedFrom !== undefined).length, "moved"],
     [count("edit"), "edited"],
     [count("trim"), "trimmed"],
-    [rows.filter((row) => !isRowChanged(row)).length, "same"],
+    [Array.filter(rows, (row) => !isRowChanged(row)).length, "same"],
   ];
-  return parts.flatMap(([value, word]) => (value === 0 ? [] : [`${value} ${word}`])).join(", ");
+  return Array.join(
+    Array.flatMap(parts, ([value, word]) => (value === 0 ? [] : [`${value} ${word}`])),
+    ", ",
+  );
 }

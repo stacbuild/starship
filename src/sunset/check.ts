@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { Option, Result, Schema } from "effect";
+import { basename, dirname, join, relative } from "node:path";
+import { Array, Function, Option, Order, Result, Schema, String } from "effect";
 import type {
   CommandRun,
   SunsetEvaluation,
@@ -10,10 +10,14 @@ import type {
   SunsetWaivers,
 } from "./evaluate.ts";
 import { evaluateSunsets, normalizeRepoPath, sunsetWaivers } from "./evaluate.ts";
+import { groupLintOverrides, lintOverrideFiles, sunsetPathMatcher } from "./paths.ts";
 import type { Sunset } from "./schema.ts";
 import { SunsetsFile } from "./schema.ts";
 
 export const DEFAULT_SUNSETS_FILE = "sunsets.yaml";
+
+const CONTEXT_RULE = "starship/context";
+const GLOSSARY_FILE = "GLOSSARY.md";
 
 export type CheckSunsetsOptions = {
   readonly today: string;
@@ -29,7 +33,7 @@ const RootManifest = Schema.Struct({
   workspaces: Schema.optionalKey(
     Schema.Union([
       Schema.Array(Schema.String),
-      Schema.Struct({ packages: Schema.optionalKey(Schema.Array(Schema.String)) }),
+      Schema.Struct({ packages: Schema.String.pipe(Schema.Array, Schema.optionalKey) }),
     ]),
   ),
 });
@@ -54,7 +58,7 @@ function readManifest(dir: string): RootManifest | undefined {
 }
 
 function installedVersion(dir: string, name: string): string | undefined {
-  const installedManifest = join(dir, "node_modules", ...name.split("/"), "package.json");
+  const installedManifest = join(dir, "node_modules", ...String.split(name, "/"), "package.json");
   if (!existsSync(installedManifest)) {
     return undefined;
   }
@@ -94,15 +98,16 @@ function workspaceDirs(
   const includes: Array<Bun.Glob> = [];
   const excludes: Array<Bun.Glob> = [];
   for (const raw of patterns) {
-    const pattern = normalizeRepoPath(raw.trim());
-    if (pattern.startsWith("!")) {
-      excludes.push(new Bun.Glob(`${normalizeRepoPath(pattern.slice(1))}/package.json`));
+    const pattern = normalizeRepoPath(String.trim(raw));
+    if (String.startsWith("!")(pattern)) {
+      excludes.push(new Bun.Glob(`${normalizeRepoPath(String.slice(1)(pattern))}/package.json`));
     } else if (pattern.length > 0) {
       includes.push(new Bun.Glob(`${pattern}/package.json`));
     }
   }
-  return repoFiles.flatMap((file) =>
-    includes.some((glob) => glob.match(file)) && !excludes.some((glob) => glob.match(file))
+  return Array.flatMap(repoFiles, (file) =>
+    Array.some(includes, (glob) => glob.match(file)) &&
+    !Array.some(excludes, (glob) => glob.match(file))
       ? [join(root, dirname(file))]
       : [],
   );
@@ -115,9 +120,11 @@ function readPackageVersions(
 ): ReadonlyArray<string> {
   const manifest = readManifest(root);
   if (name === "bun") {
-    const ver = manifest?.packageManager?.startsWith("bun@")
-      ? manifest.packageManager.slice("bun@".length)
-      : undefined;
+    const pm = manifest?.packageManager;
+    const ver =
+      pm !== undefined && String.startsWith("bun@")(pm)
+        ? String.slice("bun@".length)(pm)
+        : undefined;
     return ver !== undefined && EXACT_SEMVER.test(ver) ? [ver] : [];
   }
 
@@ -132,7 +139,13 @@ function readPackageVersions(
       versions.add(version);
     }
   }
-  return [...versions].toSorted((a, b) => Bun.semver.order(a, b));
+  return Array.sort(
+    [...versions],
+    Order.make<string>((left, right) => {
+      const diff = Bun.semver.order(left, right);
+      return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+    }),
+  );
 }
 
 function listRepoFiles(root: string): ReadonlyArray<string> {
@@ -146,11 +159,13 @@ function listRepoFiles(root: string): ReadonlyArray<string> {
       },
     );
     if (git.exitCode === 0) {
-      return git.stdout
-        .toString("utf8")
-        .split("\0")
-        .filter((entry) => entry.length > 0 && existsSync(join(root, entry)))
-        .map((entry) => entry.replaceAll("\\", "/"));
+      return Array.map(
+        Array.filter(
+          String.split(git.stdout.toString("utf8"), "\0"),
+          (entry) => entry.length > 0 && existsSync(join(root, entry)),
+        ),
+        (entry) => String.replaceAll("\\", "/")(entry),
+      );
     }
   }
 
@@ -166,12 +181,36 @@ function listRepoFiles(root: string): ReadonlyArray<string> {
           walk(full);
         }
       } else if (entry.isFile()) {
-        out.push(relative(root, full).replaceAll("\\", "/"));
+        out.push(String.replaceAll("\\", "/")(relative(root, full)));
       }
     }
   };
   walk(root);
   return out;
+}
+
+function waivedGlossaries(
+  root: string,
+  entries: ReadonlyArray<Sunset>,
+  repoFiles: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const patterns = Array.flatMap(entries, (entry) =>
+    Array.flatMap(entry.waiveLint ?? [], ({ rule, path }) =>
+      rule === CONTEXT_RULE && basename(normalizeRepoPath(path)) === GLOSSARY_FILE
+        ? [sunsetPathMatcher(root, normalizeRepoPath(path))]
+        : [],
+    ),
+  );
+  return patterns.length === 0
+    ? []
+    : Array.filter(
+        Array.flatMap(repoFiles, (file) =>
+          basename(file) === "package.json" && file !== "package.json"
+            ? [`${dirname(file)}/${GLOSSARY_FILE}`]
+            : [],
+        ),
+        (glossary) => Array.some(patterns, (matches) => matches(glossary)),
+      );
 }
 
 function parseSunsetsFile(
@@ -192,7 +231,7 @@ function parseSunsetsFile(
   let parsed: unknown;
   try {
     const raw = readFileSync(filePath, "utf8");
-    if (raw.trim().length === 0) {
+    if (String.trim(raw).length === 0) {
       return Result.fail({
         level: "fail",
         kind: "schema",
@@ -206,7 +245,7 @@ function parseSunsetsFile(
       level: "fail",
       kind: "schema",
       id: file,
-      detail: `invalid YAML: ${error instanceof Error ? error.message : String(error)}`,
+      detail: `invalid YAML: ${error instanceof Error ? error.message : globalThis.String(error)}`,
     });
   }
 
@@ -236,33 +275,46 @@ function declaredWaivers(root: string, file: string): SunsetWaivers {
   return sunsetWaivers(parsed.success);
 }
 
-export function sunsetImportWaivers(
-  root: string,
-  file: string = DEFAULT_SUNSETS_FILE,
-): ReadonlyArray<SunsetImportWaiver> {
-  return declaredWaivers(root, file).imports;
-}
+export const sunsetImportWaivers: {
+  (root: string, file?: string): ReadonlyArray<SunsetImportWaiver>;
+  (file?: string): (root: string) => ReadonlyArray<SunsetImportWaiver>;
+} = Function.dual(
+  (args) => args.length >= 1,
+  (root: string, file: string = DEFAULT_SUNSETS_FILE): ReadonlyArray<SunsetImportWaiver> =>
+    declaredWaivers(root, file).imports,
+);
 
-export function sunsetLintOverrides(
-  root: string,
-  file: string = DEFAULT_SUNSETS_FILE,
-): ReadonlyArray<SunsetLintOverride> {
-  return declaredWaivers(root, file).lintOverrides;
-}
+export const sunsetLintOverrides: {
+  (root: string, file?: string): ReadonlyArray<SunsetLintOverride>;
+  (file?: string): (root: string) => ReadonlyArray<SunsetLintOverride>;
+} = Function.dual(
+  (args) => args.length >= 1,
+  (root: string, file: string = DEFAULT_SUNSETS_FILE): ReadonlyArray<SunsetLintOverride> =>
+    groupLintOverrides(
+      Array.map(declaredWaivers(root, file).lintOverrides, ({ files, rules }) => ({
+        files: lintOverrideFiles(root, files),
+        rules,
+      })),
+    ),
+);
 
-export function sunsetOwnershipWaivers(
-  root: string,
-  file: string = DEFAULT_SUNSETS_FILE,
-): ReadonlyArray<string> {
-  return declaredWaivers(root, file).ownershipPaths;
-}
+export const sunsetOwnershipWaivers: {
+  (root: string, file?: string): ReadonlyArray<string>;
+  (file?: string): (root: string) => ReadonlyArray<string>;
+} = Function.dual(
+  (args) => args.length >= 1,
+  (root: string, file: string = DEFAULT_SUNSETS_FILE): ReadonlyArray<string> =>
+    declaredWaivers(root, file).ownershipPaths,
+);
 
-export function quarantinedPaths(
-  root: string,
-  file: string = DEFAULT_SUNSETS_FILE,
-): ReadonlyArray<string> {
-  return declaredWaivers(root, file).quarantinedPaths;
-}
+export const quarantinedPaths: {
+  (root: string, file?: string): ReadonlyArray<string>;
+  (file?: string): (root: string) => ReadonlyArray<string>;
+} = Function.dual(
+  (args) => args.length >= 1,
+  (root: string, file: string = DEFAULT_SUNSETS_FILE): ReadonlyArray<string> =>
+    declaredWaivers(root, file).quarantinedPaths,
+);
 
 function runCommand(root: string, run: string): CommandRun {
   const result = Bun.spawnSync(["sh", "-c", run], {
@@ -273,12 +325,15 @@ function runCommand(root: string, run: string): CommandRun {
   });
   return {
     exitCode: result.exitCode,
-    signalCode: result.signalCode === undefined ? null : String(result.signalCode),
+    signalCode: result.signalCode === undefined ? null : globalThis.String(result.signalCode),
     stderr: result.stderr.toString("utf8"),
   };
 }
 
-export function checkSunsets(root: string, options: CheckSunsetsOptions): SunsetEvaluation {
+export const checkSunsets: {
+  (options: CheckSunsetsOptions): (root: string) => SunsetEvaluation;
+  (root: string, options: CheckSunsetsOptions): SunsetEvaluation;
+} = Function.dual(2, (root: string, options: CheckSunsetsOptions): SunsetEvaluation => {
   const parsed = parseSunsetsFile(root, options.file ?? DEFAULT_SUNSETS_FILE);
   if (Result.isFailure(parsed)) {
     return {
@@ -291,16 +346,18 @@ export function checkSunsets(root: string, options: CheckSunsetsOptions): Sunset
   }
   const entries = parsed.success;
   const repoFiles = entries.length > 0 ? listRepoFiles(root) : [];
+  const matchers = new Map<string, (path: string) => boolean>();
   return evaluateSunsets(entries, {
     today: options.today,
     warnDue: options.warnDue === true,
-    trackedFiles: repoFiles,
+    trackedFiles: [...repoFiles, ...waivedGlossaries(root, entries, repoFiles)],
     glob: (pattern) => {
-      const glob = new Bun.Glob(pattern);
-      return (path) => glob.match(path);
+      const matches = matchers.get(pattern) ?? sunsetPathMatcher(root, pattern);
+      matchers.set(pattern, matches);
+      return matches;
     },
     versions: (name) => readPackageVersions(root, name, repoFiles),
     satisfies: (version, range) => Bun.semver.satisfies(version, range),
     runCommand: options.runCommands === false ? undefined : (run) => runCommand(root, run),
   });
-}
+});

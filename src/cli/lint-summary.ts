@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Array, Result } from "effect";
 import type { LintReport } from "../lint/index.ts";
 import { hasExplicitConfig } from "../lint/index.ts";
 import { lintDirectoryOf, printsPassSummary } from "../lint/runner.ts";
@@ -64,8 +64,11 @@ function summaryLines(
 export async function runLintSummary(summary: LintSummary): Promise<number> {
   const { cwd, root, io } = summary;
   const flags = flagsOf(summary.args);
-  const args = [...flags.filter((arg) => arg !== SUMMARY), ...summary.args.slice(flags.length)];
-  if (flags.some((arg) => REPORT_FLAG.test(arg)) || !printsPassSummary(args)) {
+  const args = [
+    ...Array.filter(flags, (arg) => arg !== SUMMARY),
+    ...summary.args.slice(flags.length),
+  ];
+  if (Array.some(flags, (arg) => REPORT_FLAG.test(arg)) || !printsPassSummary(args)) {
     io.stderr(
       "starship lint: --summary prints its own report; remove --format, --output-file, and every flag that prints information, such as --list-files\n",
     );
@@ -80,6 +83,11 @@ export async function runLintSummary(summary: LintSummary): Promise<number> {
   const directory =
     summary.hasConfig && !hasExplicitConfig(args) ? root : lintDirectoryOf(args, cwd);
   const lines = summaryLines(decoded.success, { cwd: directory, root, exitCode });
-  io.stdout(lines.map((line) => `${line}\n`).join(""));
+  io.stdout(
+    Array.join(
+      Array.map(lines, (line) => `${line}\n`),
+      "",
+    ),
+  );
   return exitCode;
 }

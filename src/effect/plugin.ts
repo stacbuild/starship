@@ -1,4 +1,10 @@
+import { Array, Option, String } from "effect";
+import { composeDomainLayers } from "./compose-domain-layers.ts";
 import { noRawCrypto } from "./crypto.ts";
+import { domainCoreImports } from "./domain-core-imports.ts";
+import { noDomainMutableState } from "./domain-mutable-state.ts";
+import { immutableDomainSignatures } from "./domain-signatures.ts";
+import { noErrorInSuccessChannel } from "./error-channel.ts";
 import { noHttpApiBelowShell } from "./http-api-boundary.ts";
 import type { EffectNames } from "./http-api-errors.ts";
 import {
@@ -13,13 +19,13 @@ import { AMBIENT_WAYS, effectMessage, SCHEMA_ERROR_TAG_WAY } from "./meta.ts";
 import type { AstNode, RuleDefinition } from "./rule.ts";
 import { classMembers, memberAccess, propertyName, TEST_FILE_PATTERN } from "./rule.ts";
 import {
-  DEFAULT_DETERMINISTIC_KINDS,
   forbidsAmbient,
+  isPageScriptFile,
+  isTestOrTestkit,
   SCOPE_OPTION_SCHEMA,
   scopedWorkspace,
-  scopeOptions,
-  workspaceOf,
 } from "./scope.ts";
+import { noServiceConstructorImports } from "./service-constructor-imports.ts";
 import { preferInferredService } from "./service.ts";
 import { noRawFetch, preferEffectStdlib } from "./stdlib.ts";
 
@@ -111,7 +117,7 @@ const AMBIENT_READS: ReadonlyMap<string, AmbientRead> = new Map<string, AmbientR
   ["crypto.randomUUID", "crypto-random"],
   ["crypto.getRandomValues", "crypto-random"],
   ["crypto.subtle.generateKey", "crypto-random"],
-  ...[...NODE_CRYPTO_RANDOM].map((name): [string, AmbientRead] => [
+  ...Array.map([...NODE_CRYPTO_RANDOM], (name): [string, AmbientRead] => [
     `node:crypto.${name}`,
     "crypto-random",
   ]),
@@ -159,17 +165,25 @@ function taggedSuper(
 }
 
 function fieldTag(superClass: AstNode | null | undefined): AstNode | undefined {
-  const fields = (superClass?.arguments ?? []).find((arg) => arg?.type === "ObjectExpression");
+  const fields = Option.getOrUndefined(
+    Array.findFirst(superClass?.arguments ?? [], (arg) => arg?.type === "ObjectExpression"),
+  );
   return (
-    (fields?.properties ?? []).find(
-      (prop) => prop?.type === "Property" && propertyName(prop.key) === "_tag",
+    Option.getOrUndefined(
+      Array.findFirst(
+        fields?.properties ?? [],
+        (prop) => prop?.type === "Property" && propertyName(prop.key) === "_tag",
+      ),
     ) ?? undefined
   );
 }
 
 function memberTag(node: AstNode): AstNode | undefined {
-  return classMembers(node).find(
-    (member) => member.type === "PropertyDefinition" && propertyName(member.key) === "_tag",
+  return Option.getOrUndefined(
+    Array.findFirst(
+      classMembers(node),
+      (member) => member.type === "PropertyDefinition" && propertyName(member.key) === "_tag",
+    ),
   );
 }
 
@@ -279,11 +293,14 @@ const noManualTagComparison: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Disallow manual `_tag` equality comparisons; use Effect.catchTag, Effect.catchTags, Match, Schema.is, or Predicate.isTagged.",
+        "Disallow manual `_tag` equality comparisons; use Effect.catchTag, Effect.catchTags, Match, Schema.is, or Predicate.isTagged. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       BinaryExpression(node) {
         if (
@@ -313,11 +330,14 @@ const noManualTaggedConstruction: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow manually constructing Effect tagged values with `{ _tag: ... }`; use Schema.TaggedError, Data.TaggedClass, Option, or Result constructors.",
+        "Disallow manually constructing Effect tagged values with `{ _tag: ... }`; use Schema.TaggedError, Data.TaggedClass, Option, or Result constructors. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       ObjectExpression(node) {
         const properties = node.properties ?? [];
@@ -364,109 +384,19 @@ const noManualTaggedConstruction: RuleDefinition = {
   },
 };
 
-const noServiceConstructorImports: RuleDefinition = {
-  meta: {
-    type: "problem",
-    docs: {
-      description:
-        "Disallow instantiating Context.Service classes with `new`, and importing live service layers into the deterministic kinds starship.config.ts names (default: domain and shared).",
-    },
-    schema: [SCOPE_OPTION_SCHEMA],
-  },
-  create(context) {
-    const scope = scopeOptions(context.options);
-    const workspace = scope === undefined ? undefined : workspaceOf(scope, context.filename);
-    const localServiceClasses = new Set<string>();
-    const deterministic =
-      scope !== undefined &&
-      workspace !== undefined &&
-      (scope.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS).includes(workspace.kind);
-
-    return {
-      ClassDeclaration(node) {
-        const superClass = node.superClass;
-        let current = superClass ?? undefined;
-        while (current !== undefined && current.type === "CallExpression") {
-          if (
-            current.callee?.type === "MemberExpression" &&
-            current.callee.object?.type === "Identifier" &&
-            current.callee.object.name === "Context" &&
-            current.callee.property?.type === "Identifier" &&
-            (current.callee.property.name === "Service" || current.callee.property.name === "Tag")
-          ) {
-            if (node.id?.type === "Identifier" && node.id.name !== undefined) {
-              localServiceClasses.add(node.id.name);
-            }
-            return;
-          }
-          current = current.callee ?? undefined;
-        }
-      },
-      NewExpression(node) {
-        if (node.callee?.type === "Identifier" && node.callee.name !== undefined) {
-          if (localServiceClasses.has(node.callee.name)) {
-            context.report({
-              node,
-              message: effectMessage(
-                `Do not instantiate Context.Service \`${node.callee.name}\` with \`new\`.`,
-                "starship-effect/no-service-constructor-imports",
-              ),
-            });
-          }
-        }
-      },
-      ImportDeclaration(node) {
-        if (!deterministic) {
-          return;
-        }
-        const where = `${workspace.name} (${workspace.kind})`;
-        const sourceValue =
-          node.source?.type === "Literal" && typeof node.source.value === "string"
-            ? node.source.value
-            : undefined;
-        if (sourceValue !== undefined && /\.live(?:\.[cm]?[jt]s)?$/.test(sourceValue)) {
-          context.report({
-            node,
-            message: effectMessage(
-              `${where} must not import live service module "${sourceValue}".`,
-              "starship-effect/no-service-constructor-imports",
-            ),
-          });
-          return;
-        }
-        for (const specifier of node.specifiers ?? []) {
-          if (
-            specifier !== null &&
-            specifier.type === "ImportSpecifier" &&
-            specifier.imported?.type === "Identifier"
-          ) {
-            const importedName = specifier.imported.name ?? "";
-            if (/Live$/.test(importedName) && importedName.length > 4) {
-              context.report({
-                node: specifier,
-                message: effectMessage(
-                  `${where} must not import live service layer \`${importedName}\`.`,
-                  "starship-effect/no-service-constructor-imports",
-                ),
-              });
-            }
-          }
-        }
-      },
-    };
-  },
-};
-
 const preferEffectMatch: RuleDefinition = {
   meta: {
     type: "suggestion",
     docs: {
       description:
-        "Prefer Effect Match (Match.valueTags / Match.typeTags) or Effect.catchTags over switching on `_tag`.",
+        "Prefer Effect Match (Match.valueTags / Match.typeTags) or Effect.catchTags over switching on `_tag`. *.page-script.{ts,mts,cts} files pass, since they cannot import effect.",
     },
     schema: [],
   },
   create(context) {
+    if (isPageScriptFile(context.filename)) {
+      return {};
+    }
     return {
       SwitchStatement(node) {
         if (isTagMemberAccess(node.discriminant)) {
@@ -509,7 +439,7 @@ const noEffectRun: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside services, ui packages, tooling, the effect pack's hosts, and tests.",
+        "Disallow Effect.run*, ManagedRuntime.make, and web handler builders (HttpRouter.toWebHandler, HttpEffect.toWebHandler*) outside services, ui packages, tooling, the effect pack's hosts, tests, and testkits.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -519,7 +449,7 @@ const noEffectRun: RuleDefinition = {
       scoped === undefined ||
       RUN_KINDS.has(scoped.workspace.kind) ||
       (scoped.scope.hosts ?? []).includes(scoped.workspace.name) ||
-      TEST_FILE_PATTERN.test(context.filename)
+      isTestOrTestkit(context.filename)
     ) {
       return {};
     }
@@ -550,10 +480,10 @@ function transportModule(source: string): string | undefined {
   if (HTTP_TRANSPORT_MODULES.has(source)) {
     return source;
   }
-  const slash = source.lastIndexOf("/");
-  const name = source.slice(slash + 1);
+  const slash = Option.getOrElse(String.lastIndexOf("/")(source), () => -1);
+  const name = String.slice(slash + 1)(source);
   return slash !== -1 &&
-    HTTP_TRANSPORT_MODULES.has(source.slice(0, slash)) &&
+    HTTP_TRANSPORT_MODULES.has(String.slice(0, slash)(source)) &&
     HTTP_TRANSPORTS.has(name)
     ? name
     : undefined;
@@ -564,7 +494,7 @@ const noVendorTransport: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow importing concrete HTTP transports (FetchHttpClient, NodeHttpClient, BunHttpClient, BrowserHttpClient) in vendor packages outside tests; depend on HttpClient.HttpClient and let the composition root provide the transport.",
+        "Disallow importing concrete HTTP transports (FetchHttpClient, NodeHttpClient, BunHttpClient, BrowserHttpClient) in vendor packages outside tests and testkits; depend on HttpClient.HttpClient and let the composition root provide the transport.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
@@ -573,7 +503,7 @@ const noVendorTransport: RuleDefinition = {
     if (
       scoped === undefined ||
       scoped.workspace.kind !== "vendor" ||
-      TEST_FILE_PATTERN.test(context.filename)
+      isTestOrTestkit(context.filename)
     ) {
       return {};
     }
@@ -703,13 +633,17 @@ const noAmbientTimeOrRandom: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, Random for Math.random, and SecureRandom from effect/crypto for cryptographic randomness. no-raw-crypto covers the rest of node:crypto and crypto.subtle.",
+        "Disallow ambient time and randomness (new Date(), Date.now(), Math.random(), crypto.randomUUID, crypto.getRandomValues, crypto.subtle.generateKey, and the node:crypto random and key generators) and, outside tests, lenient date parsing (Date.parse, new Date(string)) in the deterministic kinds starship.config.ts names (default: domain and shared), every vendor, and every platform package outside the effect pack's hosts; use Effect Clock, DateTime, Random for Math.random, and SecureRandom from effect/crypto for cryptographic randomness. no-raw-crypto covers the rest of node:crypto and crypto.subtle. *.page-script.{ts,mts,cts} files pass, since they run in a remote browser page.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const scoped = scopedWorkspace(context.options, context.filename);
-    if (scoped === undefined || !forbidsAmbient(scoped.scope, scoped.workspace)) {
+    if (
+      scoped === undefined ||
+      isPageScriptFile(context.filename) ||
+      !forbidsAmbient(scoped.scope, scoped.workspace)
+    ) {
       return {};
     }
     const where = `${scoped.workspace.name} (${scoped.workspace.kind})`;
@@ -730,15 +664,16 @@ const noAmbientTimeOrRandom: RuleDefinition = {
     };
     const canonical = (path: ReadonlyArray<string>): string => {
       const [root = "", ...rest] = path;
-      const dotted = (GLOBAL_OBJECTS.has(root) ? rest : [aliases.get(root) ?? root, ...rest]).join(
+      const dotted = Array.join(
+        GLOBAL_OBJECTS.has(root) ? rest : [aliases.get(root) ?? root, ...rest],
         ".",
       );
-      const [module, member, ...tail] = dotted.split(".");
+      const [module, member, ...tail] = String.split(dotted, ".");
       const alias =
         module === "node:crypto" && member !== undefined
           ? NODE_CRYPTO_ALIASES.get(member)
           : undefined;
-      return alias === undefined ? dotted : [alias, ...tail].join(".");
+      return alias === undefined ? dotted : Array.join([alias, ...tail], ".");
     };
     const checkSpecifiers = (node: AstNode, exported: boolean): void => {
       const source = propertyName(node.source);
@@ -787,7 +722,7 @@ const noAmbientTimeOrRandom: RuleDefinition = {
         const path = memberPath(node);
         const read = path === undefined ? undefined : AMBIENT_READS.get(canonical(path));
         if (path !== undefined && read !== undefined) {
-          report(node, read, `\`${path.join(".")}\``);
+          report(node, read, `\`${Array.join(path, ".")}\``);
         }
       },
       NewExpression(node) {
@@ -848,6 +783,7 @@ export const effectPlugin: EffectLintPlugin = {
     "no-service-constructor-imports": noServiceConstructorImports,
     "prefer-effect-match": preferEffectMatch,
     "no-schema-class": noSchemaClass,
+    "no-error-in-success-channel": noErrorInSuccessChannel,
     "no-effect-run": noEffectRun,
     "no-vendor-transport": noVendorTransport,
     "no-ambient-time-or-random": noAmbientTimeOrRandom,
@@ -858,6 +794,10 @@ export const effectPlugin: EffectLintPlugin = {
     "no-raw-fetch": noRawFetch,
     "prefer-effect-stdlib": preferEffectStdlib,
     "no-http-api-below-shell": noHttpApiBelowShell,
+    "domain-core-imports": domainCoreImports,
+    "no-domain-mutable-state": noDomainMutableState,
+    "immutable-domain-signatures": immutableDomainSignatures,
+    "compose-domain-layers": composeDomainLayers,
   },
 };
 

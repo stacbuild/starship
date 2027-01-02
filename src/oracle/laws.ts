@@ -1,11 +1,14 @@
+import { Array, Function, Result, Schema, String } from "effect";
 import type { StarshipKind } from "../core/index.ts";
 import type { TextChange } from "./law-diff.ts";
 import { countRules, UNCHANGED_TEXT, visibleText } from "./law-diff.ts";
 import type { Field, Paint } from "./law-rows.ts";
 import { fieldLines, LAW_INDENT, LAW_WIDTH, painter, rowLines } from "./law-rows.ts";
-import type { LawStatus, LawsReport, LawsSummary, LawView } from "./law-view.ts";
+import type { LawSection, LawStatus, LawsReport, LawsSummary, LawView } from "./law-view.ts";
 import {
+  featureBefore,
   isPending,
+  lawSections,
   layerName,
   packageBefore,
   packageSlug,
@@ -27,9 +30,7 @@ export type LawsDetail = "brief" | "statement" | "full";
 
 type LawsStyle = { readonly detail: LawsDetail; readonly color: boolean };
 
-const REMOVED_GROUP = "(no longer in an oracle file)";
-
-const INDENT = " ".repeat(10);
+const INDENT = String.repeat(10)(" ");
 
 const PASS_FULL = "(pass --full to print)";
 
@@ -50,22 +51,25 @@ const BADGES: Readonly<Record<LawStatus, string>> = {
 
 function header(report: LawsReport, summary: LawsSummary): string {
   const pending = pendingOf(summary);
-  const parts = [
-    ["new", summary.added],
-    ["changed", summary.changed],
-    ["removed", summary.removed],
-  ].flatMap(([label, value]) => (value === 0 ? [] : [`${value} ${label}`]));
+  const parts = Array.flatMap(
+    [
+      ["new", summary.added],
+      ["changed", summary.changed],
+      ["removed", summary.removed],
+    ],
+    ([label, value]) => (value === 0 ? [] : [`${value} ${label}`]),
+  );
   const counts =
     report.lockFile === undefined
       ? `${summary.total} law(s), no lock file`
-      : `${summary.locked} locked, ${pending} pending${parts.length === 0 ? "" : `: ${parts.join(", ")}`}`;
+      : `${summary.locked} locked, ${pending} pending${parts.length === 0 ? "" : `: ${Array.join(parts, ", ")}`}`;
   return `STARSHIP LAWS  ${report.repo}  (${counts})`;
 }
 
 function displayId(view: LawView): string {
   const prefix = `${packageSlug(view.package)}-`;
-  return view.id.startsWith(prefix) && view.id.length > prefix.length
-    ? view.id.slice(prefix.length)
+  return String.startsWith(prefix)(view.id) && view.id.length > prefix.length
+    ? String.slice(prefix.length)(view.id)
     : view.id;
 }
 
@@ -78,18 +82,18 @@ function bulletLine(view: LawView, paint: Paint): string {
 }
 
 function indented(prefix: string, line: string): string {
-  return line.length === 0 ? prefix.trimEnd() : `${prefix}${line}`;
+  return line.length === 0 ? String.trimEnd(prefix) : `${prefix}${line}`;
 }
 
 function wrapped(text: string, indent: string, width = LAW_WIDTH): ReadonlyArray<string> {
-  return wrapLawText(text, width - indent.length).map((line) => indented(indent, line));
+  return Array.map(wrapLawText(text, width - indent.length), (line) => indented(indent, line));
 }
 
 function labeled(label: string, items: ReadonlyArray<string>): ReadonlyArray<string> {
   const prefix = `${label}:`;
-  const first = prefix.length >= LABEL_WIDTH ? `${prefix} ` : prefix.padEnd(LABEL_WIDTH);
-  const pad = " ".repeat(first.length);
-  return items.map((item, index) => indented(`${INDENT}${index === 0 ? first : pad}`, item));
+  const first = prefix.length >= LABEL_WIDTH ? `${prefix} ` : String.padEnd(LABEL_WIDTH)(prefix);
+  const pad = String.repeat(first.length)(" ");
+  return Array.map(items, (item, index) => indented(`${INDENT}${index === 0 ? first : pad}`, item));
 }
 
 function labeledText(label: string, text: string): ReadonlyArray<string> {
@@ -124,7 +128,7 @@ function statementLines(
   }
   return [
     ...(labels ? [`${LAW_INDENT}${paint(`rules: ${countRules(rows)}`, "dim")}`] : []),
-    ...rows.flatMap((row) => rowLines(row, { color, labels })),
+    ...Array.flatMap(rows, (row) => rowLines(row, { color, labels })),
   ];
 }
 
@@ -146,7 +150,7 @@ function limitsLines(
   if (state === "changed") {
     return [
       ...field({ text: countRules(rows) }),
-      ...rows.flatMap((row) => rowLines(row, { color, labels: true })),
+      ...Array.flatMap(rows, (row) => rowLines(row, { color, labels: true })),
     ];
   }
   return field({ text: detail === "full" ? text : `${UNCHANGED_TEXT[state]} ${PASS_FULL}` });
@@ -161,6 +165,7 @@ function reviewLines(
   const paint = painter(style.color);
   const { statement, limits } = reviewLaw(view);
   const from = packageBefore(view);
+  const moved = featureBefore(view);
   const owns = view.owns.length === 0 ? ["no entries resolved statically"] : view.owns;
   return [
     `${LAW_INDENT}${paint(view.id, "bold")}  ${paint(BADGES[status], PENDING_SIGNS[status].tone, "bold")}  ${paint(statementSize(view, cap), "dim")}`,
@@ -175,13 +180,16 @@ function reviewLines(
           ],
           paint,
         )),
+    ...(moved === undefined
+      ? []
+      : fieldLines("feature", [{ text: `${moved.from} -> ${moved.to}`, tone: "move" }], paint)),
     ...limitsLines(view, status, limits, style),
     ...(status === "removed"
       ? []
       : [
           ...fieldLines(
             "owns",
-            owns.map((text) => ({ text })),
+            Array.map(owns, (text) => ({ text })),
             paint,
           ),
           ...fieldLines("at", [{ text: placeOf(view) }], paint),
@@ -205,6 +213,20 @@ function lawLines(view: LawView, style: LawsStyle, cap: number | undefined): Rea
   ];
 }
 
+function sectionHead(section: LawSection, paint: Paint): ReadonlyArray<string> {
+  const { title, slug, count, summary } = section;
+  const facts = Array.filter([slug, count], (fact) => fact !== undefined);
+  return [
+    `    ${title}${facts.length === 0 ? "" : ` (${Array.join(facts, ", ")})`}`,
+    ...(summary === undefined
+      ? []
+      : Array.map(
+          wrapWords(summary, LAW_WIDTH - LAW_INDENT.length),
+          (line) => `${LAW_INDENT}${paint(line, "dim")}`,
+        )),
+  ];
+}
+
 function treeLines(
   views: ReadonlyArray<LawView>,
   style: LawsStyle,
@@ -213,8 +235,8 @@ function treeLines(
   const lines: Array<string> = [];
   let layer: string | undefined;
   let pkg: string | undefined;
-  let group: string | undefined;
-  for (const view of views) {
+  for (const section of lawSections(views)) {
+    const [view] = section.views;
     if (layerName(view.kind) !== layer) {
       layer = layerName(view.kind);
       pkg = undefined;
@@ -222,14 +244,12 @@ function treeLines(
     }
     if (view.package !== pkg) {
       pkg = view.package;
-      group = undefined;
       lines.push(`  ${pkg}`);
     }
-    if ((view.group ?? REMOVED_GROUP) !== group) {
-      group = view.group ?? REMOVED_GROUP;
-      lines.push(`    ${group}`);
-    }
-    lines.push(...lawLines(view, style, cap));
+    lines.push(
+      ...sectionHead(section, painter(style.color)),
+      ...Array.flatMap(section.views, (law) => lawLines(law, style, cap)),
+    );
   }
   return lines;
 }
@@ -238,33 +258,36 @@ function legendLines(shown: ReadonlyArray<LawView>, style: LawsStyle): ReadonlyA
   if (style.detail === "brief") {
     return [];
   }
-  return shown.some((view) => view.status === "changed")
+  return Array.some(shown, (view) => view.status === "changed")
     ? ["", ...wrapWords(LEGEND, LAW_WIDTH), ...(style.color ? [] : [PLAIN_LEGEND]), ""]
     : [""];
 }
 
 function bodyDriftLines(views: ReadonlyArray<LawView>, color: boolean): ReadonlyArray<string> {
-  const drifted = views.filter((view) => view.bodyChanged);
+  const drifted = Array.filter(views, (view) => view.bodyChanged);
   const paint = painter(color);
   return drifted.length === 0
     ? []
     : [
         "",
         paint(`! ${drifted.length} law(s) with unchanged text: ${BODY_DRIFT_CHANGE}`, "move"),
-        ...drifted.map((view) => `    ${paint(view.id, "bold")}  ${placeOf(view)}`),
+        ...Array.map(drifted, (view) => `    ${paint(view.id, "bold")}  ${placeOf(view)}`),
         ...wrapped(BODY_DRIFT_ACTION, "    "),
       ];
 }
 
-export function renderLawsText(report: LawsReport, style: LawsStyle): string {
+export const renderLawsText: {
+  (style: LawsStyle): (report: LawsReport) => string;
+  (report: LawsReport, style: LawsStyle): string;
+} = Function.dual(2, (report: LawsReport, style: LawsStyle): string => {
   const summary = summarizeLaws(report.views);
   const pending = pendingOf(summary);
   const drift = bodyDriftLines(report.views, style.color);
   if (report.pendingOnly && pending === 0) {
     const locked = `✓ ${report.lockFile ?? "oracles.lock"}: ${summary.locked} law(s) locked, 0 pending`;
-    return `${[locked, ...drift].join("\n")}\n`;
+    return `${Array.join([locked, ...drift], "\n")}\n`;
   }
-  const shown = report.pendingOnly ? report.views.filter(isPending) : report.views;
+  const shown = report.pendingOnly ? Array.filter(report.views, isPending) : report.views;
   const lines = [
     header(report, summary),
     ...legendLines(shown, style),
@@ -277,8 +300,8 @@ export function renderLawsText(report: LawsReport, style: LawsStyle): string {
       oracleLockDirective(report.lockFile),
     );
   }
-  return `${[lines.join("\n").trimEnd(), ...drift].join("\n")}\n`;
-}
+  return `${Array.join([String.trimEnd(Array.join(lines, "\n")), ...drift], "\n")}\n`;
+});
 
 function hiddenPending({ pendingElsewhere }: LawsReport): ReadonlyArray<string> {
   return pendingElsewhere === 0
@@ -291,6 +314,7 @@ function hiddenPending({ pendingElsewhere }: LawsReport): ReadonlyArray<string> 
 type JsonLaw = {
   readonly id: string;
   readonly package: string;
+  readonly feature: string | null;
   readonly kind: StarshipKind | null;
   readonly group: string | null;
   readonly file: string | null;
@@ -298,16 +322,20 @@ type JsonLaw = {
   readonly status: LawStatus;
   readonly statement: string;
   readonly owns: ReadonlyArray<string>;
+  featureName?: string;
+  featureSummary?: string;
   beforeStatement?: string;
   limits?: string;
   beforeLimits?: string;
   beforePackage?: string;
+  beforeFeature?: string | null;
 };
 
 function jsonLaw(view: LawView): JsonLaw {
   const json: JsonLaw = {
     id: view.id,
     package: view.package,
+    feature: view.feature ?? null,
     kind: view.kind ?? null,
     group: view.group ?? null,
     file: view.file ?? null,
@@ -316,6 +344,10 @@ function jsonLaw(view: LawView): JsonLaw {
     statement: view.statement,
     owns: view.owns,
   };
+  if (view.featureInfo !== undefined) {
+    json.featureName = view.featureInfo.name;
+    json.featureSummary = view.featureInfo.summary;
+  }
   const before = view.before;
   if (before !== undefined && before.statement !== view.statement) {
     json.beforeStatement = before.statement;
@@ -329,22 +361,24 @@ function jsonLaw(view: LawView): JsonLaw {
   if (before !== undefined && before.package !== view.package) {
     json.beforePackage = before.package;
   }
+  if (before !== undefined && before.feature !== view.feature) {
+    json.beforeFeature = before.feature ?? null;
+  }
   return json;
 }
 
 export function renderLawsJson(report: LawsReport): string {
-  const shown = report.pendingOnly ? report.views.filter(isPending) : report.views;
-  return `${JSON.stringify(
-    {
+  const shown = report.pendingOnly ? Array.filter(report.views, isPending) : report.views;
+  return `${Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))({
       repo: report.repo,
       lockFile: report.lockFile ?? null,
       summary: summarizeLaws(report.views),
-      laws: shown.map(jsonLaw),
-      bodyDrift: report.views
-        .filter((view) => view.bodyChanged)
-        .map(({ id, package: pkg, file, line }) => ({ id, package: pkg, file, line })),
-    },
-    null,
-    2,
+      laws: Array.map(shown, jsonLaw),
+      bodyDrift: Array.map(
+        Array.filter(report.views, (view) => view.bodyChanged),
+        ({ id, package: pkg, file, line }) => ({ id, package: pkg, file, line }),
+      ),
+    }),
   )}\n`;
 }

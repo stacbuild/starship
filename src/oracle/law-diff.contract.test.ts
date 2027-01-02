@@ -1,3 +1,4 @@
+import { Array, Order, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { RuleRow, RuleSide } from "./law-diff.ts";
 import { changeOf, countRules, rowNote, visibleText } from "./law-diff.ts";
@@ -6,12 +7,18 @@ import { lines } from "./runner.testkit.ts";
 const MARKS = { same: ["", ""], loud: ["[", "]"], quiet: ["(", ")"] } as const;
 
 function marked({ bullet, spans }: RuleSide): string {
-  const text = spans.map((span) => MARKS[span.mark].join(span.text)).join("");
+  const text = Array.join(
+    Array.map(spans, (span) => Array.join(MARKS[span.mark], span.text)),
+    "",
+  );
   return bullet ? `- ${text}` : text;
 }
 
 function plain({ bullet, spans }: RuleSide): string {
-  return `${bullet ? "- " : ""}${spans.map((span) => span.text).join("")}`;
+  return `${bullet ? "- " : ""}${Array.join(
+    Array.map(spans, (span) => span.text),
+    "",
+  )}`;
 }
 
 function shown(row: RuleRow): ReadonlyArray<string | number | undefined> {
@@ -25,11 +32,11 @@ function shown(row: RuleRow): ReadonlyArray<string | number | undefined> {
 }
 
 function diff(before: string | undefined, after: string | undefined) {
-  return changeOf(before, after).rows.map(shown);
+  return Array.map(changeOf(before, after).rows, shown);
 }
 
 function kinds(before: string, after: string) {
-  return diff(before, after).map(([kind]) => kind);
+  return Array.map(diff(before, after), ([kind]) => kind);
 }
 
 describe("changeOf", () => {
@@ -54,7 +61,7 @@ describe("changeOf", () => {
     const rewrapped = "For every order, a refund\npays the paid amount once.\n\n- Cards only.";
     expect(changeOf(before, before).state).toBe("same");
     expect(changeOf(before, rewrapped).state).toBe("layout");
-    expect(diff(before, rewrapped.replace("once", "twice"))).toEqual([
+    expect(diff(before, String.replace("once", "twice")(rewrapped))).toEqual([
       [
         "edit",
         1,
@@ -70,7 +77,7 @@ describe("changeOf", () => {
       lines("A refund:", "- pays the order once.", "- names its payment.", "Cash waits."),
       lines("A refund:", "- pays the order once.", "- balances the ledger.", "Cash waits."),
     );
-    expect(change.rows.map(shown)).toEqual([
+    expect(Array.map(change.rows, shown)).toEqual([
       ["same", 1, "A refund:"],
       ["same", 2, "- pays the order once."],
       ["gone", undefined, "- names its payment."],
@@ -86,14 +93,17 @@ describe("changeOf", () => {
     const third = "- the ledger is closed for the month.";
     const swapped = changeOf(lines(first, second, third), lines(second, third, first));
     expect(swapped.state).toBe("changed");
-    expect(swapped.rows.map(shown)).toEqual([
+    expect(Array.map(swapped.rows, shown)).toEqual([
       ["same", 1, second],
       ["same", 2, third],
       ["same", 3, first, "was 1"],
     ]);
     expect(countRules(swapped.rows)).toBe("1 moved, 2 same");
     expect(
-      diff(lines(first, second, third), lines(second, third, first.replace("card", "bank"))).at(-1),
+      diff(
+        lines(first, second, third),
+        lines(second, third, String.replace("card", "bank")(first)),
+      ).at(-1),
     ).toEqual([
       "edit",
       3,
@@ -152,12 +162,12 @@ describe("changeOf", () => {
       "- A refund pays once.\n- The ledger stores codes and session tokens only as hashes.";
     const layout = changeOf(before, bullets);
     expect(layout.state).toBe("layout");
-    expect(layout.rows.map(rowNote)).toEqual([" (now a bullet)", " (now a bullet)"]);
-    expect(changeOf(bullets, before).rows.map(rowNote)).toEqual([
+    expect(Array.map(layout.rows, rowNote)).toEqual([" (now a bullet)", " (now a bullet)"]);
+    expect(Array.map(changeOf(bullets, before).rows, rowNote)).toEqual([
       " (no longer a bullet)",
       " (no longer a bullet)",
     ]);
-    expect(diff(before, bullets.replace(" and session tokens", ""))).toEqual([
+    expect(diff(before, String.replace(" and session tokens", "")(bullets))).toEqual([
       ["same", 1, "- A refund pays once."],
       [
         "edit",
@@ -170,35 +180,41 @@ describe("changeOf", () => {
 
   test("shows two rules that share few words as one gone and one new", () => {
     expect(
-      diff(
-        "Every paid order gets one refund from the card network before noon.",
-        "A paid clerk may close the network account and archive each order later.",
-      ).map(([kind]) => kind),
+      Array.map(
+        diff(
+          "Every paid order gets one refund from the card network before noon.",
+          "A paid clerk may close the network account and archive each order later.",
+        ),
+        ([kind]) => kind,
+      ),
     ).toEqual(["gone", "new"]);
   });
 
   test("keeps every word of both laws in its rows", () => {
-    const before = [
-      "Order of refusals:",
-      "- a: no card (or cash)…",
-      "- b: `x-y` is 3.5% off.",
-    ].join("\n");
-    const after = ["Order of refusals:", "- b: `x-y` is 4.5% off.", "- c: no 日本 card."].join(
+    const before = Array.join(
+      ["Order of refusals:", "- a: no card (or cash)…", "- b: `x-y` is 3.5% off."],
+      "\n",
+    );
+    const after = Array.join(
+      ["Order of refusals:", "- b: `x-y` is 4.5% off.", "- c: no 日本 card."],
       "\n",
     );
     const { rows } = changeOf(before, after);
     const texts = (side: "before" | "after") =>
-      rows
-        .filter((row) => row.change !== (side === "before" ? "new" : "gone"))
-        .map((row) => plain(row[side]));
-    expect(texts("after")).toEqual(after.split("\n"));
-    expect(texts("before").toSorted()).toEqual(before.split("\n").toSorted());
+      Array.map(
+        Array.filter(rows, (row) => row.change !== (side === "before" ? "new" : "gone")),
+        (row) => plain(row[side]),
+      );
+    expect(texts("after")).toEqual(String.split(after, "\n"));
+    expect(Array.sort(texts("before"), Order.String)).toEqual(
+      Array.sort(String.split(before, "\n"), Order.String),
+    );
   });
 
   test("spells out control and direction characters that could hide text from the reviewer", () => {
     expect(visibleText("a\u001B[8mb\u202Ec\nd")).toBe("a\\u{1B}[8mb\\u{202E}c\nd");
     expect(diff("", "A refund pays \u001B[2Ktwice.")).toEqual([
-      ["new", 1, String.raw`A refund pays \u{1B}[2Ktwice.`],
+      ["new", 1, globalThis.String.raw`A refund pays \u{1B}[2Ktwice.`],
     ]);
   });
 });

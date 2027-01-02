@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { formatOxlintMessage } from "../../core/index.ts";
 import { LINT_RULE_META } from "../meta.ts";
 import type { AstNode, RuleDefinition, SourceRange } from "./ast.ts";
@@ -21,10 +22,13 @@ const isAugmentation = (node: AstNode): boolean =>
   isModule(node) && (node.kind === "global" || node.id?.type === "Literal");
 
 function declaredTimes(node: AstNode, name: string): number {
-  const scope = enclosing(node).find(({ type }) => type === "Program" || type === "TSModuleBlock");
+  const scope = Option.getOrUndefined(
+    Array.findFirst(enclosing(node), ({ type }) => type === "Program" || type === "TSModuleBlock"),
+  );
   const body: unknown = scope?.body;
   const statements: ReadonlyArray<unknown> = Array.isArray(body) ? body : [];
-  return statements.filter(
+  return Array.filter(
+    statements,
     (statement) => isAstNode(statement) && (statement.declaration ?? statement).id?.name === name,
   ).length;
 }
@@ -37,7 +41,7 @@ function namesThisType(node: AstNode): boolean {
   return found;
 }
 
-const sliceOf = (text: string, [start, end]: SourceRange): string => text.slice(start, end);
+const sliceOf = (text: string, [start, end]: SourceRange): string => String.slice(start, end)(text);
 
 function typeAliasOf(node: AstNode, text: string): string | undefined {
   const name = node.id?.name;
@@ -48,19 +52,19 @@ function typeAliasOf(node: AstNode, text: string): string | undefined {
     node.range === undefined ||
     node.id?.range === undefined ||
     node.parent?.type === "ExportDefaultDeclaration" ||
-    enclosing(node).some(isModule) ||
+    Array.some(enclosing(node), isModule) ||
     declaredTimes(node, name) > 1 ||
     namesThisType(node)
   ) {
     return undefined;
   }
-  const keyword = text.slice(node.range[0], node.id.range[0]);
+  const keyword = String.slice(node.range[0], node.id.range[0])(text);
   const parameters = node.typeParameters?.range;
-  const bases = (node.extends ?? []).flatMap((base) =>
+  const bases = Array.flatMap(node.extends ?? [], (base) =>
     base?.range === undefined ? [] : [sliceOf(text, base.range)],
   );
   return INTERFACE_KEYWORD.test(keyword)
-    ? `${keyword.replace(INTERFACE_KEYWORD, "type ")}${name}${parameters === undefined ? "" : sliceOf(text, parameters)} = ${[...bases, sliceOf(text, body)].join(" & ")};`
+    ? `${String.replace(INTERFACE_KEYWORD, "type ")(keyword)}${name}${parameters === undefined ? "" : sliceOf(text, parameters)} = ${Array.join([...bases, sliceOf(text, body)], " & ")};`
     : undefined;
 }
 
@@ -77,7 +81,7 @@ export const consistentTypeDefinitions: RuleDefinition = {
   create(context) {
     return {
       TSInterfaceDeclaration(node) {
-        if (enclosing(node).some(isAugmentation)) {
+        if (Array.some(enclosing(node), isAugmentation)) {
           return;
         }
         const { range } = node;

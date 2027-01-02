@@ -1,3 +1,4 @@
+import { Array, Function, Order, String } from "effect";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -51,7 +52,7 @@ function ownsEntries(property: AstNode): ReadonlyArray<string> {
   ) {
     return [];
   }
-  return (property.value.elements ?? []).flatMap((element) => {
+  return Array.flatMap(property.value.elements ?? [], (element) => {
     if (element?.type === "Literal" && typeof element.value === "string") {
       return [element.value];
     }
@@ -64,7 +65,10 @@ function ownsEntries(property: AstNode): ReadonlyArray<string> {
   });
 }
 
-export function ownsDeclared(filename: string, text: string): ReadonlyArray<string> {
+export const ownsDeclared: {
+  (text: string): (filename: string) => ReadonlyArray<string>;
+  (filename: string, text: string): ReadonlyArray<string>;
+} = Function.dual(2, (filename: string, text: string): ReadonlyArray<string> => {
   const parsed = parseSync(filename, text);
   const program: unknown = parsed.program;
   if (!isAstNode(program)) {
@@ -94,22 +98,30 @@ export function ownsDeclared(filename: string, text: string): ReadonlyArray<stri
   };
   visit(program, false);
   return entries;
-}
+});
 
-export function ownedSources(
-  packageDir: string,
-  oracleFiles: ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  const sources = new Set<string>();
-  for (const file of oracleFiles) {
-    for (const entry of ownsDeclared(file, readFileSync(join(packageDir, file), "utf8"))) {
-      const source = entry.split("#")[0] ?? "";
-      if (source.length > 0) {
-        sources.add(source.replace(/^\.\//, ""));
+export const ownedSources: {
+  (oracleFiles: ReadonlyArray<string>): (packageDir: string) => ReadonlyArray<string>;
+  (packageDir: string, oracleFiles: ReadonlyArray<string>): ReadonlyArray<string>;
+} = Function.dual(
+  2,
+  (packageDir: string, oracleFiles: ReadonlyArray<string>): ReadonlyArray<string> => {
+    const sources = new Set<string>();
+    for (const file of oracleFiles) {
+      for (const entry of ownsDeclared(file, readFileSync(join(packageDir, file), "utf8"))) {
+        const source = String.split(entry, "#")[0] ?? "";
+        if (source.length > 0) {
+          sources.add(String.replace(/^\.\//, "")(source));
+        }
       }
     }
-  }
-  return [...sources]
-    .filter((source) => statSync(join(packageDir, source), { throwIfNoEntry: false })?.isFile())
-    .toSorted((a, b) => a.localeCompare(b));
-}
+    return Array.sort(
+      Array.filter(
+        [...sources],
+        (source) =>
+          statSync(join(packageDir, source), { throwIfNoEntry: false })?.isFile() === true,
+      ),
+      Order.make<string>((a, b) => String.localeCompare(b)(a)),
+    );
+  },
+);

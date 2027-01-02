@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { Starship } from "@stacbuild/starship";
 
 const CORE = "core";
@@ -20,7 +21,7 @@ export default Starship.define({
     packages: {
       "@stacbuild/starship": {
         kind: "tooling",
-        allowedPaths: ["src", "actions", "templates", "scripts", "*.config.ts"],
+        allowedPaths: ["src", "actions", "templates", "scripts", "evals", "*.config.ts"],
         zones: [
           { name: "core", paths: ["src/core"], allowZones: [], allowExternal: false },
           { name: "dag", paths: ["src/dag"], allowZones: ["core"], allowExternal: false },
@@ -55,24 +56,26 @@ export default Starship.define({
   },
   packs: [
     Starship.core(),
+    Starship.tsconfig({ exclude: ["evals/m3/**"] }),
     Starship.deadCode({
-      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts"],
-      ignore: ["actions/oracle-cache/bundle/**", "templates/**"],
+      entry: ["actions/oracle-cache/github.ts", "actions/oracle-cache/source.ts", "evals/run.ts"],
+      ignore: ["actions/oracle-cache/bundle/**", "templates/**", "evals/m3/**"],
+      packageExports: "public",
     }),
-    Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**"] }),
-    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**"] }),
+    Starship.oxlint({ ignorePatterns: ["actions/oracle-cache/bundle/**", "evals/m3/**"] }),
+    Starship.prose({ exclude: ["actions/oracle-cache/bundle/**", "evals/m3/**"] }),
     Starship.effect(),
     Starship.oracle({
       strict: [
         {
           packages: ["@stacbuild/starship"],
-          exclude: ["src/cli", ...LIBRARIES.map((name) => `src/${name}`)],
+          exclude: ["src/cli", ...Array.map(LIBRARIES, (name) => `src/${name}`)],
         },
       ],
     }),
     Starship.sunsets({ file: "sunsets.yaml" }),
     Starship.papercuts({ file: "papercuts.yaml" }),
-    Starship.context(),
+    Starship.context({ allowMarkdown: ["evals/**"] }),
     Starship.fileSize({
       budgets: [
         { max: 700, paths: ["src/cli/commands.ts", "src/oracle/lock.ts"] },

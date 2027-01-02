@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { Schema } from "effect";
+import { Array, Function, Option, Schema, String } from "effect";
 import type {
   ClusterSample,
   CompiledPolicy,
@@ -100,19 +100,21 @@ function scopeOf(policy: WorkspaceKinds, file: string | undefined): Scope {
 }
 
 function namedScope(policy: CompiledPolicy, name: string): Scope {
-  const owner = policy.workspaces.find((workspace) => workspace.name === name);
+  const owner = Option.getOrUndefined(
+    Array.findFirst(policy.workspaces, (workspace) => workspace.name === name),
+  );
   return owner === undefined ? { workspace: name } : { workspace: owner.name, kind: owner.kind };
 }
 
 function repoPath(root: string, path: string): string {
-  return repoRelative(root, resolve(root, path)) ?? path.replaceAll("\\", "/");
+  return repoRelative(root, resolve(root, path)) ?? String.replaceAll("\\", "/")(path);
 }
 
 function ledgerFindings(steps: StepReports): ReadonlyArray<NextFinding> {
   const sunsets = steps.ledgers?.sunsets;
   const papercuts = steps.ledgers?.papercuts;
   return [
-    ...(sunsets?.report.findings ?? []).flatMap((item) =>
+    ...Array.flatMap(sunsets?.report.findings ?? [], (item) =>
       item.level !== "fail"
         ? []
         : [
@@ -121,15 +123,18 @@ function ledgerFindings(steps: StepReports): ReadonlyArray<NextFinding> {
               rule: item.kind === "schema" ? NEXT_RULES.ledgerSchema : NEXT_RULES.sunset,
               group: item.kind === "schema" ? (sunsets?.file ?? "") : item.id,
               file: sunsets?.file,
-              message: [
-                `${item.id}: ${item.detail}`,
-                ...(item.remove === undefined ? [] : [`Remove: ${item.remove}`]),
-                ...(item.handoff === undefined ? [] : [`Action: ${item.handoff}`]),
-              ].join(" "),
+              message: Array.join(
+                [
+                  `${item.id}: ${item.detail}`,
+                  ...(item.remove === undefined ? [] : [`Remove: ${item.remove}`]),
+                  ...(item.handoff === undefined ? [] : [`Action: ${item.handoff}`]),
+                ],
+                " ",
+              ),
             }),
           ],
     ),
-    ...(papercuts?.report.findings ?? []).flatMap((item) =>
+    ...Array.flatMap(papercuts?.report.findings ?? [], (item) =>
       item.level !== "fail"
         ? []
         : [
@@ -146,7 +151,7 @@ function ledgerFindings(steps: StepReports): ReadonlyArray<NextFinding> {
 }
 
 function dagFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> {
-  return (steps.dag?.verdicts ?? []).flatMap(({ finding: item, level, inactive }) =>
+  return Array.flatMap(steps.dag?.verdicts ?? [], ({ finding: item, level, inactive }) =>
     level !== "fail"
       ? []
       : [
@@ -172,25 +177,25 @@ function fileFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray
   const byFile = (step: NextStep, rule: string, file: string, message: string, line?: number) =>
     finding({ step, rule, group: file, scope: scopeOf(policy, file), file, line, message });
   return [
-    ...(steps.tsconfig?.findings ?? []).map((item) =>
-      byFile("tsconfig", item.rule, item.file, item.detail),
+    ...Array.flatMap(steps.tsconfig?.findings ?? [], (item) =>
+      item.level !== "fail" ? [] : [byFile("tsconfig", item.rule, item.file, item.detail)],
     ),
-    ...(steps.context?.findings ?? []).flatMap((item) =>
+    ...Array.flatMap(steps.context?.findings ?? [], (item) =>
       item.level !== "fail"
         ? []
         : [
             byFile(
               "context",
-              NEXT_RULES.context,
+              item.rule ?? NEXT_RULES.context,
               item.file,
               item.fix === undefined ? item.detail : `${item.detail} Fix: ${item.fix}`,
             ),
           ],
     ),
-    ...(steps.prose?.findings ?? []).map((item) =>
+    ...Array.map(steps.prose?.findings ?? [], (item) =>
       byFile("prose", item.rule, item.file, item.detail, item.line),
     ),
-    ...(steps.e2e?.findings ?? []).map((item) =>
+    ...Array.map(steps.e2e?.findings ?? [], (item) =>
       finding({
         step: "e2e",
         rule: item.rule,
@@ -204,7 +209,7 @@ function fileFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray
 }
 
 function deadCodeFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> {
-  return (steps.deadcode?.findings ?? []).flatMap((item) => {
+  return Array.flatMap(steps.deadcode?.findings ?? [], (item) => {
     if (item.level !== "fail") {
       return [];
     }
@@ -225,7 +230,7 @@ function deadCodeFindings(steps: StepReports, policy: CompiledPolicy): ReadonlyA
 export function lockFindings(lock: OracleLockCheck | undefined): ReadonlyArray<NextFinding> {
   return lock?.status !== "invalid"
     ? []
-    : lock.problems.map((problem) =>
+    : Array.map(lock.problems, (problem) =>
         finding({
           step: "lock",
           rule: NEXT_RULES.lockInvalid,
@@ -236,38 +241,35 @@ export function lockFindings(lock: OracleLockCheck | undefined): ReadonlyArray<N
       );
 }
 
-export function stepFindings(
-  steps: StepReports,
-  policy: CompiledPolicy,
-): ReadonlyArray<NextFinding> {
-  return [
-    ...ledgerFindings(steps),
-    ...dagFindings(steps, policy),
-    ...fileFindings(steps, policy),
-    ...deadCodeFindings(steps, policy),
-  ];
-}
+export const stepFindings: {
+  (policy: CompiledPolicy): (steps: StepReports) => ReadonlyArray<NextFinding>;
+  (steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding>;
+} = Function.dual(2, (steps: StepReports, policy: CompiledPolicy): ReadonlyArray<NextFinding> => [
+  ...ledgerFindings(steps),
+  ...dagFindings(steps, policy),
+  ...fileFindings(steps, policy),
+  ...deadCodeFindings(steps, policy),
+]);
 
 type GuardedMessage = { readonly message: string; readonly guard?: string };
 
 function splitGuard(message: string): GuardedMessage {
-  const pointer = [...message.matchAll(EXPLAIN_POINTER)].at(-1);
-  if (pointer === undefined) {
+  const pointer = [...String.matchAll(EXPLAIN_POINTER)(message)].at(-1);
+  if (pointer === undefined || pointer.index === undefined) {
     return { message };
   }
   const end = pointer.index + pointer[0].length;
-  const guard = message.slice(end).trim();
-  return guard.length === 0 ? { message } : { message: message.slice(0, end), guard };
+  const guard = String.trim(String.slice(end)(message));
+  return guard.length === 0 ? { message } : { message: String.slice(0, end)(message), guard };
 }
 
-export function lintFindings(
-  report: LintReport,
-  root: string,
-  policy: WorkspaceKinds,
-): LintFindings {
+export const lintFindings: {
+  (root: string, policy: WorkspaceKinds): (report: LintReport) => LintFindings;
+  (report: LintReport, root: string, policy: WorkspaceKinds): LintFindings;
+} = Function.dual(3, (report: LintReport, root: string, policy: WorkspaceKinds): LintFindings => {
   const guards = new Map<string, string>();
-  const findings = report.diagnostics.flatMap((diagnostic) => {
-    if (diagnostic.severity.toLowerCase() !== "error") {
+  const findings = Array.flatMap(report.diagnostics, (diagnostic) => {
+    if (String.toLowerCase(diagnostic.severity) !== "error") {
       return [];
     }
     const rule = ruleIdOf(diagnostic.code, diagnostic.message);
@@ -294,7 +296,7 @@ export function lintFindings(
     ];
   });
   return { findings, guards };
-}
+});
 
 function typecheckRunFinding(message: string, file?: string): NextFinding {
   return finding({
@@ -306,16 +308,16 @@ function typecheckRunFinding(message: string, file?: string): NextFinding {
   });
 }
 
-export function typecheckFindings(
-  run: TypecheckRun,
-  policy: CompiledPolicy,
-): ReadonlyArray<NextFinding> {
+export const typecheckFindings: {
+  (policy: CompiledPolicy): (run: TypecheckRun) => ReadonlyArray<NextFinding>;
+  (run: TypecheckRun, policy: CompiledPolicy): ReadonlyArray<NextFinding>;
+} = Function.dual(2, (run: TypecheckRun, policy: CompiledPolicy): ReadonlyArray<NextFinding> => {
   if (run.status === "refused") {
     return [typecheckRunFinding(run.problem)];
   }
-  const failed = run.projects.filter(({ exitCode }) => exitCode !== 0);
+  const failed = Array.filter(run.projects, ({ exitCode }) => exitCode !== 0);
   return [
-    ...failed.flatMap(({ project, exitCode, output, diagnostics }) =>
+    ...Array.flatMap(failed, ({ project, exitCode, output, diagnostics }) =>
       diagnostics.length > 0
         ? []
         : [
@@ -325,7 +327,7 @@ export function typecheckFindings(
             ),
           ],
     ),
-    ...distinctDiagnostics(failed).map(({ file, line, message }) => {
+    ...Array.map(distinctDiagnostics(failed), ({ file, line, message }) => {
       const scope = scopeOf(policy, file);
       return finding({
         step: "typecheck",
@@ -338,7 +340,7 @@ export function typecheckFindings(
       });
     }),
   ];
-}
+});
 
 function unformattedFinding(message: string, file?: string): NextFinding {
   return finding({ step: "format", rule: NEXT_RULES.unformatted, group: ".", file, message });
@@ -348,7 +350,7 @@ export function formatFindings(run: FormatRun): ReadonlyArray<NextFinding> {
   return run.exitCode === 0
     ? []
     : [
-        ...run.files.map((file) => unformattedFinding(`${file} needs formatting`, file)),
+        ...Array.map(run.files, (file) => unformattedFinding(`${file} needs formatting`, file)),
         ...(run.problem === "" ? [] : [unformattedFinding(run.problem)]),
       ];
 }
@@ -362,15 +364,25 @@ export function lintRunFinding(exitCode: number): NextFinding {
   });
 }
 
-export function withGuards(
-  clusters: ReadonlyArray<FindingCluster>,
-  guards: ReadonlyMap<string, string>,
-): ReadonlyArray<FindingCluster> {
-  return clusters.map((cluster) => {
-    const guard = guards.get(cluster.key);
-    return guard === undefined ? cluster : { ...cluster, guard };
-  });
-}
+export const withGuards: {
+  (
+    guards: ReadonlyMap<string, string>,
+  ): (clusters: ReadonlyArray<FindingCluster>) => ReadonlyArray<FindingCluster>;
+  (
+    clusters: ReadonlyArray<FindingCluster>,
+    guards: ReadonlyMap<string, string>,
+  ): ReadonlyArray<FindingCluster>;
+} = Function.dual(
+  2,
+  (
+    clusters: ReadonlyArray<FindingCluster>,
+    guards: ReadonlyMap<string, string>,
+  ): ReadonlyArray<FindingCluster> =>
+    Array.map(clusters, (cluster) => {
+      const guard = guards.get(cluster.key);
+      return guard === undefined ? cluster : { ...cluster, guard };
+    }),
+);
 
 function packageFindings(
   item: OraclePackageJson,
@@ -383,15 +395,15 @@ function packageFindings(
   const at = (rule: string, message: string, file?: string, line?: number): NextFinding =>
     finding({ step: "oracle", rule, group: label, scope, file, line, message });
   const found = [
-    ...item.failures.map((failure) =>
+    ...Array.map(item.failures, (failure) =>
       at(
         NEXT_RULES.oracleFailure,
         `${failure.kind}: ${failure.test.length > 0 ? `${failure.test}: ` : ""}${failure.detail}`,
         repoPath(root, failure.file),
       ),
     ),
-    ...item.problems.map((problem) => at(NEXT_RULES.oracleProblem, problem)),
-    ...item.gaps.map((gap) =>
+    ...Array.map(item.problems, (problem) => at(NEXT_RULES.oracleProblem, problem)),
+    ...Array.map(item.gaps, (gap) =>
       at(
         NEXT_RULES.oracleGap,
         gap.original === null || gap.replacement === null
@@ -401,7 +413,7 @@ function packageFindings(
         gap.line ?? undefined,
       ),
     ),
-    ...(item.strictOwnership ? item.unownedFunctions : []).map((name) =>
+    ...Array.map(item.strictOwnership ? item.unownedFunctions : [], (name) =>
       at(NEXT_RULES.oracleUnowned, `no oracle owns ${name}`),
     ),
   ];
@@ -415,22 +427,24 @@ function packageFindings(
       ];
 }
 
-export function oracleFindings(
-  run: OracleRunJson,
-  root: string,
-  policy: CompiledPolicy,
-): ReadonlyArray<NextFinding> {
-  const found = run.packages.flatMap((item) =>
-    item.exitCode === 0 ? [] : packageFindings(item, root, policy),
-  );
-  return run.exitCode === 0 || found.length > 0
-    ? found
-    : [
-        finding({
-          step: "oracle",
-          rule: NEXT_RULES.oracleProblem,
-          group: ".",
-          message: `starship oracle exited ${run.exitCode} without a failing package; run \`starship oracle\` and fix the problem it prints.`,
-        }),
-      ];
-}
+export const oracleFindings: {
+  (root: string, policy: CompiledPolicy): (run: OracleRunJson) => ReadonlyArray<NextFinding>;
+  (run: OracleRunJson, root: string, policy: CompiledPolicy): ReadonlyArray<NextFinding>;
+} = Function.dual(
+  3,
+  (run: OracleRunJson, root: string, policy: CompiledPolicy): ReadonlyArray<NextFinding> => {
+    const found = Array.flatMap(run.packages, (item) =>
+      item.exitCode === 0 ? [] : packageFindings(item, root, policy),
+    );
+    return run.exitCode === 0 || found.length > 0
+      ? found
+      : [
+          finding({
+            step: "oracle",
+            rule: NEXT_RULES.oracleProblem,
+            group: ".",
+            message: `starship oracle exited ${run.exitCode} without a failing package; run \`starship oracle\` and fix the problem it prints.`,
+          }),
+        ];
+  },
+);

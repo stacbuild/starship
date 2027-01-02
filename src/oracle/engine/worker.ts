@@ -8,7 +8,7 @@ import { installClocks } from "./clocks.ts";
 import { recordUnhandled, runCopy } from "./copy.ts";
 import { allowSqlite } from "./database-guards.ts";
 import { stackOf } from "./error-text.ts";
-import { onFileRead } from "./file-reads.ts";
+import { enterReader, onFileRead } from "./file-reads.ts";
 import { installHistories } from "./histories.ts";
 import { rememberGlobals } from "./isolation.ts";
 import { keepModules } from "./kept-modules.ts";
@@ -31,6 +31,7 @@ import { captureOutput, capturedOutput } from "./output.ts";
 import { enterPackage } from "./package-directory.ts";
 import { startMeter } from "./meter.ts";
 import { createRecording } from "./recording.ts";
+import { readSeedAgain } from "./replay-settings.ts";
 import { forgetRefusedCall, refusedCall } from "./refused-calls.ts";
 import type { SearchedFile } from "./search.ts";
 import { searchCases } from "./search.ts";
@@ -54,9 +55,18 @@ const packages = new Map<number, OpenPackage>();
 const bundles = new Map<string, OpenBundle>();
 let entered: OpenPackage | undefined;
 let cancelSignal: CancelSignal | undefined;
+let hasRun = false;
 
 const isCancelled = (): boolean =>
   cancelSignal !== undefined && Atomics.load(cancelSignal, 0) !== 0;
+
+const setSeed = ({ seedVariable }: OpenPackage, seed: string | undefined): void => {
+  if (seed === undefined) {
+    delete process.env[seedVariable];
+  } else {
+    process.env[seedVariable] = seed;
+  }
+};
 
 const enter = (owner: OpenPackage): void => {
   if (entered === owner) {
@@ -68,11 +78,7 @@ const enter = (owner: OpenPackage): void => {
   entered = owner;
   enterPackage(owner.directory);
   allowSqlite(owner.allowsSqlite);
-  if (owner.seed === undefined) {
-    delete process.env[owner.seedVariable];
-  } else {
-    process.env[owner.seedVariable] = owner.seed;
-  }
+  setSeed(owner, owner.seed);
 };
 
 const openBundle = async ({ task, bundle, ...request }: RunnerTask): Promise<OpenBundle> => {
@@ -124,6 +130,20 @@ const runUnmutated = async (
         cause: `${relative(owner.directory, file)} ${refused.call}`,
         fix: refused.fix,
       };
+};
+
+const runOnSeed = async (opened: OpenBundle, task: WholeRun): Promise<TaskReply> => {
+  const { owner } = opened;
+  setSeed(owner, task.seed);
+  try {
+    if (hasRun) {
+      readSeedAgain();
+    }
+    return await runUnmutated(opened, task);
+  } finally {
+    setSeed(owner, owner.seed);
+    readSeedAgain();
+  }
 };
 
 const runMutant = async (
@@ -182,13 +202,15 @@ const search = async (
 };
 
 const run = async (request: RunnerTask): Promise<TaskReply> => {
+  const { task } = request;
+  enterReader(task.file);
   const opened = await openBundle(request);
   enter(opened.owner);
-  const { task } = request;
   switch (task.kind) {
     case "share":
-    case "whole":
       return runUnmutated(opened, task);
+    case "whole":
+      return task.seed === undefined ? runUnmutated(opened, task) : runOnSeed(opened, task);
     case "copy":
       return { kind: "finished", copy: await runMutant(opened, task) };
     case "search":
@@ -223,6 +245,7 @@ const receive = async (request: RunnerRequest): Promise<void> => {
     case "task": {
       const spent = startMeter();
       const reply = await answer(request);
+      hasRun = true;
       postMessage({ ...reply, spent: spent() });
     }
   }

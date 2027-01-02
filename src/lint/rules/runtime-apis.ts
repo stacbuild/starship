@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { RuntimeTarget } from "../../core/index.ts";
 
 export const BROWSER_STATE: ReadonlySet<string> = new Set([
@@ -99,9 +100,9 @@ export function runtimeGaps(
   targets: ReadonlyArray<RuntimeTarget>,
 ): ReadonlyMap<string, ReadonlyArray<RuntimeTarget>> {
   return new Map(
-    AVAILABILITY.flatMap(({ on, apis }) => {
-      const missing = [...new Set(targets)].filter((target) => !on.includes(target));
-      return missing.length === 0 ? [] : apis.map((api) => [api, missing] as const);
+    Array.flatMap(AVAILABILITY, ({ on, apis }) => {
+      const missing = Array.filter([...new Set(targets)], (target) => !on.includes(target));
+      return missing.length === 0 ? [] : Array.map(apis, (api) => [api, missing] as const);
     }),
   );
 }

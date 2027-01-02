@@ -1,3 +1,4 @@
+import { Array, Order } from "effect";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 
 export const sha256 = (...parts: ReadonlyArray<string | Uint8Array>): string => {
@@ -11,7 +12,7 @@ export const sha256 = (...parts: ReadonlyArray<string | Uint8Array>): string => 
 export const digestOf = (path: string): string => {
   try {
     return statSync(path).isDirectory()
-      ? `directory ${sha256(...readdirSync(path).toSorted())}`
+      ? `directory ${sha256(...Array.sort(readdirSync(path), Order.String))}`
       : sha256(readFileSync(path));
   } catch {
     return "missing";

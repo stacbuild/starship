@@ -88,9 +88,13 @@ from here on goes into `sunsets.yaml` with a retirement trigger, instead of a di
 
 - `waiveDagEdges` downgrades an exact manifest edge to a warning while the entry is active.
 - `waiveImports` lets `starship/boundary-imports` allow an exact import.
-- `waiveLint` turns one rule off for exact paths. For `starship/dead-file`,
-  `starship/misnamed-test-file`, and `starship/unused-export`, it downgrades the `deadcode` finding
-  to a warning.
+- `waiveLint` turns one rule off for exact paths. A directory or a glob covers the files that were
+  there, and never [a file you just added](../reference/cli.md#new-files-under-a-waived-directory).
+  For `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export`, and
+  `starship/shared-single-consumer`, it downgrades the `deadcode` finding
+  to a warning. `starship/tsconfig-effect-plugin`, `starship/context`, and `starship/allowed-markdown`
+  work the same way, and [the config reference](../reference/config.md#sunsets-papercuts-and-context)
+  lists every check rule it covers.
 - `quarantine: true` blocks new imports of the entry's paths.
 
 `Starship.papercuts()` adds a ledger for friction your agents hit; it never blocks a PR. Use the
@@ -106,8 +110,8 @@ when the fix needs its own PR. `starship dag` prints the graph as you go.
 
 Declaring a `domain`, `vendor`, or `shared` workspace also turns on the I/O walls there:
 `starship/io-imports` keeps database access in `src/repo/` and HTTP in `src/http/` (and every
-I/O import out of `shared`), `starship/adapter-imports` lets only `src/index.ts` and the adapters
-import an adapter, `starship/adapter-io` requires each adapter file to reach its I/O,
+I/O import out of `shared`), `starship/adapter-imports` lets only `src/index.ts`,
+`src/live.ts`, and the adapters import an adapter or its types, `starship/adapter-io` requires each adapter file to reach its I/O,
 and `starship/adapter-branches` caps adapter branch points at 6 per function and 12 per file.
 Move the I/O, or record a sunset with `waiveLint` for the files that need their own PR.
 `Starship.ioWalls({ httpPackages, adapters })` adds your HTTP client package and tunes the caps.
@@ -120,8 +124,11 @@ Move the I/O, or record a sunset with `waiveLint` for the files that need their 
 To clear a `starship/adapter-imports` finding, port one service at a time:
 
 1. Declare the port in the core as `class Orders extends Context.Service<Orders, Shape>()(id) {}`,
-   with no `static layer`.
-2. Export the live `Layer` from `src/repo/orders.ts`, and re-export it from `src/index.ts`.
+   with no `static layer`. Move each type the core and the adapter share into the core too:
+   `import type` from an adapter fails.
+2. Export the live `Layer` from `src/repo/orders.ts`, and re-export it from `src/index.ts`. With
+   more than one adapter, compose their Layers in `src/live.ts` with `Layer.mergeAll`, and re-export
+   the composed Layer.
 3. Provide that `Layer` in the `service` or `ui` that runs the package.
 4. In the oracles, provide a `Layer` that keeps its state in memory. Move checks of SQL, triggers,
    and row security to `src/repo/orders.contract.test.ts`.
@@ -153,8 +160,9 @@ such as `allow: [{ kind: ["service", "ui", "tooling"] }]`.
 workspace. Each must resolve through its `extends` chain and keep `strict`,
 `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`,
 `isolatedModules`, `noImplicitOverride`, and `noFallthroughCasesInSwitch` on, and every workspace
-that holds a TypeScript file needs its own `tsconfig.json`. Extend
-`@stacbuild/starship/tsconfig.json`, or `@stacbuild/starship/effect/tsconfig.json` with Effect.
+that holds a TypeScript file needs its own `tsconfig.json`. Extend `@stacbuild/starship/tsconfig.json`, or with Effect extend
+`@stacbuild/starship/effect/tsconfig.json` (`@stacbuild/starship/effect/tsconfig.hybrid.json` for
+`ui` and `tooling` workspaces).
 
 While a workspace cannot meet a flag yet, list the flag in `Starship.tsconfig({ relax })` and
 record a sunset that removes it. `strict` and its sub-flags never relax. `exclude` skips a
@@ -183,7 +191,9 @@ prefixes, and the `unicorn/prefer-*` opinions. Many of them fix themselves with
 
 `Starship.deadCode()` turns on the `deadcode` step: `starship/dead-file` for a workspace source
 file no entry reaches, `starship/misnamed-test-file` for a test file without a canonical test
-suffix, and `starship/unused-export` for an export no reached module imports.
+suffix, `starship/unused-export` for an export no reached module imports, and
+`starship/shared-single-consumer` for logic in a `shared` package that one `domain`, `vendor`,
+`shared`, or `ui` package alone uses.
 Entries are package `exports`, `main`, `module`, `types`, `browser`, `bin`, and `imports`
 targets, the files root and workspace `scripts` name, `scripts/*`, `*.config.*` files and
 `alchemy.run.ts`, TanStack Start and Router files, tests, `.d.ts` files, and files a tool loads by
@@ -197,8 +207,9 @@ path. Stage it:
 4. Drop `exports: false` and remove each unused export. Most fixes are `[safe]`: drop the `export`
    keyword when the file still uses the name.
 
-`types: false` leaves type-only exports out, and `packageExports: "internal"` also reports the
-exports of package entry files that no workspace imports.
+`types: false` leaves type-only exports out. In a package with `"private": true`, the step also
+reports the exports of its entry files that no workspace imports. Set `packageExports: "public"` to
+leave those out while you clean up.
 
 ## 8. Testing
 
@@ -216,7 +227,16 @@ Effect blocks `it.effect`, `it.scoped`, and `it.live`.
 Add `Starship.effect()` to `packs` once business code uses Effect services; `starship lint` loads
 the Effect plugin automatically, and `starship typecheck` moves from `bun check` to `effect-tsgo tsrs`,
 which also reports the Effect diagnostics. Install it with `bun add --dev --exact @effect/tsgo`. Name the packages that run Effects or own the runtime in `hosts`,
-and extend `@stacbuild/starship/effect/tsconfig.json`. A repository without Effect skips this step.
+and extend `@stacbuild/starship/effect/tsconfig.json` (or
+`@stacbuild/starship/effect/tsconfig.hybrid.json` in `ui` and `tooling` workspaces). A repository without Effect skips this step.
+
+Three rules keep the core of each `domain` package and all production code of each `shared` package
+pure: `starship-effect/domain-core-imports`, `no-domain-mutable-state`, and
+`immutable-domain-signatures`. A fourth, `compose-domain-layers`, reads `domain` packages only. In an
+existing package, move retries, caches, configuration, and vendor types to the `service` or `platform`
+that runs them, turn an SDK's Promise into an Effect in the adapter that calls it, and record a sunset
+with `waiveLint` for each file that has to wait. See
+[Domain core](../reference/config.md#domain-core).
 
 Vendor clients depend on `HttpClient.HttpClient` instead of a transport package
 (`starship-effect/no-vendor-transport`). While existing clients move, set
@@ -231,9 +251,10 @@ last budget whose paths match a file wins, so list a general budget first and it
 it.
 
 `Starship.thinShell()` needs no option. In every `service` and `ui` workspace it caps each
-function's cognitive complexity, nesting depth, and length, and rejects pure modules, which belong
-in a package an oracle can own. Record a sunset with `waiveLint` for the files that need their own
-PR, or raise a cap for a path with `budgets` while you extract its decisions.
+function's cognitive complexity, nesting depth, and length. It also rejects pure modules in a
+`service` and under `ui.serverPaths`, which belong in a package an oracle can own. Record a sunset
+with `waiveLint` for the files that need their own PR, or raise a cap for a path with `budgets` while
+you extract its decisions.
 
 ## 11. Oracles and E2E
 
@@ -251,10 +272,11 @@ The pack also turns on two rules that reach past oracle files:
 
 - `oracle/require-oracle-tests`: every test file names its kind (`*.oracle.test.*`,
   `*.contract.test.*`, or `*.e2e.test.*`), contract tests sit at the boundary (under `src/repo/`
-  and `src/http/` in `domain` and `vendor` packages), `service` and `ui` workspaces hold no oracle
-  test, and shared fixtures move into
+  and `src/http/` in `domain` and `vendor` packages) or beside the browser files of a `ui`,
+  `service` and `ui` workspaces hold no oracle test, and shared fixtures move into
   `*.testkit.*` files. Rename what you can in the same PR, and record a sunset whose `waiveLint`
-  lists `oracle/require-oracle-tests` for the files still waiting.
+  lists `oracle/require-oracle-tests` once for each file still waiting, by its exact path. A directory
+  or a glob fails setup (`starship/broad-oracle-test-waiver`).
 - Kind-derived strict ownership: every `shared`, `domain`, and `vendor` package fails
   `starship oracle` on code no oracle owns, apart from the adapter files that pass the I/O walls.
   Record a sunset whose `waiveOwnership` lists each package or path that has no oracles yet, and
@@ -275,17 +297,35 @@ Then tighten in this order:
 
 `Starship.prose()` turns on the `prose` step and `starship/no-prose-comments` in lint. The `prose`
 step reads every text file git lists and reports each em-dash; it skips binary files, symlinks,
-lockfiles, `dist`, `build`, `coverage`, `.agents/skills`, and `.claude/skills`. In `.md` and `.mdx`
+lockfiles, `dist`, `build`, `coverage`, `.agents/skills`, `.claude/skills`, and `.codex/skills`. In `.md` and `.mdx`
 files it also reports chat residue, placeholders, and the other mechanical prose tells. Write a
 data literal that must render the character as the escape `"\u2014"` or `&mdash;`. `exclude`
 takes a whole content tree, such as `changes/**`, out of both the step and `no-prose-comments`,
 and `comments: false` leaves `no-prose-comments` off.
 
 `Starship.context()` checks that `AGENTS.md` (150 lines), `CONTEXT-MAP.md` (100 lines), and
-`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has a `CONTEXT.md` (300 lines,
+`GLOSSARY.md` exist, that every `domain` and stateful `vendor` has its own `GLOSSARY.md` (300 lines,
 with a warning from 270) and a map row, and that relative links in those files, `README.md`, and
-`docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainContextMaxLines` while you trim, then
+`docs/**/*.md` resolve. Raise a cap with `agentsMaxLines`, `contextMapMaxLines`, or `domainGlossaryMaxLines` while you trim, then
 lower it again.
+
+In a repository with many legacy packages, waive their missing `GLOSSARY.md` files and map rows with
+`waiveLint: [{ rule: starship/context, path: contexts/** }]` in a `sunsets.yaml` entry. New packages
+outside `contexts/` still need both.
+
+Two rules run in the same step. `starship/allowed-markdown` rejects every Markdown file outside the
+[allowed paths](../reference/config.md#allowed-markdown-files), such as `packages/orders/README.md`.
+`starship/glossary-redefinition` rejects a package `GLOSSARY.md` that defines a term the root
+`GLOSSARY.md` already defines. To move an existing `CONTEXT.md` or package `README.md`:
+
+1. Define its nouns in the package's `GLOSSARY.md`. `bunx starship init` writes a starter file for
+   each `domain` and stateful `vendor` that has none.
+2. State its behavioral rules as laws in `*.oracle.test.ts` files.
+3. Move its architecture to `CONTEXT-MAP.md` or `docs/`, and delete the file.
+
+While many files move, list them in a `sunsets.yaml` entry with
+`waiveLint: [{ rule: starship/allowed-markdown, path: packages/*/README.md }]`. The findings become
+warnings until the entry expires.
 
 ## 13. Custom rules and core
 

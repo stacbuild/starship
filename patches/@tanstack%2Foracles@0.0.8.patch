@@ -108,7 +108,7 @@ index 4e3c3faa93ca2b7c281a8b2dd9b1bd56090e383f..a079c1f825da407d0b784946b689babf
  
  // Whether a deterministic owner test, or the loaded code of an owner file,
 diff --git a/oracle-gaps/owners.mjs b/oracle-gaps/owners.mjs
-index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157c5840843 100644
+index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..640fe449c6d763246b37b4b221a299e31f9a5880 100644
 --- a/oracle-gaps/owners.mjs
 +++ b/oracle-gaps/owners.mjs
 @@ -213,6 +213,46 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
@@ -158,7 +158,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
    // The package functions a declaration names: itself, or, for a class used
    // as a value, all its members. `new C()` names only C's constructor; C's
    // members are owned where the tree refers to them. For a data declaration
-@@ -320,6 +360,11 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -320,7 +360,22 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
    // Every package function, method, or class an owned body refers to.
    const referencesOf = (node) => {
      const found = []
@@ -168,9 +168,20 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
 +      ? unitNodesOf(posix(relative(pkg, node.getSourceFile().fileName)))
 +      : undefined
      const visit = (child) => {
++      // A type runs nothing, so it brings no value of the same name into the
++      // tree (`const Foo = Schema.Struct(...); type Foo = typeof Foo.Type`).
++      // `isTypeNode` would also skip the values in `class A extends Base<T>`
++      // and `make<T>`, which do run.
++      if (
++        ts.isPartOfTypeNode(child) ||
++        ts.isTypeAliasDeclaration(child) ||
++        ts.isInterfaceDeclaration(child)
++      )
++        return
        // A property name in an object literal (`{ a: expr }`) declares the
        // property rather than referring to it; a shorthand property (`{ a }`)
-@@ -342,12 +387,13 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+       // also refers to the binding `a`.
+@@ -342,12 +397,13 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            symbol = checker.getAliasedSymbol(symbol)
          found.push(...resolveUsage(symbol, referenceExpression(child)))
        }
@@ -189,7 +200,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
      const text = node.body ?? node.initializer
      if (text) visit(text)
      return found
-@@ -393,18 +439,9 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -393,18 +449,9 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            add(fn, oracle)
            progress()
            // The functions in a function's text follow it in document order.
@@ -211,7 +222,7 @@ index 8c9d6afd249104cd2f14f04cd81e31b2051088b6..61fdc217370961dc2ff5871942d84157
            for (const next of referencesFrom(fn)) walk(next)
          }
          // Listing a function lists every function defined in its text, called
-@@ -414,16 +451,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
+@@ -414,16 +461,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
            if (listed.has(fn)) return
            listed.add(fn)
            list(fn, oracle)
@@ -256,7 +267,7 @@ index 3417f5e066e7e831089f9455a25e7c95bd148e46..40c0f9c5123402d2993d3691de632c9b
                  escapeControls(replayPattern(gap.cut.names)),
                ],
 diff --git a/oracle-gaps/schemata.mjs b/oracle-gaps/schemata.mjs
-index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf616c6a1a 100644
+index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..0c69c1cd8402662a1ae528222f489ebebaea221e 100644
 --- a/oracle-gaps/schemata.mjs
 +++ b/oracle-gaps/schemata.mjs
 @@ -1,3 +1,5 @@
@@ -265,7 +276,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
  import { nativeSourceOf } from './native-source.mjs'
  // Mutant switching: compile every mutant of a source file into one copy.
  //
-@@ -25,6 +27,10 @@ import { nativeSourceOf } from './native-source.mjs'
+@@ -25,6 +27,12 @@ import { nativeSourceOf } from './native-source.mjs'
  //   call does not run. Not a call statement (`delete-call`), and not a
  //   callee or the object of a property or element access, where
  //   `undefined` would only throw.
@@ -273,45 +284,48 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
 +//   wrong, in place of `undefined`, which only stops the module's load. The
 +//   host lists them, by the call's place, in a file of the package
 +//   (`listedMistakes`). A listed call with no mistake is no site.
++// Code inside a span the host lists in `skipSpans` has no site: the text of
++// the span is copied as it is.
  // - `if-true` / `if-false`: force an `if` condition.
  // - `loop-false`: force the condition of a `for`, `while`, or `do` loop to
  //   `false` (a `for` with no condition, `for...of`, and `for...in` have none).
-@@ -123,6 +129,19 @@ function anchorOf(ts, file, node) {
+@@ -123,6 +131,19 @@ function anchorOf(ts, file, node) {
  // keys and ownership read one source.
  import { posix } from './paths.mjs'
  
 +const MISTAKES = `node_modules/.starship-oracle/schema-mistakes.json`
 +
-+/** The listed calls of a source; none when its text is not the listed one. */
++/** The listed places of a source; none when its text is not the listed one. */
 +function listedMistakes(path, text, source) {
 +  const name = posix(path)
 +  const file = name.slice(0, name.length - source.length) + MISTAKES
-+  if (!name.endsWith(`/${source}`) || !existsSync(file)) return []
++  if (!name.endsWith(`/${source}`) || !existsSync(file)) return { sites: [] }
 +  const listed = JSON.parse(readFileSync(file, `utf8`))[source]
 +  return listed?.hash === createHash(`sha1`).update(text).digest(`hex`)
-+    ? listed.sites
-+    : []
++    ? listed
++    : { sites: [] }
 +}
 +
  const placedRune =
    /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
  
-@@ -172,6 +191,14 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -172,6 +193,15 @@ export function instrument(ts, path, text, source, offset = 0) {
      )
    }
    const mutants = []
-+  const listed = listedMistakes(path, text, source)
++  const { sites: listed, skipSpans = [] } = listedMistakes(path, text, source)
++  const isWithin = (spans, node) =>
++    spans.some(
++      ({ start, end }) => start <= node.getStart(file) && node.end <= end,
++    )
 +  const mistakesAt = new Map(
 +    listed.map((site) => [`${site.start}:${site.end}`, site.mistakes]),
 +  )
-+  const isInSchema = (node) =>
-+    listed.some(
-+      ({ start, end }) => start <= node.getStart(file) && node.end <= end,
-+    )
++  const isInSchema = (node) => isWithin(listed, node)
    // Whether a node is a `super(...)` call.
    const isSuperCall = (node) =>
      ts.isCallExpression(node) &&
-@@ -234,6 +261,10 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -234,6 +264,10 @@ export function instrument(ts, path, text, source, offset = 0) {
        replacement,
        anchor: anchorOf(ts, file, at),
        ...(probeGuard ? { probeGuard: true } : {}),
@@ -322,7 +336,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
        ...(evidence ? { evidence } : {}),
        ...(outside ? { outside } : {}),
      })
-@@ -970,6 +1001,15 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -970,6 +1004,15 @@ export function instrument(ts, path, text, source, offset = 0) {
    }
    scan(file)
    const staticScopes = () => !dynamicScope.eval && !dynamicScope.with
@@ -338,7 +352,16 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
    const undefinedAlready = (expression) => {
      const inner = bare(expression)
      if (ts.isVoidExpression(inner)) return true
-@@ -1126,8 +1166,21 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1045,6 +1088,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+   // the node itself if it is a mutation site. Sites are numbered before their
+   // children, matching the order of the earlier per-file runner.
+   function emit(node) {
++    if (isWithin(skipSpans, node))
++      return text.slice(node.getStart(file), node.end)
+     const outer = guarded
+     guarded ||= isProbeGuard(node)
+     try {
+@@ -1126,8 +1171,21 @@ export function instrument(ts, path, text, source, offset = 0) {
        !isSuperCall(node) &&
        node.expression.kind !== ts.SyntaxKind.ImportKeyword &&
        !isRune(node)
@@ -362,7 +385,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
      // The loop's condition: a `for`'s may be absent.
      const loopCondition = ts.isForStatement(node)
        ? node.condition
-@@ -1245,6 +1298,8 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1245,6 +1303,8 @@ export function instrument(ts, path, text, source, offset = 0) {
        return `${G}.b(${ids.bool}, ${node.getText(file)})`
      if (ids.value !== undefined)
        return `${G}.v(${G}.m(${ids.value}) ? void 0 : ${out})`
@@ -371,7 +394,7 @@ index 09fe0676f043433a8284ad0c3bc93fc0d8e085b0..507cfd1f460f9e83353d2dc1e24fbdcf
      if (ids.loop !== undefined) {
        const { text: condition, at } = emitted.get(loopCondition)
        return `${out.slice(0, at)}${G}.v(${G}.m(${ids.loop}) ? false : ${condition})${out.slice(at + condition.length)}`
-@@ -1261,9 +1316,11 @@ export function instrument(ts, path, text, source, offset = 0) {
+@@ -1261,9 +1321,11 @@ export function instrument(ts, path, text, source, offset = 0) {
        const { text: value, at } = emitted.get(node.expression)
        const replaced =
          ids.returned !== undefined

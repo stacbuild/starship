@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -34,7 +35,7 @@ function shell(command: string, root: string): Shell {
 }
 
 function commandOf(line: string): string {
-  return line.replace(/^\s*(?:replay|Replay|Rerun): /, "");
+  return String.replace(/^\s*(?:replay|Replay|Rerun): /, "")(line);
 }
 
 describe("replay lines of a failing law", () => {
@@ -43,23 +44,31 @@ describe("replay lines of a failing law", () => {
     async () => {
       const root = scratch.make();
       const pkg = fixturePackage(join(root, "adult"), "@fixture/adult", {
-        "src/adult.ts": ADULT.replace("age >= 18", "age > 18"),
+        "src/adult.ts": String.replace("age >= 18", "age > 18")(ADULT),
         "src/adult.oracle.test.ts": adultOracle(),
       });
       const result = await run(root, { cwd: pkg, io: capture().io });
       expect(result.exitCode).toBe(1);
-      const replay = result.packages[0]?.replays.find((line) => line.startsWith("replay: "));
+      const replay = Option.getOrUndefined(
+        Array.findFirst(result.packages[0]?.replays ?? [], (line) =>
+          String.startsWith("replay: ")(line),
+        ),
+      );
       expect(replay).toBeDefined();
 
       const baseline = shell(commandOf(replay ?? ""), root);
       expect(baseline.exitCode).toBe(1);
       expect(baseline.output).toContain("OracleViolation");
 
-      const printed = Bun.stripANSI(baseline.output)
-        .split("\n")
-        .map((line) => line.trim());
-      const rerunLine = printed.find((line) => line.startsWith("Rerun: bun test "));
-      const replayLine = printed.find((line) => /^Replay: .*_SEED=.* bun test /.test(line));
+      const printed = Array.map(String.split(Bun.stripANSI(baseline.output), "\n"), (line) =>
+        String.trim(line),
+      );
+      const rerunLine = Option.getOrUndefined(
+        Array.findFirst(printed, (line) => String.startsWith("Rerun: bun test ")(line)),
+      );
+      const replayLine = Option.getOrUndefined(
+        Array.findFirst(printed, (line) => /^Replay: .*_SEED=.* bun test /.test(line)),
+      );
       expect(rerunLine).toBeDefined();
       expect(replayLine).toBeDefined();
       for (const line of [rerunLine, replayLine]) {

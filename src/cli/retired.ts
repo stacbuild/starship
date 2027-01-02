@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Record, Schema } from "effect";
 import type { StarshipConfig } from "../core/index.ts";
 import { STARSHIP_CONFIG_FILE } from "../dag/index.ts";
 import type { Sunset } from "../sunset/index.ts";
@@ -30,7 +30,7 @@ function uses(
   where: string,
   names: ReadonlyArray<string>,
 ): ReadonlyArray<RetiredRuleUse> {
-  return RETIRED_LINT_RULES.flatMap((rule) =>
+  return Array.flatMap(RETIRED_LINT_RULES, (rule) =>
     names.includes(rule.id)
       ? [{ file, detail: `${where} names the retired lint rule ${rule.id}; ${rule.moved}` }]
       : [],
@@ -39,7 +39,10 @@ function uses(
 
 const decodeSunsets = Schema.decodeUnknownOption(SunsetsFile);
 
-function declaredSunsets(root: string, file: string): ReadonlyArray<Sunset> {
+export const declaredSunsets: {
+  (file: string): (root: string) => ReadonlyArray<Sunset>;
+  (root: string, file: string): ReadonlyArray<Sunset>;
+} = Function.dual(2, (root: string, file: string): ReadonlyArray<Sunset> => {
   try {
     return Option.getOrElse(
       decodeSunsets(Bun.YAML.parse(readFileSync(join(root, file), "utf8"))),
@@ -48,31 +51,37 @@ function declaredSunsets(root: string, file: string): ReadonlyArray<Sunset> {
   } catch {
     return [];
   }
-}
+});
 
 function sunsetUses(root: string, file: string): ReadonlyArray<RetiredRuleUse> {
-  return declaredSunsets(root, file).flatMap((entry) =>
-    (entry.waiveLint ?? []).flatMap((waiver) =>
+  return Array.flatMap(declaredSunsets(root, file), (entry) =>
+    Array.flatMap(entry.waiveLint ?? [], (waiver) =>
       uses(file, `sunset ${entry.id} waiveLint for ${waiver.path}`, [waiver.rule]),
     ),
   );
 }
 
-export function retiredLintRuleUses(
-  root: string,
-  config: StarshipConfig,
-): ReadonlyArray<RetiredRuleUse> {
-  const oxlint = config.packs.find((pack) => pack.pack === "oxlint");
+export const retiredLintRuleUses: {
+  (config: StarshipConfig): (root: string) => ReadonlyArray<RetiredRuleUse>;
+  (root: string, config: StarshipConfig): ReadonlyArray<RetiredRuleUse>;
+} = Function.dual(2, (root: string, config: StarshipConfig): ReadonlyArray<RetiredRuleUse> => {
+  const oxlint = Option.getOrUndefined(
+    Array.findFirst(config.packs, (pack) => pack.pack === "oxlint"),
+  );
   const sunsets = sunsetsFileOf(config);
   return [
-    ...uses(STARSHIP_CONFIG_FILE, "Starship.oxlint({ rules })", Object.keys(oxlint?.rules ?? {})),
-    ...(oxlint?.overrides ?? []).flatMap((override, index) =>
+    ...uses(STARSHIP_CONFIG_FILE, "Starship.oxlint({ rules })", Record.keys(oxlint?.rules ?? {})),
+    ...Array.flatMap(oxlint?.overrides ?? [], (override, index) =>
       uses(
         STARSHIP_CONFIG_FILE,
         `Starship.oxlint({ overrides }) entry ${index}`,
-        Object.keys(override.rules ?? {}),
+        Record.keys(override.rules ?? {}),
       ),
     ),
     ...(sunsets === undefined ? [] : sunsetUses(root, sunsets)),
   ];
+});
+
+export function isRetiredLintRule(rule: string): boolean {
+  return Array.some(RETIRED_LINT_RULES, ({ id }) => id === rule);
 }

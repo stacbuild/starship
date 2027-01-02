@@ -1,12 +1,21 @@
+export type { MarkdownWaiver } from "./allowed-markdown.ts";
 export {
   checkContext,
   INIT_TEMPLATE_PLACEHOLDERS,
-  needsContextDoc,
+  glossaryPath,
+  needsGlossaryDoc,
+  workspaceWaiver,
   type CheckContextOptions,
   type ContextFinding,
   type ContextReport,
+  type WorkspaceWaiver,
 } from "./check.ts";
-export { PROSE_RULE_META, type ProseRuleId } from "./meta.ts";
+export {
+  CONTEXT_RULE_META,
+  PROSE_RULE_META,
+  type ContextRuleId,
+  type ProseRuleId,
+} from "./meta.ts";
 export {
   checkProse,
   type CheckProseOptions,

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import type { Mutant } from "@tanstack/oracles/oracle-gaps/schemata.mjs";
 import type { CaseTable } from "./case-table.ts";
 import { casesReaching } from "./case-table.ts";
@@ -14,11 +15,15 @@ export const declaredBy = ({ anchor = "" }: Mutant): string | undefined =>
 const mutantsNaming = (
   mutants: ReadonlyArray<Mutant>,
 ): ReadonlyMap<string, ReadonlyArray<Mutant>> => {
-  const declared = new Set(mutants.map(declaredBy));
+  const declared = new Set(Array.map(mutants, declaredBy));
   const naming = new Map<string, Array<Mutant>>();
   for (const mutant of mutants) {
     const own = declaredBy(mutant);
-    for (const name of new Set(mutant.anchor?.match(NAME))) {
+    for (const name of new Set(
+      mutant.anchor === undefined
+        ? []
+        : Option.getOrElse(String.match(NAME)(mutant.anchor), () => []),
+    )) {
       if (declared.has(name) && name !== own) {
         const known = naming.get(name) ?? [];
         known.push(mutant);

@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Array, Function, Record, Result } from "effect";
 import type { Schema } from "effect";
 import type { OxlintOverrideConfig, RuleSelector } from "../core/index.ts";
 import type { OxlintOverride, RuleEntry, RuleLevel, RuleOptionValue } from "./oxlint-types.ts";
@@ -20,8 +20,9 @@ type MutableOxlintOverride = {
 export function definedFields(
   fields: Readonly<Record<string, RuleOptionValue | undefined>>,
 ): RuleOptionObject {
-  return Object.fromEntries(
-    Object.entries(fields).filter(
+  return Record.fromEntries(
+    Array.filter(
+      Record.toEntries(fields),
       (entry): entry is [string, RuleOptionValue] => entry[1] !== undefined,
     ),
   );
@@ -54,36 +55,41 @@ function withRuleScope(entry: RuleEntry, scope: RuleScope): RuleEntry {
   return [level, isOptionObject(first) ? { ...first, ...scope } : scope, ...rest];
 }
 
-export function mergeRuleEntry(
-  existing: RuleEntry | undefined,
-  override: RuleEntry,
-  scope?: RuleScope,
-): RuleEntry {
-  const effective: RuleEntry =
-    typeof override === "object" && override.length === 1 ? override[0] : override;
-  if (typeof effective !== "object") {
-    if (isOffLevel(effective)) {
+export const mergeRuleEntry: {
+  (override: RuleEntry, scope?: RuleScope): (existing: RuleEntry | undefined) => RuleEntry;
+  (existing: RuleEntry | undefined, override: RuleEntry, scope?: RuleScope): RuleEntry;
+} = Function.dual(
+  (args) =>
+    args.length >= 3 ||
+    (args.length === 2 &&
+      (typeof args[1] === "string" || typeof args[1] === "number" || Array.isArray(args[1]))),
+  (existing: RuleEntry | undefined, override: RuleEntry, scope?: RuleScope): RuleEntry => {
+    const effective: RuleEntry =
+      typeof override === "object" && override.length === 1 ? override[0] : override;
+    if (typeof effective !== "object") {
+      if (isOffLevel(effective)) {
+        return effective;
+      }
+      if (typeof existing === "object") {
+        const [, ...existingOptions] = existing;
+        if (existingOptions.length > 0) {
+          return [effective, ...existingOptions];
+        }
+      }
+      return scope !== undefined ? withRuleScope(effective, scope) : effective;
+    }
+    const [level, first, ...rest] = effective;
+    if (isOffLevel(level)) {
       return effective;
     }
-    if (typeof existing === "object") {
-      const [, ...existingOptions] = existing;
-      if (existingOptions.length > 0) {
-        return [effective, ...existingOptions];
-      }
+    if (typeof existing === "object" && isOptionObject(first) && isOptionObject(existing[1])) {
+      const merged: RuleOptionObject =
+        scope !== undefined ? { ...existing[1], ...first, ...scope } : { ...existing[1], ...first };
+      return [level, merged, ...rest];
     }
     return scope !== undefined ? withRuleScope(effective, scope) : effective;
-  }
-  const [level, first, ...rest] = effective;
-  if (isOffLevel(level)) {
-    return effective;
-  }
-  if (typeof existing === "object" && isOptionObject(first) && isOptionObject(existing[1])) {
-    const merged: RuleOptionObject =
-      scope !== undefined ? { ...existing[1], ...first, ...scope } : { ...existing[1], ...first };
-    return [level, merged, ...rest];
-  }
-  return scope !== undefined ? withRuleScope(effective, scope) : effective;
-}
+  },
+);
 
 function isRuleLevel(value: unknown): value is RuleLevel {
   return (
@@ -108,10 +114,10 @@ function isRuleOptionValue(value: unknown): value is RuleOptionValue {
     return true;
   }
   if (Array.isArray(value)) {
-    return value.every(isRuleOptionValue);
+    return Array.every(value, isRuleOptionValue);
   }
   if (typeof value === "object") {
-    return Object.values(value).every(isRuleOptionValue);
+    return Array.every(Record.values(value), isRuleOptionValue);
   }
   return false;
 }
@@ -122,29 +128,42 @@ function decodeRuleEntry(value: unknown): RuleEntry | undefined {
   }
   if (Array.isArray(value) && value.length > 0 && isRuleLevel(value[0])) {
     const rest = value.slice(1);
-    if (rest.every(isRuleOptionValue)) {
+    if (Array.every(rest, isRuleOptionValue)) {
       return [value[0], ...rest];
     }
   }
   return undefined;
 }
 
-export function decodeOxlintRules(
-  rawRules: Readonly<Record<string, Schema.Json>>,
-  context = "Starship.oxlint rules",
-): Result.Result<Readonly<Record<string, RuleEntry>>, string> {
-  const rules: Record<string, RuleEntry> = {};
-  for (const [name, raw] of Object.entries(rawRules)) {
-    const entry = decodeRuleEntry(raw);
-    if (entry === undefined) {
-      return Result.fail(
-        `${context}["${name}"] must be a valid Oxlint severity ("off", "warn", "error", "allow", "deny", 0, 1, 2) or [severity, ...options]`,
-      );
+export const decodeOxlintRules: {
+  (
+    context?: string,
+  ): (
+    rawRules: Readonly<Record<string, Schema.Json>>,
+  ) => Result.Result<Readonly<Record<string, RuleEntry>>, string>;
+  (
+    rawRules: Readonly<Record<string, Schema.Json>>,
+    context?: string,
+  ): Result.Result<Readonly<Record<string, RuleEntry>>, string>;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null,
+  (
+    rawRules: Readonly<Record<string, Schema.Json>>,
+    context: string = "Starship.oxlint rules",
+  ): Result.Result<Readonly<Record<string, RuleEntry>>, string> => {
+    const rules: Record<string, RuleEntry> = {};
+    for (const [name, raw] of Record.toEntries(rawRules)) {
+      const entry = decodeRuleEntry(raw);
+      if (entry === undefined) {
+        return Result.fail(
+          `${context}["${name}"] must be a valid Oxlint severity ("off", "warn", "error", "allow", "deny", 0, 1, 2) or [severity, ...options]`,
+        );
+      }
+      rules[name] = entry;
     }
-    rules[name] = entry;
-  }
-  return Result.succeed(rules);
-}
+    return Result.succeed(rules);
+  },
+);
 
 export function decodeOxlintOverrides(
   overrides: ReadonlyArray<OxlintOverrideConfig>,

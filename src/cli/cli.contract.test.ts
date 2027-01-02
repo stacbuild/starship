@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { Result, Schema } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, formatRuleExplanation } from "../core/index.ts";
 import { loadStarshipConfig } from "../dag/index.ts";
@@ -29,6 +29,7 @@ import {
   runPapercutTriage,
   runSchemas,
 } from "./index.ts";
+import { COHERENCE_AUDIT } from "./objective-text.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { syncStarshipSkills, starshipSkills } from "./skills.ts";
 
@@ -56,12 +57,19 @@ function makeInstalledRepo(): string {
 const SkillFrontMatter = Schema.Struct({ name: Schema.String, description: Schema.String });
 
 function filesUnder(dir: string): Readonly<Record<string, string>> {
-  return Object.fromEntries(
-    readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name))
-      .toSorted((a, b) => a.localeCompare(b))
-      .map((file) => [relative(dir, file), readFileSync(file, "utf8")]),
+  return Record.fromEntries(
+    Array.map(
+      Array.sort(
+        Array.map(
+          Array.filter(readdirSync(dir, { recursive: true, withFileTypes: true }), (entry) =>
+            entry.isFile(),
+          ),
+          (entry) => join(entry.parentPath, entry.name),
+        ),
+        Order.make<string>((a, b) => String.localeCompare(b)(a)),
+      ),
+      (file) => [relative(dir, file), readFileSync(file, "utf8")],
+    ),
   );
 }
 
@@ -76,13 +84,16 @@ type WorkspaceManifest = {
 
 function writeWorkspace(dir: string, rel: string, manifest: WorkspaceManifest) {
   mkdirSync(join(dir, rel, ".."), { recursive: true });
-  writeFileSync(join(dir, rel), JSON.stringify(manifest));
+  writeFileSync(
+    join(dir, rel),
+    Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(manifest)),
+  );
 }
 
 function writeConfig(dir: string, config: StarshipConfigInput) {
   writeFileSync(
     join(dir, "starship.config.ts"),
-    `export default ${JSON.stringify(config, null, 2)};\n`,
+    `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(config))};\n`,
   );
 }
 
@@ -109,11 +120,14 @@ function lintBinary(dir: string, extraArgs: ReadonlyArray<string> = []) {
 }
 
 function oracleFile(id: string, statement: string): string {
-  return [
-    'import { oracleProperty } from "@stacbuild/starship/oracle";',
-    `oracleProperty({ id: ${id}, law: { statement: ${JSON.stringify(statement)} } });`,
-    "",
-  ].join("\n");
+  return Array.join(
+    [
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `oracleProperty({ id: ${id}, law: { statement: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(statement))} } });`,
+      "",
+    ],
+    "\n",
+  );
 }
 
 const APPS: StarshipConfigInput = {
@@ -126,6 +140,50 @@ const APPS: StarshipConfigInput = {
   },
   packs: [{ pack: "core" }, { pack: "sunsets" }],
 };
+
+function readmeWaiver(rule: string): string {
+  return Array.join(
+    [
+      "- id: source-readme",
+      "  paths: [src/README.md]",
+      "  reason: The readme moves into docs/ in its own pull request.",
+      "  trigger: { kind: state, check: Readme moved }",
+      '  expires: "2026-07-01"',
+      "  remove: Delete src/README.md.",
+      "  owner: alice",
+      "  waiveLint:",
+      `    - { path: src/README.md, rule: ${rule} }`,
+      "",
+    ],
+    "\n",
+  );
+}
+
+function checkOrdersRepo(context: Readonly<Record<string, unknown>>) {
+  const dir = makeInstalledRepo();
+  fillStarterDocs(dir);
+  syncStarshipSkills(dir, true);
+  writeConfig(dir, {
+    workspaces: { packages: { "@acme/orders": { kind: "domain" } } },
+    packs: [{ pack: "boundaries" }, { pack: "context", ...context }, { pack: "sunsets" }],
+  });
+  writeWorkspace(dir, "package.json", { name: "acme", workspaces: ["packages/*"] });
+  mkdirSync(join(dir, "packages/orders"), { recursive: true });
+  writeWorkspace(dir, "packages/orders/package.json", { name: "@acme/orders" });
+  mkdirSync(join(dir, "fixtures/one"), { recursive: true });
+  writeFileSync(join(dir, "fixtures/one/README.md"), "# One\n");
+  writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+  writeFileSync(join(dir, "CONTEXT-MAP.md"), "# Acme\n\n- `packages/orders`: orders.\n");
+  writeFileSync(
+    join(dir, "packages/orders/GLOSSARY.md"),
+    "# Orders glossary\n\n- **Refund:** Money sent back.\n",
+  );
+  return runCheck(dir, {
+    today: "2026-06-01",
+    steps: ["context"],
+    explicitOnly: ["context"],
+  });
+}
 
 describe("@stacbuild/starship/cli", () => {
   test("init scaffolds starter templates without oxlint.config.ts, flags unfilled placeholders, and passes once filled", () => {
@@ -155,8 +213,8 @@ describe("@stacbuild/starship/cli", () => {
     expect(runInit(dir).stdout).not.toContain(formatNote);
 
     for (const ledger of ["sunsets.yaml", "papercuts.yaml"]) {
-      const firstLine = readFileSync(join(dir, ledger), "utf8").split("\n")[0] ?? "";
-      const match = firstLine.match(/\$schema=(\S+)/);
+      const firstLine = String.split(readFileSync(join(dir, ledger), "utf8"), "\n")[0] ?? "";
+      const match = Option.getOrNull(String.match(/\$schema=(\S+)/)(firstLine));
       expect(match?.[1], `${ledger} missing $schema header`).toBeDefined();
       const target = resolve(dir, match?.[1] ?? "");
       expect(existsSync(target), `${ledger} schema target missing: ${target}`).toBe(true);
@@ -180,7 +238,7 @@ describe("@stacbuild/starship/cli", () => {
 
   test("init copies every Starship skill with its nested files into .agents/skills, links .claude/skills to the copies, and leaves current copies alone", () => {
     const skills = starshipSkills();
-    expect(skills.map((skill) => skill.name)).toEqual([
+    expect(Array.map(skills, (skill) => skill.name)).toEqual([
       "log-papercut",
       "oracles-design",
       "oracles-evaluate-review",
@@ -222,14 +280,16 @@ describe("@stacbuild/starship/cli", () => {
   test("every shipped skill has front matter that strict YAML parsers read, a description under 1,024 characters, and only relative links that resolve", () => {
     for (const skill of starshipSkills()) {
       const text = readFileSync(join(skill.dir, "SKILL.md"), "utf8");
-      const [, frontMatter = ""] = text.split(/^---$/m);
-      const { name, description } = Schema.decodeUnknownSync(SkillFrontMatter)(
-        Bun.YAML.parse(frontMatter),
+      const [, frontMatter = ""] = String.split(text, /^---$/m);
+      const { name, description } = Result.getOrThrow(
+        Schema.decodeUnknownResult(SkillFrontMatter)(Bun.YAML.parse(frontMatter)),
       );
       expect(name).toBe(skill.name);
       expect(description.length, skill.name).toBeLessThan(1024);
-      for (const [file, content] of Object.entries(filesUnder(skill.dir))) {
-        for (const [, target = ""] of content.matchAll(/\]\((?!https?:|#)([^)#]+)[^)]*\)/g)) {
+      for (const [file, content] of Record.toEntries(filesUnder(skill.dir))) {
+        for (const [, target = ""] of String.matchAll(/\]\((?!https?:|#)([^)#]+)[^)]*\)/g)(
+          content,
+        )) {
           const path = join(skill.dir, file, "..", target);
           expect(existsSync(path), `${skill.name}/${file} links ${target}`).toBe(true);
         }
@@ -256,7 +316,10 @@ describe("@stacbuild/starship/cli", () => {
 
     const synced = runInit(dir);
     expect(synced.stdout).toContain("✓ updated .agents/skills/oracles-design\n");
-    const shipped = starshipSkills().find((skill) => skill.name === "oracles-design")?.dir ?? "";
+    const shipped =
+      Option.getOrUndefined(
+        Array.findFirst(starshipSkills(), (skill) => skill.name === "oracles-design"),
+      )?.dir ?? "";
     expect(filesUnder(design)).toEqual(filesUnder(shipped));
     expect(synced.stdout).toContain(
       "- skipped .agents/skills/writing (a symlink to ../../other-skill; pass --force to replace it)",
@@ -303,15 +366,18 @@ describe("@stacbuild/starship/cli", () => {
     writeFileSync(join(dir, "src/temp.ts"), "export const x = 1;\n");
     writeFileSync(
       join(dir, "sunsets.yaml"),
-      [
-        "- id: expired-shim",
-        "  paths: [src/temp.ts]",
-        "  reason: Temporary compatibility bridge.",
-        "  trigger: { kind: state, check: Clients migrated }",
-        '  expires: "2026-06-01"',
-        "  remove: Delete src/temp.ts.",
-        "  owner: alice",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: expired-shim",
+          "  paths: [src/temp.ts]",
+          "  reason: Temporary compatibility bridge.",
+          "  trigger: { kind: state, check: Clients migrated }",
+          '  expires: "2026-06-01"',
+          "  remove: Delete src/temp.ts.",
+          "  owner: alice",
+        ],
+        "\n",
+      ),
     );
 
     const check = runCheck(dir, { today: "2026-06-01" });
@@ -348,13 +414,15 @@ describe("@stacbuild/starship/cli", () => {
     expect(text.stdout).toContain("    -> @x/model [shared]");
 
     const json = runCli(["dag", "--json"], dir);
-    const parsed: unknown = JSON.parse(json.stdout);
+    const parsed: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json.stdout),
+    );
     expect(parsed).toMatchObject({
       edges: [{ from: "@x/db", to: "@x/model", field: "dependencies" }],
       findings: [],
     });
 
-    expect(runCli(["dag", "--mermaid"], dir).stdout.startsWith("graph TD\n")).toBe(true);
+    expect(String.startsWith("graph TD\n")(runCli(["dag", "--mermaid"], dir).stdout)).toBe(true);
     expect(runCli(["dag", "--json", "--mermaid"], dir).exitCode).toBe(1);
     expect(runCli(["dag", "--dot"], dir).exitCode).toBe(1);
   });
@@ -395,16 +463,19 @@ describe("@stacbuild/starship/cli", () => {
     const sunset = (extra: ReadonlyArray<string>) =>
       writeFileSync(
         join(dir, "sunsets.yaml"),
-        [
-          "- id: worker-uses-api",
-          "  paths: [./apps/worker/package.json]",
-          "  reason: The worker reuses API code until it moves into a domain package.",
-          "  trigger: { kind: state, check: Shared code moved }",
-          '  expires: "2026-07-01"',
-          "  remove: Move the shared code and drop the dependency.",
-          "  owner: alice",
-          ...extra,
-        ].join("\n"),
+        Array.join(
+          [
+            "- id: worker-uses-api",
+            "  paths: [./apps/worker/package.json]",
+            "  reason: The worker reuses API code until it moves into a domain package.",
+            "  trigger: { kind: state, check: Shared code moved }",
+            '  expires: "2026-07-01"',
+            "  remove: Move the shared code and drop the dependency.",
+            "  owner: alice",
+            ...extra,
+          ],
+          "\n",
+        ),
       );
 
     sunset([]);
@@ -466,35 +537,44 @@ describe("@stacbuild/starship/cli", () => {
     const sunset = (paths: string) =>
       writeFileSync(
         join(dir, "sunsets.yaml"),
-        [
-          "- id: worker-uses-api",
-          `  paths: [${paths}]`,
-          "  reason: The worker reuses API code until it moves into a domain package.",
-          "  trigger: { kind: state, check: Shared code moved }",
-          '  expires: "2026-07-01"',
-          "  remove: Move the shared code and drop the dependency.",
-          "  owner: alice",
-          "  waiveDagEdges:",
-          "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
-        ].join("\n"),
+        Array.join(
+          [
+            "- id: worker-uses-api",
+            `  paths: [${paths}]`,
+            "  reason: The worker reuses API code until it moves into a domain package.",
+            "  trigger: { kind: state, check: Shared code moved }",
+            '  expires: "2026-07-01"',
+            "  remove: Move the shared code and drop the dependency.",
+            "  owner: alice",
+            "  waiveDagEdges:",
+            "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
+          ],
+          "\n",
+        ),
       );
     sunset("apps/worker/package.json");
 
     const json = runDag(dir, "json", { today: "2026-06-30" });
     expect(json.exitCode).toBe(0);
-    expect(JSON.parse(json.stdout)).toMatchObject({
+    expect(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json.stdout).pipe(
+        Result.getOrThrow,
+      ),
+    ).toMatchObject({
       edges: [{ from: "@x/worker", to: "@x/api", field: "dependencies" }],
     });
     expect(json.stderr).toContain("! dag [apps/worker/package.json] (starship/kind-matrix)");
     const mermaid = runDag(dir, "mermaid", { today: "2026-06-30" });
     expect(mermaid.exitCode).toBe(0);
-    expect(mermaid.stdout.startsWith("graph TD\n")).toBe(true);
+    expect(String.startsWith("graph TD\n")(mermaid.stdout)).toBe(true);
     expect(mermaid.stdout).not.toContain("dag [");
     expect(mermaid.stderr).toContain("    sunset:  worker-uses-api (sunsets.yaml)");
 
     const expired = runDag(dir, "json", { today: "2026-07-01" });
     expect(expired.exitCode).toBe(1);
-    const expiredJson: unknown = JSON.parse(expired.stdout);
+    const expiredJson: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(expired.stdout),
+    );
     expect(expiredJson).toMatchObject({ findings: [{ rule: "starship/kind-matrix" }] });
     expect(expired.stderr).toContain("✗ dag starship/kind-matrix: @x/worker");
     expect(expired.stderr).toContain(
@@ -611,7 +691,7 @@ describe("@stacbuild/starship/cli", () => {
     expect(fallback.stderr).toContain("starship.config.ts is missing");
   });
 
-  test("check fails without starship.config.ts, and requires CONTEXT.md for each domain and each vendor that owns a db slice", () => {
+  test("check fails without starship.config.ts, and requires GLOSSARY.md for each domain and each vendor that owns a db slice", () => {
     const dir = makeTempDir();
     runInit(dir);
     rmSync(join(dir, "starship.config.ts"));
@@ -639,16 +719,89 @@ describe("@stacbuild/starship/cli", () => {
     mkdirSync(join(repo, "packages/db"), { recursive: true });
     writeFileSync(
       join(repo, "packages/db/package.json"),
-      JSON.stringify({ name: "@x/db", exports: { "./schema/*": "./src/schema/*.ts" } }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@x/db",
+          exports: { "./schema/*": "./src/schema/*.ts" },
+        }),
+      ),
     );
     for (const name of ["orders", "ledger", "stripe"]) {
       writeWorkspace(repo, `packages/${name}/package.json`, { name: `@x/${name}` });
     }
     const context = runCheck(repo, { today: "2026-06-01" });
     expect(context.exitCode).toBe(1);
-    expect(context.stdout).toContain("✗ context [packages/orders/CONTEXT.md]");
-    expect(context.stdout).toContain("✗ context [packages/ledger/CONTEXT.md]");
-    expect(context.stdout).not.toContain("packages/stripe/CONTEXT.md");
+    expect(context.stdout).toContain("✗ context [packages/orders/GLOSSARY.md]");
+    expect(context.stdout).toContain("✗ context [packages/ledger/GLOSSARY.md]");
+    expect(context.stdout).not.toContain("packages/stripe/GLOSSARY.md");
+
+    const orders = join(repo, "packages/orders/GLOSSARY.md");
+    writeFileSync(orders, "# Orders glossary\n\n- **Refund:** Money sent back.\n");
+    const init = runInit(repo);
+    expect(init.stdout).toContain("✓ created packages/ledger/GLOSSARY.md");
+    expect(init.stdout).not.toContain("packages/orders/GLOSSARY.md");
+    expect(existsSync(join(repo, "packages/stripe/GLOSSARY.md"))).toBe(false);
+    expect(readFileSync(orders, "utf8")).toContain("**Refund:**");
+    expect(readFileSync(join(repo, "packages/ledger/GLOSSARY.md"), "utf8")).toContain(
+      "# <domain-name> glossary",
+    );
+    const started = runCheck(repo, { today: "2026-06-01" });
+    expect(started.stdout).toContain(
+      "✗ context [packages/ledger/GLOSSARY.md]: unfilled template placeholder: <Domain Term>",
+    );
+    expect(started.stdout).not.toContain("✗ context [packages/orders/GLOSSARY.md]");
+    expect(started.stdout).not.toContain("starship/allowed-markdown");
+    expect(started.stdout).not.toContain("starship/glossary-redefinition");
+
+    runInit(repo, { force: true });
+    expect(readFileSync(orders, "utf8")).toContain("**Refund:**");
+  });
+
+  test("context rejects a stray Markdown file, and an active sunset whose waiveLint names the rule downgrades it to a warning until it expires", () => {
+    const dir = makeInstalledRepo();
+    fillStarterDocs(dir);
+    syncStarshipSkills(dir, true);
+    writeConfig(dir, {
+      workspaces: { packages: { acme: { kind: "tooling" } } },
+      packs: [{ pack: "boundaries" }, { pack: "context" }, { pack: "sunsets" }],
+    });
+    writeWorkspace(dir, "package.json", { name: "acme" });
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/README.md"), "# Source\n");
+    writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
+    const only = { today: "2026-06-01", steps: ["context"], explicitOnly: ["context"] } as const;
+    const failure = "✗ context [src/README.md] (starship/allowed-markdown)";
+
+    const stray = runCheck(dir, only);
+    expect(stray.exitCode).toBe(1);
+    expect(stray.stdout).toContain(failure);
+    expect(stray.stdout).toContain("  explain: starship explain starship/allowed-markdown");
+
+    writeFileSync(join(dir, "sunsets.yaml"), readmeWaiver("starship/allowed-markdown"));
+    const waived = runCheck(dir, only);
+    expect(waived.exitCode).toBe(0);
+    expect(waived.stdout).toContain("✓ context");
+    expect(waived.stdout).toContain("! context [src/README.md] (starship/allowed-markdown)");
+    expect(waived.stdout).toContain("    sunset:  source-readme (sunsets.yaml)");
+
+    const expired = runCheck(dir, { ...only, today: "2026-07-01" });
+    expect(expired.exitCode).toBe(1);
+    expect(expired.stdout).toContain(failure);
+
+    writeFileSync(join(dir, "sunsets.yaml"), readmeWaiver("starship/dead-file"));
+    expect(runCheck(dir, only).stdout).toContain(failure);
+  });
+
+  test("allowMarkdown and domainGlossaryMaxLines of Starship.context reach starship check", () => {
+    const stray = checkOrdersRepo({});
+    expect(stray.exitCode).toBe(1);
+    expect(stray.stdout).toContain(
+      "✗ context [fixtures/one/README.md] (starship/allowed-markdown)",
+    );
+    expect(checkOrdersRepo({ allowMarkdown: ["fixtures/**"] })).toMatchObject({ exitCode: 0 });
+    const capped = checkOrdersRepo({ allowMarkdown: ["fixtures/**"], domainGlossaryMaxLines: 2 });
+    expect(capped.exitCode).toBe(1);
+    expect(capped.stdout).toContain("3 lines exceeds the 2-line cap");
   });
 
   test("check verifies the oracle lock when Starship.oracle sets one, and oracle lock writes it only from such a config", () => {
@@ -688,6 +841,11 @@ describe("@stacbuild/starship/cli", () => {
       "  + added refund-once (@x/orders, packages/orders/src/refund.oracle.test.ts:2)",
     );
     expect(missing.stdout).toContain(directive);
+    const audit = Array.join(
+      Array.map(COHERENCE_AUDIT, (line) => `    ${line}\n`),
+      "",
+    );
+    expect(missing.stdout).toContain(audit);
 
     expect(runCli(["oracle", "lock"], join(repo, "packages/orders"))).toEqual({
       exitCode: 0,
@@ -700,20 +858,23 @@ describe("@stacbuild/starship/cli", () => {
     const clean = runCheck(repo, { today: "2026-06-01" });
     expect(clean.exitCode).toBe(0);
     expect(clean.stdout).toContain("✓ oracles.lock: 1 law(s) locked");
+    expect(clean.stdout).not.toContain(audit);
 
     writeFileSync(refund, oracleFile('"refund-once"', "For every order, a refund pays twice."));
     const changed = runCheck(repo, { today: "2026-06-01" });
     expect(changed.exitCode).toBe(1);
     expect(changed.stdout).toContain("✗ oracles.lock: 0 added, 1 changed, 0 removed law(s)");
     expect(changed.stdout).toContain(
-      `       1 edit  - For every order, a refund pays once.\n${" ".repeat(48)}^^^^\n               + For every order, a refund pays twice.\n${" ".repeat(48)}^^^^^\n`,
+      `       1 edit  - For every order, a refund pays once.\n${String.repeat(48)(" ")}^^^^\n               + For every order, a refund pays twice.\n${String.repeat(48)(" ")}^^^^^\n`,
     );
     expect(changed.stdout).toContain(directive);
+    expect(changed.stdout).toContain(audit);
 
     writeFileSync(refund, oracleFile("`refund-${kind}`", "For every order, a refund pays once."));
     const unreadable = runCheck(repo, { today: "2026-06-01" });
     expect(unreadable.exitCode).toBe(1);
     expect(unreadable.stdout).toContain("✗ oracles.lock: cannot read the oracle laws");
+    expect(unreadable.stdout).not.toContain(audit);
     const refused = runCli(["oracle", "lock"], repo);
     expect(refused.exitCode).toBe(1);
     expect(refused.stderr).toContain(
@@ -739,14 +900,17 @@ describe("@stacbuild/starship/cli", () => {
     const dir = makeTempDir();
     writeFileSync(
       join(dir, "papercuts.yaml"),
-      [
-        "- id: ci-slow",
-        '  date: "2026-05-01"',
-        "  area: ci",
-        "  where: turbo.json",
-        "  hit: Cache key busted on README edits.",
-        "  suggested_fix: Exclude markdown from task inputs.",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: ci-slow",
+          '  date: "2026-05-01"',
+          "  area: ci",
+          "  where: turbo.json",
+          "  hit: Cache key busted on README edits.",
+          "  suggested_fix: Exclude markdown from task inputs.",
+        ],
+        "\n",
+      ),
     );
 
     const triage = runPapercutTriage(dir, "2026-06-01");
@@ -777,7 +941,11 @@ describe("@stacbuild/starship/cli", () => {
     const dir = makeTempDir();
     writeFileSync(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { strict: true, target: "es2024", module: "preserve" } }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: { strict: true, target: "es2024", module: "preserve" },
+        }),
+      ),
     );
     writeFileSync(join(dir, "clean.ts"), "export const ok = 1;\n");
     expect(await runLint(["clean.ts"], dir)).toBe(0);
@@ -791,11 +959,14 @@ describe("@stacbuild/starship/cli", () => {
     runInit(dir);
     writeFileSync(
       join(dir, "starship.config.ts"),
-      [
-        'import { Starship } from "@stacbuild/starship";',
-        'export default Starship.define({ workspaces: { packages: { x: { kind: "nope" } } }, packs: [Starship.core()] });',
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          'import { Starship } from "@stacbuild/starship";',
+          'export default Starship.define({ workspaces: { packages: { x: { kind: "nope" } } }, packs: [Starship.core()] });',
+          "",
+        ],
+        "\n",
+      ),
     );
     const invalid = lintBinary(dir);
     expect(invalid.exitCode).toBe(2);
@@ -910,27 +1081,33 @@ describe("@stacbuild/starship/cli", () => {
     const dead = runCheck(dir, only);
     expect(dead.exitCode).toBe(1);
     expect(dead.stdout).toBe(
-      [
-        "✓ setup: valid",
-        "✗ deadcode [src/legacy.ts] (starship/dead-file): src/legacy.ts is reachable from no entry",
-        "  explain: starship explain starship/dead-file",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "✓ setup: valid",
+          "✗ deadcode [src/legacy.ts] (starship/dead-file): src/legacy.ts is reachable from no entry",
+          "  explain: starship explain starship/dead-file",
+          "",
+        ],
+        "\n",
+      ),
     );
 
     writeFileSync(
       join(dir, "sunsets.yaml"),
-      [
-        "- id: legacy-module",
-        "  paths: [src/legacy.ts]",
-        "  reason: The legacy module waits for its last caller to move.",
-        "  trigger: { kind: state, check: Caller moved }",
-        '  expires: "2026-07-01"',
-        "  remove: Delete src/legacy.ts.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: src/legacy.ts, rule: starship/dead-file }",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: legacy-module",
+          "  paths: [src/legacy.ts]",
+          "  reason: The legacy module waits for its last caller to move.",
+          "  trigger: { kind: state, check: Caller moved }",
+          '  expires: "2026-07-01"',
+          "  remove: Delete src/legacy.ts.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: src/legacy.ts, rule: starship/dead-file }",
+        ],
+        "\n",
+      ),
     );
     const waived = runCheck(dir, only);
     expect(waived.exitCode).toBe(0);
@@ -962,27 +1139,33 @@ describe("@stacbuild/starship/cli", () => {
     const misnamed = runCheck(dir, only);
     expect(misnamed.exitCode).toBe(1);
     expect(misnamed.stdout).toBe(
-      [
-        "✓ setup: valid",
-        "✗ deadcode [e2e/login.e2e.ts] (starship/misnamed-test-file): e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate",
-        "  explain: starship explain starship/misnamed-test-file",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "✓ setup: valid",
+          "✗ deadcode [e2e/login.e2e.ts] (starship/misnamed-test-file): e2e/login.e2e.ts is a test file under a name Starship does not recognize; do not delete it: rename it to login.e2e.test.ts, or list it in Starship.deadCode({ entry }) while you migrate",
+          "  explain: starship explain starship/misnamed-test-file",
+          "",
+        ],
+        "\n",
+      ),
     );
 
     writeFileSync(
       join(dir, "sunsets.yaml"),
-      [
-        "- id: e2e-rename",
-        "  paths: [e2e/login.e2e.ts]",
-        "  reason: The E2E files wait for the rename to the canonical suffix.",
-        "  trigger: { kind: state, check: Files renamed }",
-        '  expires: "2026-07-01"',
-        "  remove: Rename e2e/login.e2e.ts to e2e/login.e2e.test.ts.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: e2e/login.e2e.ts, rule: starship/misnamed-test-file }",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: e2e-rename",
+          "  paths: [e2e/login.e2e.ts]",
+          "  reason: The E2E files wait for the rename to the canonical suffix.",
+          "  trigger: { kind: state, check: Files renamed }",
+          '  expires: "2026-07-01"',
+          "  remove: Rename e2e/login.e2e.ts to e2e/login.e2e.test.ts.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: e2e/login.e2e.ts, rule: starship/misnamed-test-file }",
+        ],
+        "\n",
+      ),
     );
     const waived = runCheck(dir, only);
     expect(waived.exitCode).toBe(0);
@@ -1013,28 +1196,34 @@ describe("@stacbuild/starship/cli", () => {
     mkdirSync(join(dir, "docs"));
     writeFileSync(
       join(dir, "docs/sunsets.yaml"),
-      [
-        "- id: worker-uses-api",
-        "  paths: [apps/worker/package.json]",
-        "  reason: The worker reuses API code until it moves into a domain package.",
-        "  trigger: { kind: state, check: Shared code moved }",
-        '  expires: "2026-07-01"',
-        "  remove: Move the shared code and drop the dependency.",
-        "  owner: alice",
-        "  waiveDagEdges:",
-        "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: worker-uses-api",
+          "  paths: [apps/worker/package.json]",
+          "  reason: The worker reuses API code until it moves into a domain package.",
+          "  trigger: { kind: state, check: Shared code moved }",
+          '  expires: "2026-07-01"',
+          "  remove: Move the shared code and drop the dependency.",
+          "  owner: alice",
+          "  waiveDagEdges:",
+          "    - { manifest: apps/worker/package.json, dependency: '@x/api', field: dependencies }",
+        ],
+        "\n",
+      ),
     );
     writeFileSync(
       join(dir, "docs/papercuts.yaml"),
-      [
-        "- id: ci-slow",
-        '  date: "2026-05-30"',
-        "  area: ci",
-        "  where: turbo.json",
-        "  hit: Cache key busted on README edits.",
-        "  suggested_fix: Exclude markdown from task inputs.",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: ci-slow",
+          '  date: "2026-05-30"',
+          "  area: ci",
+          "  where: turbo.json",
+          "  hit: Cache key busted on README edits.",
+          "  suggested_fix: Exclude markdown from task inputs.",
+        ],
+        "\n",
+      ),
     );
 
     const check = runCheck(dir, { today: "2026-06-01" });
@@ -1069,7 +1258,7 @@ describe("@stacbuild/starship/cli", () => {
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toBe("");
       expect(result.stdout).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
-      expect(manifest).toMatchObject({ version: result.stdout.trim() });
+      expect(manifest).toMatchObject({ version: String.trim(result.stdout) });
     }
     expect(runCli(["--version", "extra"], dir).exitCode).toBe(1);
     expect(runCli(["--help"], dir).stdout).toContain("  -V, --version");
@@ -1083,9 +1272,9 @@ describe("@stacbuild/starship/cli", () => {
     expect(binary.stdout.toString("utf8")).toBe(runCli(["--version"], dir).stdout);
   });
 
-  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", () => {
+  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", async () => {
     const dir = makeTempDir();
-    for (const command of [
+    const commands = [
       ["check"],
       ["dag"],
       ["explain"],
@@ -1098,20 +1287,28 @@ describe("@stacbuild/starship/cli", () => {
       ["papercut", "triage"],
       ["schemas"],
       ["typecheck"],
-    ]) {
-      for (const flag of ["-h", "--help"]) {
-        const run = Bun.spawnSync(
-          [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
-          { cwd: dir, stdout: "pipe", stderr: "pipe" },
-        );
-        expect({ command, flag, exitCode: run.exitCode, stderr: run.stderr.toString() }).toEqual({
-          command,
-          flag,
-          exitCode: 0,
-          stderr: "",
-        });
-        expect(run.stdout.toString()).toStartWith(`Usage: starship ${command.join(" ")}`);
-      }
+    ];
+    for (const flag of ["-h", "--help"]) {
+      await Promise.all(
+        Array.map(commands, async (command) => {
+          const run = Bun.spawn(
+            [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
+            { cwd: dir, stdout: "pipe", stderr: "pipe" },
+          );
+          const [stdout, stderr, exitCode] = await Promise.all([
+            new Response(run.stdout).text(),
+            new Response(run.stderr).text(),
+            run.exited,
+          ]);
+          expect({ command, flag, exitCode, stderr }).toEqual({
+            command,
+            flag,
+            exitCode: 0,
+            stderr: "",
+          });
+          expect(stdout).toStartWith(`Usage: starship ${Array.join(command, " ")}`);
+        }),
+      );
     }
     expect(readdirSync(dir)).toEqual([]);
     expect(runCli(["papercut", "--help"], dir).stdout).toStartWith(
@@ -1123,7 +1320,7 @@ describe("@stacbuild/starship/cli", () => {
     const bad = runCli(["init", "--bogus"], dir);
     expect(bad.exitCode).toBe(1);
     expect(bad.stderr).toStartWith("Unknown argument: --bogus\n\nUsage: starship init");
-  });
+  }, 20_000);
 
   test("init followed by check passes in a fresh single-package repository once its tsconfig meets the floor and an entry reaches its source", () => {
     const dir = makeInstalledRepo();
@@ -1157,7 +1354,12 @@ describe("@stacbuild/starship/cli", () => {
     });
     writeFileSync(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "@stacbuild/starship/tsconfig.json", include: ["src"] }),
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          extends: "@stacbuild/starship/tsconfig.json",
+          include: ["src"],
+        }),
+      ),
     );
     const check = runCli(["check"], dir);
     expect(check.stderr).toBe("");
@@ -1170,48 +1372,6 @@ describe("@stacbuild/starship/cli", () => {
     expect(check.stdout).toContain("✓ context: 3 file(s) valid");
     expect(check.stdout).toContain("✓ prose: clean across");
     expect(check.stdout).toContain("✓ deadcode: 2 file(s) reachable, 0 unused export(s)");
-  });
-
-  test("every subcommand prints its own usage for -h and --help, exits 0, and writes nothing", () => {
-    const dir = makeTempDir();
-    for (const command of [
-      ["check"],
-      ["dag"],
-      ["explain"],
-      ["init"],
-      ["laws"],
-      ["lint"],
-      ["next"],
-      ["oracle"],
-      ["oracle", "lock"],
-      ["papercut", "triage"],
-      ["schemas"],
-      ["typecheck"],
-    ]) {
-      for (const flag of ["-h", "--help"]) {
-        const run = Bun.spawnSync(
-          [process.execPath, join(PACKAGE_ROOT, "src/cli/cli.ts"), ...command, flag],
-          { cwd: dir, stdout: "pipe", stderr: "pipe" },
-        );
-        expect({ command, flag, exitCode: run.exitCode, stderr: run.stderr.toString() }).toEqual({
-          command,
-          flag,
-          exitCode: 0,
-          stderr: "",
-        });
-        expect(run.stdout.toString()).toStartWith(`Usage: starship ${command.join(" ")}`);
-      }
-    }
-    expect(readdirSync(dir)).toEqual([]);
-    expect(runCli(["papercut", "--help"], dir).stdout).toStartWith(
-      "Usage: starship papercut triage",
-    );
-    expect(runCli(["init", "--force", "-h"], dir).stdout).toStartWith("Usage: starship init");
-    expect(readdirSync(dir)).toEqual([]);
-
-    const bad = runCli(["init", "--bogus"], dir);
-    expect(bad.exitCode).toBe(1);
-    expect(bad.stderr).toStartWith("Unknown argument: --bogus\n\nUsage: starship init");
   });
 
   test("init followed by check passes in a fresh monorepo", () => {

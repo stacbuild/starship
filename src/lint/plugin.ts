@@ -16,6 +16,11 @@ import { noJunkDrawerFiles } from "./rules/file-names.ts";
 import { fileSize } from "./rules/file-size.ts";
 import { adapterBranches, adapterImports, adapterIo, ioImports } from "./rules/io-walls.ts";
 import { oraclePurity } from "./rules/oracle-purity.ts";
+import { driverIo } from "./rules/driver-io.ts";
+import { pageScriptIsolation } from "./rules/page-scripts.ts";
+import { requireParserTests } from "./rules/parser-tests.ts";
+import { requireReadTests } from "./rules/read-tests.ts";
+import { requireSchemaTests, schemaModuleOnly } from "./rules/schema-modules.ts";
 import { noProseComments } from "./rules/prose.ts";
 import { noPureModulesInShell } from "./rules/pure-modules.ts";
 import { noQuarantinedImports } from "./rules/quarantine.ts";
@@ -84,11 +89,17 @@ export const starshipPlugin: StarshipLintPlugin = {
     "adapter-imports": adapterImports,
     "adapter-io": adapterIo,
     "adapter-branches": adapterBranches,
+    "driver-io": driverIo,
+    "page-script-isolation": pageScriptIsolation,
     "no-test-doubles": noTestDoubles,
     "no-snapshot-tests": noSnapshotTests,
     "no-dom-render-tests": noDomRenderTests,
     "no-vitest": noVitest,
     "contract-boundary": contractBoundary,
+    "require-parser-tests": requireParserTests,
+    "require-read-tests": requireReadTests,
+    "require-schema-tests": requireSchemaTests,
+    "schema-module-only": schemaModuleOnly,
     "no-test-imports": noTestImports,
     "oracle-purity": oraclePurity,
     "e2e-no-retries": e2eNoRetries,

@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { exportTargets, packageNameOf } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Function, Option, Record, Schema, String } from "effect";
 import { isRelativeSpecifier, owningWorkspace, repoRelative } from "./scope.ts";
 
 const TargetTable = Schema.Record(Schema.String, Schema.Array(Schema.String));
@@ -41,29 +41,35 @@ export function fileCandidates(base: string): ReadonlyArray<string> {
   const extension = extname(base);
   const candidates = [
     base,
-    ...(COMPILED_TO_SOURCE.get(extension) ?? []).map(
-      (swapped) => base.slice(0, -extension.length) + swapped,
+    ...Array.map(
+      COMPILED_TO_SOURCE.get(extension) ?? [],
+      (swapped) => String.slice(0, -extension.length)(base) + swapped,
     ),
-    ...SOURCE_EXTENSIONS.map((sourceExtension) => base + sourceExtension),
-    ...SOURCE_EXTENSIONS.map((sourceExtension) => join(base, `index${sourceExtension}`)),
+    ...Array.map(SOURCE_EXTENSIONS, (sourceExtension) => base + sourceExtension),
+    ...Array.map(SOURCE_EXTENSIONS, (sourceExtension) => join(base, `index${sourceExtension}`)),
   ];
-  const existing = candidates.filter(exists);
+  const existing = Array.filter(candidates, exists);
   return existing.length > 0 ? existing : [base];
 }
 
-const withoutQuery = (specifier: string): string => specifier.replace(/\?.*$/, "");
+const withoutQuery = (specifier: string): string => String.replace(/\?.*$/, "")(specifier);
 
-export function subpathImportTargets(
-  pkg: ResolvablePackage,
-  specifier: string,
-): ReadonlyArray<string> {
-  const imports = Object.entries(pkg.imports ?? {}).map(
-    ([key, targets]): [string, ReadonlyArray<string>] => [`./${key.slice(1)}`, targets],
+export const subpathImportTargets: {
+  (specifier: string): (pkg: ResolvablePackage) => ReadonlyArray<string>;
+  (pkg: ResolvablePackage, specifier: string): ReadonlyArray<string>;
+} = Function.dual(2, (pkg: ResolvablePackage, specifier: string): ReadonlyArray<string> => {
+  const imports = Array.map(
+    Record.toEntries(pkg.imports ?? {}),
+    ([key, targets]): [string, ReadonlyArray<string>] => [`./${String.slice(1)(key)}`, targets],
   );
   return imports.length === 0
     ? []
-    : exportTargets(Object.fromEntries(imports), undefined, `/${withoutQuery(specifier).slice(1)}`);
-}
+    : exportTargets(
+        Record.fromEntries(imports),
+        undefined,
+        `/${String.slice(1)(withoutQuery(specifier))}`,
+      );
+});
 
 type Repository = {
   readonly root: string;
@@ -94,24 +100,24 @@ function mappedTargets(
   mappings: Readonly<Record<string, ReadonlyArray<string>>>,
   specifier: string,
 ): ReadonlyArray<string> {
-  if (Object.hasOwn(mappings, specifier)) {
+  if (Record.has(mappings, specifier)) {
     return mappings[specifier] ?? [];
   }
   let longest = -1;
   let mapped: ReadonlyArray<string> = [];
-  for (const [pattern, targets] of Object.entries(mappings)) {
-    const star = pattern.indexOf("*");
-    const prefix = pattern.slice(0, star);
-    const suffix = pattern.slice(star + 1);
+  for (const [pattern, targets] of Record.toEntries(mappings)) {
+    const star = Option.getOrElse(String.indexOf("*")(pattern), () => -1);
+    const prefix = String.slice(0, star)(pattern);
+    const suffix = String.slice(star + 1)(pattern);
     const matches =
       star > longest &&
       specifier.length >= prefix.length + suffix.length &&
-      specifier.startsWith(prefix) &&
-      specifier.endsWith(suffix);
+      String.startsWith(prefix)(specifier) &&
+      String.endsWith(suffix)(specifier);
     if (matches) {
-      const middle = specifier.slice(prefix.length, specifier.length - suffix.length);
+      const middle = String.slice(prefix.length, specifier.length - suffix.length)(specifier);
       longest = star;
-      mapped = targets.map((target) => target.replaceAll("*", () => middle));
+      mapped = Array.map(targets, (target) => Array.join(String.split(target, "*"), middle));
     }
   }
   return mapped;
@@ -126,73 +132,125 @@ function isRepositoryFile(root: string, path: string): boolean {
   );
 }
 
-export function tsconfigPathTarget(
-  { root, packages = [] }: Repository,
-  fromFile: string,
-  specifier: string,
-): string | undefined {
-  const paths = importerOf(packages, root, fromFile)?.paths;
-  return paths === undefined || isRelativeSpecifier(specifier)
-    ? undefined
-    : mappedTargets(paths.mappings, withoutQuery(specifier))
-        .flatMap((target) => fileCandidates(resolve(root, paths.base, target)))
-        .find((path) => isRepositoryFile(root, path));
-}
+export const tsconfigPathTarget: {
+  (fromFile: string, specifier: string): (arg0: Repository) => string | undefined;
+  (arg0: Repository, fromFile: string, specifier: string): string | undefined;
+} = Function.dual(
+  3,
+  (
+    { root, packages = [] }: Repository,
+    fromFile: string,
+    specifier: string,
+  ): string | undefined => {
+    const paths = importerOf(packages, root, fromFile)?.paths;
+    return paths === undefined || isRelativeSpecifier(specifier)
+      ? undefined
+      : Option.getOrUndefined(
+          Array.findFirst(
+            Array.flatMap(mappedTargets(paths.mappings, withoutQuery(specifier)), (target) =>
+              fileCandidates(resolve(root, paths.base, target)),
+            ),
+            (path) => isRepositoryFile(root, path),
+          ),
+        );
+  },
+);
 
 function declaredTargets(
   packages: ReadonlyArray<ResolvablePackage>,
   importer: ResolvablePackage | undefined,
   specifier: string,
 ): ReadonlyArray<string> {
-  if (specifier.startsWith("#")) {
+  if (String.startsWith("#")(specifier)) {
     return importer === undefined
       ? []
-      : subpathImportTargets(importer, specifier)
-          .filter(isRelativeSpecifier)
-          .map((target) => join(importer.dir, target));
+      : Array.map(
+          Array.filter(subpathImportTargets(importer, specifier), isRelativeSpecifier),
+          (target) => join(importer.dir, target),
+        );
   }
   const name = packageNameOf(specifier);
-  const pkg = packages.find((candidate) => candidate.name === name);
+  const pkg = Option.getOrUndefined(
+    Array.findFirst(packages, (candidate) => candidate.name === name),
+  );
   return pkg === undefined
     ? []
-    : exportTargets(pkg.exports, pkg.main, specifier.slice(name.length)).map((target) =>
-        join(pkg.dir, target),
+    : Array.map(
+        exportTargets(pkg.exports, pkg.main, String.slice(name.length)(specifier)),
+        (target) => join(pkg.dir, target),
       );
 }
 
-export function resolveModuleTargets(
-  fromFile: string,
-  specifier: string,
-  packages: ReadonlyArray<ResolvablePackage>,
-  root: string,
-): ReadonlyArray<ReadonlyArray<string>> {
-  const module = withoutQuery(specifier);
-  if (isRelativeSpecifier(module)) {
-    return [fileCandidates(resolve(dirname(fromFile), module))];
-  }
-  const aliased = tsconfigPathTarget({ root, packages }, fromFile, module);
-  return aliased === undefined
-    ? declaredTargets(packages, importerOf(packages, root, fromFile), module).map((target) =>
-        fileCandidates(resolve(root, target)),
-      )
-    : [[aliased]];
-}
+export const resolveModuleTargets: {
+  (
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): (fromFile: string) => ReadonlyArray<ReadonlyArray<string>>;
+  (
+    fromFile: string,
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): ReadonlyArray<ReadonlyArray<string>>;
+} = Function.dual(
+  4,
+  (
+    fromFile: string,
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): ReadonlyArray<ReadonlyArray<string>> => {
+    const module = withoutQuery(specifier);
+    if (isRelativeSpecifier(module)) {
+      return [fileCandidates(resolve(dirname(fromFile), module))];
+    }
+    const aliased = tsconfigPathTarget({ root, packages }, fromFile, module);
+    return aliased === undefined
+      ? Array.map(
+          declaredTargets(packages, importerOf(packages, root, fromFile), module),
+          (target) => fileCandidates(resolve(root, target)),
+        )
+      : [[aliased]];
+  },
+);
 
-export function resolveModuleFiles(
-  fromFile: string,
-  specifier: string,
-  packages: ReadonlyArray<ResolvablePackage>,
-  root: string,
-): ReadonlyArray<string> {
-  return resolveModuleTargets(fromFile, specifier, packages, root).flat();
-}
+export const resolveModuleFiles: {
+  (
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): (fromFile: string) => ReadonlyArray<string>;
+  (
+    fromFile: string,
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): ReadonlyArray<string>;
+} = Function.dual(
+  4,
+  (
+    fromFile: string,
+    specifier: string,
+    packages: ReadonlyArray<ResolvablePackage>,
+    root: string,
+  ): ReadonlyArray<string> => resolveModuleTargets(fromFile, specifier, packages, root).flat(),
+);
 
-export function repositoryTargets(
-  { root, packages = [] }: Repository,
-  fromFile: string,
-  specifier: string,
-): ReadonlyArray<string> {
-  return resolveModuleTargets(fromFile, specifier, packages, root)
-    .flatMap(([first]) => first ?? [])
-    .filter((target) => repoRelative(root, target) !== undefined);
-}
+export const repositoryTargets: {
+  (fromFile: string, specifier: string): (arg0: Repository) => ReadonlyArray<string>;
+  (arg0: Repository, fromFile: string, specifier: string): ReadonlyArray<string>;
+} = Function.dual(
+  3,
+  (
+    { root, packages = [] }: Repository,
+    fromFile: string,
+    specifier: string,
+  ): ReadonlyArray<string> =>
+    Array.filter(
+      Array.flatMap(resolveModuleTargets(fromFile, specifier, packages, root), ([first]) =>
+        first === undefined ? [] : [first],
+      ),
+      (target) => repoRelative(root, target) !== undefined,
+    ),
+);

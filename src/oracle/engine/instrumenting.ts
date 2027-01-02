@@ -1,3 +1,4 @@
+import { Array, Function } from "effect";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { applyAuthored } from "@tanstack/oracles/oracle-gaps/authored.mjs";
@@ -21,33 +22,48 @@ export type InstrumentedPackage = {
   readonly probes: ReadonlyArray<number>;
 };
 
-export const instrumentPackage = (
-  pkg: string,
-  sources: ReadonlyArray<string>,
-  authored: ReadonlyArray<AuthoredMutant>,
-): InstrumentedPackage => {
-  const sites: Array<Mutant> = [];
-  const code = new Map<string, string>();
-  const addSites = (path: string, text: string, source: string): string => {
-    const made = instrument(instrumentingCompiler, path, text, source, sites.length);
-    sites.push(...made.mutants);
-    return callLocalSites(made.code);
-  };
-  for (const source of sources) {
-    const path = realpathSync(join(pkg, source));
-    code.set(path, addSites(path, readFileSync(path, "utf8"), source));
-  }
-  const mutants = [...sites];
-  const patched = authored.map((mutant): PatchedSource => {
-    const path = realpathSync(join(pkg, mutant.source));
-    const applied = applyAuthored(readFileSync(path, "utf8"), mutant);
-    return {
-      mutant,
-      path,
-      applied,
-      code: applied === undefined ? "" : addSites(path, applied.text, mutant.source),
+export const instrumentPackage: {
+  (
+    sources: ReadonlyArray<string>,
+    authored: ReadonlyArray<AuthoredMutant>,
+  ): (pkg: string) => InstrumentedPackage;
+  (
+    pkg: string,
+    sources: ReadonlyArray<string>,
+    authored: ReadonlyArray<AuthoredMutant>,
+  ): InstrumentedPackage;
+} = Function.dual(
+  3,
+  (
+    pkg: string,
+    sources: ReadonlyArray<string>,
+    authored: ReadonlyArray<AuthoredMutant>,
+  ): InstrumentedPackage => {
+    const sites: Array<Mutant> = [];
+    const code = new Map<string, string>();
+    const addSites = (path: string, text: string, source: string): string => {
+      const made = instrument(instrumentingCompiler, path, text, source, sites.length);
+      sites.push(...made.mutants);
+      return callLocalSites(made.code);
     };
-  });
-  const probes = sites.flatMap(({ number, probeGuard }) => (probeGuard === true ? [number] : []));
-  return { code, mutants, patched, probes };
-};
+    for (const source of sources) {
+      const path = realpathSync(join(pkg, source));
+      code.set(path, addSites(path, readFileSync(path, "utf8"), source));
+    }
+    const mutants = [...sites];
+    const patched = Array.map(authored, (mutant): PatchedSource => {
+      const path = realpathSync(join(pkg, mutant.source));
+      const applied = applyAuthored(readFileSync(path, "utf8"), mutant);
+      return {
+        mutant,
+        path,
+        applied,
+        code: applied === undefined ? "" : addSites(path, applied.text, mutant.source),
+      };
+    });
+    const probes = Array.flatMap(sites, ({ number, probeGuard }) =>
+      probeGuard === true ? [number] : [],
+    );
+    return { code, mutants, patched, probes };
+  },
+);

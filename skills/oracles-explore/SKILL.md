@@ -247,8 +247,9 @@ API docs, the types and schemas, the glossary, the tests' names and bodies,
 the changelog, and commit messages that state an intent. Quote it, with the
 file and line. When nothing decides a behavior, it is a design question, not a
 bug. The developer's answer to a design question becomes an authority once
-it is written down: record it in `GLOSSARY.md`, the package's `CONTEXT.md`,
-or an ADR, and cite that place. An authority never names a person, a date,
+it is written down: record a term in `GLOSSARY.md` (the root file or the
+package's own) and a behavior in its issue or ticket, and cite that place. The law itself
+records the behavior in `oracles.lock`, so never create an ADR or Markdown doc to restate it. An authority never names a person, a date,
 or a GitHub login.
 
 **Present each finding as a class of bugs**, not as one bad input: the rule the
@@ -370,7 +371,7 @@ In this session an approved potential law is ready to build; the lock adopts it.
 A task prompt or feature brief, including one handed to a subagent, is never
 approval.
 
-Write each law's statement in three to five sentences, at most 750
+Write each law's statement in three to five sentences, at most 1600
 characters, in the domain terms `GLOSSARY.md` defines. Once the oracle file
 exists and `Starship.oracle({ lock })` is on, `starship check` prints the law
 diff against `oracles.lock`. Do not stop for it while you build. When you present

@@ -5,7 +5,7 @@ import {
   matchPackagePattern,
   packageNameOf,
 } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Option, Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import {
@@ -48,7 +48,12 @@ const SLEEP_MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 
 const TIMER_HOLDERS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
-const INTERNAL_KINDS: ReadonlySet<string> = new Set(["domain", "vendor", "service", "ui"]);
+export const E2E_INTERNAL_KINDS: ReadonlySet<string> = new Set([
+  "domain",
+  "vendor",
+  "service",
+  "ui",
+]);
 
 const PLAYWRIGHT_PACKAGES: ReadonlyArray<string> = ["playwright", "@playwright/*"];
 
@@ -56,7 +61,7 @@ const E2eImportOptions = Schema.Struct({
   ...ScopeFields,
   e2eWorkspaces: Schema.Array(Schema.String),
   databasePackage: Schema.optionalKey(Schema.String),
-  allowImports: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowImports: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(E2eImportOptions));
@@ -116,7 +121,7 @@ function isTimerCall(node: AstNode): boolean {
 function armsTimer(node: AstNode): boolean {
   return (
     isTimerCall(node) ||
-    childNodes(node).some((child) => !FUNCTION_TYPES.has(child.type) && armsTimer(child))
+    Array.some(childNodes(node), (child) => !FUNCTION_TYPES.has(child.type) && armsTimer(child))
   );
 }
 
@@ -141,11 +146,11 @@ type NamedImport = {
 };
 
 function namedImports(program: AstNode, module: string): ReadonlyArray<NamedImport> {
-  return childNodes(program).flatMap((statement) =>
+  return Array.flatMap(childNodes(program), (statement) =>
     statement.type === "ImportDeclaration" &&
     statement.importKind !== "type" &&
     stringLiteralValue(statement.source) === module
-      ? (statement.specifiers ?? []).flatMap((specifier): ReadonlyArray<NamedImport> => {
+      ? Array.flatMap(statement.specifiers ?? [], (specifier): ReadonlyArray<NamedImport> => {
           const imported =
             specifier?.type === "ImportSpecifier" && specifier.importKind !== "type"
               ? propertyName(specifier.imported)
@@ -203,7 +208,10 @@ export const e2eNoBlindSleeps: RuleDefinition = {
         const name = memberName(node);
         if (name === "waitForTimeout") {
           report(node, "waitForTimeout");
-        } else if (member !== undefined && SLEEP_MEMBERS.get(member.obj)?.has(member.prop)) {
+        } else if (
+          member !== undefined &&
+          SLEEP_MEMBERS.get(member.obj)?.has(member.prop) === true
+        ) {
           report(node, `${member.obj}.${member.prop}`);
         }
       },
@@ -251,7 +259,7 @@ export const e2eNoInternalImports: RuleDefinition = {
       return {};
     }
     const allowed = (specifier: string): boolean =>
-      (options.allowImports ?? []).some((pattern) => matchModulePattern(pattern, specifier));
+      Array.some(options.allowImports ?? [], (pattern) => matchModulePattern(pattern, specifier));
     const problemOf = (specifier: string): string | undefined => {
       if (isRelativeSpecifier(specifier)) {
         const target = repoRelative(options.root, resolve(dirname(file), specifier));
@@ -263,8 +271,10 @@ export const e2eNoInternalImports: RuleDefinition = {
         return undefined;
       }
       const name = packageNameOf(specifier);
-      const target = options.workspaces.find((workspace) => workspace.name === name);
-      if (target !== undefined && INTERNAL_KINDS.has(target.kind)) {
+      const target = Option.getOrUndefined(
+        Array.findFirst(options.workspaces, (workspace) => workspace.name === name),
+      );
+      if (target !== undefined && E2E_INTERNAL_KINDS.has(target.kind)) {
         return `"${specifier}" reaches into ${describeWorkspace(target)}`;
       }
       return options.databasePackage !== undefined &&
@@ -298,7 +308,7 @@ export const e2eNoPlaywright: RuleDefinition = {
   },
   create(context) {
     return moduleSourceListeners((node, specifier) => {
-      if (PLAYWRIGHT_PACKAGES.some((pattern) => matchPackagePattern(pattern, specifier))) {
+      if (Array.some(PLAYWRIGHT_PACKAGES, (pattern) => matchPackagePattern(pattern, specifier))) {
         context.report({
           node,
           message: formatOxlintMessage(

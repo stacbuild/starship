@@ -1,4 +1,6 @@
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
 import { placeEngineFiles } from "./engine-archive.ts";
@@ -14,39 +16,79 @@ const FRAMEWORK =
 const SHARED = /^(?:effect|fast-check)(?:\/|$)/;
 const FRAMEWORK_OWNER =
   /(?:@stacbuild\/starship\/oracle|@tanstack\/oracles\/dist\/esm)\/index\.js$/;
-const BUILTIN = new RegExp(`^(?:node:)?(?:${GUARDED_MODULES.join("|")})$`);
+const BUILTIN = new RegExp(`^(?:node:)?(?:${Array.join(GUARDED_MODULES, "|")})$`);
 const PGLITE = /(?:^|\/)@electric-sql\/pglite(?:$|\/dist\/)/;
 const PGLITE_ENTRY = /\/@electric-sql\/pglite\/dist\/index\.c?js$/;
 const GUARDED_PGLITE = "guarded-pglite";
+const PARSER = /^oxc-parser$/;
+const PARSER_BINDING = /[\\/]parser\.[^\\/]+\.node$/;
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 
 const guardedSource = (name: string): string => {
-  const members = Object.keys(process.getBuiltinModule(builtinName(name)) ?? {});
-  const named = members.filter((member) => member !== "default" && IDENTIFIER.test(member));
-  return [
-    `const builtin = process.getBuiltinModule("${builtinName(name)}");`,
-    `export default ${name.startsWith("bun:") ? "builtin.default" : "builtin"};`,
-    `export const { ${named.join(", ")} } = builtin;`,
-  ].join("\n");
+  const members = Record.keys(process.getBuiltinModule(builtinName(name)) ?? {});
+  const named = Array.filter(members, (member) => member !== "default" && IDENTIFIER.test(member));
+  return Array.join(
+    [
+      `const builtin = process.getBuiltinModule("${builtinName(name)}");`,
+      `export default ${String.startsWith("bun:")(name) ? "builtin.default" : "builtin"};`,
+      `export const { ${Array.join(named, ", ")} } = builtin;`,
+    ],
+    "\n",
+  );
 };
 
 const guardedPgliteSource = (path: string): string => {
-  const pglite = JSON.stringify(path);
-  return [
-    `import * as pglite from ${pglite};`,
-    `export * from ${pglite};`,
-    'export const PGlite = globalThis.__oracleGuardDatabase(pglite.PGlite, "PGlite");',
-  ].join("\n");
+  const pglite = Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path),
+  );
+  return Array.join(
+    [
+      `import * as pglite from ${pglite};`,
+      `export * from ${pglite};`,
+      'export const PGlite = globalThis.__oracleGuardDatabase(pglite.PGlite, "PGlite");',
+    ],
+    "\n",
+  );
 };
+
+const parserSource = (): string => {
+  const loaded = Record.keys<string, unknown>(createRequire(import.meta.url).cache);
+  const binding = Array.findFirst(loaded, (path) => PARSER_BINDING.test(path));
+  if (Option.isNone(binding)) {
+    throw new Error("oxc-parser loaded no native binding, which the engine must contain");
+  }
+  const [wrapper, native] = Array.map(
+    [Bun.resolveSync("oxc-parser/src-js/wrap.js", import.meta.dir), binding.value],
+    (path) =>
+      Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path)),
+  );
+  return Array.join(
+    [
+      `import { wrap } from ${wrapper};`,
+      `import binding from ${native};`,
+      "export const parseSync = (...input) => wrap(binding.parseSync(...input));",
+    ],
+    "\n",
+  );
+};
+
+const everythingOf = (path: string): string =>
+  `export * from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(path))};`;
 
 const providedSources = (
   installed: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, () => string> => {
   const oracles = tanstackDirectory();
-  const library = JSON.stringify(`${oracles}/dist/typescript/lib/typescript.cjs`);
+  const library = Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+      `${oracles}/dist/typescript/lib/typescript.cjs`,
+    ),
+  );
   return new Map([
-    ["framework", () => `export * from ${JSON.stringify(`${oracles}/src/index.ts`)};`],
+    ["framework", () => everythingOf(`${oracles}/src/index.ts`)],
+    ["settings", () => everythingOf(`${oracles}/src/oracle-environment.ts`)],
     ["typescript", () => `import library from ${library};\nexport default library;`],
+    ["parser", parserSource],
     ["typescript-subset", () => typescriptSubset(oracles)],
     ["installed-modules", () => installedModulesSource(installed)],
   ]);
@@ -55,35 +97,41 @@ const providedSources = (
 const engineModules = (installed: ReadonlyMap<string, string>): BunPlugin => {
   const sources = providedSources(installed);
   const own = dirname(ENGINE_FILES.main);
-  const owner = [...installed].find(([key]) => FRAMEWORK_OWNER.test(key))?.[1];
+  const owner = Option.getOrUndefined(
+    Array.findFirst([...installed], ([key]) => FRAMEWORK_OWNER.test(key)),
+  )?.[1];
   return {
     name: "engine-modules",
     setup: (build) => {
       build.onResolve({ filter: /^starship-engine:/ }, ({ path }) => ({
-        path: path.slice(PROVIDED.length + 1),
+        path: String.slice(PROVIDED.length + 1)(path),
         namespace: PROVIDED,
       }));
       build.onLoad({ filter: /.*/, namespace: PROVIDED }, ({ path }) => ({
         contents: sources.get(path)?.() ?? "",
         loader: "js",
       }));
+      build.onResolve({ filter: PARSER }, ({ importer }) =>
+        String.startsWith(own)(importer) ? { path: "parser", namespace: PROVIDED } : undefined,
+      );
       build.onResolve({ filter: /^vitest$/ }, () => ({ path: ENGINE_FILES.vitest }));
       build.onResolve({ filter: FRAMEWORK }, () => ({ path: ENGINE_FILES.framework }));
       build.onResolve({ filter: SHARED }, ({ path, importer }) =>
-        owner !== undefined && (importer.startsWith(own) || importer.includes("@tanstack/oracles"))
+        owner !== undefined &&
+        (String.startsWith(own)(importer) || String.includes("@tanstack/oracles")(importer))
           ? { path: Bun.resolveSync(path, dirname(owner)) }
           : undefined,
       );
       build.onResolve({ filter: BUILTIN }, ({ path, importer }) =>
-        importer.includes(INSTALLED) && !importer.startsWith(own)
+        String.includes(INSTALLED)(importer) && !String.startsWith(own)(importer)
           ? {
-              path: GUARDED_MODULES.includes(path) ? path : path.replace("node:", ""),
+              path: GUARDED_MODULES.includes(path) ? path : String.replace("node:", "")(path),
               namespace: GUARDED,
             }
           : undefined,
       );
       build.onResolve({ filter: /^guarded-builtin:/ }, ({ path }) => ({
-        path: path.slice(GUARDED.length + 1),
+        path: String.slice(GUARDED.length + 1)(path),
         namespace: GUARDED,
       }));
       build.onResolve({ filter: PGLITE }, ({ path, importer }) => {
@@ -128,7 +176,10 @@ const compile = async (root: string, engine: string): Promise<void> => {
       minify: { syntax: true, whitespace: true, identifiers: false },
     });
     if (!built.success) {
-      const messages = built.logs.map((log) => log.message).join("\n");
+      const messages = Array.join(
+        Array.map(built.logs, (log) => log.message),
+        "\n",
+      );
       throw new Error(messages === "" ? "the engine build failed" : messages);
     }
     placeEngineFiles(staging, directory, basename(engine));

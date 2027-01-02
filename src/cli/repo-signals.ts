@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Function, Option, Record, Schema, String } from "effect";
 import { parseSync } from "oxc-parser";
 import type { RepoSignals, SignalWorkspace, StarshipConfig } from "../core/index.ts";
 import {
@@ -59,19 +59,19 @@ export function rootDependencies(root: string): ReadonlyArray<string> {
   const text = readText(join(root, "package.json"));
   const manifest = text === undefined ? undefined : Option.getOrUndefined(decodeRootManifest(text));
   return [
-    ...Object.keys(manifest?.dependencies ?? {}),
-    ...Object.keys(manifest?.devDependencies ?? {}),
+    ...Record.keys(manifest?.dependencies ?? {}),
+    ...Record.keys(manifest?.devDependencies ?? {}),
   ];
 }
 
 function workspaceDependencies(workspace: DiscoveredWorkspace): ReadonlyArray<string> {
-  return workspace.dependencies.flatMap(({ name, field }) =>
+  return Array.flatMap(workspace.dependencies, ({ name, field }) =>
     field === "dependencies" || field === "devDependencies" ? [name] : [],
   );
 }
 
 function serverPathsOf(root: string, dir: string): ReadonlyArray<string> {
-  return SERVER_PATHS.flatMap(([path, kind]) =>
+  return Array.flatMap(SERVER_PATHS, ([path, kind]) =>
     pathKind(join(root, dir, path)) === kind ? [path] : [],
   );
 }
@@ -81,7 +81,7 @@ function isLintedSource(file: string): boolean {
 }
 
 function codeLineCount(file: string, text: string): number {
-  const units = text.split("");
+  const units = String.split(text, "");
   for (const { start, end } of parseSync(file, text).comments) {
     for (let at = start; at < end; at++) {
       if (!LINE_BREAK_UNIT.test(units[at] ?? "")) {
@@ -89,10 +89,10 @@ function codeLineCount(file: string, text: string): number {
       }
     }
   }
-  return units
-    .join("")
-    .split(LINE_BREAK)
-    .filter((line) => line.trim() !== "").length;
+  return Array.filter(
+    String.split(Array.join(units, ""), LINE_BREAK),
+    (line) => String.trim(line) !== "",
+  ).length;
 }
 
 function largest(
@@ -101,47 +101,57 @@ function largest(
   glob: string,
   measure: (file: string, text: string) => number,
 ): number {
-  return files
-    .filter((file) => isLintedSource(file) && matchGlob(glob, file))
-    .reduce((most, file) => {
+  return Array.reduce(
+    Array.filter(files, (file) => isLintedSource(file) && matchGlob(glob, file)),
+    0,
+    (most, file) => {
       const text = readText(join(root, file));
       return text === undefined ? most : Math.max(most, measure(file, text));
-    }, 0);
+    },
+  );
 }
 
-export function repoSignals(
-  root: string,
-  config: StarshipConfig,
-  options: RepoSignalOptions,
-): RepoSignals {
-  const discovered = discoverWorkspaces(root).workspaces;
-  const policy = compilePolicy(
-    config,
-    discovered.map(({ name, dir }) => ({ name, dir })),
-  );
-  const files = listRepoFiles(root);
-  const dirs = discovered.map(({ dir }) => dir);
-  const oracleOwners = files.filter(isOracleFile).map((file) => ownerDir(dirs, file));
-  const workspaces = discovered.map((workspace): SignalWorkspace => {
-    const declared = policy.workspaces.find(({ name }) => name === workspace.name);
-    const dependencies = workspaceDependencies(workspace);
+export const repoSignals: {
+  (config: StarshipConfig, options: RepoSignalOptions): (root: string) => RepoSignals;
+  (root: string, config: StarshipConfig, options: RepoSignalOptions): RepoSignals;
+} = Function.dual(
+  3,
+  (root: string, config: StarshipConfig, options: RepoSignalOptions): RepoSignals => {
+    const discovered = discoverWorkspaces(root).workspaces;
+    const policy = compilePolicy(
+      config,
+      Array.map(discovered, ({ name, dir }) => ({ name, dir })),
+    );
+    const files = listRepoFiles(root);
+    const dirs = Array.map(discovered, ({ dir }) => dir);
+    const oracleOwners = Array.map(Array.filter(files, isOracleFile), (file) =>
+      ownerDir(dirs, file),
+    );
+    const workspaces = Array.map(discovered, (workspace): SignalWorkspace => {
+      const declared = Option.getOrUndefined(
+        Array.findFirst(policy.workspaces, ({ name }) => name === workspace.name),
+      );
+      const dependencies = workspaceDependencies(workspace);
+      return {
+        name: workspace.name,
+        kind: declared?.kind,
+        ui: declared?.ui !== undefined,
+        library: declared !== undefined && isUiLibrary(declared),
+        dependencies,
+        serverPaths: serverPathsOf(root, workspace.dir),
+        e2e:
+          Array.some(
+            dependencies,
+            (name) => name === "e2e" || matchPackagePattern("@e2e-dev/*", name),
+          ) || Array.some(E2E_DIRS, (glob) => matchGlob(glob, workspace.dir)),
+        oracleFiles: Array.filter(oracleOwners, (owner) => owner === workspace.dir).length,
+      };
+    });
     return {
-      name: workspace.name,
-      kind: declared?.kind,
-      ui: declared?.ui !== undefined,
-      library: declared !== undefined && isUiLibrary(declared),
-      dependencies,
-      serverPaths: serverPathsOf(root, workspace.dir),
-      e2e:
-        dependencies.some((name) => name === "e2e" || matchPackagePattern("@e2e-dev/*", name)) ||
-        E2E_DIRS.some((glob) => matchGlob(glob, workspace.dir)),
-      oracleFiles: oracleOwners.filter((owner) => owner === workspace.dir).length,
+      workspaces,
+      rootDependencies: rootDependencies(root),
+      maxCodeLines: options.budgets ? largest(root, files, FILE_SIZE_PATHS, codeLineCount) : 0,
+      oracleInstall: undefined,
     };
-  });
-  return {
-    workspaces,
-    rootDependencies: rootDependencies(root),
-    maxCodeLines: options.budgets ? largest(root, files, FILE_SIZE_PATHS, codeLineCount) : 0,
-    oracleInstall: undefined,
-  };
-}
+  },
+);

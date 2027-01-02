@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,11 +54,12 @@ async function jobThatBuilds(...engines: ReadonlyArray<string>): Promise<Readonl
   });
   const text = await new Response(child.stdout).text();
   expect(await child.exited).toBe(0);
-  return text
-    .trim()
-    .split("\n")
-    .map((line) => line.replaceAll(/-[0-9a-f]{16}-/g, "-HASH-").replace(/[0-9a-f-]{36}$/, "ID"))
-    .map((line) => line.replaceAll(`${process.platform}-${process.arch}`, "MACHINE"));
+  return Array.map(
+    Array.map(String.split(String.trim(text), "\n"), (line) =>
+      String.replace(/[0-9a-f-]{36}$/, "ID")(String.replaceAll(/-[0-9a-f]{16}-/g, "-HASH-")(line)),
+    ),
+    (line) => String.replaceAll(`${process.platform}-${process.arch}`, "MACHINE")(line),
+  );
 }
 
 const RESTORES = [

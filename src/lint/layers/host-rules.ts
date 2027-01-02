@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 import type { RuleEntry } from "../oxlint-types.ts";
 import { isOffLevel, levelOf } from "../rule-entries.ts";
 import type { RuleTable } from "./layer.ts";
@@ -42,7 +43,7 @@ const mapRules = (
   table: RuleTable,
   map: (name: string, entry: RuleEntry) => ReadonlyArray<NamedEntry>,
 ): RuleTable =>
-  Object.fromEntries(Object.entries(table).flatMap(([name, entry]) => map(name, entry)));
+  Record.fromEntries(Array.flatMap(Record.toEntries(table), ([name, entry]) => map(name, entry)));
 
 export const hostRules = (table: RuleTable): RuleTable =>
   mapRules(table, (name, entry) =>

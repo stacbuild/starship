@@ -99,6 +99,24 @@ h2.group {
   color: var(--r-dim);
   margin: 1.8rem 0 0.3rem;
 }
+.feature { margin: 1.1rem 0 0.55rem; }
+.feature h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.55rem;
+  margin: 0;
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+.feature h3 .dim { font-weight: 400; }
+.slug, .feature-move {
+  border: 1px solid var(--r-line);
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+  font: 500 0.78rem/1.4 var(--r-mono);
+}
+.feature-move { border-color: var(--r-move); background: var(--r-move-bg); color: var(--r-move); }
 details.law {
   border-top: 1px solid var(--r-line);
   padding: 0.75rem 0 0.9rem;
@@ -114,7 +132,7 @@ details.law > summary {
   list-style: none;
 }
 details.law > summary::-webkit-details-marker { display: none; }
-.law-title { display: inline-flex; align-items: baseline; gap: 0.5rem; font-weight: 650; font-size: 1.02rem; }
+.law-title { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; font-weight: 650; font-size: 1.02rem; }
 .law-title::before { content: "\\25BE"; color: var(--r-dim); font-size: 0.8em; }
 details.law:not([open]) .law-title::before { content: "\\25B8"; }
 .status { font: 600 0.78rem/1 var(--r-mono); text-transform: uppercase; letter-spacing: 0.02em; }
@@ -211,5 +229,6 @@ dl.meta details > summary { cursor: pointer; color: var(--r-dim); }
   label.toggle, ul.index, .focus-warn { display: none !important; }
   .row.same { display: grid !important; }
   details.law { break-inside: avoid; }
+  .feature { break-after: avoid; }
 }
 `;

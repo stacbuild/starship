@@ -1,9 +1,10 @@
+import { Array, String } from "effect";
 import { globalReads } from "./crypto.ts";
 import { effectMessage } from "./meta.ts";
-import type { AstNode, RuleDefinition } from "./rule.ts";
-import { isAstNodeArray, propertyName } from "./rule.ts";
+import type { RuleDefinition } from "./rule.ts";
 import {
   describeWorkspace,
+  isPageScriptFile,
   isUiServerFile,
   moduleLoadListeners,
   SCOPE_OPTION_SCHEMA,
@@ -53,16 +54,16 @@ const REPLACEMENTS: ReadonlyArray<Replacement> = [
 ];
 
 const REPLACEMENT_BY_PACKAGE: ReadonlyMap<string, string> = new Map(
-  REPLACEMENTS.flatMap(({ packages, use }) =>
-    packages.map((name): readonly [string, string] => [name, use]),
+  Array.flatMap(REPLACEMENTS, ({ packages, use }) =>
+    Array.map(packages, (name): readonly [string, string] => [name, use]),
   ),
 );
 
 function packageOf(source: string): string {
-  return source
-    .split("/")
-    .slice(0, source.startsWith("@") ? 2 : 1)
-    .join("/");
+  return Array.join(
+    String.split(source, "/").slice(0, String.startsWith("@")(source) ? 2 : 1),
+    "/",
+  );
 }
 
 export const preferEffectStdlib: RuleDefinition = {
@@ -70,13 +71,13 @@ export const preferEffectStdlib: RuleDefinition = {
     type: "problem",
     docs: {
       description:
-        "Disallow third-party packages that Effect 4 replaces (schemas, HTTP clients, loggers, dates, ids, retries, concurrency, caches, password hashing, CLI parsers) in production files outside tooling and the effect pack's hosts. Type-only imports pass.",
+        "Disallow third-party packages that Effect 4 replaces (schemas, HTTP clients, loggers, dates, ids, retries, concurrency, caches, password hashing, CLI parsers) in production files outside tooling and the effect pack's hosts. Type-only imports pass, and so do *.page-script.{ts,mts,cts} files.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const file = scopedProductionFile(context.options, context.filename);
-    if (file === undefined) {
+    if (file === undefined || isPageScriptFile(context.filename)) {
       return {};
     }
     return moduleLoadListeners(({ node, source }) => {
@@ -94,45 +95,26 @@ export const preferEffectStdlib: RuleDefinition = {
   },
 };
 
-function importsEffect(program: AstNode): boolean {
-  const { body } = program;
-  return (
-    isAstNodeArray(body) &&
-    body.some((statement) => {
-      const source =
-        statement.type === "ImportDeclaration" && statement.importKind !== "type"
-          ? propertyName(statement.source)
-          : undefined;
-      const specifiers = statement.specifiers ?? [];
-      return (
-        (source === "effect" || source?.startsWith("effect/") === true) &&
-        (specifiers.length === 0 ||
-          specifiers.some((specifier) => specifier?.importKind !== "type"))
-      );
-    })
-  );
-}
-
 export const noRawFetch: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call it while they import nothing from effect.",
+        "Disallow the global fetch in production files outside tooling and the effect pack's hosts; use HttpClient.HttpClient from effect/http. Browser files of a ui package may call fetch; its server files (ui.serverPaths) may not. A *.page-script.{ts,mts,cts} file may, since it runs in a remote browser page.",
     },
     schema: [SCOPE_OPTION_SCHEMA],
   },
   create(context) {
     const file = scopedProductionFile(context.options, context.filename);
-    if (file === undefined) {
+    if (
+      file === undefined ||
+      isPageScriptFile(context.filename) ||
+      (file.workspace.kind === "ui" && !isUiServerFile(file, context.filename))
+    ) {
       return {};
     }
-    const browser = file.workspace.kind === "ui" && !isUiServerFile(file, context.filename);
     return {
       Program(program) {
-        if (browser && !importsEffect(program)) {
-          return;
-        }
         for (const read of globalReads(program, "fetch")) {
           context.report({
             node: read.node,

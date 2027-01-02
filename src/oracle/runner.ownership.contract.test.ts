@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -78,7 +79,12 @@ describe("starship oracle mutates the owned call tree across files", () => {
       expect(result.exitCode).toBe(1);
       expect(report?.sources).toEqual(["src/bounds.ts", "src/clamp.ts"]);
       expect(
-        report?.gaps.map((gap) => [gap.source, gap.outcome, gap.original, gap.replacement]),
+        Array.map(report?.gaps ?? [], (gap) => [
+          gap.source,
+          gap.outcome,
+          gap.original,
+          gap.replacement,
+        ]),
       ).toContainEqual(["src/bounds.ts", "survived", "<", "<="]);
       expect(report?.unowned).toBe(0);
     },
@@ -233,6 +239,151 @@ describe("starship oracle mutates the owned call tree across files", () => {
   );
 });
 
+const FORMAT_ORACLE = lines(
+  'import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";',
+  'import { formatBadge } from "./use.ts";',
+  "",
+  "oracleProperty({",
+  '  id: "format-badge",',
+  "  law: {",
+  '    statement: "A badge is shown as its label without the spaces around it.",',
+  '    authority: "Fixture contract.",',
+  '    limits: "Two short labels.",',
+  "  },",
+  '  owns: ["src/use.ts#formatBadge"],',
+  "  model: (label: string) => label.trim(),",
+  '  reached: (label: string) => [label === label.trim() ? "bare" : "padded"],',
+  "  histories: {",
+  '    arbitrary: fc.constantFrom("ada", " ada "),',
+  "    runs: 10,",
+  "    fixedSeeds: [1],",
+  '    states: ["bare", "padded"],',
+  "    constructed: [",
+  '      { name: "bare", enters: ["bare"], build: () => "ada" },',
+  '      { name: "padded", enters: ["padded"], build: () => " ada " },',
+  "    ],",
+  "  },",
+  "  driver: (label, observe) => {",
+  '    observe("shown", formatBadge({ label }));',
+  "  },",
+  "  check: (_label, observations, expected) =>",
+  '    differs("shown", "format-badge", observations[0]?.value, expected) ?? pass,',
+  "  calibrations: [",
+  "    {",
+  '      name: "padded answer",',
+  '      law: "format-badge",',
+  '      history: { constructed: "bare" },',
+  '      corrupt: (trace) => trace.map((o) => ({ ...o, value: "other" })),',
+  "    },",
+  "  ],",
+  "});",
+);
+
+const BADGE = lines(
+  'import { Schema } from "effect";',
+  "export const Badge = Schema.Struct({ label: Schema.String.check(Schema.isMinLength(2 + 1)) });",
+  "export type Badge = typeof Badge.Type;",
+);
+
+const badgePackage = (files: Readonly<Record<string, string>>): string => {
+  const pkg = fixturePackage(scratch.make(), "@fixture/badge", {
+    "src/other.ts": BADGE,
+    "src/use.oracle.test.ts": FORMAT_ORACLE,
+    ...files,
+  });
+  symlinkSync(EFFECT, join(pkg, "node_modules/effect"), "dir");
+  return pkg;
+};
+
+const unownedIn = async (pkg: string): Promise<ReadonlyArray<string> | undefined> => {
+  const { packages } = await run(pkg, {
+    cwd: pkg,
+    io: capture().io,
+    ownershipOnly: true,
+    strictPackages: new Map([["@fixture/badge", { exclude: [] }]]),
+  });
+  expect(packages[0]?.problems).not.toContainEqual(expect.stringContaining("refused"));
+  return packages[0]?.unownedFunctions;
+};
+
+describe("the owned call tree and TypeScript types", () => {
+  test(
+    "a type that shares its name with a schema brings no mutant of the schema into the tree of a function that only names the type",
+    async () => {
+      const pkg = badgePackage({
+        "src/use.ts": lines(
+          'import type { Badge } from "./other.ts";',
+          "export function formatBadge(b: Badge): string {",
+          "  const copy: Badge = b;",
+          "  return copy.label.trim();",
+          "}",
+        ),
+      });
+      const { exitCode, packages } = await run(pkg, {
+        cwd: pkg,
+        io: capture().io,
+        strictOwnership: true,
+      });
+      expect(packages[0]?.failures).toEqual([]);
+      expect(packages[0]?.gaps).toEqual([]);
+      expect(packages[0]?.unownedFunctions).toEqual(["src/other.ts#Badge"]);
+      expect(exitCode).toBe(1);
+    },
+    E2E_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["a variable's type", "const copy: Badge = b; return copy.label.trim();"],
+    ["as", "return (b as Badge).label.trim();"],
+    ["satisfies", "return (b satisfies Badge).label.trim();"],
+    ["a type argument", "return new Set<Badge>([b]).size > 0 ? b.label.trim() : b.label;"],
+    ["typeof in a type", "const copy: typeof Badge.Type = b; return copy.label.trim();"],
+    ["a local type alias", "type Shown = Badge; const copy: Shown = b; return copy.label.trim();"],
+    [
+      "a local interface",
+      "interface Shown extends Badge { readonly next?: Badge } const copy: Shown = b; return copy.label.trim();",
+    ],
+    [
+      "the signature of a nested function",
+      "const show = <T extends Badge>(shown: T): Badge => shown; return show(b).label.trim();",
+    ],
+    [
+      "implements",
+      "class Shown implements Badge { readonly label = b.label; } return new Shown().label.trim();",
+    ],
+  ])("%s does not own the value of the same name, however it is imported", async (_, body) => {
+    for (const keyword of ["import type", "import"]) {
+      const pkg = badgePackage({
+        "src/use.ts": lines(
+          `${keyword} { Badge } from "./other.ts";`,
+          `export function formatBadge(b: Badge): string { ${body} }`,
+        ),
+      });
+      expect(await unownedIn(pkg)).toEqual(["src/other.ts#Badge"]);
+    }
+  });
+
+  test.each([
+    ["a call", "return Schema.decodeUnknownSync(Badge)(b).label.trim();"],
+    [
+      "a value beside as",
+      "return Schema.decodeUnknownSync(Badge as typeof Badge)(b).label.trim();",
+    ],
+    ["typeof at run time", 'return typeof Badge === "string" ? b.label : b.label.trim();'],
+    ["a class it extends", "class Shown extends Badge<Badge> {} return new Shown(b).label.trim();"],
+    ["a function with type arguments", "const make = Badge<Badge>; return make(b).label.trim();"],
+  ])("%s still owns the value it uses", async (_, body) => {
+    const pkg = badgePackage({
+      "src/use.ts": lines(
+        'import { Schema } from "effect";',
+        'import { Badge } from "./other.ts";',
+        `export function formatBadge(b: Badge): string { ${body} }`,
+      ),
+    });
+    expect(await unownedIn(pkg)).toEqual([]);
+  });
+});
+
 describe("starship oracle --source", () => {
   test(
     "judges the named source with its own oracle files and does not ask for the others",
@@ -276,7 +427,7 @@ describe("--strict-ownership", () => {
       expect(strict.exitCode).toBe(1);
       expect(strict.packages[0]?.status).toBe("failed");
       expect(strict.packages[0]?.unowned).toBe(report?.unowned);
-      expect(strict.packages[0]?.problems.join("\n")).toContain(
+      expect(Array.join(strict.packages[0]?.problems ?? [], "\n")).toContain(
         `--strict-ownership: ${report?.unowned ?? 0} mutant(s)`,
       );
     },
@@ -289,14 +440,16 @@ describe("--strict-ownership", () => {
       const root = scratch.make();
       const pkg = partlyOwned(root);
       writeFiles(root, {
-        "mutants/orphan.json": JSON.stringify({
-          id: "double-to-triple",
-          source: "src/orphan.ts",
-          find: "value * 2",
-          replace: "value * 3",
-          intent: "triple instead of double",
-          author: "fixture",
-        }),
+        "mutants/orphan.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            id: "double-to-triple",
+            source: "src/orphan.ts",
+            find: "value * 2",
+            replace: "value * 3",
+            intent: "triple instead of double",
+            author: "fixture",
+          }),
+        ),
       });
       const result = await run(root, {
         cwd: pkg,
@@ -304,10 +457,9 @@ describe("--strict-ownership", () => {
         authored: join(root, "mutants"),
       });
       expect(result.exitCode).toBe(1);
-      expect(result.packages[0]?.gaps.map((gap) => [gap.id, gap.outcome])).toContainEqual([
-        "authored:double-to-triple",
-        "unowned",
-      ]);
+      expect(
+        Array.map(result.packages[0]?.gaps ?? [], (gap) => [gap.id, gap.outcome]),
+      ).toContainEqual(["authored:double-to-triple", "unowned"]);
     },
     E2E_TIMEOUT_MS,
   );
@@ -348,7 +500,11 @@ function strictRun(
   return run(root, {
     cwd: pkg,
     io: output.io,
-    fake: { results: JSON.stringify(report) },
+    fake: {
+      results: Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(report),
+      ),
+    },
     strictPackages,
     strictOwnership,
   }).then((result) => ({
@@ -378,7 +534,7 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
       unownedFunctions: ["src/adult.ts#isSenior"],
       gaps: [],
     });
-    expect(strict.report?.problems.join("\n")).toContain(
+    expect(Array.join(strict.report?.problems ?? [], "\n")).toContain(
       "strict ownership (Starship.oracle strict in starship.config.ts): 2 mutant(s) in functions no oracle owns: src/adult.ts#isSenior",
     );
     expect(strict.stdout).toContain(
@@ -406,7 +562,7 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
       everything,
     );
     expect(survived.exitCode).toBe(1);
-    expect(survived.report?.gaps.map((gap) => gap.id)).toEqual(["http.ts:M2"]);
+    expect(Array.map(survived.report?.gaps ?? [], (gap) => gap.id)).toEqual(["http.ts:M2"]);
   });
 
   test("leaves a package no rule selects lenient, and lets --strict-ownership add every package", async () => {
@@ -425,7 +581,9 @@ describe("strict ownership a Starship.oracle strict rule turns on", () => {
     const flagged = await strictRun(root, pkg, OWNED_AND_ORPHANED, other, true);
     expect(flagged.exitCode).toBe(1);
     expect(flagged.report).toMatchObject({ strictOwnership: true, strictExclude: [], unowned: 4 });
-    expect(flagged.report?.problems.join("\n")).toContain("--strict-ownership: 4 mutant(s)");
+    expect(Array.join(flagged.report?.problems ?? [], "\n")).toContain(
+      "--strict-ownership: 4 mutant(s)",
+    );
   });
 });
 
@@ -448,7 +606,9 @@ describe("strict ownership of a package with no oracle files", () => {
     const json = capture();
     const result = await run(root, { cwd: pkg, io: json.io, json: true, strictPackages });
     expect(result.exitCode).toBe(1);
-    const parsed: unknown = JSON.parse(json.stdout());
+    const parsed: unknown = Result.getOrThrow(
+      Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json.stdout()),
+    );
     expect(parsed).toMatchObject({
       exitCode: 1,
       packages: [
@@ -491,7 +651,7 @@ describe("strict ownership of a package with no oracle files", () => {
     );
     for (const report of [packages[0], owned.report]) {
       expect(report?.status).toBe("failed");
-      const problems = report?.problems.join("\n");
+      const problems = Array.join(report?.problems ?? [], "\n");
       expect(problems).toContain("to the waiveOwnership of a temporary sunsets.yaml entry");
       expect(problems).not.toContain("the rule's exclude");
     }
@@ -595,7 +755,7 @@ describe("starship oracle mutates production files only", () => {
     const result = await strictRun(root, pkg, killed, new Map());
     expect(result.exitCode).toBe(0);
     expect(result.report?.sources).toEqual(["src/adult.ts"]);
-    expect(checksAsked(pkg)[0]?.args.join("\n")).not.toContain("ages.testkit.ts");
+    expect(Array.join(checksAsked(pkg)[0]?.args ?? [], "\n")).not.toContain("ages.testkit.ts");
   });
 });
 

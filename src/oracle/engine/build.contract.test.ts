@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { Result } from "effect";
+import { Array, Order, Result, Schema } from "effect";
 import { oracleCache } from "../oracle-cache.ts";
 import { remoteEnv, startRemoteCache } from "../remote-cache.testkit.ts";
 import { scratchDirs, writeFiles } from "../runner.testkit.ts";
@@ -32,7 +32,12 @@ const keyOf = async (root: string): Promise<string> =>
   basename(dirname(await enginePath(root, cacheIn(root))));
 
 const bunLock = (packages: Readonly<Record<string, ReadonlyArray<unknown>>>): string =>
-  JSON.stringify({ lockfileVersion: 2, packages });
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      lockfileVersion: 2,
+      packages,
+    }),
+  );
 
 const worktree = (files: Readonly<Record<string, string>> = {}): string => {
   const root = scratch.make();
@@ -46,18 +51,22 @@ const worktree = (files: Readonly<Record<string, string>> = {}): string => {
 };
 
 const installed = (feesVersion: string, taxVersion = "1.0.0") => ({
-  "node_modules/fees/package.json": JSON.stringify({
-    name: "fees",
-    version: feesVersion,
-    main: "index.js",
-    dependencies: { tax: taxVersion },
-  }),
+  "node_modules/fees/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "fees",
+      version: feesVersion,
+      main: "index.js",
+      dependencies: { tax: taxVersion },
+    }),
+  ),
   "node_modules/fees/index.js": 'import { rate } from "tax";\nexport const fee = 1 + rate;\n',
-  "node_modules/tax/package.json": JSON.stringify({
-    name: "tax",
-    version: taxVersion,
-    main: "index.js",
-  }),
+  "node_modules/tax/package.json": Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      name: "tax",
+      version: taxVersion,
+      main: "index.js",
+    }),
+  ),
   "node_modules/tax/index.js": "export const rate = 0.1;\n",
   "src/fees.oracle.test.ts": 'import { fee } from "fees";\nvoid fee;\n',
 });
@@ -76,9 +85,11 @@ describe("the engine's key", () => {
             tailwindcss: ["tailwindcss@4.1.0", "", {}, "sha512-tailwind-2"],
             react: ["react@19.0.0", "", {}, "sha512-react-1"],
           }),
-          "package.json": JSON.stringify({
-            patchedDependencies: { "react@19.0.0": "patches/react.patch" },
-          }),
+          "package.json": Result.getOrThrow(
+            Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+              patchedDependencies: { "react@19.0.0": "patches/react.patch" },
+            }),
+          ),
           "patches/react.patch": "unrelated patch",
         }),
       ),
@@ -90,32 +101,37 @@ describe("the engine's key", () => {
       worktree({ ...installed("1.0.0", "1.0.0"), ...extra });
     const patched = (target: string, patch: string): string =>
       withFees({
-        "package.json": JSON.stringify({
-          patchedDependencies: { [target]: "patches/dep.patch" },
-        }),
+        "package.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            patchedDependencies: { [target]: "patches/dep.patch" },
+          }),
+        ),
         "patches/dep.patch": patch,
       });
     const keys = await Promise.all(
-      [
-        worktree(),
-        withFees(),
-        worktree(installed("1.0.1", "1.0.0")),
-        worktree(installed("1.0.0", "1.0.1")),
-        patched("fees@1.0.0", "one"),
-        patched("fees@1.0.0", "two"),
-        patched("tax@1.0.0", "one"),
-        patched("effect", "engine dep patch"),
-        withFees({
-          "bun.lock": bunLock({
-            tax: ["tax@1.0.0", "", {}, "sha512-tax-a"],
+      Array.map(
+        [
+          worktree(),
+          withFees(),
+          worktree(installed("1.0.1", "1.0.0")),
+          worktree(installed("1.0.0", "1.0.1")),
+          patched("fees@1.0.0", "one"),
+          patched("fees@1.0.0", "two"),
+          patched("tax@1.0.0", "one"),
+          patched("effect", "engine dep patch"),
+          withFees({
+            "bun.lock": bunLock({
+              tax: ["tax@1.0.0", "", {}, "sha512-tax-a"],
+            }),
           }),
-        }),
-        withFees({
-          "bun.lock": bunLock({
-            tax: ["tax@1.0.0", "", {}, "sha512-tax-b"],
+          withFees({
+            "bun.lock": bunLock({
+              tax: ["tax@1.0.0", "", {}, "sha512-tax-b"],
+            }),
           }),
-        }),
-      ].map(keyOf),
+        ],
+        keyOf,
+      ),
     );
 
     expect(new Set(keys).size).toBe(10);
@@ -126,7 +142,7 @@ describe("building the engine", () => {
   test("keeps an engine that is there, and starts no build after a signal", async () => {
     const root = scratch.make();
     const stopped = buildIn(root, { received: "SIGINT" });
-    expect(problemOf(await oracleEngine(stopped.build))).toBe("the build was stopped");
+    expect((await oracleEngine(stopped.build)).pipe(problemOf)).toBe("the build was stopped");
 
     const engine = await writeEngine(root);
     const { build, told } = buildIn(root);
@@ -157,8 +173,11 @@ describe("building the engine", () => {
     expect(await oracleEngine(other.build, staleSince)).toEqual(Result.succeed(engine));
     expect([...one.told, ...other.told]).toEqual([BUILDING]);
     expect(readdirSync(dirname(engine))).toEqual(["main.js"]);
-    expect(readdirSync(engines).toSorted()).toEqual(
-      [basename(dirname(engine)), ...[1, 2, 3, 4, 5, 6, 7].map((days) => `day-${days}`)].toSorted(),
+    expect(Array.sort(readdirSync(engines), Order.String)).toEqual(
+      Array.sort(
+        [basename(dirname(engine)), ...Array.map([1, 2, 3, 4, 5, 6, 7], (days) => `day-${days}`)],
+        Order.String,
+      ),
     );
     expect(readFileSync(engine, "utf8")).toBe(BUILT);
   });
@@ -207,7 +226,11 @@ describe("building the engine", () => {
     });
     const packed = packEngine(source);
     expect(unpackEngine(packed, target, "main.js")).toBe(true);
-    expect(readdirSync(target).toSorted()).toEqual(["chunk-abc.js", "main.js", "worker.js"]);
+    expect(Array.sort(readdirSync(target), Order.String)).toEqual([
+      "chunk-abc.js",
+      "main.js",
+      "worker.js",
+    ]);
     expect(readFileSync(join(target, "chunk-abc.js"), "utf8")).toBe("export const chunk = 3;\n");
 
     const bad = scratch.make();

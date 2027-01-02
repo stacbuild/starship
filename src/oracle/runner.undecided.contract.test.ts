@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -52,10 +53,7 @@ afterEach(() => {
 const adultWith = (root: string, header: string, driver: string): string =>
   fixturePackage(join(root, "adult"), "@fixture/adult", {
     "src/adult.ts": ADULT,
-    "src/adult.oracle.test.ts": `${header}${adultOracle().replace(
-      '    observe("adult", isAdult(age));',
-      driver,
-    )}`,
+    "src/adult.oracle.test.ts": `${header}${String.replace('    observe("adult", isAdult(age));', driver)(adultOracle())}`,
   });
 
 describe("starship oracle judges an undecided mutant once more with nothing else running", () => {
@@ -117,14 +115,16 @@ describe("starship oracle judges an undecided mutant once more with nothing else
         ),
       );
       writeFiles(root, {
-        "mutants/older.json": JSON.stringify({
-          id: "older",
-          source: "src/adult.ts",
-          find: "age >= 18",
-          replace: "age >= 19",
-          intent: "one year too late",
-          author: "fixture",
-        }),
+        "mutants/older.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            id: "older",
+            source: "src/adult.ts",
+            find: "age >= 18",
+            replace: "age >= 19",
+            intent: "one year too late",
+            author: "fixture",
+          }),
+        ),
       });
       const result = await run(root, {
         cwd: pkg,
@@ -152,10 +152,12 @@ describe("starship oracle judges an undecided mutant once more with nothing else
       const { packages } = await run(root, { cwd: pkg, io: output.io, contexts: 1 });
       const gaps = packages[0]?.gaps ?? [];
       expect(gaps.length).toBeGreaterThan(0);
-      expect(new Set(gaps.map(({ outcome }) => outcome))).toEqual(new Set(["indeterminate"]));
+      expect(new Set(Array.map(gaps, ({ outcome }) => outcome))).toEqual(
+        new Set(["indeterminate"]),
+      );
       expect(output.stdout()).toContain("    gap indeterminate adult.ts:M");
       expect(output.stdout()).not.toContain("gap survived");
-      expect(packages[0]?.problems.join("\n")).toContain(
+      expect(Array.join(packages[0]?.problems ?? [], "\n")).toContain(
         `undecided: 0 timeout and ${gaps.length} indeterminate gap(s)`,
       );
     },
@@ -181,15 +183,19 @@ describe("the outcome of a gap", () => {
     const { packages } = await run(root, {
       cwd: pkg,
       io: capture().io,
-      fake: { results: JSON.stringify({ baseline, results }) },
+      fake: {
+        results: Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ baseline, results }),
+        ),
+      },
     });
-    expect(packages[0]?.gaps.map(({ id, outcome }) => [id, outcome])).toEqual([
+    expect(Array.map(packages[0]?.gaps ?? [], ({ id, outcome }) => [id, outcome])).toEqual([
       ["adult.ts:M1", "indeterminate"],
       ["adult.ts:M2", "indeterminate"],
       ["adult.ts:M3", "timeout"],
       ["adult.ts:M4", "survived"],
     ]);
-    expect(packages[0]?.problems.join("\n")).toContain(
+    expect(Array.join(packages[0]?.problems ?? [], "\n")).toContain(
       "undecided: 1 timeout and 2 indeterminate gap(s)",
     );
   });

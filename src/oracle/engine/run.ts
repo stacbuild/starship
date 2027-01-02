@@ -1,4 +1,4 @@
-import { Option, Result, Schema } from "effect";
+import { Array, Option, Result, Schema, String } from "effect";
 import { describeError, pumpLines } from "../streams.ts";
 import { EngineTimings } from "../timings.ts";
 import type { EngineBuild } from "./build.ts";
@@ -15,6 +15,7 @@ export type EngineReply =
       readonly stdout: string;
       readonly stderr: string;
       readonly inputs?: ReadonlyArray<string> | undefined;
+      readonly fileReads?: Readonly<Record<string, ReadonlyArray<string>>> | undefined;
       readonly timings?: EngineTimings | undefined;
     }
   | { readonly kind: "failed"; readonly problem: string };
@@ -30,7 +31,8 @@ const EndedCheck = Schema.Struct({
   code: Schema.Int,
   stdout: Schema.String,
   stderr: Schema.String,
-  inputs: Schema.optionalKey(Schema.Array(Schema.String)),
+  inputs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  fileReads: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   timings: Schema.optionalKey(EngineTimings),
 });
 
@@ -71,24 +73,27 @@ const askEngine = async (
         Option.map(decodeEnded(line), onEnded);
       }),
     ]);
-    return { code: await child.exited, problem: problem.trim() };
+    return { code: await child.exited, problem: String.trim(problem) };
   } finally {
     untrack();
   }
 };
 
 const stoppedEarly = ({ code, problem }: Exit): string =>
-  [
-    `the Bun engine stopped with exit code ${code} before it finished this check`,
-    ...(code === OUT_OF_MEMORY
-      ? ["the system ended it, most often for lack of memory: a lower --contexts uses less"]
-      : []),
-    ...(problem === "" ? [] : [problem]),
-  ].join(": ");
+  Array.join(
+    [
+      `the Bun engine stopped with exit code ${code} before it finished this check`,
+      ...(code === OUT_OF_MEMORY
+        ? ["the system ended it, most often for lack of memory: a lower --contexts uses less"]
+        : []),
+      ...(problem === "" ? [] : [problem]),
+    ],
+    ": ",
+  );
 
 export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>> => {
   const { build, checks } = run;
-  const replies = checks.map(() => Promise.withResolvers<EngineReply>());
+  const replies = Array.map(checks, () => Promise.withResolvers<EngineReply>());
   const open = new Set(checks.keys());
 
   const settle = (check: number, reply: EngineReply): void => {
@@ -106,13 +111,13 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
     const asked = [...open];
     const missing = new Set<string>();
     const exit = await askEngine(
-      { ...run, checks: checks.filter((_, check) => open.has(check)) },
+      { ...run, checks: Array.filter(checks, (_, check) => open.has(check)) },
       engine,
       (ended) => {
         const check = asked[ended.check] ?? -1;
-        const { code, stdout, stderr, inputs, timings } = ended;
+        const { code, stdout, stderr, inputs, fileReads, timings } = ended;
         if (code !== STALE_ENGINE) {
-          settle(check, { kind: "ended", code, stdout, stderr, inputs, timings });
+          settle(check, { kind: "ended", code, stdout, stderr, inputs, fileReads, timings });
         } else if (isRebuilt) {
           settle(check, { kind: "failed", problem: `${stderr}, even after a new build` });
         } else {
@@ -159,5 +164,5 @@ export const runOnEngine = (run: EngineRun): ReadonlyArray<Promise<EngineReply>>
       settleRest(describeError(error));
     },
   );
-  return replies.map(({ promise }) => promise);
+  return Array.map(replies, ({ promise }) => promise);
 };

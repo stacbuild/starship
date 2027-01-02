@@ -1,3 +1,4 @@
+import { Array, Record } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -31,7 +32,7 @@ const WORKSPACES: ReadonlyArray<TestWorkspace> = [
   { name: "@example/tools", dir: "tooling/tools", kind: "tooling" },
 ];
 
-const WITH_WIRE = WORKSPACES.map((workspace) =>
+const WITH_WIRE = Array.map(WORKSPACES, (workspace) =>
   workspace.name === "@example/contract" ? { ...workspace, wire: true } : workspace,
 );
 
@@ -60,9 +61,10 @@ function isNode(value: unknown): value is AstNode {
 
 function walk(node: AstNode, visit: (node: AstNode) => void): void {
   visit(node);
-  for (const value of Object.values(node)) {
+  const fields: Readonly<Record<string, unknown>> = node;
+  for (const value of Record.values(fields)) {
     const items: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
-    for (const child of items.filter(isNode)) {
+    for (const child of Array.filter(items, isNode)) {
       walk(child, visit);
     }
   }
@@ -98,7 +100,7 @@ function miscounted(
   count: number,
   sources: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  return sources.filter((source) => lint(rule, file, source).length !== count);
+  return Array.filter(sources, (source) => lint(rule, file, source).length !== count);
 }
 
 const taggedStatus = (schema: string): string =>
@@ -111,7 +113,7 @@ const invalidError = (constructor: string, status: string, body = ""): string =>
   `class Invalid extends ${constructor}<Invalid>("Invalid")({ message: text }, { httpApiStatus: ${status} }) {${body}}`;
 
 const ambientFix = (source: string): string =>
-  lint("no-ambient-time-or-random", "packages/orders/src/a.ts", source).join("\n");
+  Array.join(lint("no-ambient-time-or-random", "packages/orders/src/a.ts", source), "\n");
 
 const uiFetches = (file: string, source: string): number =>
   lint("no-raw-fetch", `apps/web/${file}`, source).length;
@@ -247,21 +249,25 @@ describe("no-raw-fetch", () => {
     ).toEqual([]);
   });
 
-  test("covers ui server files always and ui browser files only when they import effect values", () => {
-    const effect = 'import { Effect } from "effect"; Effect.tryPromise(() => fetch(url));';
-    const http = 'import { HttpClient } from "effect/http"; fetch(url);';
-    const plain =
-      'self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));';
-    const typed = 'import type { Effect } from "effect"; fetch(url);';
-    for (const file of ["src/server/api.ts", "src/server/nested/x.ts", "src/routes/a/b/api.ts"]) {
-      expect(uiFetches(file, plain), file).toBe(1);
-      expect(uiFetches(file, effect), file).toBe(1);
-    }
-    for (const file of ["src/sw.ts", "src/server-data.ts", "src/routes/a/page.ts"]) {
-      expect(uiFetches(file, plain), file).toBe(0);
-      expect(uiFetches(file, typed), file).toBe(0);
-      expect(uiFetches(file, effect), file).toBe(1);
-      expect(uiFetches(file, http), file).toBe(1);
+  test("covers ui server files and passes ui browser files, with or without effect imports", () => {
+    const sources = [
+      'self.addEventListener("fetch", (event) => event.respondWith(fetch(event.request)));',
+      'import { Schema, Effect } from "effect"; fetch(url);',
+      'import { Array } from "effect"; globalThis.fetch(url);',
+      'import { HttpClient } from "effect/http"; fetch(url);',
+      'import type { Effect } from "effect"; fetch(url);',
+    ];
+    for (const source of sources) {
+      for (const file of [
+        "src/server/load.ts",
+        "src/server/nested/x.ts",
+        "src/routes/a/b/api.ts",
+      ]) {
+        expect(uiFetches(file, source), `${file}: ${source}`).toBe(1);
+      }
+      for (const file of ["src/sw.ts", "src/server-data.ts", "src/routes/a/page.ts"]) {
+        expect(uiFetches(file, source), `${file}: ${source}`).toBe(0);
+      }
     }
   });
 
@@ -300,7 +306,7 @@ describe("prefer-effect-stdlib", () => {
       ['`Command`, `Flag`, and `Argument` from "effect/cli"', ["commander", "yargs", "cac"]],
     ];
     for (const [use, packages] of replacements) {
-      for (const source of packages.flatMap((name) => [name, `${name}/sub/path`])) {
+      for (const source of Array.flatMap(packages, (name) => [name, `${name}/sub/path`])) {
         const messages = lint(
           "prefer-effect-stdlib",
           "packages/orders/src/a.ts",
@@ -360,18 +366,21 @@ describe("no-http-api-below-shell", () => {
   test("refuses HTTP API declarations however they load, and passes types and the client", () => {
     expect(
       miscounted(RULE, FILE, 1, [
-        ...[
-          "HttpApi",
-          "HttpApiGroup",
-          "HttpApiEndpoint",
-          "HttpApiError",
-          "HttpApiSchema",
-          "HttpApiBuilder",
-          "HttpApiMiddleware",
-          "HttpApiSecurity",
-          "HttpApiSwagger",
-          "HttpApiScalar",
-        ].map((name) => `import { ${name} } from "effect/http-api";`),
+        ...Array.map(
+          [
+            "HttpApi",
+            "HttpApiGroup",
+            "HttpApiEndpoint",
+            "HttpApiError",
+            "HttpApiSchema",
+            "HttpApiBuilder",
+            "HttpApiMiddleware",
+            "HttpApiSecurity",
+            "HttpApiSwagger",
+            "HttpApiScalar",
+          ],
+          (name) => `import { ${name} } from "effect/http-api";`,
+        ),
         'import { HttpApi as Api } from "effect/unstable/httpapi";',
         'import { HttpApi, FileSystem } from "@effect/platform";',
         'import * as HttpApiGroup from "effect/http-api/HttpApiGroup";',
@@ -419,7 +428,7 @@ describe("no-http-api-below-shell", () => {
 
   test("covers shared packages without wire: true only once a workspace declares it", () => {
     const reported = (workspaces: ReadonlyArray<TestWorkspace>): ReadonlyArray<string> =>
-      workspaces.flatMap(({ dir, name }) =>
+      Array.flatMap(workspaces, ({ dir, name }) =>
         lint(RULE, `${dir}/src/a.ts`, DECLARATION, workspaces).length === 0 ? [] : [name],
       );
     expect(reported(WORKSPACES)).toEqual(["@example/orders", "@example/stripe", "@example/db"]);

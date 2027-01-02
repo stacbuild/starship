@@ -1,3 +1,4 @@
+import { Function, String } from "effect";
 import type { SQL } from "bun";
 import { connectTo } from "./connection.ts";
 
@@ -10,9 +11,10 @@ export const RUN_ENV = "STARSHIP_TEST_RUN";
 const RUN_DATABASE = /^starship_(r[0-9a-z]+)_/;
 
 export const newRunId = (): string =>
-  `r${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 4)
-    .toString(36)
-    .padStart(4, "0")}`;
+  `r${Date.now().toString(36)}${String.padStart(
+    4,
+    "0",
+  )(Math.floor(Math.random() * 36 ** 4).toString(36))}`;
 
 export const runPrefix = (id: string): string => `starship_${id}_`;
 
@@ -36,7 +38,10 @@ async function databasesByRun(sql: SQL): Promise<Map<string, Array<string>>> {
   return byRun;
 }
 
-export async function dropGoneRuns(sql: SQL, own: string): Promise<Array<string>> {
+export const dropGoneRuns: {
+  (own: string): (sql: SQL) => Promise<Array<string>>;
+  (sql: SQL, own: string): Promise<Array<string>>;
+} = Function.dual(2, async (sql: SQL, own: string): Promise<Array<string>> => {
   const byRun = await databasesByRun(sql);
   byRun.delete(own);
   const gone: Array<string> = [];
@@ -55,7 +60,7 @@ export async function dropGoneRuns(sql: SQL, own: string): Promise<Array<string>
     }
   }
   return gone;
-}
+});
 
 export async function liveRuns(host: string): Promise<number> {
   const sql = connectTo(host, "postgres", 1);
@@ -76,19 +81,25 @@ export type Run = {
   readonly end: () => Promise<void>;
 };
 
-export async function beginRun(host: string, id = newRunId()): Promise<Run> {
-  const sql = connectTo(host, "postgres", 1);
-  await sql`select pg_advisory_lock(hashtext(${RUN_LOCK}), hashtext(${id}))`;
-  const dropped = await dropGoneRuns(sql, id);
-  return {
-    id,
-    dropped,
-    end: async () => {
-      try {
-        await dropAll(sql, (await databasesByRun(sql)).get(id) ?? []);
-      } finally {
-        await sql.close();
-      }
-    },
-  };
-}
+export const beginRun: {
+  (host: string, id?: string): Promise<Run>;
+  (id?: string): (host: string) => Promise<Run>;
+} = Function.dual(
+  (args) => args.length >= 1,
+  async (host: string, id: string = newRunId()): Promise<Run> => {
+    const sql = connectTo(host, "postgres", 1);
+    await sql`select pg_advisory_lock(hashtext(${RUN_LOCK}), hashtext(${id}))`;
+    const dropped = await dropGoneRuns(sql, id);
+    return {
+      id,
+      dropped,
+      end: async () => {
+        try {
+          await dropAll(sql, (await databasesByRun(sql)).get(id) ?? []);
+        } finally {
+          await sql.close();
+        }
+      },
+    };
+  },
+);

@@ -1,21 +1,23 @@
-import { Predicate } from "effect";
+import { Array, Function, Option, Predicate, Record, String } from "effect";
 import { CORE_RULE_META, customRuleMeta } from "./diagnostics.ts";
 import type { CoreRuleId, DependencyField, PolicyFinding } from "./diagnostics.ts";
 import { matchGlob, matchGlobWithin } from "./glob.ts";
-import type { CustomRulesPack, DatabasePack, EffectPack, OraclePack, Pack } from "./packs.ts";
+import type { CustomRulesPack, DatabasePack, EffectPack, Pack } from "./packs.ts";
 import { matchPackagePattern, packageNameOf } from "./patterns.ts";
-import { ISOLATED_KINDS, SHELL_KINDS, STRICT_KINDS } from "./schema.ts";
+import { ISOLATED_KINDS, SHELL_KINDS } from "./schema.ts";
 import type {
   CompiledDatabase,
   CompiledPolicy,
   CompiledWorkspace,
   CustomRule,
+  PlatformWorkspaceConfig,
   RuleSelector,
   StarshipKind,
   UiServerConfig,
   UiWorkspaceConfig,
 } from "./schema.ts";
 import type { StarshipConfig } from "./starship.ts";
+import { duplicateOwners, featureSourceFindings } from "./workspace-claims.ts";
 
 export type DiscoveredWorkspaceSummary = {
   readonly name: string;
@@ -47,9 +49,14 @@ export type AllowedPathInput = {
   readonly isTest: boolean;
 };
 
-export type StrictOwnership = {
-  readonly exclude: ReadonlyArray<string>;
-};
+export {
+  hasDomainReads,
+  hasSharedSchemas,
+  hasVendorDrivers,
+  hasVendorParsers,
+  strictOwnershipOf,
+} from "./strict-ownership.ts";
+export type { StrictOwnership } from "./strict-ownership.ts";
 
 export type ImportInput = {
   readonly fromPackage: string;
@@ -72,6 +79,8 @@ const DOWNWARD = {
 
 const LIBRARY_DOWNWARD: ReadonlyArray<StarshipKind> = ["shared"];
 
+const SERVICE_ONLY_CALLERS: ReadonlySet<StarshipKind> = new Set(["service", "ui", "tooling"]);
+
 const RUNTIME_MODULE = /^(?:node|bun):/;
 
 const isDatabasePack = (pack: Pack): pack is DatabasePack => pack.pack === "database";
@@ -79,8 +88,6 @@ const isDatabasePack = (pack: Pack): pack is DatabasePack => pack.pack === "data
 const isEffectPack = (pack: Pack): pack is EffectPack => pack.pack === "effect";
 
 const isRulesPack = (pack: Pack): pack is CustomRulesPack => pack.pack === "rules";
-
-const isOraclePack = (pack: Pack): pack is OraclePack => pack.pack === "oracle";
 
 function finding(rule: CoreRuleId, detail: string, file?: string): PolicyFinding {
   return file === undefined
@@ -92,7 +99,9 @@ function compileDatabase(
   pack: DatabasePack,
   discovered: ReadonlyArray<DiscoveredWorkspaceSummary>,
 ): CompiledDatabase {
-  const exports = discovered.find((workspace) => workspace.name === pack.package)?.exports;
+  const exports = Option.getOrUndefined(
+    Array.findFirst(discovered, (workspace) => workspace.name === pack.package),
+  )?.exports;
   const compiled: CompiledDatabase = {
     package: pack.package,
     schemaPrefix: pack.schemaPrefix ?? "schema/",
@@ -102,49 +111,68 @@ function compileDatabase(
   return exports === undefined ? compiled : { ...compiled, exports };
 }
 
-export function compilePolicy(
-  config: StarshipConfig,
-  discovered: ReadonlyArray<DiscoveredWorkspaceSummary>,
-): CompiledPolicy {
-  const explicit = new Map(Object.entries(config.workspaces.packages));
-  const globs = Object.entries(config.workspaces.globs ?? {});
-  const resolved = discovered.map((workspace) => {
-    const matched = globs.filter(([glob]) => matchGlob(glob, workspace.dir));
-    const [only, ...others] = matched;
-    const decl = explicit.get(workspace.name) ?? (others.length === 0 ? only?.[1] : undefined);
-    return { workspace, matched, decl };
-  });
-  const database = config.packs.find(isDatabasePack);
-  const policy: CompiledPolicy = {
-    workspaces: resolved.flatMap(({ workspace, decl }) =>
-      decl === undefined ? [] : [{ ...decl, name: workspace.name, dir: workspace.dir }],
-    ),
-    unresolved: resolved.flatMap(({ workspace, matched, decl }) =>
-      decl === undefined
-        ? [{ name: workspace.name, dir: workspace.dir, globs: matched.map(([glob]) => glob) }]
-        : [],
-    ),
-    stalePackages: [...explicit.keys()].filter(
-      (name) => !discovered.some((workspace) => workspace.name === name),
-    ),
-    unusedGlobs: globs.flatMap(([glob]) =>
-      discovered.some((workspace) => matchGlob(glob, workspace.dir)) ? [] : [glob],
-    ),
-    ormPackages: database?.banOrmInShells ?? [],
-    hosts: config.packs.find(isEffectPack)?.hosts ?? [],
-    rules: config.packs.find(isRulesPack)?.rules ?? [],
-  };
-  return database === undefined
-    ? policy
-    : { ...policy, database: compileDatabase(database, discovered) };
-}
+export const compilePolicy: {
+  (
+    discovered: ReadonlyArray<DiscoveredWorkspaceSummary>,
+  ): (config: StarshipConfig) => CompiledPolicy;
+  (config: StarshipConfig, discovered: ReadonlyArray<DiscoveredWorkspaceSummary>): CompiledPolicy;
+} = Function.dual(
+  2,
+  (
+    config: StarshipConfig,
+    discovered: ReadonlyArray<DiscoveredWorkspaceSummary>,
+  ): CompiledPolicy => {
+    const explicit = new Map(Record.toEntries(config.workspaces.packages));
+    const globs = Record.toEntries(config.workspaces.globs ?? {});
+    const resolved = Array.map(discovered, (workspace) => {
+      const matched = Array.filter(globs, ([glob]) => matchGlob(glob, workspace.dir));
+      const [only, ...others] = matched;
+      const decl = explicit.get(workspace.name) ?? (others.length === 0 ? only?.[1] : undefined);
+      return { workspace, matched, decl };
+    });
+    const database = Option.getOrUndefined(Array.findFirst(config.packs, isDatabasePack));
+    const policy: CompiledPolicy = {
+      workspaces: Array.flatMap(resolved, ({ workspace, decl }) =>
+        decl === undefined ? [] : [{ ...decl, name: workspace.name, dir: workspace.dir }],
+      ),
+      unresolved: Array.flatMap(resolved, ({ workspace, matched, decl }) =>
+        decl === undefined
+          ? [
+              {
+                name: workspace.name,
+                dir: workspace.dir,
+                globs: Array.map(matched, ([glob]) => glob),
+              },
+            ]
+          : [],
+      ),
+      stalePackages: Array.filter(
+        [...explicit.keys()],
+        (name) => !Array.some(discovered, (workspace) => workspace.name === name),
+      ),
+      unusedGlobs: Array.flatMap(globs, ([glob]) =>
+        Array.some(discovered, (workspace) => matchGlob(glob, workspace.dir)) ? [] : [glob],
+      ),
+      ormPackages: database?.banOrmInShells ?? [],
+      hosts: Option.getOrUndefined(Array.findFirst(config.packs, isEffectPack))?.hosts ?? [],
+      rules: Option.getOrUndefined(Array.findFirst(config.packs, isRulesPack))?.rules ?? [],
+    };
+    return database === undefined
+      ? policy
+      : { ...policy, database: compileDatabase(database, discovered) };
+  },
+);
 
-export function workspaceOf(
-  policy: CompiledPolicy,
-  name: string | undefined,
-): CompiledWorkspace | undefined {
-  return policy.workspaces.find((workspace) => workspace.name === name);
-}
+export const workspaceOf: {
+  (name: string | undefined): (policy: CompiledPolicy) => CompiledWorkspace | undefined;
+  (policy: CompiledPolicy, name: string | undefined): CompiledWorkspace | undefined;
+} = Function.dual(
+  2,
+  (policy: CompiledPolicy, name: string | undefined): CompiledWorkspace | undefined =>
+    Option.getOrUndefined(
+      Array.findFirst(policy.workspaces, (workspace) => workspace.name === name),
+    ),
+);
 
 type UiConfigured = { readonly ui?: UiWorkspaceConfig };
 
@@ -156,30 +184,10 @@ export function uiServerOf({ ui }: UiConfigured): UiServerConfig | undefined {
   return ui === undefined || "library" in ui ? undefined : ui;
 }
 
-function duplicateOwners(
-  workspaces: ReadonlyArray<CompiledWorkspace>,
-): ReadonlyArray<PolicyFinding> {
-  const owners = new Map<string, CompiledWorkspace>();
-  const findings: Array<PolicyFinding> = [];
-  for (const workspace of workspaces) {
-    const db = workspace.db;
-    if (db === undefined) {
-      continue;
-    }
-    const owner = owners.get(db);
-    if (owner === undefined) {
-      owners.set(db, workspace);
-    } else {
-      findings.push(
-        finding(
-          "starship/db-unique-owner",
-          `${workspace.name} declares db slice "${db}", which ${owner.name} already owns`,
-          `${workspace.dir}/package.json`,
-        ),
-      );
-    }
-  }
-  return findings;
+type PlatformConfigured = { readonly platform?: PlatformWorkspaceConfig };
+
+export function isServiceOnly({ platform }: PlatformConfigured): boolean {
+  return platform?.serviceOnly === true;
 }
 
 function databaseFindings(
@@ -198,12 +206,12 @@ function databaseFindings(
   const exports = database.exports;
   return exports === undefined
     ? []
-    : policy.workspaces.flatMap(({ name, db }) => {
+    : Array.flatMap(policy.workspaces, ({ name, db }) => {
         if (db === undefined) {
           return [];
         }
         const subpath = `./${database.schemaPrefix}${db}`;
-        return exports.some((key) => matchGlob(key, subpath))
+        return Array.some(exports, (key) => matchGlob(key, subpath))
           ? []
           : [
               finding(
@@ -218,7 +226,7 @@ function databaseFindings(
 export function evaluateWorkspaces(policy: CompiledPolicy): ReadonlyArray<PolicyFinding> {
   const database = policy.database;
   return [
-    ...policy.unresolved.map((workspace) =>
+    ...Array.map(policy.unresolved, (workspace) =>
       workspace.globs.length === 0
         ? finding(
             "starship/undeclared-workspace",
@@ -227,20 +235,21 @@ export function evaluateWorkspaces(policy: CompiledPolicy): ReadonlyArray<Policy
           )
         : finding(
             "starship/ambiguous-glob",
-            `${workspace.name} (${workspace.dir}) matches more than one glob: ${workspace.globs.join(", ")}`,
+            `${workspace.name} (${workspace.dir}) matches more than one glob: ${Array.join(workspace.globs, ", ")}`,
             `${workspace.dir}/package.json`,
           ),
     ),
-    ...policy.stalePackages.map((name) =>
+    ...Array.map(policy.stalePackages, (name) =>
       finding(
         "starship/stale-workspace",
         `"packages" declares ${name}, but no workspace has that name`,
       ),
     ),
-    ...policy.unusedGlobs.map((glob) =>
+    ...Array.map(policy.unusedGlobs, (glob) =>
       finding("starship/unused-glob", `glob "${glob}" matches no workspace directory`),
     ),
     ...duplicateOwners(policy.workspaces),
+    ...featureSourceFindings(policy.workspaces),
     ...(database === undefined ? [] : databaseFindings(policy, database)),
   ];
 }
@@ -253,7 +262,7 @@ function selects(selector: RuleSelector, name: string, kind: StarshipKind | unde
 
 function denies(deny: CustomRule["deny"], target: string, kind: StarshipKind | undefined): boolean {
   const selectors = Predicate.isString(deny) || "kind" in deny ? [deny] : deny;
-  return selectors.some((selector) =>
+  return Array.some(selectors, (selector) =>
     Predicate.isString(selector)
       ? matchPackagePattern(selector, target)
       : selects(selector, target, kind),
@@ -266,7 +275,8 @@ function waived(
   from: string,
   target: string,
 ): boolean {
-  return waivers.some(
+  return Array.some(
+    waivers,
     (waiver) =>
       waiver.status === "active" &&
       waiver.kind === kind &&
@@ -282,8 +292,17 @@ function pointsDown(from: CompiledWorkspace, to: CompiledWorkspace): boolean {
   const allowed: ReadonlyArray<StarshipKind> = isUiLibrary(from)
     ? LIBRARY_DOWNWARD
     : DOWNWARD[from.kind];
-  return allowed.includes(to.kind);
+  return (
+    allowed.includes(to.kind) &&
+    (!isServiceOnly(to) || SERVICE_ONLY_CALLERS.has(from.kind) || isServiceOnly(from))
+  );
 }
+
+const KIND_MATRIX_REASON =
+  "dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package";
+
+const SERVICE_ONLY_REASON =
+  "it declares platform: { serviceOnly: true }, so only service packages, the ui.serverPaths of a ui package whose ui.allowServer lists it, other serviceOnly platform packages, and tooling use it";
 
 function edgeFinding(
   policy: CompiledPolicy,
@@ -308,7 +327,7 @@ function edgeFinding(
         )
       : finding(
           "starship/kind-matrix",
-          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package`,
+          `${from.name} (${from.kind}) must not use ${to.name} (${to.kind}); ${isServiceOnly(to) ? SERVICE_ONLY_REASON : KIND_MATRIX_REASON}`,
         );
   }
   if (
@@ -350,11 +369,14 @@ function customFinding(
   targetKind: StarshipKind | undefined,
   dev: boolean,
 ): PolicyFinding | undefined {
-  const rule = policy.rules.find(
-    (candidate) =>
-      !(dev && candidate.allowTests === true) &&
-      selects(candidate.from, from.name, from.kind) &&
-      denies(candidate.deny, target, targetKind),
+  const rule = Option.getOrUndefined(
+    Array.findFirst(
+      policy.rules,
+      (candidate) =>
+        !(dev && candidate.allowTests === true) &&
+        selects(candidate.from, from.name, from.kind) &&
+        denies(candidate.deny, target, targetKind),
+    ),
   );
   return rule === undefined
     ? undefined
@@ -365,29 +387,32 @@ function customFinding(
       };
 }
 
-export function evaluateDependency(
-  policy: CompiledPolicy,
-  input: DependencyInput,
-): PolicyFinding | undefined {
-  const from = workspaceOf(policy, input.from);
-  if (from === undefined) {
-    return undefined;
-  }
-  const to = workspaceOf(policy, input.to);
-  const dev = input.field === "devDependencies";
-  const found =
-    (to === undefined ? undefined : edgeFinding(policy, from, to, dev, true)) ??
-    customFinding(policy, from, input.to, to?.kind, dev);
-  return found === undefined || waived(input.waivers, "dag-edge", input.from, input.to)
-    ? undefined
-    : { ...found, edge: { from: input.from, to: input.to, field: input.field } };
-}
+export const evaluateDependency: {
+  (input: DependencyInput): (policy: CompiledPolicy) => PolicyFinding | undefined;
+  (policy: CompiledPolicy, input: DependencyInput): PolicyFinding | undefined;
+} = Function.dual(
+  2,
+  (policy: CompiledPolicy, input: DependencyInput): PolicyFinding | undefined => {
+    const from = workspaceOf(policy, input.from);
+    if (from === undefined) {
+      return undefined;
+    }
+    const to = workspaceOf(policy, input.to);
+    const dev = input.field === "devDependencies";
+    const found =
+      (to === undefined ? undefined : edgeFinding(policy, from, to, dev, true)) ??
+      customFinding(policy, from, input.to, to?.kind, dev);
+    return found === undefined || waived(input.waivers, "dag-edge", input.from, input.to)
+      ? undefined
+      : { ...found, edge: { from: input.from, to: input.to, field: input.field } };
+  },
+);
 
 function subpathOf(specifier: string, name: string): string {
   return specifier === name
     ? ""
-    : specifier.startsWith(`${name}/`)
-      ? specifier.slice(name.length + 1)
+    : String.startsWith(`${name}/`)(specifier)
+      ? String.slice(name.length + 1)(specifier)
       : specifier;
 }
 
@@ -417,7 +442,7 @@ function databaseImportFinding(
   return db === undefined ||
     subpath === "" ||
     matchGlobWithin(`${database.schemaPrefix}${db}`, subpath) ||
-    database.allowedSubpaths.some((allowed) => matchGlobWithin(allowed, subpath))
+    Array.some(database.allowedSubpaths, (allowed) => matchGlobWithin(allowed, subpath))
     ? undefined
     : finding(
         "starship/db-slice-isolation",
@@ -448,16 +473,16 @@ function runtimeImportFinding(
     : undefined;
 }
 
-export function evaluateImport(
-  policy: CompiledPolicy,
-  input: ImportInput,
-): PolicyFinding | undefined {
+export const evaluateImport: {
+  (input: ImportInput): (policy: CompiledPolicy) => PolicyFinding | undefined;
+  (policy: CompiledPolicy, input: ImportInput): PolicyFinding | undefined;
+} = Function.dual(2, (policy: CompiledPolicy, input: ImportInput): PolicyFinding | undefined => {
   const from = workspaceOf(policy, input.fromPackage);
   if (from === undefined || input.targetPackage === input.fromPackage) {
     return undefined;
   }
   const to = workspaceOf(policy, input.targetPackage);
-  const server = (uiServerOf(from)?.serverPaths ?? []).some((path) =>
+  const server = Array.some(uiServerOf(from)?.serverPaths ?? [], (path) =>
     matchGlobWithin(path, input.fromFileRelative),
   );
   const found =
@@ -476,40 +501,22 @@ export function evaluateImport(
   return found === undefined || waived(input.waivers, "import", input.fromPackage, input.specifier)
     ? undefined
     : found;
-}
+});
 
-export function strictOwnershipOf(
-  config: StarshipConfig,
-  workspace: { readonly name: string; readonly kind: StarshipKind },
-): StrictOwnership | undefined {
-  const oracle = config.packs.find(isOraclePack);
-  if (oracle === undefined) {
-    return undefined;
-  }
-  if (STRICT_KINDS.includes(workspace.kind)) {
-    return { exclude: [] };
-  }
-  const selecting = (oracle.strict ?? []).filter(
-    (rule) =>
-      rule.packages?.includes(workspace.name) === true ||
-      rule.kind?.includes(workspace.kind) === true,
-  );
-  return selecting.length === 0
-    ? undefined
-    : { exclude: [...new Set(selecting.flatMap((rule) => rule.exclude ?? []))] };
-}
-
-export function evaluateAllowedPath(
-  workspace: AllowedPathsWorkspace,
-  input: AllowedPathInput,
-): PolicyFinding | undefined {
-  const allowed = workspace.allowedPaths;
-  return allowed === undefined ||
-    input.isTest ||
-    allowed.some((path) => matchGlobWithin(path, input.fileRelative))
-    ? undefined
-    : finding(
-        "starship/allowed-paths",
-        `${input.fileRelative} is outside the allowedPaths of ${workspace.name}: ${allowed.join(", ")}`,
-      );
-}
+export const evaluateAllowedPath: {
+  (input: AllowedPathInput): (workspace: AllowedPathsWorkspace) => PolicyFinding | undefined;
+  (workspace: AllowedPathsWorkspace, input: AllowedPathInput): PolicyFinding | undefined;
+} = Function.dual(
+  2,
+  (workspace: AllowedPathsWorkspace, input: AllowedPathInput): PolicyFinding | undefined => {
+    const allowed = workspace.allowedPaths;
+    return allowed === undefined ||
+      input.isTest ||
+      Array.some(allowed, (path) => matchGlobWithin(path, input.fileRelative))
+      ? undefined
+      : finding(
+          "starship/allowed-paths",
+          `${input.fileRelative} is outside the allowedPaths of ${workspace.name}: ${Array.join(allowed, ", ")}`,
+        );
+  },
+);

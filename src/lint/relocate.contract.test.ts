@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Option, Result, Schema, String } from "effect";
 import { parseSync } from "oxc-parser";
 import {
   decodeOxlintOverrides,
@@ -35,9 +35,11 @@ function tempDir(prefix = "starship-relocate-"): string {
 
 describe("oxlint relocation and runner hardening", () => {
   test("escapes glob metacharacters in root paths and relocates override globs including negations", () => {
-    expect(escapeGlobPath("/tmp/[repo]/(a)/{b}")).toBe(String.raw`/tmp/\[repo\]/\(a\)/\{b\}`);
+    expect(escapeGlobPath("/tmp/[repo]/(a)/{b}")).toBe(
+      globalThis.String.raw`/tmp/\[repo\]/\(a\)/\{b\}`,
+    );
     const dir = tempDir("starship-[relocate]-");
-    const expectedRoot = escapeGlobPath(realpathSync(dir).replaceAll("\\", "/"));
+    const expectedRoot = escapeGlobPath(String.replaceAll("\\", "/")(realpathSync(dir)));
     expect(relocateOverrideGlob("apps/api/src/index.ts", dir)).toBe(
       `${expectedRoot}/apps/api/src/index.ts`,
     );
@@ -45,6 +47,11 @@ describe("oxlint relocation and runner hardening", () => {
     expect(relocateOverrideGlob("**/*.tsx", dir)).toBe(`${expectedRoot}/**/*.tsx`);
     expect(relocateOverrideGlob("!apps/api/src/keep.ts", dir)).toBe(
       `!${expectedRoot}/apps/api/src/keep.ts`,
+    );
+    const escaped = globalThis.String.raw`app/users/\[userId\]/\(tab\)/page.tsx`;
+    expect(relocateOverrideGlob(escaped, dir)).toBe(`${expectedRoot}/${escaped}`);
+    expect(relocateOverrideGlob(globalThis.String.raw`src\legacy\a.ts`, dir)).toBe(
+      `${expectedRoot}/src/legacy/a.ts`,
     );
   });
 
@@ -143,8 +150,10 @@ describe("oxlint relocation and runner hardening", () => {
     expect(proc.exitCode).toBe(0);
     const help = proc.stdout.toString("utf8");
     const missing: Array<string> = [];
-    for (const line of help.split("\n")) {
-      const match = line.match(/^\s+(?:(-[A-Za-z]),\s+)?(--[a-z0-9-]+)=<val>/);
+    for (const line of String.split(help, "\n")) {
+      const match = Option.getOrNull(
+        String.match(/^\s+(?:(-[A-Za-z]),\s+)?(--[a-z0-9-]+)=<val>/)(line),
+      );
       if (match === null) {
         continue;
       }
@@ -193,15 +202,13 @@ describe("oxlint relocation and runner hardening", () => {
 
   test("decodeOxlintRules and decodeOxlintOverrides validate severities", () => {
     expect(
-      Result.isSuccess(
-        decodeOxlintRules({
-          "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
-          "no-console": "allow",
-          "no-debugger": "deny",
-        }),
-      ),
+      decodeOxlintRules({
+        "oracle/replayable-seed": ["error", { envPrefix: "APP" }],
+        "no-console": "allow",
+        "no-debugger": "deny",
+      }).pipe(Result.isSuccess),
     ).toBe(true);
-    expect(Result.isFailure(decodeOxlintRules({ "no-console": "loud" }))).toBe(true);
+    expect(decodeOxlintRules({ "no-console": "loud" }).pipe(Result.isFailure)).toBe(true);
 
     const valid = decodeOxlintOverrides([
       {
@@ -212,7 +219,7 @@ describe("oxlint relocation and runner hardening", () => {
         },
       },
     ]);
-    expect(Result.isSuccess(valid)).toBe(true);
+    expect(valid.pipe(Result.isSuccess)).toBe(true);
 
     const invalid = decodeOxlintOverrides([
       {
@@ -220,12 +227,12 @@ describe("oxlint relocation and runner hardening", () => {
         rules: { "no-console": "loud" },
       },
     ]);
-    expect(Result.isFailure(invalid)).toBe(true);
+    expect(invalid.pipe(Result.isFailure)).toBe(true);
   });
 
   test("doctorProblems flags bunfig.toml overrides and unloadableConfig matches Cannot use and Cannot read", () => {
     const problems = doctorProblems(
-      JSON.stringify({
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
         config: {
           path: "/repo/node_modules/.starship/oxlint-abc.json",
           kind: "oxlint",
@@ -234,7 +241,7 @@ describe("oxlint relocation and runner hardening", () => {
         },
         files: { not_linted: {} },
         rules: { not_run: [] },
-      }),
+      }).pipe(Result.getOrThrow),
     );
     expect(problems).toEqual([
       "bunfig bunfig.toml overrides the Starship lint config; remove its [lint] section",

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import {
   ADULT,
   CLAMP,
@@ -21,18 +21,20 @@ afterEach(() => {
   scratch.dispose();
 });
 
-const TSCONFIG = JSON.stringify({
-  compilerOptions: {
-    allowImportingTsExtensions: true,
-    module: "preserve",
-    moduleResolution: "bundler",
-    noEmit: true,
-    skipLibCheck: true,
-    strict: true,
-    types: [],
-  },
-  include: ["src"],
-});
+const TSCONFIG = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    compilerOptions: {
+      allowImportingTsExtensions: true,
+      module: "preserve",
+      moduleResolution: "bundler",
+      noEmit: true,
+      skipLibCheck: true,
+      strict: true,
+      types: [],
+    },
+    include: ["src"],
+  }),
+);
 
 const OBSERVE_RESULT = '    observe("result", clamp(p.value, p.low, p.high));\n';
 const OBSERVE_DIGEST = lines(
@@ -48,10 +50,10 @@ const FILES = {
   "src/adult.ts": ADULT,
   "src/adult.oracle.test.ts": adultOracle(),
   "src/clamp.ts": CLAMP,
-  "src/clamp.oracle.test.ts": clampOracle().replace(
+  "src/clamp.oracle.test.ts": String.replace(
     OBSERVE_RESULT,
     `${OBSERVE_RESULT}${OBSERVE_DIGEST}`,
-  ),
+  )(clampOracle()),
 };
 
 const WITHOUT_GAPS = {
@@ -68,7 +70,8 @@ const Results = Schema.Struct({
   timings: Schema.optionalKey(Schema.Unknown),
 });
 
-const resultsIn = Schema.decodeUnknownSync(Schema.fromJsonString(Results));
+const resultsIn = (text: string) =>
+  Result.getOrThrow(Schema.decodeResult(Schema.fromJsonString(Results))(text));
 
 const outputOf = (out: string | null | undefined) => ({
   results: resultsIn(readFileSync(join(out ?? "", "results.json"), "utf8")),
@@ -91,11 +94,15 @@ describe("starship oracle --timings", () => {
       const [report] = packages;
       const timings = report?.timings;
       const { results, summary } = outputOf(report?.out);
-      const known = new Map(results.results.map(({ id, outcome }) => [id, outcome]));
+      const known = new Map(Array.map(results.results, ({ id, outcome }) => [id, outcome]));
 
       expect(report?.status).toBe("passed");
-      expect(timings?.workers).toBe(2);
-      expect(Object.keys(timings?.phases ?? {})).toEqual([
+      expect(timings).toBeDefined();
+      if (timings === undefined || timings === null) {
+        return;
+      }
+      expect(timings.workers).toBe(2);
+      expect(Record.keys(timings.phases)).toEqual([
         "planning",
         "owners",
         "typecheck",
@@ -105,21 +112,23 @@ describe("starship oracle --timings", () => {
         "schemaMistakes",
         "total",
       ]);
-      const { total = 0, schemaMistakes, ...phases } = timings?.phases ?? {};
+      const { total, schemaMistakes, ...phases } = timings.phases;
       expect(schemaMistakes).toBeLessThan(total);
-      expect(Object.values(phases).every((seconds) => seconds > 0 && seconds <= total)).toBe(true);
-      expect(timings?.files.map(({ file }) => file)).toEqual([
+      expect(Array.every(Record.values(phases), (seconds) => seconds > 0 && seconds <= total)).toBe(
+        true,
+      );
+      expect(Array.map(timings.files, ({ file }) => file)).toEqual([
         "src/clamp.oracle.test.ts",
         "src/adult.oracle.test.ts",
       ]);
-      for (const { baseline, mutants } of timings?.files ?? []) {
+      for (const { baseline, mutants } of timings.files) {
         for (const { cpuSeconds, wallSeconds } of [baseline, mutants]) {
           expect(cpuSeconds).toBeGreaterThan(0);
           expect(wallSeconds).toBeGreaterThan(0);
         }
       }
-      expect(timings?.slowestMutants).toHaveLength(Math.min(10, known.size));
-      expect(timings?.slowestMutants[0]).toMatchObject({
+      expect(timings.slowestMutants).toHaveLength(Math.min(10, known.size));
+      expect(timings.slowestMutants[0]).toMatchObject({
         id: "clamp.ts:M3",
         source: "src/clamp.ts",
         line: 2,
@@ -127,10 +136,10 @@ describe("starship oracle --timings", () => {
         replacement: "<=",
         outcome: "survived",
       });
-      expect(timings?.slowestMutants.every(({ id, outcome }) => known.get(id) === outcome)).toBe(
-        true,
-      );
-      expect(timings?.slowestTests[0]?.file).toBe("src/clamp.oracle.test.ts");
+      expect(
+        Array.every(timings.slowestMutants, ({ id, outcome }) => known.get(id) === outcome),
+      ).toBe(true);
+      expect(timings.slowestTests[0]?.file).toBe("src/clamp.oracle.test.ts");
       expect(results.timings).toEqual(timings);
 
       for (const output of [text.stdout(), summary]) {
@@ -156,7 +165,11 @@ describe("starship oracle --timings", () => {
       const reused = capture();
       const asked = await run(root, { cwd: root, io: reused.io, timings: true });
 
-      expect(JSON.parse(json.stdout())).toMatchObject({
+      expect(
+        Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(json.stdout()).pipe(
+          Result.getOrThrow,
+        ),
+      ).toMatchObject({
         packages: [{ timings: { files: [{}, {}], phases: {} } }],
       });
       expect(restored.packages[0]?.reused).toBe(true);

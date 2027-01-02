@@ -16,6 +16,16 @@ export type OracleWorkspaceOption = {
   readonly kind: StarshipKind;
   readonly db?: string;
   readonly uiServerPaths?: ReadonlyArray<string>;
+  readonly domainReads?: boolean;
+  readonly sharedSchemas?: boolean;
+  readonly vendorParsers?: boolean;
+  readonly vendorDrivers?: boolean;
+  readonly featuresFrom?: string;
+};
+
+export type LawFeatureOptions = {
+  readonly root?: string;
+  readonly workspaces: ReadonlyArray<OracleWorkspaceOption>;
 };
 
 export type RequireOracleTestsOptions = {
@@ -23,6 +33,7 @@ export type RequireOracleTestsOptions = {
   readonly workspaces?: ReadonlyArray<OracleWorkspaceOption>;
   readonly e2e?: ReadonlyArray<string>;
   readonly harnesses?: ReadonlyArray<string>;
+  readonly checkUiBrowserPureModules?: boolean;
 };
 
 export type OracleLintOptions = {
@@ -33,6 +44,7 @@ export type OracleLintOptions = {
   readonly banFakeAttribution?: boolean;
   readonly maxWords?: number;
   readonly allowTerms?: ReadonlyArray<string>;
+  readonly features?: LawFeatureOptions;
 };
 
 export type OracleRuleOption = Readonly<
@@ -60,9 +72,12 @@ export const ORACLE_RULES = {
   "oracle/require-oracle-tests": "error",
   "oracle/law-concise": "error",
   "oracle/no-fake-attribution": "error",
+  "oracle/no-readme-authority": "error",
   "oracle/law-readability": "error",
+  "oracle/no-declaration-only-law": "error",
   "oracle/no-redundant-callee-law": "error",
   "oracle/no-sibling-law-sprawl": "error",
+  "oracle/law-feature": "off",
   "no-unused-expressions": ["error", { allowShortCircuit: true }],
 } as const;
 
@@ -94,6 +109,7 @@ type MutableRequireOracleTestsOption = {
   workspaces?: ReadonlyArray<OracleWorkspaceOption>;
   e2e?: ReadonlyArray<string>;
   harnesses?: ReadonlyArray<string>;
+  checkUiBrowserPureModules?: boolean;
 };
 
 function requireOracleTestsEntry(
@@ -113,6 +129,9 @@ function requireOracleTestsEntry(
   const harnesses = options.harnesses ?? testHarnesses;
   if (harnesses !== undefined) {
     option.harnesses = [...harnesses];
+  }
+  if (options.checkUiBrowserPureModules !== undefined) {
+    option.checkUiBrowserPureModules = options.checkUiBrowserPureModules;
   }
   return ["error", option];
 }
@@ -143,6 +162,13 @@ export function oracleRules(options: OracleLintOptions = {}): Readonly<OracleRul
     rules["oracle/no-sibling-law-sprawl"] = [
       "error",
       { maxCombinedChars: Math.max(0, options.maxStatementChars - 50) },
+    ];
+  }
+  if (options.features !== undefined) {
+    const { root, workspaces } = options.features;
+    rules["oracle/law-feature"] = [
+      "error",
+      root === undefined ? { workspaces } : { root, workspaces },
     ];
   }
   if (options.banFakeAttribution === false) {

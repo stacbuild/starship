@@ -1,3 +1,4 @@
+import { Function, String } from "effect";
 export type DependencyTarget =
   | { readonly kind: "workspace"; readonly name: string }
   | { readonly kind: "missing"; readonly name: string }
@@ -20,15 +21,19 @@ const PATH_PROTOCOL = /^(?:file|link):(?:\/\/)?/;
 
 function pathSpec(spec: string): string | undefined {
   if (PATH_PROTOCOL.test(spec)) {
-    return spec.replace(PATH_PROTOCOL, "");
+    return String.replace(PATH_PROTOCOL, "")(spec);
   }
-  return spec.startsWith("./") || spec.startsWith("../") || spec.startsWith("/") ? spec : undefined;
+  return String.startsWith("./")(spec) ||
+    String.startsWith("../")(spec) ||
+    String.startsWith("/")(spec)
+    ? spec
+    : undefined;
 }
 
-export function resolveDependency(
-  dependency: DependencySpec,
-  lookup: WorkspaceLookup,
-): DependencyTarget {
+export const resolveDependency: {
+  (lookup: WorkspaceLookup): (dependency: DependencySpec) => DependencyTarget;
+  (dependency: DependencySpec, lookup: WorkspaceLookup): DependencyTarget;
+} = Function.dual(2, (dependency: DependencySpec, lookup: WorkspaceLookup): DependencyTarget => {
   const alias = WORKSPACE_ALIAS.exec(dependency.spec);
   if (alias?.[1] !== undefined) {
     return lookup.names.has(alias[1])
@@ -41,13 +46,13 @@ export function resolveDependency(
     const name = canonical === undefined ? undefined : lookup.byCanonicalDir.get(canonical);
     return name === undefined ? { kind: "external" } : { kind: "workspace", name };
   }
-  if (dependency.spec.startsWith("npm:")) {
+  if (String.startsWith("npm:")(dependency.spec)) {
     return { kind: "external" };
   }
   if (lookup.names.has(dependency.name)) {
     return { kind: "workspace", name: dependency.name };
   }
-  return dependency.spec.startsWith("workspace:")
+  return String.startsWith("workspace:")(dependency.spec)
     ? { kind: "missing", name: dependency.name }
     : { kind: "external" };
-}
+});

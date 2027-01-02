@@ -1,3 +1,4 @@
+import { Array } from "effect";
 export type OracleSignal = "SIGINT" | "SIGTERM";
 
 export type OracleSignals = {
@@ -28,7 +29,7 @@ export function createRelay(
 ): SignalRelay & { readonly dispose: () => void } {
   let received: OracleSignal | undefined;
   const children = new Set<Child>();
-  const listeners = SIGNALS.map((signal) => {
+  const listeners = Array.map(SIGNALS, (signal) => {
     const listener = (): void => {
       received ??= signal;
       for (const child of children) {

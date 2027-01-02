@@ -21,6 +21,7 @@ export {
   type SunsetsReport,
   type SunsetWaivers,
 } from "./evaluate.ts";
+export { groupLintOverrides, isBroadPath, sunsetPathMatcher, withoutAddedFiles } from "./paths.ts";
 export {
   CommandTrigger,
   DagDependencyField,

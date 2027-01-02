@@ -1,3 +1,4 @@
+import { Array, Option, Record, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import { parseSync } from "oxc-parser";
 import type { StarshipConfigInput } from "../core/index.ts";
@@ -69,13 +70,16 @@ function scores(source: string): Readonly<Record<string, number>> {
       found.push([functionName(node, ancestors.at(-1)), complexityOf(complexitySites(node))]);
     }
   });
-  return Object.fromEntries(found);
+  return Record.fromEntries(found);
 }
 
 const ifs = (count: number, name = "pick"): string =>
   lines(
     `export function ${name}(x: number): number {`,
-    ...Array.from({ length: count }, (_, index) => `  if (x === ${index}) return ${index};`),
+    ...globalThis.Array.from(
+      { length: count },
+      (_, index) => `  if (x === ${index}) return ${index};`,
+    ),
     "  return -1;",
     "}",
   );
@@ -84,13 +88,19 @@ const longFunction = (count: number): string =>
   lines(
     "export function long(): number {",
     "  let total = 0;",
-    ...Array.from({ length: count }, (_, index) => `  total += ${index};\n\n  // note ${index}`),
+    ...globalThis.Array.from(
+      { length: count },
+      (_, index) => `  total += ${index};\n\n  // note ${index}`,
+    ),
     "  return total;",
     "}",
   );
 
 const rungs = (count: number): string =>
-  `${Array.from({ length: count }, (_, index) => `MODE === ${index} ? ${index} : `).join("")}-1`;
+  `${Array.join(
+    globalThis.Array.from({ length: count }, (_, index) => `MODE === ${index} ? ${index} : `),
+    "",
+  )}-1`;
 
 const both = (second: string): string =>
   lines(
@@ -112,6 +122,13 @@ const DEEP = lines(
   "  return 0;",
   "}",
 );
+
+const component = (name: string, ...body: ReadonlyArray<string>): string =>
+  lines(
+    `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
+    ...Array.map(body, (line) => `  ${line}`),
+    "}",
+  );
 
 const linted = lintTogether();
 
@@ -178,13 +195,13 @@ describe("cognitive complexity", () => {
 
 describe("thin-shell", () => {
   test(
-    "Starship.thinShell() alone caps service functions at 6 and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
+    "Starship.thinShell() alone caps service and ui functions at 8, in .ts and .tsx, and leaves tests, testkits, and other kinds alone",
     linted(
       shellProject({
-        "apps/api/src/six.ts": ifs(6),
-        "apps/api/src/seven.ts": ifs(7),
-        "apps/api/src/seven.contract.test.ts": ifs(7),
-        "apps/api/src/seven.testkit.ts": ifs(7),
+        "apps/api/src/eight.ts": ifs(8),
+        "apps/api/src/nine.ts": ifs(9),
+        "apps/api/src/nine.contract.test.ts": ifs(9),
+        "apps/api/src/nine.testkit.ts": ifs(9),
         "apps/web/src/eight.tsx": ifs(8),
         "apps/web/src/nine.tsx": ifs(9),
         "apps/spa/src/nine.ts": ifs(9),
@@ -192,18 +209,50 @@ describe("thin-shell", () => {
       }),
       (diags) => {
         expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({
-          "apps/api/src/seven.ts": 1,
+          "apps/api/src/nine.ts": 1,
           "apps/web/src/nine.tsx": 1,
           "apps/spa/src/nine.ts": 1,
         });
-        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/seven.ts")).toBe(
-          "`pick` in apps/api/src/seven.ts has cognitive complexity 7, over its thin-shell service cap of 6. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1). Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care] Extract the decision into a pure function in a domain, vendor, platform, or shared package, own it with an oracle, and have the shell call it and run the I/O it returns. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: extract cleanly and re-run `starship check`.",
+        expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/nine.ts")).toBe(
+          "`pick` in apps/api/src/nine.ts has cognitive complexity 9, over its thin-shell service cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more. Simplify `pick` or split a private helper in this file first. If a rule remains, move it into a pure `pickDecision` in the package its concern names. [care] First simplify in place: return early, map over data instead of branching inside loops, or split a private helper in the same file. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package. (run `starship explain starship/thin-shell`) Do not golf lines or rewrite branches to squeeze under the cap. Tests guard this package: simplify or extract cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, "starship(thin-shell)", "apps/web/src/nine.tsx")).toContain(
           "has cognitive complexity 9, over its thin-shell ui cap of 8. Increments: line 2 (if +1), 3 (if +1), 4 (if +1), 5 (if +1), 6 (if +1), 7 (if +1), 8 (if +1), 9 (if +1), and 1 more.",
         );
       },
     ),
+  );
+
+  const polling = {
+    "apps/api/src/verification.ts": lines(
+      "type Step = { run: (id: string) => Promise<number>; sleep: (ms: number) => Promise<void> };",
+      "export const handler = async (step: Step, waits: ReadonlyArray<number>) => {",
+      "  for (let check = 0; ; check++) {",
+      "    const remaining = await step.run(`check-${check}`);",
+      "    if (remaining === 0) return remaining;",
+      "    if (remaining < 0) {",
+      '      return await step.run("expire");',
+      "    }",
+      "    await step.sleep(Math.min(waits[check] ?? 1, remaining));",
+      "  }",
+      "};",
+    ),
+  };
+
+  test(
+    "the default service cap passes a polling loop that scores 5: an endless for with two ifs and a ??",
+    linted(shellProject(polling), (diags) => {
+      expect(hitsFrom(diags, "starship(thin-shell)")).toEqual({});
+    }),
+  );
+
+  test(
+    "serviceMaxComplexity: 4 reports the same polling loop",
+    linted(shellProject(polling, { serviceMaxComplexity: 4 }), (diags) => {
+      expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/verification.ts")).toContain(
+        "over its thin-shell service cap of 4. Increments: line 3 (for +1), 5 (if +2), 6 (if +2).",
+      );
+    }),
   );
 
   const mode = "declare const MODE: number;";
@@ -216,10 +265,13 @@ describe("thin-shell", () => {
         "apps/api/src/field.ts": lines(mode, "export class Box {", `  level = ${rungs(4)};`, "}"),
         "apps/api/src/spread.ts": lines(
           mode,
-          ...Array.from({ length: 7 }, (_, index) => `export const L${index} = ${rungs(1)};`),
+          ...globalThis.Array.from(
+            { length: 9 },
+            (_, index) => `export const L${index} = ${rungs(1)};`,
+          ),
         ),
-        "apps/api/src/three.ts": lines(mode, `export const LEVEL = ${rungs(3)};`),
-        "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(3)};`, ifs(6)),
+        "apps/api/src/two.ts": lines(mode, `export const LEVEL = ${rungs(2)};`),
+        "apps/api/src/apart.ts": lines(mode, `export const LEVEL = ${rungs(2)};`, ifs(4)),
         "apps/web/src/three.tsx": lines(mode, `export const LEVEL = ${rungs(3)};`),
         "apps/api/src/deep.testkit.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
         "packages/orders/src/deep.ts": lines(mode, `export const LEVEL = ${rungs(4)};`),
@@ -231,7 +283,7 @@ describe("thin-shell", () => {
           "apps/api/src/spread.ts": 1,
         });
         expect(messageOf(diags, "starship(thin-shell)", "apps/api/src/deep.ts")).toStartWith(
-          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 6. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
+          "Top-level code in apps/api/src/deep.ts has cognitive complexity 10, over its thin-shell service cap of 8. Increments: line 2 (?: +1), 2 (?: +2), 2 (?: +3), 2 (?: +4). [care]",
         );
       },
     ),
@@ -266,15 +318,22 @@ describe("thin-shell", () => {
           "apps/web/src/two.ts": 1,
           "packages/orders/src/shell/run.ts": 2,
         });
-        const messages = diags
-          .filter(({ filename }) => filename === "packages/orders/src/shell/run.ts")
-          .map(({ message }) => message);
-        expect(messages.find((message) => message.startsWith("`run`"))).toContain(
-          "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Move the decisions into a pure `runDecision` in packages/orders/src/run-rules.ts.",
+        const messages = Array.map(
+          Array.filter(diags, ({ filename }) => filename === "packages/orders/src/shell/run.ts"),
+          ({ message }) => message,
         );
-        expect(messages.find((message) => message.startsWith("`callback`"))).toContain(
-          "Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]",
+        expect(
+          Array.findFirst(messages, (message) => String.startsWith("`run`")(message)).pipe(
+            Option.getOrUndefined,
+          ),
+        ).toContain(
+          "has cognitive complexity 3, over its thin-shell budget of 2. Increments: line 2 (if +1), 3 (if +1), 4 (if +1). Simplify `run` or split a private helper in this file first. If a rule remains, move it into a pure `runDecision` in packages/orders/src/run-rules.ts.",
         );
+        expect(
+          Array.findFirst(messages, (message) => String.startsWith("`callback`")(message)).pipe(
+            Option.getOrUndefined,
+          ),
+        ).toContain("Increments: line 7 (?: +1), 7 (?: +2), 7 (?: +3). [care]");
       },
     ),
   );
@@ -299,7 +358,35 @@ describe("thin-shell", () => {
       expect(hitsFrom(diags, "starship(max-lines-per-function)")).toEqual({
         "apps/api/src/long.ts": 1,
       });
+      const message = messageOf(diags, "starship(max-lines-per-function)", "apps/api/src/long.ts");
+      expect(message).toContain(
+        "[care] First split the function in place: give each I/O or wiring step a named private helper in the same module. That is the whole fix for a boot entrypoint, CLI flags, or trivial wiring. Move only what remains, by concern: a business rule to a domain package;",
+      );
+      expect(message).toContain(
+        "Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package.",
+      );
     }),
+  );
+
+  test(
+    "a component over its line cap is told to split along its sections in the same file, and to keep its copy out of shared",
+    linted(
+      shellProject(
+        { "apps/web/src/page.tsx": component("Page", "const on = a;", "return <p>{on}</p>;") },
+        { maxLinesPerJsxFunction: 3 },
+      ),
+      (diags) => {
+        const message = messageOf(
+          diags,
+          "starship(max-lines-per-function)",
+          "apps/web/src/page.tsx",
+        );
+        expect(message).toContain(
+          "[care] Split a component along its visible sections into focused subcomponents, starting in the same module, and move state and effects into a hook. Keep the labels and copy of one component beside it, never in a shared package.",
+        );
+        expect(message).not.toContain("domain package");
+      },
+    ),
   );
 
   test(
@@ -314,13 +401,6 @@ describe("thin-shell", () => {
   );
 });
 
-const component = (name: string, ...body: ReadonlyArray<string>): string =>
-  lines(
-    `export function ${name}({ a, b }: { a: boolean; b: boolean }) {`,
-    ...body.map((line) => `  ${line}`),
-    "}",
-  );
-
 const sitesOf = (body: string) => {
   const program: unknown = parseSync("slots.tsx", `const view = (a, b) => ${body};`).program;
   const found: Array<readonly [string, number, boolean | undefined]> = [];
@@ -328,7 +408,8 @@ const sitesOf = (body: string) => {
     walkAst(program, (node: AstNode) => {
       if (FUNCTION_TYPES.has(node.type)) {
         found.push(
-          ...complexitySites(node).map(
+          ...Array.map(
+            complexitySites(node),
             ({ kind, points, jsx }) => [kind, points, jsx] satisfies (typeof found)[number],
           ),
         );
@@ -358,9 +439,9 @@ describe("thin-shell in ui workspaces", () => {
   );
 
   const SPLIT =
-    "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules. [care]";
+    "Split the conditional UI sections into focused subcomponents in the same file. [care]";
   const EXTRACT =
-    "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents. [care]";
+    "Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file. Keep presentation formatting, UI copy, and visual tokens in the ui workspace: in private helpers of this file, or in a browser-only module outside ui.serverPaths. Extract only business and view-model state rules into a package where an oracle owns them: shared, or domain when only server code calls them. [care]";
 
   const RULE_CODE = "starship(thin-shell)";
 
@@ -392,9 +473,9 @@ describe("thin-shell in ui workspaces", () => {
         for (const file of ["slots", "callback", "mixed", "branches"]) {
           expect(message(`apps/web/src/${file}.tsx`)).not.toMatch(/Decision`/);
         }
-        const anywhere =
-          "Move the decisions into a pure `pickDecision` in a domain, vendor, platform, or shared package. [care]";
-        const shared = "Move the decisions into a pure `pickDecision` in a shared package. [care]";
+        const local = "Simplify `pick` or split a private helper in this file first.";
+        const anywhere = `${local} If a rule remains, move it into a pure \`pickDecision\` in the package its concern names. [care]`;
+        const shared = `${local} Keep presentation formatting, UI copy, and visual tokens in the ui workspace. If a business or view-model state rule remains, move it into a pure \`pickDecision\` in a shared package, the only kind with oracles that browser code may import. [care]`;
         expect(message("apps/web/src/browser.ts")).toContain(shared);
         expect(message("apps/spa/src/browser.ts")).toContain(shared);
         expect(message("apps/web/src/server/load.ts")).toContain(anywhere);
@@ -439,7 +520,7 @@ describe("file-size fixes by workspace kind", () => {
       "[care] In domain or vendor packages, move I/O out of the file: database queries to src/repo/, HTTP calls to src/http/, and each Context.Service into its own file, so pure logic sits where an oracle can own it.",
     service:
       "[care] Split runtime wiring, ports, and route or job handlers into focused modules (for example src/runtime/*, src/ports.ts, src/handlers/*), and move pure decisions into a domain, vendor, or shared package.",
-    ui: "[care] Split into focused components or hooks, and move pure state, formatting, or query-plan logic into a shared package where an oracle can own it.",
+    ui: "[care] Split into focused components or hooks, and move pure state or query-plan logic into a shared package where an oracle can own it.",
     concept:
       "[care] Split the module along its domain nouns, one concept or Context.Service per file, named after what it owns.",
   };
@@ -466,19 +547,22 @@ describe("file-size fixes by workspace kind", () => {
     files: {
       "package.json": ROOT("packages/*", "apps/*", "tooling/*"),
       "tsconfig.json": TSCONFIG,
-      ...Object.fromEntries(
-        Object.entries({
-          "@acme/orders": PACKAGE_DIRS.domain,
-          "@acme/pay": PACKAGE_DIRS.vendor,
-          "@acme/api": PACKAGE_DIRS.service,
-          "@acme/web": PACKAGE_DIRS.ui,
-          "@acme/model": PACKAGE_DIRS.shared,
-          "@acme/edge": PACKAGE_DIRS.platform,
-          "@acme/ci": PACKAGE_DIRS.tooling,
-        }).flatMap(([name, dir]) => [
-          [`${dir}/package.json`, pkg(name)],
-          [`${dir}/src/big.ts`, mixedIo],
-        ]),
+      ...Record.fromEntries(
+        Array.flatMap(
+          Record.toEntries({
+            "@acme/orders": PACKAGE_DIRS.domain,
+            "@acme/pay": PACKAGE_DIRS.vendor,
+            "@acme/api": PACKAGE_DIRS.service,
+            "@acme/web": PACKAGE_DIRS.ui,
+            "@acme/model": PACKAGE_DIRS.shared,
+            "@acme/edge": PACKAGE_DIRS.platform,
+            "@acme/ci": PACKAGE_DIRS.tooling,
+          }),
+          ([name, dir]) => [
+            [`${dir}/package.json`, pkg(name)],
+            [`${dir}/src/big.ts`, mixedIo],
+          ],
+        ),
       ),
     },
   };
@@ -547,13 +631,13 @@ describe("thin-shell scope", () => {
         },
       },
       (diags) => {
-        for (const code of [
-          "eslint(max-depth)",
-          "starship(max-lines-per-function)",
-          "starship(thin-shell)",
-          "starship(no-pure-modules-in-shell)",
-        ]) {
-          expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": 1 });
+        for (const [code, count] of [
+          ["eslint(max-depth)", 1],
+          ["starship(max-lines-per-function)", 1],
+          ["starship(thin-shell)", 1],
+          ["starship(no-pure-modules-in-shell)", 1],
+        ] as const) {
+          expect(hitsFrom(diags, code), code).toEqual({ "apps/api/src/busy.ts": count });
         }
       },
     ),
@@ -630,7 +714,9 @@ const wraps = (specifier: string): string =>
 const using = (expression: string): string => `export const run = () => ${expression};\n`;
 
 const inApi = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/api/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/api/src/${name}`, text]),
+  );
 
 const withPureModuleOptions = (
   project: LintProject,
@@ -644,8 +730,8 @@ const withPureModuleOptions = (
     if (typeof options !== "object" || options === null) {
       throw new Error("the thinShell pack set no no-pure-modules-in-shell options");
     }
-    const rest = Object.fromEntries(
-      Object.entries(options).filter(([key]) => key !== "checkUiBrowserPureModules"),
+    const rest = Record.fromEntries(
+      Array.filter(Record.toEntries(options), ([key]) => key !== "checkUiBrowserPureModules"),
     );
     return {
       ...config,
@@ -658,9 +744,14 @@ const withPureModuleOptions = (
 });
 
 const inSpa = (files: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
-  Object.fromEntries(Object.entries(files).map(([name, text]) => [`apps/spa/src/${name}`, text]));
+  Record.fromEntries(
+    Array.map(Record.toEntries(files), ([name, text]) => [`apps/spa/src/${name}`, text]),
+  );
+
+const CHECK_BROWSER = { checkUiBrowserPureModules: true };
 
 const BROWSER_FILES = {
+  "apps/api/src/total.ts": PURE,
   "apps/web/src/server/total.ts": PURE,
   "apps/web/src/total.ts": PURE,
   "apps/web/src/view.tsx": PURE,
@@ -669,24 +760,48 @@ const BROWSER_FILES = {
 
 describe("no-pure-modules-in-shell in browser code", () => {
   test(
-    "the rule checks every non-JSX ui file when checkUiBrowserPureModules is omitted",
-    linted(withPureModuleOptions(shellProject(BROWSER_FILES)), (diags) => {
+    "Starship.thinShell() without checkUiBrowserPureModules passes browser files of a ui workspace, and still checks service files and ui.serverPaths",
+    linted(shellProject(BROWSER_FILES), (diags) => {
       expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
         "apps/web/src/server/total.ts": 1,
-        "apps/web/src/total.ts": 1,
-        "apps/spa/src/total.ts": 1,
       });
     }),
   );
 
   test(
-    "checkUiBrowserPureModules: false keeps the check on ui.serverPaths only",
+    "the rule checks service files and ui.serverPaths, and passes browser files, when checkUiBrowserPureModules is omitted",
+    linted(withPureModuleOptions(shellProject(BROWSER_FILES)), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
+        "apps/web/src/server/total.ts": 1,
+      });
+    }),
+  );
+
+  test(
+    "checkUiBrowserPureModules: false checks the same files as the default",
     linted(
       withPureModuleOptions(shellProject(BROWSER_FILES), { checkUiBrowserPureModules: false }),
       (diags) => {
-        expect(hitsFrom(diags, RULE)).toEqual({ "apps/web/src/server/total.ts": 1 });
+        expect(hitsFrom(diags, RULE)).toEqual({
+          "apps/api/src/total.ts": 1,
+          "apps/web/src/server/total.ts": 1,
+        });
       },
     ),
+  );
+
+  test(
+    "checkUiBrowserPureModules: true also checks every non-JSX browser file of a ui workspace",
+    linted(withPureModuleOptions(shellProject(BROWSER_FILES), CHECK_BROWSER), (diags) => {
+      expect(hitsFrom(diags, RULE)).toEqual({
+        "apps/api/src/total.ts": 1,
+        "apps/web/src/server/total.ts": 1,
+        "apps/web/src/total.ts": 1,
+        "apps/spa/src/total.ts": 1,
+      });
+    }),
   );
 
   test(
@@ -703,6 +818,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
           }),
           "apps/api/src/id.ts": using("crypto.randomUUID()"),
         }),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -763,6 +879,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
             "local-image.ts": "export const run = (Image: string) => Image;\n",
           }),
         ),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -790,7 +907,10 @@ describe("no-pure-modules-in-shell in browser code", () => {
   test(
     "browserPackages adds package patterns whose value imports count as browser adapters",
     linted(
-      withPureModuleOptions(shellProject(custom), { browserPackages: ["my-webgl-kit", "@viz/*"] }),
+      withPureModuleOptions(shellProject(custom), {
+        ...CHECK_BROWSER,
+        browserPackages: ["my-webgl-kit", "@viz/*"],
+      }),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
           "apps/spa/src/typed.ts": 1,
@@ -802,7 +922,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
 
   test(
     "without browserPackages the same imports leave the modules pure",
-    linted(withPureModuleOptions(shellProject(custom)), (diags) => {
+    linted(withPureModuleOptions(shellProject(custom), CHECK_BROWSER), (diags) => {
       expect(hitsFrom(diags, RULE)).toEqual({
         "apps/spa/src/webgl.ts": 1,
         "apps/spa/src/charts.ts": 1,
@@ -844,6 +964,7 @@ describe("no-pure-modules-in-shell in browser code", () => {
           "apps/api/src/dom-type.ts":
             "export const width = (el: HTMLElement): number => el.clientWidth;\n",
         }),
+        CHECK_BROWSER,
       ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
@@ -905,7 +1026,7 @@ describe("no-pure-modules-in-shell", () => {
           "apps/web/src/server/total.ts": 1,
         });
         expect(messageOf(diags, RULE, "apps/api/src/policy.ts")).toBe(
-          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] Move the pure functions (such as rules, view models, or local-first { sql, params } query plans) into a domain, vendor, or shared package, where strict oracle ownership covers them automatically. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
+          "apps/api/src/policy.ts is a pure module in @acme/api (service): it exports `renamed`, `hidden`, `first`, `local` and reaches no I/O, Effect service, platform package, runtime global, or UI, so no oracle can own it here. [care] First fold a helper that one file uses into that file as a private function, when it is wiring, a CLI flag, or a label or predicate of one component. Move only what remains, by concern: a business rule to a domain package; observability or PII scrubbing, HTTP rate limits or caches, retries, polling, or sweeps, and token signing to a platform package, with serviceOnly when only services use it; a contract or pure rule that two or more workspaces use, or that browser code needs, to a shared package. Never move observability scrubbing, CLI flags, or single-component UI copy into a domain or shared (*-contracts) package. (run `starship explain starship/no-pure-modules-in-shell`) Do not add an unused import or global to make the module look like a shell. Tests guard this package: move the module cleanly and re-run `starship check`.",
         );
         expect(messageOf(diags, RULE, "apps/api/src/anonymous.mts")).toContain(
           "it exports `default`",
@@ -1021,20 +1142,14 @@ describe("no-pure-modules-in-shell", () => {
           "bare-crypto.ts": importing("crypto", "createHash"),
           "bare-path.ts": importing("path", "join"),
           "bare-subpath.ts": importing("fs/promises", "readFile"),
-          ...Object.fromEntries(
-            [
-              "Stream",
-              "Queue",
-              "PubSub",
-              "Deferred",
-              "Fiber",
-              "Ref",
-              "Scope",
-              "SynchronizedRef",
-            ].flatMap((name) => [
-              [`effect-${name}.ts`, importing("effect", name)],
-              [`effect-module-${name}.ts`, importing(`effect/${name}`)],
-            ]),
+          ...Record.fromEntries(
+            Array.flatMap(
+              ["Stream", "Queue", "PubSub", "Deferred", "Fiber", "Ref", "Scope", "SynchronizedRef"],
+              (name) => [
+                [`effect-${name}.ts`, importing("effect", name)],
+                [`effect-module-${name}.ts`, importing(`effect/${name}`)],
+              ],
+            ),
           ),
           "typeof.ts": using('typeof window === "undefined"'),
           "generator.ts": "export function* run() {\n  yield* [1];\n}\n",
@@ -1075,10 +1190,12 @@ describe("no-pure-modules-in-shell", () => {
         }),
       ),
       (diags) => {
-        const names = (file: string): string | undefined =>
-          messageOf(diags, RULE, `apps/api/src/${file}`)?.match(
-            /it exports (.*?) and reaches/,
-          )?.[1];
+        const names = (file: string): string | undefined => {
+          const message = messageOf(diags, RULE, `apps/api/src/${file}`);
+          return message === undefined
+            ? undefined
+            : Option.getOrUndefined(String.match(/it exports (.*?) and reaches/)(message))?.[1];
+        };
         expect(names("object.ts")).toBe("`policy.cap`, `policy.deep.decide`, `frozen.decide`");
         expect(names("wrapped.ts")).toBe("`inline`, `named`, `member`");
         expect(names("default.ts")).toBe("`default.decide`");
@@ -1198,18 +1315,21 @@ describe("no-pure-modules-in-shell", () => {
   test(
     "counts a value import of a ui library as UI, and holds the library itself to the pure-module ban and the ui complexity cap",
     linted(
-      shellProject({
-        "apps/spa/src/dialog.ts": wraps("@acme/kit/dialog"),
-        "apps/spa/src/lookalike.ts": wraps("@acme/kit-tools"),
-        "apps/spa/src/typed.ts":
-          'import type { Dialog } from "@acme/kit";\nexport const run = (dialog: Dialog) => [dialog];\n',
-        "packages/kit/src/focus.ts": wraps("react"),
-        "packages/kit/src/price.ts": "export const price = (cents: number) => cents / 100;\n",
-        "packages/kit/src/pick.ts": lines(
-          'import { useRef } from "react";',
-          `export const pick = (MODE: number) => [useRef, ${rungs(4)}];`,
-        ),
-      }),
+      shellProject(
+        {
+          "apps/spa/src/dialog.ts": wraps("@acme/kit/dialog"),
+          "apps/spa/src/lookalike.ts": wraps("@acme/kit-tools"),
+          "apps/spa/src/typed.ts":
+            'import type { Dialog } from "@acme/kit";\nexport const run = (dialog: Dialog) => [dialog];\n',
+          "packages/kit/src/focus.ts": wraps("react"),
+          "packages/kit/src/price.ts": "export const price = (cents: number) => cents / 100;\n",
+          "packages/kit/src/pick.ts": lines(
+            'import { useRef } from "react";',
+            `export const pick = (MODE: number) => [useRef, ${rungs(4)}];`,
+          ),
+        },
+        CHECK_BROWSER,
+      ),
       (diags) => {
         expect(hitsFrom(diags, RULE)).toEqual({
           "apps/spa/src/lookalike.ts": 1,

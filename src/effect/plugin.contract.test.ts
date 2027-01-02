@@ -1,3 +1,4 @@
+import { Array, Order, Record } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -22,15 +23,12 @@ const member = (object: string, property: string): AstNode => ({
 });
 
 const chain = (root: string, ...properties: ReadonlyArray<string>): AstNode =>
-  properties.reduce<AstNode>(
-    (object, property) => ({
-      type: "MemberExpression",
-      object,
-      property: id(property),
-      computed: false,
-    }),
-    id(root),
-  );
+  Array.reduce(properties, id(root), (object, property) => ({
+    type: "MemberExpression",
+    object,
+    property: id(property),
+    computed: false,
+  }));
 
 const newDate = (...args: ReadonlyArray<AstNode>): AstNode => ({
   type: "NewExpression",
@@ -176,43 +174,49 @@ function isNode(value: unknown): value is AstNode {
 }
 
 function astStatements(program: { readonly body: ReadonlyArray<unknown> }): ReadonlyArray<AstNode> {
-  return program.body
-    .map((statement) =>
+  return Array.filter(
+    Array.map(program.body, (statement) =>
       typeof statement === "object" &&
       statement !== null &&
       "declaration" in statement &&
       statement.declaration !== null
         ? statement.declaration
         : statement,
-    )
-    .filter(isNode);
+    ),
+    isNode,
+  );
 }
 
 function unignored(source: ReadonlyArray<string>, file = "src/api.ts"): ReadonlyArray<string> {
-  const parsed = parseSync(file, source.join("\n"), { preserveParens: false });
+  const parsed = parseSync(file, Array.join(source, "\n"), { preserveParens: false });
   expect(parsed.errors).toEqual([]);
-  return runRule(
-    "http-api-error-reporter-ignore",
-    at("packages/wire", file),
-    [],
-    astStatements(parsed.program).map((node): Visit => [node.type, node]),
-  ).map((message) => /`(\w+)` declares/.exec(message)?.[1] ?? message);
+  return Array.map(
+    runRule(
+      "http-api-error-reporter-ignore",
+      at("packages/wire", file),
+      [],
+      Array.map(astStatements(parsed.program), (node): Visit => [node.type, node]),
+    ),
+    (message) => /`(\w+)` declares/.exec(message)?.[1] ?? message,
+  );
 }
 
 describe("@stacbuild/starship/effect", () => {
   test("EFFECT_RULES and EFFECT_RULE_META cover exactly the rules the plugin defines", () => {
-    const pluginRules = Object.keys(effectPlugin.rules)
-      .map((name) => `${EFFECT_PLUGIN_NAME}/${name}`)
-      .toSorted((a, b) => a.localeCompare(b));
-    expect(Object.keys(EFFECT_RULES).toSorted((a, b) => a.localeCompare(b))).toEqual(pluginRules);
-    expect(Object.keys(EFFECT_RULE_META).toSorted((a, b) => a.localeCompare(b))).toEqual(
-      pluginRules,
+    const pluginRules = Array.sort(
+      Array.map(Record.keys(effectPlugin.rules), (name) => `${EFFECT_PLUGIN_NAME}/${name}`),
+      Order.String,
     );
-    for (const [id, meta] of Object.entries(EFFECT_RULE_META)) {
+    const effectRuleKeys: ReadonlyArray<string> = Record.keys(EFFECT_RULES);
+    const effectMetaKeys: ReadonlyArray<string> = Record.keys(EFFECT_RULE_META);
+    expect(Array.sort(effectRuleKeys, Order.String)).toEqual(pluginRules);
+    expect(Array.sort(effectMetaKeys, Order.String)).toEqual(pluginRules);
+    for (const [id, meta] of Record.toEntries(EFFECT_RULE_META)) {
       expect(meta.id).toBe(id);
     }
     expect(EFFECT_RULES["starship-effect/no-vendor-transport"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/prefer-inferred-service"]).toBe("error");
+    expect(EFFECT_RULES["starship-effect/no-error-in-success-channel"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/one-http-api-group"]).toBe("error");
     expect(EFFECT_RULES["starship-effect/http-api-error-reporter-ignore"]).toBe("error");
   });
@@ -426,7 +430,7 @@ describe("@stacbuild/starship/effect", () => {
           { type: "ImportNamespaceSpecifier", local: id("nodeCrypto") },
           aliased("webcrypto", "wc"),
           named("subtle"),
-          ...deterministic.map((name) => named(name)),
+          ...Array.map(deterministic, (name) => named(name)),
           named("randomBytes", "type"),
         ]),
       ],
@@ -442,7 +446,7 @@ describe("@stacbuild/starship/effect", () => {
         "ImportDeclaration",
         importOf(
           "node:crypto",
-          generators.map((name) => named(name)),
+          Array.map(generators, (name) => named(name)),
         ),
       ],
       ["ImportDeclaration", importOf("crypto", [aliased("randomBytes", "entropy")])],
@@ -470,7 +474,8 @@ describe("@stacbuild/starship/effect", () => {
       ["MemberExpression", member("subtle", "generateKey")],
     ];
     const allowed: ReadonlyArray<Visit> = [
-      ...["digest", "importKey", "exportKey", "sign", "verify", "encrypt", "decrypt"].map(
+      ...Array.map(
+        ["digest", "importKey", "exportKey", "sign", "verify", "encrypt", "decrypt"],
         (method): Visit => ["MemberExpression", chain("crypto", "subtle", method)],
       ),
       ["MemberExpression", member("crypto", "subtle")],
@@ -527,6 +532,68 @@ describe("@stacbuild/starship/effect", () => {
         runRule("no-service-constructor-imports", at(dir, "a.ts"), scoped(), visits),
         dir,
       ).toEqual([]);
+    }
+  });
+
+  test("no-service-constructor-imports lets contract tests and testkits import live layers, and refuses them in oracles and `new` on a service everywhere", () => {
+    const imports: ReadonlyArray<Visit> = [
+      ["ImportDeclaration", importOf("./mailer.live.ts", [named("Mailer")])],
+      ["ImportDeclaration", importOf("@example/db/runtime", [named("DatabaseLive")])],
+    ];
+    const construction: ReadonlyArray<Visit> = [
+      ["ClassDeclaration", serviceClass("Mailer", { shape: true })],
+      ["NewExpression", { type: "NewExpression", callee: id("Mailer"), arguments: [] }],
+    ];
+    const messages = (dir: string, file: string): ReadonlyArray<string> =>
+      runRule("no-service-constructor-imports", at(dir, file), scoped(), [
+        ...imports,
+        ...construction,
+      ]);
+    for (const dir of ["packages/orders", "packages/model"]) {
+      for (const file of ["a.contract.test.ts", "a.test.ts", "a.spec.tsx", "a.testkit.ts"]) {
+        const found = messages(dir, `src/repo/${file}`);
+        expect(found, `${dir} ${file}`).toHaveLength(1);
+        expect(found[0]).toContain("Do not instantiate Context.Service `Mailer` with `new`.");
+      }
+      for (const file of ["a.ts", "a.oracle.test.ts", "a.oracle.test.tsx"]) {
+        const found = messages(dir, `src/${file}`);
+        expect(found, `${dir} ${file}`).toHaveLength(3);
+        expect(found[0]).toContain('must not import live service module "./mailer.live.ts".');
+        expect(found[1]).toContain("must not import live service layer `DatabaseLive`.");
+      }
+    }
+  });
+
+  test("no-effect-run and no-vendor-transport spare every test kind and testkit, and refuse the production file beside them", () => {
+    const transport: ReadonlyArray<Visit> = [
+      ["ImportDeclaration", importOf("effect/http", [named("FetchHttpClient")])],
+    ];
+    for (const file of [
+      "a.contract.test.ts",
+      "a.oracle.test.ts",
+      "a.testkit.ts",
+      "a.testkit.tsx",
+    ]) {
+      for (const dir of ["packages/orders", "packages/model", "packages/stripe", "packages/db"]) {
+        expect(
+          runRule("no-effect-run", at(dir, `src/${file}`), scoped(), RUNTIME_CALLS),
+          `${dir} ${file}`,
+        ).toEqual([]);
+      }
+      expect(
+        runRule("no-vendor-transport", at("packages/stripe", `src/${file}`), scoped(), transport),
+        file,
+      ).toEqual([]);
+    }
+    for (const file of ["a.ts", "testkit.ts"]) {
+      expect(
+        runRule("no-effect-run", at("packages/stripe", `src/${file}`), scoped(), RUNTIME_CALLS),
+        file,
+      ).toHaveLength(6);
+      expect(
+        runRule("no-vendor-transport", at("packages/stripe", `src/${file}`), scoped(), transport),
+        file,
+      ).toHaveLength(1);
     }
   });
 
@@ -730,7 +797,7 @@ describe("@stacbuild/starship/effect", () => {
         body: { type: "ClassBody", body: [] },
       },
     ];
-    const visits: ReadonlyArray<Visit> = [...concrete, ...spared].map((node): Visit => [
+    const visits: ReadonlyArray<Visit> = Array.map([...concrete, ...spared], (node): Visit => [
       node.type,
       node,
     ]);

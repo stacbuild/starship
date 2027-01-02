@@ -1,8 +1,11 @@
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
+import { nodeEntries } from "./ast.ts";
 import type { OracleWorkspaceOption } from "./lint.ts";
 import { ORACLE_PLUGIN_NAME, ORACLE_RULE_META, ORACLE_RULES, oracleRules } from "./lint.ts";
 import type { AstNode, RuleReport } from "./plugin.ts";
@@ -25,7 +28,7 @@ function isNode(value: unknown): value is AstNode {
 
 function linkParents(node: AstNode, parent: AstNode | null): void {
   Object.defineProperty(node, "parent", { value: parent, enumerable: false, configurable: true });
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of nodeEntries(node)) {
     if (key === "parent") {
       continue;
     }
@@ -44,7 +47,7 @@ function linkParents(node: AstNode, parent: AstNode | null): void {
 
 function visit(node: AstNode, listeners: Readonly<Record<string, (node: AstNode) => void>>): void {
   listeners[node.type]?.(node);
-  for (const [key, value] of Object.entries(node)) {
+  for (const [key, value] of nodeEntries(node)) {
     if (key === "parent") {
       continue;
     }
@@ -74,7 +77,10 @@ function lint(
   const parsed = parseSync(filename, source, { preserveParens: false });
   if (parsed.errors.length > 0) {
     throw new Error(
-      `fixture does not parse: ${parsed.errors.map((error) => error.message).join("; ")}`,
+      `fixture does not parse: ${Array.join(
+        Array.map(parsed.errors, (error) => error.message),
+        "; ",
+      )}`,
     );
   }
   const program: unknown = parsed.program;
@@ -101,21 +107,28 @@ type FixtureManifest = {
 function packageDir(manifest: FixtureManifest): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-oracle-plugin-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: manifest.name }));
+  writeFileSync(
+    join(dir, "package.json"),
+    Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: manifest.name }),
+    ),
+  );
   mkdirSync(join(dir, "src"), { recursive: true });
   return dir;
 }
 
-const lines = (...parts: ReadonlyArray<string>): string => `${parts.join("\n")}\n`;
+const lines = (...parts: ReadonlyArray<string>): string => `${Array.join(parts, "\n")}\n`;
 
 const ORACLE_FILE = "/repo/src/clamp.oracle.test.ts";
 
-const statementOf = (length: number): string => `For every order ${"x".repeat(length - 16)}`;
+const statementOf = (length: number): string =>
+  `For every order ${String.repeat(length - 16)("x")}`;
 
 function oracleKeys(names: ReadonlyArray<string>): ReadonlyArray<string> {
-  return names
-    .filter((name) => name.startsWith(`${ORACLE_PLUGIN_NAME}/`))
-    .toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    Array.filter(names, (name) => String.startsWith(`${ORACLE_PLUGIN_NAME}/`)(name)),
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 type Placed = (file: string, source?: string) => ReadonlyArray<string>;
@@ -124,10 +137,11 @@ function placed(
   root: string,
   workspaces: ReadonlyArray<OracleWorkspaceOption>,
   e2e: ReadonlyArray<string> = [],
+  browserBan: { readonly checkUiBrowserPureModules?: boolean } = {},
 ): Placed {
   return (file, source = "export {};\n") =>
     lint("require-oracle-tests", join(root, file), source, [
-      { root, workspaces, e2e, harnesses: ["@acme/testing"] },
+      { root, workspaces, e2e, harnesses: ["@acme/testing"], ...browserBan },
     ]);
 }
 
@@ -141,20 +155,32 @@ const readability = (
     file,
     lines(
       'import { oracleProperty } from "@stacbuild/starship/oracle";',
-      `oracleProperty({ id: "law", law: { statement: ${JSON.stringify(statement)} } });`,
+      `oracleProperty({ id: "law", law: { statement: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(statement))} } });`,
     ),
     options,
   );
 
+const readmeAuthority = (text: string, file = ORACLE_FILE): ReadonlyArray<string> =>
+  lint(
+    "no-readme-authority",
+    file,
+    lines(
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `const SOURCE = ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(text))};`,
+      "oracleProperty({ id: 'law', law: { statement: 's', authority: `${SOURCE}` } });",
+    ),
+  );
+
 describe("oracle Oxlint plugin", () => {
   test("ORACLE_RULES and oracleRules name exactly the rules the plugin defines, and allow the probe's short circuit", () => {
-    const defined = Object.keys(oraclePlugin.rules)
-      .map((name) => `${ORACLE_PLUGIN_NAME}/${name}`)
-      .toSorted((a, b) => a.localeCompare(b));
-    expect(oracleKeys(Object.keys(ORACLE_RULES))).toEqual(defined);
-    expect(oracleKeys(Object.keys(oracleRules()))).toEqual(defined);
-    expect(oracleKeys(Object.keys(ORACLE_RULE_META))).toEqual(defined);
-    for (const [id, meta] of Object.entries(ORACLE_RULE_META)) {
+    const defined = Array.sort(
+      Array.map(Record.keys(oraclePlugin.rules), (name) => `${ORACLE_PLUGIN_NAME}/${name}`),
+      Order.make<string>((a, b) => String.localeCompare(b)(a)),
+    );
+    expect(oracleKeys(Record.keys(ORACLE_RULES))).toEqual(defined);
+    expect(oracleKeys(Record.keys(oracleRules()))).toEqual(defined);
+    expect(oracleKeys(Record.keys(ORACLE_RULE_META))).toEqual(defined);
+    for (const [id, meta] of Record.toEntries(ORACLE_RULE_META)) {
       expect(meta.id).toBe(id);
     }
     expect(ORACLE_RULES["no-unused-expressions"]).toEqual(["error", { allowShortCircuit: true }]);
@@ -173,6 +199,13 @@ describe("oracle Oxlint plugin", () => {
         "oracle/require-oracle-tests"
       ],
     ).toEqual(["error", { root: "/repo", workspaces, e2e: ["@a/e2e"] }]);
+    for (const checkUiBrowserPureModules of [true, false]) {
+      expect(
+        oracleRules({ requireOracleTests: { checkUiBrowserPureModules } })[
+          "oracle/require-oracle-tests"
+        ],
+      ).toEqual(["error", { checkUiBrowserPureModules }]);
+    }
     expect(oracleRules({ maxWords: 24 })["oracle/law-readability"]).toEqual([
       "error",
       { maxWords: 24 },
@@ -181,6 +214,17 @@ describe("oracle Oxlint plugin", () => {
       "error",
       { allowTerms: ["rEUR"] },
     ]);
+    for (const [maxStatementChars, maxCombinedChars] of [
+      [1100, 1050],
+      [2000, 1950],
+      [750, 700],
+      [40, 0],
+    ] as const) {
+      expect(oracleRules({ maxStatementChars })["oracle/no-sibling-law-sprawl"]).toEqual([
+        "error",
+        { maxCombinedChars },
+      ]);
+    }
     expect(oracleRules({ envPrefix: "APP" })["oracle/replayable-seed"]).toEqual([
       "error",
       { envPrefix: "APP" },
@@ -395,10 +439,12 @@ describe("oracle Oxlint plugin", () => {
           "void [createOracleReach, runOracleCampaign];",
         ),
       );
-      expect(messages.filter((message) => message.includes("raw campaign"))).toHaveLength(6);
-      expect(messages.filter((message) => message.includes("retired campaign API"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("raw campaign")(message)),
+      ).toHaveLength(6);
+      expect(
+        Array.filter(messages, (message) => String.includes("retired campaign API")(message)),
+      ).toHaveLength(2);
     });
 
     test("follows destructuring, local aliases, call/apply/bind, wrappers, and namespace access", () => {
@@ -423,10 +469,12 @@ describe("oracle Oxlint plugin", () => {
           "O.runOracleCampaign();",
         ),
       );
-      expect(messages.filter((message) => message.includes("raw campaign"))).toHaveLength(8);
-      expect(messages.filter((message) => message.includes("retired campaign API"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("raw campaign")(message)),
+      ).toHaveLength(8);
+      expect(
+        Array.filter(messages, (message) => String.includes("retired campaign API")(message)),
+      ).toHaveLength(2);
     });
 
     test("allows generators, unrelated assert methods, and raw campaigns outside oracle files", () => {
@@ -483,18 +531,22 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(8);
-      expect(messages.some((message) => message.includes("`Date.now()`"))).toBe(true);
+      expect(Array.some(messages, (message) => String.includes("`Date.now()`")(message))).toBe(
+        true,
+      );
       expect(
-        messages.some((message) =>
-          message.includes("`stamp()`, which reaches `performance.now()`"),
+        Array.some(messages, (message) =>
+          String.includes("`stamp()`, which reaches `performance.now()`")(message),
         ),
       ).toBe(true);
       expect(
-        messages.some((message) => message.includes("`nested()`, which reaches `setTimeout()`")),
+        Array.some(messages, (message) =>
+          String.includes("`nested()`, which reaches `setTimeout()`")(message),
+        ),
       ).toBe(true);
-      expect(messages.filter((message) => message.includes("calls `Math.random()`"))).toHaveLength(
-        2,
-      );
+      expect(
+        Array.filter(messages, (message) => String.includes("calls `Math.random()`")(message)),
+      ).toHaveLength(2);
     });
 
     test("follows globals through globalThis and global, node:crypto, process timers, aliases, wrappers, and nested declarations", () => {
@@ -529,11 +581,13 @@ describe("oracle Oxlint plugin", () => {
       );
       expect(messages).toHaveLength(13);
       expect(
-        messages.some((message) =>
-          message.includes("`helper()`, which reaches `process.uptime()`"),
+        Array.some(messages, (message) =>
+          String.includes("`helper()`, which reaches `process.uptime()`")(message),
         ),
       ).toBe(true);
-      expect(messages.some((message) => message.includes("`crypto.randomBytes()`"))).toBe(true);
+      expect(
+        Array.some(messages, (message) => String.includes("`crypto.randomBytes()`")(message)),
+      ).toBe(true);
     });
 
     test("reports a helper on a cycle wherever it is called, once the cycle's other branch proves it impure", () => {
@@ -549,7 +603,9 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(2);
-      expect(messages.some((message) => message.includes("`b()`, which reaches"))).toBe(true);
+      expect(
+        Array.some(messages, (message) => String.includes("`b()`, which reaches")(message)),
+      ).toBe(true);
     });
 
     test("allows an ambient driver, dated constants, pure helpers, computed keys, and an unrelated oracleProperty", () => {
@@ -606,7 +662,9 @@ describe("oracle Oxlint plugin", () => {
         ),
       );
       expect(messages).toHaveLength(7);
-      expect(messages.every((message) => message.includes("ORACLE_SEED"))).toBe(true);
+      expect(Array.every(messages, (message) => String.includes("ORACLE_SEED")(message))).toBe(
+        true,
+      );
     });
 
     test("follows destructured and global replay variables, namespaces, aliases, and seeds held in locals", () => {
@@ -795,9 +853,14 @@ describe("oracle Oxlint plugin", () => {
     const WORKSPACES: ReadonlyArray<OracleWorkspaceOption> = [
       { name: "@example/web", dir: "apps/web", kind: "ui", uiServerPaths: ["src/server"] },
       { name: "@example/spa", dir: "apps/spa", kind: "ui" },
+      { name: "@example/kit", dir: "packages/kit", kind: "ui" },
       { name: "@example/api", dir: "apps/api", kind: "service" },
       { name: "@example/orders", dir: "packages/orders", kind: "domain", db: "orders" },
       { name: "@example/rain", dir: "packages/rain", kind: "vendor" },
+      { name: "@example/sellers", dir: "packages/sellers", kind: "vendor", vendorParsers: true },
+      { name: "@example/browser", dir: "packages/browser", kind: "vendor", vendorDrivers: true },
+      { name: "@example/billing", dir: "packages/billing", kind: "domain", domainReads: true },
+      { name: "@example/wire", dir: "packages/wire", kind: "shared", sharedSchemas: true },
       { name: "@example/db", dir: "packages/db", kind: "platform" },
       { name: "@example/model", dir: "packages/model", kind: "shared" },
       { name: "@example/ci", dir: "tooling/ci", kind: "tooling" },
@@ -805,10 +868,15 @@ describe("oracle Oxlint plugin", () => {
       { name: "@acme/testing", dir: "packages/testing", kind: "platform" },
     ];
 
-    const NON_E2E = WORKSPACES.filter((workspace) => workspace.name !== "@example/e2e");
+    const NON_E2E = Array.filter(WORKSPACES, (workspace) => workspace.name !== "@example/e2e");
 
     const repo = (): Placed =>
       placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"]);
+
+    const strictRepo = (): Placed =>
+      placed(packageDir({ name: "@example/repo" }), WORKSPACES, ["@example/e2e"], {
+        checkUiBrowserPureModules: true,
+      });
 
     const EXPLAIN = "(run `starship explain oracle/require-oracle-tests`)";
 
@@ -891,25 +959,32 @@ describe("oracle Oxlint plugin", () => {
     test("a generic test name gets the rename its workspace kind allows", () => {
       const check = repo();
       const hint = (dir: string): string | undefined => check(`${dir}/src/a.test.ts`)[0];
-      for (const dir of ["apps/api", "apps/web"]) {
-        expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>");
+      for (const dir of ["apps/api", "apps/web", "apps/spa", "packages/kit"]) {
+        expect(hint(dir), dir).toContain("rename it to <name>.contract.test.<ext>, or move pure");
         expect(hint(dir), dir).not.toContain(".oracle.test.");
+        expect(hint(dir), dir).not.toContain("ui.serverPaths");
       }
-      expect(hint("apps/spa")).toContain("move pure logic into a shared package");
-      expect(hint("apps/spa")).not.toContain(".contract.test.<ext>");
       expect(hint("packages/model")).toContain("rename it to <name>.oracle.test.<ext>.");
+      expect(hint("packages/wire")).toContain(
+        "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
+      );
       expect(hint("packages/orders")).toContain(
         "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>.",
       );
     });
 
-    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, under ui.serverPaths in a ui workspace and nowhere without them, under src/repo or src/http in domain and vendor, never in shared", () => {
+    test("places contract tests by workspace kind: anywhere in service, platform, and tooling, anywhere in a ui workspace, under src/repo or src/http in domain and vendor, under src/parsers, src/drivers, or src/reads too where the workspace turns them on, in shared only under src/schemas when it turns that on", () => {
       const check = repo();
       const allowed = [
         "apps/api/src/a.contract.test.ts",
         "apps/api/a.contract.test.ts",
         "apps/web/src/server/a.contract.test.ts",
         "apps/web/src/server/api/a.contract.test.ts",
+        "apps/web/src/a.contract.test.ts",
+        "apps/web/src/features/a.contract.test.ts",
+        "apps/web/src/serverless/a.contract.test.ts",
+        "apps/spa/src/server/a.contract.test.ts",
+        "packages/kit/src/a.contract.test.ts",
         "packages/db/src/a.contract.test.ts",
         "packages/testing/src/postgres/a.contract.test.ts",
         "tooling/ci/src/a.contract.test.ts",
@@ -918,21 +993,45 @@ describe("oracle Oxlint plugin", () => {
         "packages/orders/src/http/a.contract.test.ts",
         "packages/rain/src/http/a.contract.test.ts",
         "packages/rain/src/repo/a.contract.test.ts",
+        "packages/sellers/src/http/a.contract.test.ts",
+        "packages/sellers/src/parsers/a.contract.test.ts",
+        "packages/sellers/src/parsers/shopify/a.contract.test.ts",
+        "packages/browser/src/http/a.contract.test.ts",
+        "packages/browser/src/drivers/a.contract.test.ts",
+        "packages/browser/src/drivers/shopify/a.contract.test.ts",
+        "packages/billing/src/repo/a.contract.test.ts",
+        "packages/billing/src/reads/a.contract.test.ts",
+        "packages/billing/src/reads/orders/a.contract.test.ts",
+        "packages/wire/src/schemas/a.contract.test.ts",
+        "packages/wire/src/schemas/orders/a.contract.test.ts",
       ];
       const refused = [
-        "apps/spa/src/server/a.contract.test.ts",
-        "apps/web/src/a.contract.test.ts",
-        "apps/web/src/features/a.contract.test.ts",
-        "apps/web/src/serverless/a.contract.test.ts",
         "packages/orders/src/a.contract.test.ts",
         "packages/orders/src/shell/a.contract.test.ts",
         "packages/orders/src/repository/a.contract.test.ts",
         "packages/orders/lib/src/repo/a.contract.test.ts",
         "packages/rain/src/a.contract.test.ts",
         "packages/rain/src/httpd/a.contract.test.ts",
+        "packages/rain/src/parsers/a.contract.test.ts",
+        "packages/sellers/src/a.contract.test.ts",
+        "packages/sellers/src/_shared/a.contract.test.ts",
+        "packages/sellers/src/parsersx/a.contract.test.ts",
+        "packages/sellers/src/drivers/a.contract.test.ts",
+        "packages/rain/src/drivers/a.contract.test.ts",
+        "packages/browser/src/a.contract.test.ts",
+        "packages/browser/src/parsers/a.contract.test.ts",
+        "packages/browser/src/driversx/a.contract.test.ts",
         "packages/model/src/a.contract.test.ts",
         "packages/model/src/repo/a.contract.test.ts",
         "packages/model/src/http/a.contract.test.ts",
+        "packages/model/src/schemas/a.contract.test.ts",
+        "packages/orders/src/reads/a.contract.test.ts",
+        "packages/billing/src/a.contract.test.ts",
+        "packages/billing/src/readsx/a.contract.test.ts",
+        "packages/billing/src/schemas/a.contract.test.ts",
+        "packages/wire/src/a.contract.test.ts",
+        "packages/wire/src/schemasx/a.contract.test.ts",
+        "packages/wire/src/reads/a.contract.test.ts",
       ];
       for (const file of allowed) {
         expect(check(file), file).toEqual([]);
@@ -944,7 +1043,55 @@ describe("oracle Oxlint plugin", () => {
         expect(messages[0], file).toContain(EXPLAIN);
       }
       expect(check("packages/orders/src/a.contract.test.ts")[0]).toContain("src/repo");
-      expect(check("apps/web/src/a.contract.test.ts")[0]).toContain("src/server");
+      expect(check("packages/browser/src/a.contract.test.ts")[0]).toContain("src/drivers");
+      expect(check("packages/sellers/src/a.contract.test.ts")[0]).not.toContain("src/drivers");
+    });
+
+    test("checkUiBrowserPureModules: false places ui tests like the default", () => {
+      const check = placed(packageDir({ name: "@example/repo" }), WORKSPACES, [], {
+        checkUiBrowserPureModules: false,
+      });
+      for (const dir of ["apps/web", "apps/spa", "packages/kit"]) {
+        expect(check(`${dir}/src/a.contract.test.ts`), dir).toEqual([]);
+        expect(check(`${dir}/src/a.oracle.test.ts`), dir).toHaveLength(1);
+        expect(check(`${dir}/src/a.test.ts`), dir).toHaveLength(1);
+      }
+    });
+
+    test("checkUiBrowserPureModules: true keeps ui contract tests under ui.serverPaths, allows none without them, and leaves every other kind alone", () => {
+      const check = strictRepo();
+      for (const file of [
+        "apps/web/src/server/a.contract.test.ts",
+        "apps/web/src/server/api/a.contract.test.ts",
+        "apps/api/src/a.contract.test.ts",
+        "packages/db/src/a.contract.test.ts",
+        "packages/orders/src/repo/a.contract.test.ts",
+      ]) {
+        expect(check(file), file).toEqual([]);
+      }
+      for (const file of [
+        "apps/web/src/a.contract.test.ts",
+        "apps/web/src/serverless/a.contract.test.ts",
+      ]) {
+        expect(check(file), file).toHaveLength(1);
+        expect(check(file)[0], file).toContain("outside src/server, where a ui workspace keeps");
+      }
+      for (const dir of ["apps/spa", "packages/kit"]) {
+        expect(check(`${dir}/src/server/a.contract.test.ts`)[0], dir).toContain(
+          "is a contract test, and this ui workspace allows none",
+        );
+        const generic = check(`${dir}/src/a.test.ts`)[0];
+        expect(generic, dir).toContain(
+          "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace",
+        );
+        expect(generic, dir).not.toContain(".contract.test.<ext>");
+      }
+      expect(check("apps/web/src/a.test.ts")[0]).toContain(
+        "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+      );
+      for (const dir of ["apps/web", "apps/spa"]) {
+        expect(check(`${dir}/src/a.oracle.test.ts`), dir).toHaveLength(1);
+      }
     });
 
     test("an E2E workspace holds e2e tests only, and an undeclared tooling workspace holds none", () => {
@@ -1016,13 +1163,17 @@ describe("oracle Oxlint plugin", () => {
         const file = `${workspace.dir}/src/World.TestKit.TSX`;
         const messages = check(file, registering);
         expect(messages, file).toHaveLength(5);
-        expect(messages.map((message) => message.slice(0, message.indexOf("`", 1) + 1))).toEqual([
-          "`it`",
-          "`describe.skip`",
-          "`test.each`",
-          "`it.effect`",
-          "`oracleProperty`",
-        ]);
+        expect(
+          Array.map(messages, (message) =>
+            String.slice(
+              0,
+              String.indexOf("`")(String.slice(1)(message)).pipe(
+                Option.map((index) => index + 2),
+                Option.getOrElse(() => 0),
+              ),
+            )(message),
+          ),
+        ).toEqual(["`it`", "`describe.skip`", "`test.each`", "`it.effect`", "`oracleProperty`"]);
         expect(messages[0], file).toContain("testkit");
         expect(messages[0], file).toContain(EXPLAIN);
       }
@@ -1030,32 +1181,38 @@ describe("oracle Oxlint plugin", () => {
 
     test("a production file outside tooling and test-harness workspaces holds no test code", () => {
       const check = repo();
-      const checked = NON_E2E.filter(
+      const checked = Array.filter(
+        NON_E2E,
         (workspace) => workspace.kind !== "tooling" && workspace.name !== "@acme/testing",
       );
-      expect(checked.map((workspace) => workspace.kind)).toEqual([
+      expect(Array.map(checked, (workspace) => workspace.kind)).toEqual([
+        "ui",
         "ui",
         "ui",
         "service",
         "domain",
         "vendor",
+        "vendor",
+        "vendor",
+        "domain",
+        "shared",
         "platform",
         "shared",
       ]);
       for (const workspace of checked) {
-        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+        for (const [name, source] of Record.toEntries(HIDDEN_TESTS)) {
           const file = `${workspace.dir}/${name}`;
           const messages = check(file, source);
           expect(messages, file).toHaveLength(1);
           expect(messages[0], file).toContain(`${file} is production code`);
           expect(messages[0], file).toContain(`\`kind: "${workspace.kind}"\``);
         }
-        for (const [name, source] of Object.entries(HELPERS)) {
+        for (const [name, source] of Record.toEntries(HELPERS)) {
           expect(check(`${workspace.dir}/${name}`, source), `${workspace.dir}/${name}`).toEqual([]);
         }
       }
       for (const dir of ["tooling/ci", "tooling/e2e", "packages/testing"]) {
-        for (const [name, source] of Object.entries(HIDDEN_TESTS)) {
+        for (const [name, source] of Record.toEntries(HIDDEN_TESTS)) {
           expect(check(`${dir}/${name}`, source), `${dir}/${name}`).toEqual([]);
         }
       }
@@ -1095,14 +1252,16 @@ describe("oracle Oxlint plugin", () => {
       expect(messages[0]).toContain("(run `starship explain oracle/law-concise`)");
     });
 
-    test("defaults to 750 characters and ignores files that are not oracle files", () => {
+    test("defaults to DEFAULT_MAX_STATEMENT_CHARS and ignores files that are not oracle files", () => {
       const source = lines(
         'import { oracleProperty } from "@stacbuild/starship/oracle";',
-        `oracleProperty({ id: 'at-limit', law: { statement: "${statementOf(750)}" } });`,
-        `oracleProperty({ id: 'over', law: { statement: "${statementOf(751)}" } });`,
+        `oracleProperty({ id: 'at-limit', law: { statement: "${statementOf(DEFAULT_MAX_STATEMENT_CHARS)}" } });`,
+        `oracleProperty({ id: 'over', law: { statement: "${statementOf(DEFAULT_MAX_STATEMENT_CHARS + 1)}" } });`,
       );
       expect(lint("law-concise", ORACLE_FILE, source)).toEqual([
-        expect.stringContaining("has 751 characters, over the 750-character limit"),
+        expect.stringContaining(
+          `has ${DEFAULT_MAX_STATEMENT_CHARS + 1} characters, over the ${DEFAULT_MAX_STATEMENT_CHARS}-character limit`,
+        ),
       ]);
       expect(lint("law-concise", "/repo/src/clamp.test.ts", source)).toEqual([]);
     });
@@ -1113,31 +1272,36 @@ describe("oracle Oxlint plugin", () => {
       expect(ORACLE_RULES["oracle/law-readability"]).toBe("error");
       expect(
         readability(
-          [
-            "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
-            "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
-            'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
-            "Callers get read access. Buyers get released tickets. Sellers get named errors.",
-            "",
-            "* A star bullet stands on its own line",
-            "* So two star bullets never merge into one long sentence",
-            "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
-            "- A buyer pays in rUSD. The seller signs with ed25519.",
-            `- ${"word ".repeat(19)}end.`,
-          ].join("\n"),
+          Array.join(
+            [
+              "A ticket link opens /event/<slug> on iOS, macOS, iPhone, and iCloud.",
+              "Clients talk over gRPC with mTLS to https://example.com/a?x=1&&fooBar=2.",
+              'The seat is left of the aisle. "It works." The check ends (every time.) Next step runs.',
+              "Callers get read access. Buyers get released tickets. Sellers get named errors.",
+              "",
+              "* A star bullet stands on its own line",
+              "* So two star bullets never merge into one long sentence",
+              "- The token has the form v1.<iv>.<tag>.<ciphertext> in base64url.",
+              "- A buyer pays in rUSD. The seller signs with ed25519.",
+              `- ${String.repeat(19)("word ")}end.`,
+            ],
+            "\n",
+          ),
         ),
       ).toEqual([]);
     });
 
     test("counts words per sentence and per line, without the bullet mark, against maxWords, including wrapped lines", () => {
-      const twentyOne = `${"word ".repeat(20)}end.`;
+      const twentyOne = `${String.repeat(20)("word ")}end.`;
       expect(readability(`A refund pays once. ${twentyOne}\n- ${twentyOne}`)).toEqual([
         expect.stringContaining("has 21 words, over the 20-word limit"),
         expect.stringContaining("has 21 words, over the 20-word limit"),
       ]);
-      expect(readability(`${"word ".repeat(10).trim()}\n${"word ".repeat(10)}end.`)).toEqual([
-        expect.stringContaining("has 21 words, over the 20-word limit"),
-      ]);
+      expect(
+        readability(
+          `${String.trim(String.repeat(10)("word "))}\n${String.repeat(10)("word ")}end.`,
+        ),
+      ).toEqual([expect.stringContaining("has 21 words, over the 20-word limit")]);
       expect(readability("- One two three.\n- One two three four.", [{ maxWords: 3 }])).toEqual([
         expect.stringContaining('"One two three four." has 4 words, over the 3-word limit'),
       ]);
@@ -1191,6 +1355,72 @@ describe("oracle Oxlint plugin", () => {
       expect(named[0]).toEndWith("(run `starship explain oracle/law-readability`)");
     });
 
+    test("reports the passive of an action that hides who acts", () => {
+      for (const action of Array.map(
+        String.split(
+          "approved revoked sent reported logged created saved refused accepted declined skipped ignored dropped returned cleared written charged billed dispatched emitted published notified retried queued cancelled canceled read",
+          " ",
+        ),
+        (participle) => `is ${participle}`,
+      )) {
+        expect(readability(`The request ${action} once.`), action).toEqual([
+          expect.stringContaining(`uses the passive voice (\`${action}\`); name who acts`),
+        ]);
+      }
+      for (const phrase of [
+        "must be sent",
+        "will be charged",
+        "may be read",
+        "should not be sent",
+        "could have been sent",
+      ]) {
+        expect(readability(`The email ${phrase} once.`), phrase).toHaveLength(1);
+      }
+    });
+
+    test("accepts a state and an ability in plain English", () => {
+      for (const phrase of [
+        ...Array.map(
+          String.split(
+            "deleted expired verified blocked found known set held paid reached closed open locked signed linked matched",
+            " ",
+          ),
+          (state) => `is ${state}`,
+        ),
+        "is not found",
+        "was never paid",
+        "is no longer blocked",
+        "must be verified",
+        "cannot be read",
+        "can be read",
+        "can not be read",
+        "can't be read",
+        "can only be read",
+        "cannot be decoded",
+        "cannot be reached",
+        "cannot be parsed",
+        "could not be read",
+        "couldn't be read",
+      ]) {
+        expect(readability(`The bio ${phrase} today.`), phrase).toEqual([]);
+      }
+      expect(
+        readability(
+          Array.join(
+            [
+              "A check approves a Membership Request when a linked bio holds its code.",
+              "- Acme reads the bios in turn and stops at the first with the code.",
+              "- An expired code approves nothing.",
+              "- A request that Acme already approved or denied is closed to the check.",
+              "- Acme withdraws the request when its account is deleted, and reads no bio.",
+              "- The request stays pending while Stripe or Instagram cannot be reached.",
+            ],
+            "\n",
+          ),
+        ),
+      ).toEqual([]);
+    });
+
     test("adds allowTerms to the built-in terms, ignores other files, and fails closed when law, law.statement, or law.limits is imported or non-static", () => {
       const options = [{ allowTerms: ["priceMinor"] }];
       expect(readability("The offer copies priceMinor in base64url.", options)).toEqual([]);
@@ -1203,7 +1433,8 @@ describe("oracle Oxlint plugin", () => {
           lines(
             'import { oracleProperty } from "@stacbuild/starship/oracle";',
             'import { IMPORTED_LAW, IMPORTED_LIMITS, IMPORTED_SPEC, IMPORTED_STATEMENT } from "./shared.testkit.ts";',
-            String.raw`const RULES = ["Orders ship once", "Fees are paid"].join("\n- ");`,
+            globalThis.String
+              .raw`const RULES = ["Orders ship once", "Fees are sent"].join("\n- ");`,
             "oracleProperty({ id: 'const', law: { statement: RULES } });",
             "oracleProperty({ id: 'imported-law', law: IMPORTED_LAW });",
             "oracleProperty({ id: 'imported-statement', law: { statement: IMPORTED_STATEMENT } });",
@@ -1217,7 +1448,7 @@ describe("oracle Oxlint plugin", () => {
           ),
         ),
       ).toEqual([
-        expect.stringContaining('"Fees are paid" uses the passive voice (`are paid`)'),
+        expect.stringContaining('"Fees are sent" uses the passive voice (`are sent`)'),
         expect.stringContaining(
           'oracleProperty "imported-law" has no statically resolvable `law`.',
         ),
@@ -1248,7 +1479,7 @@ describe("oracle Oxlint plugin", () => {
           "const STAMPED = { statement: 'For every a, a.', authority: `Decision by ${WHO}, 2026-01-02: refunds cap.` };",
           "oracleProperty({ id: 'stamped', law: STAMPED });",
           "oracleProperty({ id: 'login', law: { statement: 's', authority: 'Approved (github ada) on review' } });",
-          "oracleProperty({ id: 'documented', law: { statement: 's', authority: 'packages/orders/CONTEXT.md, Refunds' } });",
+          "oracleProperty({ id: 'documented', law: { statement: 's', authority: 'packages/orders/GLOSSARY.md, Refund' } });",
           "oracleProperty({ id: 'github-word', law: { statement: 's', authority: 'GitHub webhooks spec, section 2' } });",
           "oracleProperty({ id: 'none', law: { statement: 's' } });",
         ),
@@ -1258,6 +1489,63 @@ describe("oracle Oxlint plugin", () => {
         expect.stringContaining("This law.authority carries a person's approval stamp"),
       ]);
       expect(messages[0]).toContain("(run `starship explain oracle/no-fake-attribution`)");
+    });
+  });
+
+  describe("oracle/no-readme-authority", () => {
+    test("is on by default and reports a repository README.md as the authority", () => {
+      expect(ORACLE_RULES["oracle/no-readme-authority"]).toBe("error");
+      for (const text of [
+        "README.md",
+        "./README.md",
+        "readme.md",
+        "packages/domains/profile/README.md#rules",
+        "packages/domains/profile/README.md:12",
+        globalThis.String.raw`packages\domains\profile\Readme.MD`,
+        "packages/domains/membership/README.md, A check of the bios",
+        "The rule is in README.md.",
+        "RFC 9110 and (packages/orders/README.md)",
+      ]) {
+        expect(readmeAuthority(text), text).toEqual([
+          expect.stringContaining("This law.authority points at a README.md."),
+        ]);
+      }
+      expect(readmeAuthority("README.md")[0]).toContain(
+        "Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns.",
+      );
+      expect(readmeAuthority("README.md")[0]).toEndWith(
+        "(run `starship explain oracle/no-readme-authority`)",
+      );
+    });
+
+    test("allows other sources, an upstream README, a missing or computed authority, and other files", () => {
+      for (const text of [
+        "docs/adr/0012-bio-verification.md, Decision",
+        "GLOSSARY.md, Membership Request",
+        "RFC 9110, section 15.5.5",
+        "https://github.com/ulid/spec/blob/master/README.md",
+        "node_modules/@standard-schema/spec/README.md",
+        "docs/NOT-README.md",
+        "docs/OLDREADME.md",
+        "docs/README.mdx",
+        "README.md.txt",
+        "The README names no rule",
+      ]) {
+        expect(readmeAuthority(text), text).toEqual([]);
+      }
+      expect(readmeAuthority("README.md", "/repo/src/clamp.contract.test.ts")).toEqual([]);
+      expect(
+        lint(
+          "no-readme-authority",
+          ORACLE_FILE,
+          lines(
+            'import { oracleProperty } from "@stacbuild/starship/oracle";',
+            "oracleProperty({ id: 'none', law: { statement: 's' } });",
+            "oracleProperty({ id: 'computed', law: { statement: 's', authority: make('README.md') } });",
+            "notOracle({ law: { statement: 's', authority: 'README.md' } });",
+          ),
+        ),
+      ).toEqual([]);
     });
   });
 });

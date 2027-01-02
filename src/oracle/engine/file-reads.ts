@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { sep } from "node:path";
@@ -18,10 +19,11 @@ let seen = new Set<string>();
 let tell: OnRead = () => undefined;
 
 const isWithin = (path: string, directory: string): boolean =>
-  path === directory || path.startsWith(`${directory}${sep}`);
+  path === directory || String.startsWith(`${directory}${sep}`)(path);
 
 const isTemporary = (path: string): boolean =>
-  temporary.some(
+  Array.some(
+    temporary,
     (directory) =>
       isWithin(path, directory) && (isWithin(directory, root) || !isWithin(path, root)),
   );
@@ -34,7 +36,9 @@ const pathOf = (file: unknown): string | undefined => {
     return file.toString();
   }
   const href = typeof file === "object" && file !== null && "href" in file ? file.href : undefined;
-  return typeof href === "string" && href.startsWith(FILE_URL) ? fileURLToPath(href) : undefined;
+  return typeof href === "string" && String.startsWith(FILE_URL)(href)
+    ? fileURLToPath(href)
+    : undefined;
 };
 
 const isRecursive = (options: unknown): boolean =>
@@ -47,16 +51,16 @@ export const onFileRead = (listener: OnRead): void => {
   tell = listener;
 };
 
-export const enterReader = (directory: string): void => {
-  seen = reads.get(directory) ?? new Set();
-  reads.set(directory, seen);
+export const enterReader = (oracleFile: string): void => {
+  seen = reads.get(oracleFile) ?? new Set();
+  reads.set(oracleFile, seen);
 };
 
 const noteRead = (file: unknown): void => {
   const path = pathOf(file);
   if (path !== undefined && !seen.has(path)) {
     seen.add(path);
-    if (!path.includes(INSTALLED) && !isTemporary(path)) {
+    if (!String.includes(INSTALLED)(path) && !isTemporary(path)) {
       tell(path);
     }
   }
@@ -66,9 +70,12 @@ export const noteUntracedRead = (): void => {
   tell(undefined);
 };
 
-export const noteFileCall = (call: string, args: ReadonlyArray<unknown>): void => {
+export const noteFileCall: {
+  (args: ReadonlyArray<unknown>): (call: string) => void;
+  (call: string, args: ReadonlyArray<unknown>): void;
+} = Function.dual(2, (call: string, args: ReadonlyArray<unknown>): void => {
   noteRead(args[0]);
-  if (WHOLE_TREE.test(call) || args.some(isRecursive)) {
+  if (WHOLE_TREE.test(call) || Array.some(args, isRecursive)) {
     noteUntracedRead();
   }
-};
+});

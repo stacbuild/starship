@@ -1,3 +1,4 @@
+import { Array, Function, Option, Record, String } from "effect";
 import type {
   AmbientEnvPack,
   CompiledPolicy,
@@ -16,6 +17,7 @@ import type { WorkspaceGuard } from "../guards.ts";
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
 import { definedFields, selectorOption } from "../rule-entries.ts";
+import { POSTGRES_HARNESS } from "../rules/contract-scans.ts";
 import type { IoPackages } from "../rules/file-anatomy.ts";
 import {
   DEFAULT_MAX_FUNCTION_LINES,
@@ -51,13 +53,23 @@ export const KIND_AWARE_RULES: ReadonlyArray<string> = [
   "starship-effect/no-raw-fetch",
   "starship-effect/prefer-effect-stdlib",
   "starship-effect/no-http-api-below-shell",
+  "starship-effect/domain-core-imports",
+  "starship-effect/no-domain-mutable-state",
+  "starship-effect/immutable-domain-signatures",
+  "starship-effect/compose-domain-layers",
   "oracle/require-oracle-tests",
   "starship/io-imports",
   "starship/no-db-reexport",
   "starship/adapter-imports",
   "starship/adapter-io",
   "starship/adapter-branches",
+  "starship/driver-io",
+  "starship/page-script-isolation",
   "starship/contract-boundary",
+  "starship/require-parser-tests",
+  "starship/require-read-tests",
+  "starship/require-schema-tests",
+  "starship/schema-module-only",
   "starship/no-test-imports",
   "starship/oracle-purity",
   "starship/e2e-no-internal-imports",
@@ -85,16 +97,33 @@ type PacksLayerOptions = {
   readonly guards: ReadonlyArray<WorkspaceGuard>;
 };
 
-export function packOf<P extends Pack["pack"]>(
-  config: Pick<StarshipConfig, "packs">,
-  tag: P,
-): Extract<Pack, { readonly pack: P }> | undefined {
-  return config.packs.find(
-    (pack): pack is Extract<Pack, { readonly pack: P }> => pack.pack === tag,
-  );
-}
+export const packOf: {
+  <P extends Pack["pack"]>(
+    tag: P,
+  ): (config: Pick<StarshipConfig, "packs">) => Extract<Pack, { readonly pack: P }> | undefined;
+  <P extends Pack["pack"]>(
+    config: Pick<StarshipConfig, "packs">,
+    tag: P,
+  ): Extract<Pack, { readonly pack: P }> | undefined;
+} = Function.dual(
+  2,
+  <P extends Pack["pack"]>(
+    config: Pick<StarshipConfig, "packs">,
+    tag: P,
+  ): Extract<Pack, { readonly pack: P }> | undefined =>
+    Option.getOrUndefined(
+      Array.findFirst(
+        config.packs,
+        (pack): pack is Extract<Pack, { readonly pack: P }> => pack.pack === tag,
+      ),
+    ),
+);
 
-function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
+function effectRules(
+  pack: EffectPack,
+  scope: RuleScope,
+  discovered: ReadonlyArray<LintWorkspace>,
+): RuleTable {
   const deterministicKinds = [...(pack.deterministicKinds ?? DEFAULT_DETERMINISTIC_KINDS)];
   const hosts = [...(pack.hosts ?? [])];
   return {
@@ -103,6 +132,10 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-manual-tagged-construction": "error",
     "starship-effect/prefer-effect-match": "error",
     "starship-effect/no-schema-class": "error",
+    "starship-effect/no-error-in-success-channel": [
+      "error",
+      { root: scope.root, packages: resolvablePackageOptions(discovered) },
+    ],
     "starship-effect/no-service-constructor-imports": ["error", { ...scope, deterministicKinds }],
     "starship-effect/no-effect-run": ["error", { ...scope, hosts }],
     "starship-effect/no-vendor-transport":
@@ -112,6 +145,10 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
     "starship-effect/no-raw-fetch": ["error", { ...scope, hosts }],
     "starship-effect/prefer-effect-stdlib": ["error", { ...scope, hosts }],
     "starship-effect/no-http-api-below-shell": ["error", { ...scope, hosts }],
+    "starship-effect/domain-core-imports": ["error", scope],
+    "starship-effect/no-domain-mutable-state": ["error", scope],
+    "starship-effect/immutable-domain-signatures": ["error", scope],
+    "starship-effect/compose-domain-layers": ["error", scope],
     "starship-effect/prefer-inferred-service": "error",
     "starship-effect/one-http-api-group": "error",
     "starship-effect/http-api-error-reporter-ignore": "error",
@@ -119,9 +156,26 @@ function effectRules(pack: EffectPack, scope: RuleScope): RuleTable {
   };
 }
 
+function lawFeatureRule(pack: OraclePack, root: string, policy: CompiledPolicy): RuleEntry {
+  return pack.features === true
+    ? [
+        "error",
+        {
+          root,
+          workspaces: Array.map(policy.workspaces, ({ name, dir, kind, featuresFrom }) =>
+            definedFields({ name, dir, kind, featuresFrom }),
+          ),
+        },
+      ]
+    : "off";
+}
+
+const bansUiBrowserPureModules = (config: StarshipConfig): true | undefined =>
+  packOf(config, "thinShell")?.checkUiBrowserPureModules === true ? true : undefined;
+
 function oracleRules(
   pack: OraclePack,
-  scope: RuleScope,
+  { config, scope, policy }: PacksLayerOptions,
   e2eWorkspaces: ReadonlyArray<string>,
 ): RuleTable {
   const harnesses = pack.testHarnesses;
@@ -140,11 +194,13 @@ function oracleRules(
       definedFields({
         ...scope,
         e2e: [...e2eWorkspaces],
+        checkUiBrowserPureModules: bansUiBrowserPureModules(config),
         harnesses: harnesses === undefined ? undefined : [...harnesses],
       }),
     ],
     "oracle/law-concise": maxChars === false ? "off" : ["error", { maxChars }],
     "oracle/no-fake-attribution": pack.banFakeAttribution === false ? "off" : "error",
+    "oracle/no-readme-authority": "error",
     "oracle/law-readability":
       maxWords === undefined && allowTerms === undefined
         ? "error"
@@ -155,9 +211,16 @@ function oracleRules(
               allowTerms: allowTerms === undefined ? undefined : [...allowTerms],
             }),
           ],
+    "oracle/no-declaration-only-law": "error",
     "oracle/no-redundant-callee-law": "error",
-    "oracle/no-sibling-law-sprawl":
-      maxChars === false ? "error" : ["error", { maxCombinedChars: Math.max(0, maxChars - 50) }],
+    "oracle/no-sibling-law-sprawl": [
+      "error",
+      definedFields({
+        ...scope,
+        maxCombinedChars: maxChars === false ? undefined : Math.max(0, maxChars - 50),
+      }),
+    ],
+    "oracle/law-feature": lawFeatureRule(pack, scope.root, policy),
     "no-unused-expressions": ["error", { allowShortCircuit: true }],
   };
 }
@@ -173,7 +236,7 @@ function fileSizeRule(
     "error",
     {
       root,
-      budgets: fileBudgets(pack, policy).map((budget) => ({
+      budgets: Array.map(fileBudgets(pack, policy), (budget) => ({
         max: budget.max,
         paths: [...budget.paths],
       })),
@@ -199,7 +262,7 @@ function thinShellRules(
             ...scope,
             serviceMaxComplexity: pack.serviceMaxComplexity ?? DEFAULT_SERVICE_MAX_COMPLEXITY,
             uiMaxComplexity: pack.uiMaxComplexity ?? DEFAULT_UI_MAX_COMPLEXITY,
-            budgets: (pack.budgets ?? []).map((budget) => ({
+            budgets: Array.map(pack.budgets ?? [], (budget) => ({
               maxComplexity: budget.maxComplexity,
               paths: [...budget.paths],
             })),
@@ -212,7 +275,7 @@ function thinShellRules(
             ...scope,
             ...io,
             packages: resolvablePackageOptions(discovered),
-            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? true,
+            checkUiBrowserPureModules: pack.checkUiBrowserPureModules ?? false,
             browserPackages:
               pack.browserPackages === undefined ? undefined : [...pack.browserPackages],
             guards: [...guards],
@@ -225,11 +288,11 @@ function thinShellOverrides(
   pack: ThinShellPack | undefined,
   policy: CompiledPolicy,
 ): ReadonlyArray<OxlintOverride> {
-  const prefixes = policy.workspaces.flatMap(({ kind, dir }) =>
+  const prefixes = Array.flatMap(policy.workspaces, ({ kind, dir }) =>
     SHELL_KINDS.includes(kind) ? [dir === "." ? "" : `${dir}/`] : [],
   );
-  const nested = policy.workspaces.flatMap(({ kind, dir }) =>
-    !SHELL_KINDS.includes(kind) && prefixes.some((prefix) => dir.startsWith(prefix))
+  const nested = Array.flatMap(policy.workspaces, ({ kind, dir }) =>
+    !SHELL_KINDS.includes(kind) && Array.some(prefixes, (prefix) => String.startsWith(prefix)(dir))
       ? [`${dir}/**`]
       : [],
   );
@@ -237,10 +300,12 @@ function thinShellOverrides(
     ? []
     : [
         {
-          files: prefixes.map((prefix) => `${prefix}**`),
+          files: Array.map(prefixes, (prefix) => `${prefix}**`),
           excludeFiles: [
             ...nested,
-            ...prefixes.flatMap((prefix) => TEST_SUPPORT_FILES.map((glob) => `${prefix}${glob}`)),
+            ...Array.flatMap(prefixes, (prefix) =>
+              Array.map(TEST_SUPPORT_FILES, (glob) => `${prefix}${glob}`),
+            ),
           ],
           rules: {
             "max-depth": ["error", pack.maxDepth ?? DEFAULT_SHELL_MAX_DEPTH],
@@ -262,10 +327,10 @@ function ambientEnvRule(pack: AmbientEnvPack, scope: RuleScope): RuleEntry {
     "error",
     definedFields({
       ...scope,
-      allow: (pack.allow ?? []).map(selectorOption),
+      allow: Array.map(pack.allow ?? [], selectorOption),
       allowPaths: pack.allowPaths === undefined ? undefined : [...pack.allowPaths],
       allowTests: true,
-      envModules: (pack.envModules ?? []).map((module) => ({
+      envModules: Array.map(pack.envModules ?? [], (module) => ({
         source: module.source,
         imports: [...module.imports],
       })),
@@ -299,15 +364,14 @@ function ioWallsRules(
     maxFileBranches: ioWalls?.adapters?.maxFileBranches ?? DEFAULT_ADAPTER_MAX_FILE_BRANCHES,
   });
   const options: RuleEntry = ["error", fields];
+  const packages = resolvablePackageOptions(discovered);
   return {
     "starship/io-imports": options,
     "starship/no-db-reexport": ["error", { ...scope, ormPackages: [...policy.ormPackages] }],
-    "starship/adapter-imports": [
-      "error",
-      { ...scope, packages: resolvablePackageOptions(discovered) },
-    ],
+    "starship/adapter-imports": ["error", { ...scope, packages }],
     "starship/adapter-io": options,
     "starship/adapter-branches": ["error", { ...fields, guards: [...guards] }],
+    "starship/driver-io": ["error", definedFields({ ...scope, ...io, packages })],
   };
 }
 
@@ -318,17 +382,19 @@ function ioPackagesOf({ databasePackage, ormPackages, httpPackages }: IoSetOptio
   };
 }
 
-const STARSHIP_BOUNDARY = "@stacbuild/starship/testing/postgres";
-
 function testKindRules(
   { config, scope, discovered }: PacksLayerOptions,
   io: IoSetOptions,
 ): RuleTable {
   const oracle = packOf(config, "oracle");
-  const contractBoundaries = [STARSHIP_BOUNDARY, ...(oracle?.contractBoundaries ?? [])];
+  const contractBoundaries = [POSTGRES_HARNESS, ...(oracle?.contractBoundaries ?? [])];
   const packages = resolvablePackageOptions(discovered);
   return {
     "starship/no-test-imports": ["error", { ...scope, packages }],
+    "starship/require-parser-tests": ["error", { ...scope, packages }],
+    "starship/require-read-tests": ["error", { ...scope, packages }],
+    "starship/require-schema-tests": ["error", { ...scope, packages }],
+    "starship/schema-module-only": ["error", { ...scope, packages }],
     "starship/oracle-purity": [
       "error",
       {
@@ -345,6 +411,7 @@ function testKindRules(
         ...io,
         packages,
         contractBoundaries,
+        checkUiBrowserPureModules: bansUiBrowserPureModules(config),
       }),
     ],
   };
@@ -358,7 +425,7 @@ function e2eOverrides(
   if (e2e === undefined || "disabled" in e2e) {
     return [];
   }
-  const dirs = policy.workspaces.flatMap((workspace) =>
+  const dirs = Array.flatMap(policy.workspaces, (workspace) =>
     e2e.workspaces.includes(workspace.name)
       ? [workspace.dir === "." ? "**" : `${workspace.dir}/**`]
       : [],
@@ -422,15 +489,18 @@ export function packsLayer(options: PacksLayerOptions): LintLayer {
     },
     thinShellRules(thinShell, scope, io, options.discovered, options.guards),
     ioWallsRules(options, io),
-    { "starship/runtime-targets": ["error", scope] },
+    {
+      "starship/runtime-targets": ["error", scope],
+      "starship/page-script-isolation": ["error", scope],
+    },
     testKindRules(options, io),
-    effect === undefined ? none : effectRules(effect, scope),
+    effect === undefined ? none : effectRules(effect, scope, options.discovered),
     oracle === undefined
       ? none
-      : oracleRules(oracle, scope, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
+      : oracleRules(oracle, options, e2e === undefined || "disabled" in e2e ? [] : e2e.workspaces),
   ];
   return {
-    rules: Object.fromEntries(tables.flatMap((table) => Object.entries(table))),
+    rules: Record.fromEntries(Array.flatMap(tables, (table) => Record.toEntries(table))),
     overrides: [...thinShellOverrides(thinShell, policy), ...e2eOverrides(e2e, policy, scope)],
     jsPlugins: [],
   };

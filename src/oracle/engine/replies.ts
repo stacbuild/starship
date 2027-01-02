@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 type Replies = {
   readonly send: (reply: unknown) => void;
   readonly sent: () => Promise<void>;
@@ -10,7 +11,9 @@ export const createReplies = (): Replies => {
   return {
     send: (reply) => {
       sending = sending.then(async () => {
-        await stdout.write(`${JSON.stringify(reply)}\n`);
+        await stdout.write(
+          `${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(reply))}\n`,
+        );
         await stdout.flush();
       });
     },

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import type { AstNode } from "../lint/rules/ast.ts";
 import { memberName, propertyName } from "../lint/rules/ast.ts";
 import { FUNCTION_TYPES, walkAst } from "../lint/rules/branches.ts";
@@ -68,12 +69,12 @@ const GET: Method = { kind: "known", method: "GET" };
 const UNKNOWN: Method = { kind: "dynamic", from: [] };
 
 function httpMethodOf(name: string | undefined): string | undefined {
-  const method = name === "del" ? "DELETE" : (name?.toUpperCase() ?? "");
+  const method = name === "del" ? "DELETE" : name === undefined ? "" : String.toUpperCase(name);
   return HTTP_METHODS.has(method) ? method : undefined;
 }
 
 const verbMethod = (name: string): string | undefined =>
-  name === name.toLowerCase() ? httpMethodOf(name) : undefined;
+  name === String.toLowerCase(name) ? httpMethodOf(name) : undefined;
 
 function methodIn(values: Values, ref: Ref): string | undefined {
   const [text, ...others] = values.texts(ref);
@@ -93,15 +94,21 @@ function optionsMethod(values: Values, options: Ref): Method {
     const method = rest.length === 0 ? httpMethodOf(text) : undefined;
     return method === undefined ? { kind: "dynamic", from: [ref] } : { kind: "known", method };
   }
-  const spreads = (node.properties ?? []).flatMap((property) =>
-    property?.type === "SpreadElement" && property.argument
+  const spreads = Array.flatMap(node.properties ?? [], (property) =>
+    property?.type === "SpreadElement" &&
+    property.argument !== null &&
+    property.argument !== undefined
       ? [optionsMethod(values, { node: property.argument, scope })]
       : [],
   );
-  const dynamic = spreads.flatMap((spread) => (spread.kind === "dynamic" ? spread.from : []));
+  const dynamic = Array.flatMap(spreads, (spread) =>
+    spread.kind === "dynamic" ? spread.from : [],
+  );
   return dynamic.length > 0
     ? { kind: "dynamic", from: dynamic }
-    : (spreads.findLast((spread) => spread.kind === "known" && spread !== GET) ?? GET);
+    : (Option.getOrUndefined(
+        Array.findLast(spreads, (spread) => spread.kind === "known" && spread !== GET),
+      ) ?? GET);
 }
 
 function forwardedMethod(values: Values, ref: Ref): Method {
@@ -113,18 +120,19 @@ function forwardedMethod(values: Values, ref: Ref): Method {
 function fetchMethod(values: Values, args: ReadonlyArray<Ref>): Method {
   const [first, ...rest] = args;
   const [options] =
-    first !== undefined && values.of(first).some(({ node }) => node.type === "ObjectExpression")
+    first !== undefined &&
+    Array.some(values.of(first), ({ node }) => node.type === "ObjectExpression")
       ? [first]
       : rest;
   return options === undefined ? GET : optionsMethod(values, options);
 }
 
 function urlRefs(values: Values, ref: Ref): ReadonlyArray<Ref> {
-  const objects = values.of(ref).filter(({ node }) => node.type === "ObjectExpression");
+  const objects = Array.filter(values.of(ref), ({ node }) => node.type === "ObjectExpression");
   return [
     ref,
-    ...objects.flatMap(({ node, scope }) =>
-      URL_PROPERTIES.flatMap((name) => {
+    ...Array.flatMap(objects, ({ node, scope }) =>
+      Array.flatMap(URL_PROPERTIES, (name) => {
         const url = propertyValue(node, name);
         return url === undefined ? [] : [{ node: url, scope }];
       }),
@@ -137,11 +145,11 @@ function interceptions(values: Values, args: ReadonlyArray<Ref>): ReadonlyArray<
   if (matcher === undefined) {
     return [];
   }
-  const predicates = values.of(matcher).filter(({ node }) => FUNCTION_TYPES.has(node.type));
+  const predicates = Array.filter(values.of(matcher), ({ node }) => FUNCTION_TYPES.has(node.type));
   if (predicates.length === 0) {
     return [{ method: UNKNOWN, urls: [matcher] }];
   }
-  return predicates.map(({ node: predicate, scope }) => {
+  return Array.map(predicates, ({ node: predicate, scope }) => {
     const urls: Array<Ref> = [];
     const methods = new Set<string>();
     walkAst(predicate, (node, ancestors) => {
@@ -194,7 +202,7 @@ function throughHelper(
   uses: ReadonlyArray<HelperUse>,
   args: ReadonlyArray<Ref>,
 ): ReadonlyArray<Sent> {
-  return uses.flatMap(({ index, method, fallback, forwarded }) => {
+  return Array.flatMap(uses, ({ index, method, fallback, forwarded }) => {
     const url = args[index];
     if (url === undefined) {
       return [];
@@ -217,17 +225,22 @@ function throughHelper(
 }
 
 function sentByCall(values: Values, helpers: Helpers, node: AstNode, scope: Ref["scope"]) {
-  const args = argumentsOf(node).map((argument) => ({ node: argument, scope }));
+  const args = Array.map(argumentsOf(node), (argument) => ({ node: argument, scope }));
   const callee = unwrapped(node.callee);
   const curried =
     callee?.type === "CallExpression" && calledName(unwrapped(callee.callee)) === "make"
-      ? argumentsOf(callee).map((argument) => ({ node: argument, scope }))
+      ? Array.map(argumentsOf(callee), (argument) => ({ node: argument, scope }))
       : [];
-  const explicit = [...curried, ...args].find((ref) => methodIn(values, ref) !== undefined);
+  const explicit = Option.getOrUndefined(
+    Array.findFirst([...curried, ...args], (ref) => methodIn(values, ref) !== undefined),
+  );
   const method = explicit === undefined ? undefined : methodIn(values, explicit);
   if (method !== undefined) {
     return [
-      { method: { kind: "known" as const, method }, urls: args.filter((ref) => ref !== explicit) },
+      {
+        method: { kind: "known" as const, method },
+        urls: Array.filter(args, (ref) => ref !== explicit),
+      },
     ];
   }
   const name = calledName(callee) ?? "";
@@ -250,7 +263,9 @@ function helperName({ fn, fnScope }: Param): string | undefined {
   if (fn.type === "FunctionDeclaration") {
     return fn.id?.name;
   }
-  const holder = fnScope.findLast(({ type }) => type !== "CallExpression");
+  const holder = Option.getOrUndefined(
+    Array.findLast(fnScope, ({ type }) => type !== "CallExpression"),
+  );
   return holder?.type === "VariableDeclarator"
     ? holder.id?.name
     : holder !== undefined && KEYED_FUNCTIONS.has(holder.type)
@@ -264,26 +279,32 @@ function helperUse(values: Values, method: Method, { fn, fnScope, index }: Param
   const forwarded =
     method.kind === "known"
       ? undefined
-      : method.from.flatMap((ref) => values.params(ref)).find((param) => param.fn === fn);
+      : Option.getOrUndefined(
+          Array.findFirst(
+            Array.flatMap(method.from, (ref) => values.params(ref)),
+            (param) => param.fn === fn,
+          ),
+        );
   const declared = forwarded === undefined ? undefined : fn.params?.[forwarded.index];
   return {
     index,
     method: method.kind === "known" ? method.method : undefined,
     forwarded: forwarded?.index,
     fallback:
-      declared?.type === "AssignmentPattern" && declared.right
+      declared?.type === "AssignmentPattern" &&
+      declared.right !== null &&
+      declared.right !== undefined
         ? { node: declared.right, scope: fnScope }
         : undefined,
   };
 }
 
 function helperUses(values: Values, { method, urls }: Sent): ReadonlyArray<Located> {
-  return urls
-    .flatMap((url) => values.params(url))
-    .flatMap((param) => {
-      const name = helperName(param);
-      return name === undefined ? [] : [{ name, use: helperUse(values, method, param) }];
-    });
+  const params = Array.flatMap(urls, (url) => values.params(url));
+  return Array.flatMap(params, (param) => {
+    const name = helperName(param);
+    return name === undefined ? [] : [{ name, use: helperUse(values, method, param) }];
+  });
 }
 
 function sentIn(
@@ -306,9 +327,10 @@ function sentIn(
 
 function helpersOf(values: Values, sent: ReadonlyArray<Sent>): Helpers {
   const helpers = new Map<string, ReadonlyArray<HelperUse>>();
-  for (const { name, use } of sent.flatMap((request) => helperUses(values, request))) {
+  for (const { name, use } of Array.flatMap(sent, (request) => helperUses(values, request))) {
     const known = helpers.get(name) ?? [];
-    const repeated = known.some(
+    const repeated = Array.some(
+      known,
       ({ index, method, forwarded }) =>
         index === use.index && method === use.method && forwarded === use.forwarded,
     );
@@ -318,7 +340,7 @@ function helpersOf(values: Values, sent: ReadonlyArray<Sent>): Helpers {
 }
 
 const sizeOf = (helpers: Helpers): number =>
-  [...helpers.values()].reduce((total, uses) => total + uses.length, 0);
+  Array.reduce([...helpers.values()], 0, (total, uses) => total + uses.length);
 
 export function httpRequests(programs: ReadonlyArray<AstNode>): ReadonlyArray<HttpRequest> {
   const values = createValues(programs);
@@ -330,13 +352,18 @@ export function httpRequests(programs: ReadonlyArray<AstNode>): ReadonlyArray<Ht
     sent = sentIn(programs, values, helpers);
     next = helpersOf(values, sent);
   }
-  const requests = sent.flatMap(({ method, urls }) =>
-    urls
-      .flatMap((url) => values.texts(url))
-      .filter(isPath)
-      .map((path) => ({ method: method.kind === "known" ? method.method : undefined, path })),
+  const requests = Array.flatMap(sent, ({ method, urls }) =>
+    Array.map(
+      Array.filter(
+        Array.flatMap(urls, (url) => values.texts(url)),
+        isPath,
+      ),
+      (path) => ({ method: method.kind === "known" ? method.method : undefined, path }),
+    ),
   );
   return [
-    ...new Map(requests.map((request) => [`${request.method} ${request.path}`, request])).values(),
+    ...new Map(
+      Array.map(requests, (request) => [`${request.method} ${request.path}`, request]),
+    ).values(),
   ];
 }

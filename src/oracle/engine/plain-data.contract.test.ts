@@ -1,3 +1,4 @@
+import { Array, Result, Schema, String } from "effect";
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 import { takePlain } from "./plain-data.ts";
@@ -40,10 +41,13 @@ const PLAIN: ReadonlyArray<unknown> = [
   [],
   {},
   [1, [2, "a"], { b: null, a: undefined }],
-  { z: OTHER_UUID, a: [UUID, `https://x.test/${UUID.toUpperCase()}`], when: Date.now() - 1 },
+  { z: OTHER_UUID, a: [UUID, `https://x.test/${String.toUpperCase(UUID)}`], when: Date.now() - 1 },
   Object.assign(Object.create(null), { key: "value" }),
   [shared, { again: shared }, shared],
-  Array.from({ length: MANY }, (_, index) => ({ id: index % 2 === 0 ? UUID : OTHER_UUID, index })),
+  globalThis.Array.from({ length: MANY }, (_, index) => ({
+    id: index % 2 === 0 ? UUID : OTHER_UUID,
+    index,
+  })),
   nested(8),
   nested(12),
 ];
@@ -68,7 +72,7 @@ const NOT_PLAIN: ReadonlyArray<unknown> = [
   },
   { [Symbol("key")]: 1 },
   new Proxy({}, {}),
-  Array.from({ length: 1 }).concat(Array(2)),
+  globalThis.Array.from({ length: 1 }).concat(globalThis.Array(2)),
   Object.assign([1], { name: "extra" }),
   cycle,
   nested(70),
@@ -87,14 +91,26 @@ describe("taking plain data in one walk", () => {
 
   test("keeps the order of a record's keys, and one copy of a value that occurs twice", () => {
     const copy = taken({ z: 1, a: 2, m: 3 })?.value;
-    expect(JSON.stringify(copy)).toBe(JSON.stringify({ z: 1, a: 2, m: 3 }));
+    expect(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(copy).pipe(
+        Result.getOrThrow,
+      ),
+    ).toBe(
+      Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ z: 1, a: 2, m: 3 }),
+      ),
+    );
     const twice = taken([shared, shared])?.value;
     expect(Array.isArray(twice) && twice[0] === twice[1]).toBe(true);
   });
 
   test("leaves every other value to the general path", () => {
-    expect(NOT_PLAIN.map((value) => taken(value))).toEqual(NOT_PLAIN.map(() => undefined));
-    expect(NOT_PLAIN.map((value) => taken([value]))).toEqual(NOT_PLAIN.map(() => undefined));
+    expect(Array.map(NOT_PLAIN, (value) => taken(value))).toEqual(
+      Array.map(NOT_PLAIN, () => undefined),
+    );
+    expect(Array.map(NOT_PLAIN, (value) => taken([value]))).toEqual(
+      Array.map(NOT_PLAIN, () => undefined),
+    );
   });
 
   test("agrees with the general rendering on generated values", () => {
@@ -102,14 +118,16 @@ describe("taking plain data in one walk", () => {
       fc.anything({ withNullPrototype: true, withDate: true, withBigInt: true }),
       { seed: 1, numRuns: 2000 },
     );
-    const plain = values.flatMap((value) => {
+    const plain = Array.flatMap(values, (value) => {
       const copy = taken(value);
       return copy === undefined ? [] : [{ value, copy }];
     });
     expect(plain.length).toBeGreaterThan(500);
-    expect(plain.map(({ copy }) => copy.text)).toEqual(plain.map(({ value }) => rendered(value)));
-    expect<unknown>(plain.map(({ copy }) => copy.value)).toStrictEqual(
-      plain.map(({ value }) => value),
+    expect(Array.map(plain, ({ copy }) => copy.text)).toEqual(
+      Array.map(plain, ({ value }) => rendered(value)),
+    );
+    expect<unknown>(Array.map(plain, ({ copy }) => copy.value)).toStrictEqual(
+      Array.map(plain, ({ value }) => value),
     );
   });
 });

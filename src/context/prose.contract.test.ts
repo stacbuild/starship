@@ -1,3 +1,4 @@
+import { Array, Record, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ afterEach(() => {
 function makeRepo(files: Record<string, string | Uint8Array>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-prose-"));
   dirs.push(dir);
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Record.toEntries(files)) {
     const full = join(dir, rel);
     mkdirSync(join(full, ".."), { recursive: true });
     writeFileSync(full, content);
@@ -34,7 +35,8 @@ function locations(
   files: Record<string, string | Uint8Array>,
   options: CheckProseOptions = {},
 ): ReadonlyArray<readonly [string, number, string]> {
-  return checkProse(makeRepo(files), options).findings.map(
+  return Array.map(
+    checkProse(makeRepo(files), options).findings,
     (finding) => [finding.file, finding.line, finding.rule] as const,
   );
 }
@@ -43,28 +45,33 @@ describe("@stacbuild/starship/context checkProse", () => {
   test("dirty fixture fires every prose rule including wrapped paragraphs and table cells", () => {
     const repo = makeRepo({
       "src/view.tsx": `export const label = "No sales yet ${EM_DASH} live";\n`,
-      "docs/dirty.md": [
-        "# Dirty doc",
-        "",
-        "Great question! Here is the answer.",
-        "",
-        "[Insert architecture diagram here]",
-        "",
-        "This design is not just fast for reads",
-        "but reliable under load.",
-        "",
-        "| Column | Note |",
-        "| --- | --- |",
-        "| adapter | The adapter serves as the sole client. |",
-        "",
-        "The worker retries failed jobs, ensuring eventual consistency.",
-        "",
-        "Moreover, it plays well like a seamless tapestry.",
-      ].join("\n"),
+      "docs/dirty.md": Array.join(
+        [
+          "# Dirty doc",
+          "",
+          "Great question! Here is the answer.",
+          "",
+          "[Insert architecture diagram here]",
+          "",
+          "This design is not just fast for reads",
+          "but reliable under load.",
+          "",
+          "| Column | Note |",
+          "| --- | --- |",
+          "| adapter | The adapter serves as the sole client. |",
+          "",
+          "The worker retries failed jobs, ensuring eventual consistency.",
+          "",
+          "Moreover, it plays well like a seamless tapestry.",
+        ],
+        "\n",
+      ),
     });
 
     const report = checkProse(repo);
-    expect(report.findings.map((finding) => [finding.file, finding.line, finding.rule])).toEqual([
+    expect(
+      Array.map(report.findings, (finding) => [finding.file, finding.line, finding.rule]),
+    ).toEqual([
       ["docs/dirty.md", 3, "starship/chat-residue"],
       ["docs/dirty.md", 5, "starship/placeholder-residue"],
       ["docs/dirty.md", 7, "starship/negative-parallelism"],
@@ -78,24 +85,27 @@ describe("@stacbuild/starship/context checkProse", () => {
 
   test("clean fixture skips frontmatter, nested fences, multi-backtick spans, quotes, wrapped words, and vendored skills", () => {
     const repo = makeRepo({
-      "docs/clean.md": [
-        "---",
-        "title: Additionally, serves as frontmatter",
-        "---",
-        "",
-        "# Clean engineering doc",
-        "",
-        "Error: the critical section protects `` `serves as` `` and `delve` tokens.",
-        'Never write "serves as" or \u201cnot just X, but Y\u201d in docs.',
-        "~~~md",
-        "```",
-        "Additionally, this nested fenced example serves as a seamless tapestry.",
-        "```",
-        "~~~",
-        "",
-        "The service tracks the",
-        "Overall budget for each partner and accepts host, port, and timeout parameters.",
-      ].join("\n"),
+      "docs/clean.md": Array.join(
+        [
+          "---",
+          "title: Additionally, serves as frontmatter",
+          "---",
+          "",
+          "# Clean engineering doc",
+          "",
+          "Error: the critical section protects `` `serves as` `` and `delve` tokens.",
+          'Never write "serves as" or \u201cnot just X, but Y\u201d in docs.',
+          "~~~md",
+          "```",
+          "Additionally, this nested fenced example serves as a seamless tapestry.",
+          "```",
+          "~~~",
+          "",
+          "The service tracks the",
+          "Overall budget for each partner and accepts host, port, and timeout parameters.",
+        ],
+        "\n",
+      ),
       "src/build/notes.md": "# Build module notes\nPlain text inside src/build.\n",
       ".agents/skills/vendor/SKILL.md": `External skill ${EM_DASH} serves as a seamless tapestry.\n`,
     });
@@ -111,7 +121,7 @@ describe("@stacbuild/starship/context checkProse", () => {
     });
 
     const report = checkProse(repo);
-    expect(report.findings.map((finding) => [finding.line, finding.rule])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.line, finding.rule])).toEqual([
       [3, "starship/ai-hype-vocab"],
     ]);
   });
@@ -128,7 +138,9 @@ describe("@stacbuild/starship/context checkProse", () => {
     });
 
     const report = checkProse(repo);
-    expect(report.findings.map((finding) => [finding.file, finding.line, finding.rule])).toEqual([
+    expect(
+      Array.map(report.findings, (finding) => [finding.file, finding.line, finding.rule]),
+    ).toEqual([
       ["db/0001_init.sql", 1, "starship/no-em-dash"],
       ["public/index.html", 1, "starship/no-em-dash"],
       ["scripts/release", 2, "starship/no-em-dash"],
@@ -143,7 +155,7 @@ describe("@stacbuild/starship/context checkProse", () => {
     const repo = makeRepo({
       "docs/real.md": "# Real doc\n",
       "assets/logo.png": Uint8Array.of(0x89, 0x50, 0x00, ...new TextEncoder().encode(EM_DASH)),
-      "data/late-nul.txt": `${"a".repeat(8000)}\0\nx ${EM_DASH} y\n`,
+      "data/late-nul.txt": `${String.repeat(8000)("a")}\0\nx ${EM_DASH} y\n`,
     });
     symlinkSync(join(outside, "outside.md"), join(repo, "docs/linked.md"));
     symlinkSync(outside, join(repo, "linked-dir"));
@@ -153,7 +165,7 @@ describe("@stacbuild/starship/context checkProse", () => {
       files: ["assets/logo.png", "data/late-nul.txt", "docs/linked.md", "docs/real.md"],
     });
     for (const report of [walked, listed]) {
-      expect(report.findings.map((finding) => [finding.file, finding.line])).toEqual([
+      expect(Array.map(report.findings, (finding) => [finding.file, finding.line])).toEqual([
         ["data/late-nul.txt", 2],
       ]);
       expect([report.scannedFiles, report.markdownFiles]).toEqual([2, 1]);
@@ -170,6 +182,7 @@ describe("@stacbuild/starship/context checkProse", () => {
       "packages/a/node_modules/x.js": `module.exports = "${EM_DASH}";\n`,
       ".agents/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       ".claude/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
+      ".codex/skills/vendor/SKILL.md": `Vendored ${EM_DASH} skill.\n`,
       "dist/out.js": `export const out = "${EM_DASH}";\n`,
       "packages/a/dist/out.js": `export const nestedOut = "${EM_DASH}";\n`,
       "apps/web/.output/server.js": `export const server = "${EM_DASH}";\n`,
@@ -198,7 +211,7 @@ describe("@stacbuild/starship/context checkProse", () => {
     });
 
     const report = checkProse(repo, { files: ["src/listed.ts", "dist/listed.js", "missing.md"] });
-    expect(report.findings.map((finding) => [finding.file, finding.line])).toEqual([
+    expect(Array.map(report.findings, (finding) => [finding.file, finding.line])).toEqual([
       ["src/listed.ts", 1],
     ]);
     expect(report.scannedFiles).toBe(1);
@@ -214,7 +227,7 @@ describe("@stacbuild/starship/context checkProse", () => {
     git(repo, ["init", "--quiet"]);
     git(repo, ["add", "tracked.md"]);
 
-    expect(checkProse(repo).findings.map((finding) => finding.file)).toEqual([
+    expect(Array.map(checkProse(repo).findings, (finding) => finding.file)).toEqual([
       "tracked.md",
       "untracked.md",
     ]);

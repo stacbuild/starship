@@ -1,5 +1,7 @@
+import { Array, Function, Option, Result, Schema, String } from "effect";
+import type { Order } from "effect";
 import type { StarshipKind } from "../core/index.ts";
-import { isUiLibrary, StarshipKind as Kinds, uiServerOf } from "../core/index.ts";
+import { isServiceOnly, isUiLibrary, StarshipKind as Kinds, uiServerOf } from "../core/index.ts";
 import type { DagReport, DagWorkspace } from "./check.ts";
 import { isProductionField } from "./workspaces.ts";
 
@@ -19,12 +21,17 @@ function traits(workspace: DagWorkspace): string {
   }
   const server = uiServerOf(workspace);
   if (server !== undefined) {
-    parts.push(`ui.serverPaths ${JSON.stringify(server.serverPaths)}`);
+    parts.push(
+      `ui.serverPaths ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(server.serverPaths))}`,
+    );
   }
   if (isUiLibrary(workspace)) {
     parts.push("ui.library");
   }
-  return parts.join(", ");
+  if (isServiceOnly(workspace)) {
+    parts.push("platform.serviceOnly");
+  }
+  return Array.join(parts, ", ");
 }
 
 type KindGroup = {
@@ -35,7 +42,7 @@ type KindGroup = {
 function groupByKind(report: DagReport): ReadonlyArray<KindGroup> {
   const groups: Array<KindGroup> = [];
   const byKind = (kind: StarshipKind | undefined): ReadonlyArray<DagWorkspace> =>
-    report.workspaces.filter((workspace) => kindOf(workspace) === kind);
+    Array.filter(report.workspaces, (workspace) => kindOf(workspace) === kind);
   for (const kind of Kinds.literals) {
     const workspaces = byKind(kind);
     if (workspaces.length > 0) {
@@ -49,20 +56,27 @@ function groupByKind(report: DagReport): ReadonlyArray<KindGroup> {
   return groups;
 }
 
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
 function productionTargets(report: DagReport, name: string): ReadonlyArray<string> {
-  return [
-    ...new Set(
-      report.edges
-        .filter((edge) => edge.from === name && isProductionField(edge.field))
-        .map((edge) => edge.to),
-    ),
-  ].toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    [
+      ...new Set(
+        Array.map(
+          Array.filter(report.edges, (edge) => edge.from === name && isProductionField(edge.field)),
+          (edge) => edge.to,
+        ),
+      ),
+    ],
+    localeOrder,
+  );
 }
 
 export function summarizeDag(report: DagReport): string {
-  const productionEdges = report.workspaces.reduce(
-    (total, workspace) => total + productionTargets(report, workspace.name).length,
+  const productionEdges = Array.reduce(
+    report.workspaces,
     0,
+    (total, workspace) => total + productionTargets(report, workspace.name).length,
   );
   const cycles =
     report.cycles.length === 0
@@ -74,7 +88,7 @@ export function summarizeDag(report: DagReport): string {
 }
 
 function formatText(report: DagReport): string {
-  const byName = new Map(report.workspaces.map((workspace) => [workspace.name, workspace]));
+  const byName = new Map(Array.map(report.workspaces, (workspace) => [workspace.name, workspace]));
   const lines: Array<string> = [`Workspace DAG: ${summarizeDag(report)}`];
   for (const group of groupByKind(report)) {
     lines.push("", group.title);
@@ -88,15 +102,15 @@ function formatText(report: DagReport): string {
     }
   }
   for (const cycle of report.cycles) {
-    lines.push("", `cycle: ${cycle.join(" -> ")}`);
+    lines.push("", `cycle: ${Array.join(cycle, " -> ")}`);
   }
-  return `${lines.join("\n")}\n`;
+  return `${Array.join(lines, "\n")}\n`;
 }
 
 const MERMAID_RESERVED = new Set(['"', "#", "<", ">"]);
 
 function mermaidChar(char: string): string {
-  const code = char.charCodeAt(0);
+  const code = Option.getOrElse(String.charCodeAt(0)(char), () => Number.NaN);
   return MERMAID_RESERVED.has(char) || code < 0x20 || code === 0x7f ? `#${code};` : char;
 }
 
@@ -109,7 +123,9 @@ export function mermaidLabel(text: string): string {
 }
 
 function formatMermaid(report: DagReport): string {
-  const ids = new Map(report.workspaces.map((workspace, index) => [workspace.name, `w${index}`]));
+  const ids = new Map(
+    Array.map(report.workspaces, (workspace, index) => [workspace.name, `w${index}`]),
+  );
   const lines: Array<string> = ["graph TD"];
   for (const group of groupByKind(report)) {
     lines.push(`  subgraph kind_${group.title}[${mermaidLabel(group.title)}]`);
@@ -123,26 +139,27 @@ function formatMermaid(report: DagReport): string {
       lines.push(`  ${ids.get(workspace.name) ?? ""} --> ${ids.get(target) ?? ""}`);
     }
   }
-  return `${lines.join("\n")}\n`;
+  return `${Array.join(lines, "\n")}\n`;
 }
 
-export function formatDag(report: DagReport, format: DagFormat): string {
+export const formatDag: {
+  (format: DagFormat): (report: DagReport) => string;
+  (report: DagReport, format: DagFormat): string;
+} = Function.dual(2, (report: DagReport, format: DagFormat): string => {
   switch (format) {
     case "json":
-      return `${JSON.stringify(
-        {
+      return `${Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))({
           workspaces: report.workspaces,
           edges: report.edges,
           cycles: report.cycles,
           cyclesTruncated: report.cyclesTruncated,
           findings: report.findings,
-        },
-        null,
-        2,
+        }),
       )}\n`;
     case "mermaid":
       return formatMermaid(report);
     case "text":
       return formatText(report);
   }
-}
+});

@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { checksAsked } from "./engine/engine.testkit.ts";
@@ -18,10 +19,12 @@ afterEach(() => {
   scratch.dispose();
 });
 
-const PASSING = JSON.stringify({
-  baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
-  results: [{ id: "adult.ts:M1", outcome: "killed" }],
-});
+const PASSING = Result.getOrThrow(
+  Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+    baseline: [{ file: "src/adult.oracle.test.ts", passed: 3 }],
+    results: [{ id: "adult.ts:M1", outcome: "killed" }],
+  }),
+);
 
 function adultPackage(dir: string, name = "@fixture/adult"): string {
   return fixturePackage(dir, name, {
@@ -54,7 +57,7 @@ function fakeSignals(): FakeSignals {
         listener();
       }
     },
-    listening: () => [...listeners.values()].reduce((total, set) => total + set.size, 0),
+    listening: () => Array.reduce([...listeners.values()], 0, (total, set) => total + set.size),
   };
 }
 
@@ -83,7 +86,13 @@ describe("starship oracle and stop signals", () => {
     const root = scratch.make();
     const workspace = join(root, "repo");
     writeFiles(workspace, {
-      "package.json": JSON.stringify({ name: "repo", private: true, workspaces: ["packages/*"] }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "repo",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
     });
     adultPackage(join(workspace, "packages", "a"), "@fixture/a");
     adultPackage(join(workspace, "packages", "b"), "@fixture/b");
@@ -102,7 +111,7 @@ describe("starship oracle and stop signals", () => {
       signals: relay.signals,
     });
     expect(result.exitCode).toBe(130);
-    expect(result.packages.map((report) => [report.name, report.status])).toEqual([
+    expect(Array.map(result.packages, (report) => [report.name, report.status])).toEqual([
       ["@fixture/a", "stopped"],
     ]);
     expect(relay.listening()).toBe(0);

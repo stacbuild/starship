@@ -111,9 +111,10 @@ one entry, every entry matches a workspace, and no `package.json` carries a
 kind: "service"   Deployable backend composition roots ONLY (APIs, workers, jobs)
 kind: "ui"        Web and mobile frontends ONLY (ui: { serverPaths, allowServer } adds a thin server,
                   ui: { library: true } marks components that several apps share)
-kind: "domain"    Transport-neutral server domains (Effect services + oracle files + CONTEXT.md, optional db slice)
+kind: "domain"    Transport-neutral server domains (Effect services + oracle files + GLOSSARY.md, optional db slice)
 kind: "vendor"    External API clients + live adapters (optional db slice: a stateful vendor)
-kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability)
+kind: "platform"  Runtime server foundations ONLY (database connection and schema slices, HTTP, mail, observability;
+                  platform: { serviceOnly: true } keeps error reporters and worker runtimes out of domains)
 kind: "shared"    Strictly browser-safe pure values, schemas, and wire contracts
 kind: "tooling"   Dev, test, lint, CI, infrastructure, and release tooling ONLY
 ```
@@ -163,7 +164,7 @@ option.
   - `domain` and `vendor` packages never use each other: only a service composes
     them, through ports the calling package declares. A **stateful vendor**
     (a `vendor` with `db`) owns its slice like a domain: it gets a
-    `CONTEXT.md` and the determinism rules, and passes the **Deletion Test**:
+    `GLOSSARY.md` and the determinism rules, and passes the **Deletion Test**:
     deleting the package removes its tables and nothing else.
   - `domain` holds transport-neutral services shared cleanly by every service.
     Lint bans transport execution (`Effect.run*`), HTTP/worker/UI imports, raw
@@ -258,7 +259,10 @@ tsconfig, the `starship-effect` skill, and the `starship-effect/*` lint rules:
 `no-effect-run` for `Effect.run*`, `ManagedRuntime.make`, and web handler
 builders outside services, ui packages, tooling, the effect pack's `hosts`, and tests;
 `no-ambient-time-or-random` for ambient `Date`, `Math.random`, and `crypto`
-randomness; `no-schema-class`; `no-service-constructor-imports`;
+randomness; `domain-core-imports`, `no-domain-mutable-state`, and
+`immutable-domain-signatures` for a pure, stateless `domain` core and `shared` package;
+`compose-domain-layers` for one composed Layer per `domain` package;
+`no-schema-class`; `no-service-constructor-imports`;
 `prefer-effect-match`; the manual `_tag` rules; `prefer-inferred-service`;
 `one-http-api-group`; `http-api-error-reporter-ignore`; and `no-vendor-transport`, which `banVendorTransport: false` turns off) wired into
 [`@stacbuild/starship/lint`](reference/exports.md#lint).
@@ -361,20 +365,33 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
       packages `Starship.ioWalls({ httpPackages })` adds) or uses `fetch`,
       `XMLHttpRequest`, or `WebSocket`. A `shared` package reaches no
       database, HTTP, file system, network, process, Bun, or Cloudflare
-      module at all. `import type` carries no I/O and always passes. No
+      module at all. Lock A passes `import type`, which carries no I/O. No
       workspace except `tooling` exports a database module under its own name
       (`starship/no-db-reexport`), and Lock A counts a package that still does
       as part of the database set.
+    - **Vendor drivers** (`starship/driver-io`): a `vendor` that declares
+      `vendor: { drivers: true }` keeps Playwright and web-protocol code in
+      `src/drivers/**`, where HTTP passes, the database fails, and every file
+      reaches a browser or HTTP.
+    - **Page scripts** (`starship/page-script-isolation`): a
+      `*.page-script.{ts,mts,cts}` file runs in a remote browser page, so it
+      uses native browser APIs and imports only types and other page scripts.
+      It lives in a `platform` or `tooling` package, or in `src/http/**` or
+      turned-on `src/drivers/**` of a `vendor`.
     - **Core to adapters** (`starship/adapter-imports`): in a `domain` or
-      `vendor` package, only the adapters and `src/index.ts` value-import
-      `src/repo/**` or `src/http/**`, and no core or oracle file reaches them
-      through its own `src/index.ts`. The core declares an abstract port, the
-      adapter exports its live `Layer`, and `src/index.ts` re-exports that
-      `Layer` for the shell to provide. Every test file but a contract test or
+      `vendor` package, only the adapters, `src/index.ts`, and `src/live.ts`
+      import `src/repo/**`, `src/http/**`, or turned-on `src/drivers/**`, and
+      no core or oracle file reaches them through its own `src/index.ts` or
+      `src/live.ts`. Types count: `import type` and `typeof import(...)` fail
+      as a value import does, so a type both sides use lives in the core. The
+      core declares an abstract port, the adapter exports its live `Layer`,
+      `src/live.ts` composes the live Layers, and `src/index.ts` re-exports the
+      result for the shell to provide. Every test file but a contract test or
       a testkit is held too, so an oracle provides an in-memory `Layer`.
     - **Lock B1** (`starship/adapter-io`): every file under `src/repo/**`
       reaches the database set, and every file under `src/http/**` reaches
-      the HTTP set, so pure code cannot hide in an adapter directory.
+      the HTTP set or another `vendor` workspace, so pure code cannot hide in
+      an adapter directory.
     - **Lock B2** (`starship/adapter-branches`): each adapter function has at
       most 6 branch points and each adapter file at most 12 (`if`, `?:`, a
       `case` with a test, loops, `&&`, and `||`; a nested function counts on
@@ -386,11 +403,17 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
     B2 (Pillar 4), so the walls decide what no oracle has to own.
   - **Thin shells:** no oracle owns a `service` or `ui` workspace, so
     `Starship.thinShell()` leaves nothing there to own. `starship/thin-shell`
-    caps each function's cognitive complexity (6 in `service`, 8 in `ui`),
+    caps each function's cognitive complexity (8 in `service` and in `ui`),
     Oxlint's `max-depth` caps its nesting (2), `starship/max-lines-per-function`
-    caps its length (60 lines, or 100 when it returns JSX), and `starship/no-pure-modules-in-shell` sends a module that
-    exports functions but reaches no I/O, Effect service, `platform` package,
-    runtime global, or UI to a package where strict ownership covers it.
+    caps its length (60 lines, or 100 when it returns JSX), and
+    `starship/no-pure-modules-in-shell` sends a `service` or `ui.serverPaths`
+    module that exports functions but reaches no I/O, Effect service, `platform`
+    package, runtime global, or UI out of the shell. Presentation formatting,
+    copy, and visual tokens stay in the browser files of `ui`, which the rule
+    checks only with `checkUiBrowserPureModules: true`. Simplify a flagged
+    function or split a private helper in the same file first. Move what remains
+    by concern: a business rule to `domain`, observability and retries to
+    `platform`, and a rule two or more workspaces use to `shared`.
   - **Effect hygiene, per-kind boundaries, sunset quarantine, and zero prose
     comments** enforced in the same fast pass; the `prose` check step bans
     em-dashes in every text file git lists, code included.
@@ -402,7 +425,8 @@ randomness; `no-schema-class`; `no-service-constructor-imports`;
 with `--doctor`, the bug, style, and test-integrity layers, the
 anti-tautology rules, `no-test-imports`, `no-prose-comments`,
 `no-junk-drawer-files`, `consistent-type-definitions`, `file-size`, the I/O walls (`io-imports`,
-`no-db-reexport`, `adapter-imports`, `adapter-io`, `adapter-branches`), `oracle-purity`, `thin-shell`,
+`no-db-reexport`, `adapter-imports`, `adapter-io`, `adapter-branches`, `driver-io`),
+`page-script-isolation`, `oracle-purity`, `thin-shell`,
 `max-lines-per-function`, `no-pure-modules-in-shell`, and sunset quarantine)
 together with
 [`@stacbuild/starship/effect`](reference/exports.md#effect)
@@ -452,7 +476,7 @@ lint rules:
 | File | Proves | Runs under |
 | :--- | :--- | :--- |
 | `*.oracle.test.*` | Laws over pure behavior, against an independent model | `starship oracle` only |
-| `*.contract.test.*` | Our code against a real boundary: Postgres, HTTP, the file system, a process, a Worker runtime | the host's ordinary test command |
+| `*.contract.test.*` | Our code against a real boundary: Postgres, HTTP, the file system, a process, a Worker runtime; or the presentation code in the browser files of a `ui` | the host's ordinary test command |
 | `*.e2e.test.*` | Real user journeys against a running stack, from a declared E2E workspace | the host's E2E runner |
 | `*.testkit.*` | Nothing: fixtures, models, drivers, and fakes that tests share | never run, never mutated |
 
@@ -470,10 +494,10 @@ places each kind by workspace kind:
 
 | Workspace | `*.oracle.test.*` | `*.contract.test.*` | `*.e2e.test.*` |
 | :--- | :--- | :--- | :--- |
-| `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `shared` | anywhere | never, except under `src/schemas/**` when it turns them on | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, in a `domain` under `src/reads/**` when it turns them on, and in a `vendor` under `src/parsers/**` or `src/drivers/**` when it turns them on | never |
 | `service` | never | anywhere | never |
-| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `ui` | never | anywhere; only under `ui.serverPaths` with `checkUiBrowserPureModules: true` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e()` lists | never | never | anywhere |
 
@@ -490,15 +514,19 @@ that cannot rename every file in one PR stages the rest with a sunset
      a statement in plain rules, the authority behind it, and its limits) and
      the production code it `owns`. Agents propose laws; only a human adopts or
      changes one. `oracle/law-concise` keeps each statement short enough to
-     review at a glance (750 characters, or `maxStatementChars`), and
+     review at a glance (1600 characters, or `maxStatementChars`), and
      `oracle/no-fake-attribution` rejects a person's approval stamp
      (`Decision by <name> (GitHub <login>)`) in `authority`, since an agent
-     cannot prove who approved a law. `oracle/law-readability`
+     cannot prove who approved a law. `oracle/no-readme-authority` rejects a
+     `README.md` of the repository there, and
+     `oracle/no-declaration-only-law` rejects a law, or an entry of its
+     `owns`, over code that decides nothing, such as an event constant. `oracle/law-readability`
      holds statements to short active sentences and bullets.
      `oracle/no-redundant-callee-law` rejects a law that owns only helpers
      another law's code already calls anywhere in the package, and
      `oracle/no-sibling-law-sprawl` rejects several short laws over one
-     harness or one small module.
+     harness, over code another law owns, over one function, or over a few tiny
+     files.
    - **The law lock:** with `Starship.oracle()`, `oracles.lock`
      holds the reviewed copy of every law (`id`, package, `statement`, and
      `limits`). `starship check` fails with a word diff whenever an oracle
@@ -535,11 +563,18 @@ that cannot rename every file in one PR stages the rest with a sunset
      under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2
      (Pillar 3), computed on every run with the same predicate lint uses, so
      a stowaway or an over-cap adapter is owned even when lint is skipped.
+     A `*.page-script.*` file under `src/http/**` passes both locks. A `vendor`
+     also leaves out `src/parsers/**` with `vendor: { parsers: true }` and
+     `src/drivers/**` with `vendor: { drivers: true }`, a `domain` leaves out
+     `src/reads/**` with `domain: { reads: true }`, and a `shared` package
+     leaves out `src/schemas/**` with `shared: { schemas: true }`. Contract
+     tests check those directories instead.
      `platform` and `tooling` packages opt in through
      `Starship.oracle({ strict })` rules or `--strict-ownership`, and a rule's
      `exclude` paths hold only thin I/O adapters; a rule that selects any
-     other kind fails the config. Starship still
-     judges every mutant an oracle reaches in an excluded file. A staged
+     other kind fails the config. In an excluded file, a surviving mutant
+     fails the run only when an `owns` entry names its code or when it is
+     authored. A staged
      migration leaves paths out through a sunset's `waiveOwnership`, which
      retires with the entry, and `oracles-review` reports a widened `exclude`
      or a decision moved into an adapter.
@@ -563,6 +598,27 @@ that cannot rename every file in one PR stages the rest with a sunset
      an oracle in disguise: its rules belong in laws. `platform` and
      `tooling` are exempt, since their boundary is an SDK, a host runtime,
      or the toolchain itself.
+   - The browser files of a `ui`, everything outside `ui.serverPaths`, keep
+     their presentation formatting, copy, and visual tokens, so a contract test
+     there checks those instead of a boundary. It imports a browser production
+     file of its own workspace, directly or through one testkit, loads no file
+     under `ui.serverPaths`, and reaches no database. With
+     `Starship.thinShell({ checkUiBrowserPureModules: true })` that code leaves
+     `ui`, and every `ui` contract test sits under `ui.serverPaths` and reaches
+     a real boundary.
+   - Four directories follow their own rule, each in a package that turns it on. Under
+     `src/parsers/**` with `vendor: { parsers: true }`, a contract test runs a
+     parser on saved fixtures and reaches no database or HTTP, and
+     `starship/require-parser-tests` fails a parser no such test imports.
+     Under `src/drivers/**` with `vendor: { drivers: true }`, a value import
+     of Playwright, Patchright, or Puppeteer is a boundary too. Under
+     `src/schemas/**` with `shared: { schemas: true }`, a contract test decodes
+     and encodes fixtures with a schema (`starship/require-schema-tests`), and
+     `starship/schema-module-only` keeps business functions out. Under
+     `src/reads/**` with `domain: { reads: true }`, it runs a read model on
+     fixtures or on the package's own `db` slice
+     (`starship/require-read-tests`). A read model imports the core, and the
+     core never imports it.
 3. **Real-runtime E2E (`*.e2e.test.*` in a `tooling` workspace that
    `Starship.e2e({ workspaces })` lists, e.g. `tooling/e2e`):**
    - Runs a real browser or device (`e2e`, `agent-device`) against a
@@ -657,7 +713,7 @@ directly in the lint error message:
 | :--- | :--- | :--- |
 | **Narration / tautology** | **Deleted** (use clear types & names) | Zero maintenance |
 | **Domain behavior & business rules** | Oracle files (`*.oracle.test.ts`: each `oracleProperty`'s `law`, model, and calibrations) + DB `CHECK`/`UNIQUE` + Effect schemas | Executed, calibrated, and mutation-checked by `starship oracle` |
-| **Architecture, wiring & vocabulary** | Root `AGENTS.md` (≤150L) · `CONTEXT-MAP.md` (≤100L) · single `GLOSSARY.md` · co-located `CONTEXT.md` (≤300L) in every `domain` and stateful `vendor` · on-demand `docs/adr/` | Deleting a domain deletes its `CONTEXT.md`; `starship check` verifies line caps, live links, and a map row and `CONTEXT.md` for every `domain` and stateful `vendor` |
+| **Architecture, wiring & vocabulary** | Root `AGENTS.md` (≤150L) · `CONTEXT-MAP.md` (≤100L) · root `GLOSSARY.md` for shared terms · co-located `GLOSSARY.md` (≤300L, nouns and scope only) in every `domain` and stateful `vendor` · on-demand `docs/adr/` | Deleting a domain deletes its `GLOSSARY.md`; `starship check` verifies line caps, live links, and a map row and `GLOSSARY.md` for every `domain` and stateful `vendor`, rejects every other Markdown file, and rejects a package glossary that redefines a root term |
 | **Planned temporary scaffolding** | **`sunsets.yaml`** (schema-validated YAML + generated JSON Schema; never hot-loaded into normal prompts) | Managed via the `sunsets` skill; checked uncached in CI on every run (`semver`, `command`, `expires`, orphan check, `quarantine: true`) |
 | **Unplanned friction / API traps** | **`papercuts.yaml`** (schema-validated YAML + generated JSON Schema) | Written via the `log-papercut` skill; schema-checked in CI; triaged regularly into real fixes |
 | **External platform/runtime quirks** | **Test description + assertion** (or the vendor's oracle `Layer`s) | Removing a workaround immediately fails a test explaining *why* it is needed |
@@ -666,8 +722,8 @@ directly in the lint error message:
 **Modules that enforce Pillar 5:** [`@stacbuild/starship/lint`](reference/exports.md#lint) (`no-prose-comments` +
 `quarantine: true` import blocker), [`@stacbuild/starship/context`](reference/exports.md#context) (starter templates,
 `writing` skill for docs & chat, and `starship check` for required files, line
-caps, live relative links, a map row and `CONTEXT.md` for every `domain` and
-stateful `vendor`, and mechanical prose linting, with `no-em-dash` over every
+caps, live relative links, a map row and `GLOSSARY.md` for every `domain` and
+stateful `vendor`, no stray Markdown or redefined root term, and mechanical prose linting, with `no-em-dash` over every
 text file git lists), [`@stacbuild/starship/sunset`](reference/exports.md#sunset) (`sunsets.yaml` Effect Schema
 + generated JSON Schema, `sunsets` skill, uncached CI trigger/expiry/orphan
 checker), [`@stacbuild/starship/papercut`](reference/exports.md#papercut) (`papercuts.yaml` Effect Schema + generated JSON

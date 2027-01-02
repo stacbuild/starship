@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { matchGlobWithin } from "./glob.ts";
 import { SHELL_KINDS } from "./schema.ts";
 import type { StarshipKind } from "./schema.ts";
@@ -18,12 +19,15 @@ export const SOURCE_EXTENSIONS: ReadonlyArray<string> = [
 ];
 
 const anyCase = (word: string): string =>
-  word
-    .split("")
-    .map((char) => `[${char.toLowerCase()}${char.toUpperCase()}]`)
-    .join("");
+  Array.join(
+    Array.map(
+      String.split(word, ""),
+      (char) => `[${String.toLowerCase(char)}${String.toUpperCase(char)}]`,
+    ),
+    "",
+  );
 
-const EXTENSION_GLOB = `{${SOURCE_EXTENSIONS.map(anyCase).join(",")}}`;
+const EXTENSION_GLOB = `{${Array.join(Array.map(SOURCE_EXTENSIONS, anyCase), ",")}}`;
 
 const kindGlob = (kind: TestKind): string =>
   `**/*.${anyCase(kind)}.${anyCase("test")}.${EXTENSION_GLOB}`;
@@ -43,7 +47,7 @@ const EXTENSION = "(?:[cm]?[jt]s|[jt]sx)";
 const kindPattern = (kind: TestKind): RegExp =>
   new RegExp(`\\.${kind}\\.test\\.${EXTENSION}$`, "i");
 
-const KIND_PATTERNS: ReadonlyArray<readonly [TestKind, RegExp]> = TEST_KINDS.map((kind) => [
+const KIND_PATTERNS: ReadonlyArray<readonly [TestKind, RegExp]> = Array.map(TEST_KINDS, (kind) => [
   kind,
   kindPattern(kind),
 ]);
@@ -62,7 +66,9 @@ export function isTestFile(path: string): boolean {
 
 export function testKindOf(path: string): TestKind | "generic" | undefined {
   return isTestFile(path)
-    ? (KIND_PATTERNS.find(([, pattern]) => pattern.test(path))?.[0] ?? "generic")
+    ? (Option.getOrUndefined(
+        Array.findFirst(KIND_PATTERNS, ([, pattern]) => pattern.test(path)),
+      )?.[0] ?? "generic")
     : undefined;
 }
 
@@ -102,6 +108,11 @@ export type TestPlacementInput = {
   readonly kind: StarshipKind;
   readonly fileRelative: string;
   readonly uiServerPaths?: ReadonlyArray<string> | undefined;
+  readonly checkUiBrowserPureModules?: boolean | undefined;
+  readonly domainReads?: boolean | undefined;
+  readonly sharedSchemas?: boolean | undefined;
+  readonly vendorParsers?: boolean | undefined;
+  readonly vendorDrivers?: boolean | undefined;
   readonly isE2eWorkspace?: boolean | undefined;
 };
 
@@ -124,6 +135,20 @@ const ALLOWED: TestPlacement = { allowed: true };
 
 const ADAPTER_PATHS: ReadonlyArray<string> = ["src/repo", "src/http"];
 
+const domainPaths = ({ domainReads }: TestPlacementInput): ReadonlyArray<string> => [
+  ...ADAPTER_PATHS,
+  ...(domainReads === true ? ["src/reads"] : []),
+];
+
+const vendorPaths = ({
+  vendorParsers,
+  vendorDrivers,
+}: TestPlacementInput): ReadonlyArray<string> => [
+  ...ADAPTER_PATHS,
+  ...(vendorParsers === true ? ["src/parsers"] : []),
+  ...(vendorDrivers === true ? ["src/drivers"] : []),
+];
+
 function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undefined {
   switch (input.kind) {
     case "service":
@@ -131,39 +156,49 @@ function contractPaths(input: TestPlacementInput): ReadonlyArray<string> | undef
     case "tooling":
       return undefined;
     case "ui":
-      return input.uiServerPaths ?? [];
+      return input.checkUiBrowserPureModules === true ? (input.uiServerPaths ?? []) : undefined;
     case "domain":
+      return domainPaths(input);
     case "vendor":
-      return ADAPTER_PATHS;
+      return vendorPaths(input);
     case "shared":
-      return [];
+      return input.sharedSchemas === true ? ["src/schemas"] : [];
   }
 }
+
+const ORACLE_OR_CONTRACT_ADVICE =
+  "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>";
 
 const KIND_TEST_ADVICE: Readonly<Record<StarshipKind, string>> = {
   service:
     "rename it to <name>.contract.test.<ext>, or move pure logic into a package that owns oracle tests",
-  ui: "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests",
+  ui: "rename it to <name>.contract.test.<ext>, or move pure business logic into a package that owns oracle tests",
   shared: "rename it to <name>.oracle.test.<ext>",
-  domain: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  vendor: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  platform: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
-  tooling: "rename it to <name>.oracle.test.<ext> or <name>.contract.test.<ext>",
+  domain: ORACLE_OR_CONTRACT_ADVICE,
+  vendor: ORACLE_OR_CONTRACT_ADVICE,
+  platform: ORACLE_OR_CONTRACT_ADVICE,
+  tooling: ORACLE_OR_CONTRACT_ADVICE,
 };
+
+const UI_SERVER_ADVICE =
+  "rename it to <name>.contract.test.<ext> under ui.serverPaths, or move pure logic into a package that owns oracle tests";
 
 const BROWSER_ONLY_ADVICE =
   "this ui workspace has no ui.serverPaths and holds no tests, so move pure logic into a shared package that owns oracle tests, or drive the page from an E2E workspace";
 
 function renameAdvice(input: TestPlacementInput): string {
-  return input.kind === "ui" && (input.uiServerPaths ?? []).length === 0
-    ? BROWSER_ONLY_ADVICE
+  if (input.kind === "ui" && input.checkUiBrowserPureModules === true) {
+    return (input.uiServerPaths ?? []).length === 0 ? BROWSER_ONLY_ADVICE : UI_SERVER_ADVICE;
+  }
+  return input.kind === "shared" && input.sharedSchemas === true
+    ? ORACLE_OR_CONTRACT_ADVICE
     : KIND_TEST_ADVICE[input.kind];
 }
 
 function contractPlacement(input: TestPlacementInput): TestPlacement {
   const paths = contractPaths(input);
   const file = input.fileRelative;
-  if (paths === undefined || paths.some((path) => matchGlobWithin(path, file))) {
+  if (paths === undefined || Array.some(paths, (path) => matchGlobWithin(path, file))) {
     return ALLOWED;
   }
   return {
@@ -172,7 +207,7 @@ function contractPlacement(input: TestPlacementInput): TestPlacement {
     detail:
       paths.length === 0
         ? `${file} is a contract test, and this ${input.kind} workspace allows none`
-        : `${file} is a contract test outside ${paths.join(", ")}, where a ${input.kind} workspace keeps its contract tests`,
+        : `${file} is a contract test outside ${Array.join(paths, ", ")}, where a ${input.kind} workspace keeps its contract tests`,
   };
 }
 

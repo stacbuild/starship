@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { LINT_RULE_META } from "../meta.ts";
 import { isTestSupportFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
@@ -48,9 +48,9 @@ const EnvModuleOption = Schema.Struct({
 const AmbientEnvOptions = Schema.Struct({
   ...ScopeFields,
   allow: Schema.optionalKey(Selectors),
-  allowPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   allowTests: Schema.optionalKey(Schema.Boolean),
-  envModules: Schema.optionalKey(Schema.Array(EnvModuleOption)),
+  envModules: EnvModuleOption.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const optionsOf = cachedOptions(Schema.decodeUnknownOption(AmbientEnvOptions));
@@ -61,7 +61,7 @@ function envModulesOf(
   const modules = new Map<string, ReadonlySet<string>>();
   for (const module of [
     ...BUILTIN_ENV_MODULES,
-    ...declared.map((entry) => ({ source: entry.source, imports: new Set(entry.imports) })),
+    ...Array.map(declared, (entry) => ({ source: entry.source, imports: new Set(entry.imports) })),
   ]) {
     modules.set(module.source, new Set([...(modules.get(module.source) ?? []), ...module.imports]));
   }
@@ -126,8 +126,9 @@ export const noAmbientEnv: RuleDefinition = {
       rel === undefined ||
       current === undefined ||
       (options.allowTests === true && isTestSupportFile(file)) ||
-      (options.allow ?? []).some((selector) => selects(selector, current)) ||
-      (options.allowPaths ?? []).some(
+      Array.some(options.allow ?? [], (selector) => selects(selector, current)) ||
+      Array.some(
+        options.allowPaths ?? [],
         (pattern) => matchGlob(pattern, rel) || matchGlobWithin(pattern, rel),
       )
     ) {

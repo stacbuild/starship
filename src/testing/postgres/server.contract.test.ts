@@ -1,3 +1,5 @@
+import { Array, Result, Schema, String } from "effect";
+import type { Order } from "effect";
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -15,13 +17,15 @@ import { serverFolder, SETTINGS, settingsStamp } from "./data-folder.ts";
 import type { ServerOptions } from "./server.ts";
 import { ensureServer } from "./server.ts";
 
+const localeOrder: Order.Order<string> = (a, b) => String.localeCompare(b)(a);
+
 const dirs: Array<string> = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
     for (const line of events(join(dir, "log"))) {
-      if (line.startsWith("start ")) {
+      if (String.startsWith("start ")(line)) {
         try {
-          process.kill(Number(line.slice(6)), "SIGKILL");
+          process.kill(Number(String.slice(6)(line)), "SIGKILL");
         } catch {
           continue;
         }
@@ -31,10 +35,13 @@ afterEach(() => {
   }
 });
 
-const rejectionOf = (started: Promise<unknown>) => started.then(() => "resolved", String);
+const rejectionOf = (started: Promise<unknown>) =>
+  started.then(() => "resolved", globalThis.String);
 
 const events = (log: string) =>
-  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+  existsSync(log)
+    ? Array.filter(String.split(String.trim(readFileSync(log, "utf8")), "\n"), Boolean)
+    : [];
 
 const shellOption = (flag: string, as: string) =>
   `${as}=""; prev=""; for a in "$@"; do [ "$prev" = "${flag}" ] && ${as}="$a"; prev="$a"; done`;
@@ -79,7 +86,7 @@ esac`,
     folder,
     data: join(folder, "data"),
     events: () => events(log),
-    starts: () => events(log).filter((line) => line.startsWith("start")).length,
+    starts: () => Array.filter(events(log), (line) => String.startsWith("start")(line)).length,
   };
 }
 
@@ -93,7 +100,7 @@ const ensure = (machine: ReturnType<typeof fakeMachine>, extra: ServerOptions = 
   });
 
 async function crash(machine: ReturnType<typeof fakeMachine>) {
-  const pid = readFileSync(join(machine.data, "postmaster.pid"), "utf8").trim();
+  const pid = String.trim(readFileSync(join(machine.data, "postmaster.pid"), "utf8"));
   process.kill(Number(pid), "SIGKILL");
   rmSync(join(machine.folder, "accepting"));
   await Bun.spawn([
@@ -109,8 +116,8 @@ test("six runs at once start one server, past a stale postmaster.pid", async () 
   const machine = fakeMachine();
   await ensure(machine);
   await crash(machine);
-  const hosts = await Promise.all(Array.from({ length: 6 }, () => ensure(machine)));
-  expect(hosts).toEqual(Array.from({ length: 6 }, () => machine.folder));
+  const hosts = await Promise.all(globalThis.Array.from({ length: 6 }, () => ensure(machine)));
+  expect(hosts).toEqual(globalThis.Array.from({ length: 6 }, () => machine.folder));
   expect(
     machine.starts(),
     "the first start and one more: no second postmaster on the same data",
@@ -140,16 +147,16 @@ test("a server of other settings restarts once no run uses it, and not before", 
   expect(await rejectionOf(ensure(machine, { liveRuns: () => Promise.resolve(1) }))).toContain(
     "1 run(s) use it now",
   );
-  expect(machine.events().filter((line) => line === "stop")).toEqual([]);
+  expect(Array.filter(machine.events(), (line) => line === "stop")).toEqual([]);
   await ensure(machine);
-  expect(machine.events().map((line) => line.split(" ")[0])).toEqual([
+  expect(Array.map(machine.events(), (line) => String.split(line, " ")[0])).toEqual([
     "initdb",
     "start",
     "stop",
     "initdb",
     "start",
   ]);
-  expect(readFileSync(join(machine.data, "starship-settings"), "utf8").trim()).toBe(
+  expect(String.trim(readFileSync(join(machine.data, "starship-settings"), "utf8"))).toBe(
     settingsStamp(18),
   );
 });
@@ -157,12 +164,14 @@ test("a server of other settings restarts once no run uses it, and not before", 
 test("the server gets PATH and the C locale (initdb fails on a locale it doesn't know), and nothing else of the run's environment", async () => {
   const machine = fakeMachine();
   await ensure(machine);
-  const names = readFileSync(join(machine.folder, "server-env"), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => line.split("=")[0] ?? "")
-    .filter((name) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(name));
-  expect(names.toSorted((a, b) => a.localeCompare(b))).toEqual(["LANG", "LC_ALL", "PATH"]);
+  const names = Array.filter(
+    Array.map(
+      String.split(String.trim(readFileSync(join(machine.folder, "server-env"), "utf8")), "\n"),
+      (line) => String.split(line, "=")[0] ?? "",
+    ),
+    (name) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(name),
+  );
+  expect(Array.sort(names, localeOrder)).toEqual(["LANG", "LC_ALL", "PATH"]);
   const configuration = readFileSync(join(machine.data, "postgresql.conf"), "utf8");
   expect(configuration, "its port is its own, whatever PGPORT says").toContain("port = '5432'\n");
   expect(configuration).toContain(`unix_socket_directories = '${machine.folder}'\n`);
@@ -181,7 +190,7 @@ test("the start sweeps what killed runs' initdb left", async () => {
 });
 
 const folderIn = async (env: Record<string, string | undefined>): Promise<string> => {
-  const script = `import { serverFolder } from ${JSON.stringify(join(import.meta.dir, "data-folder.ts"))}; process.stdout.write(serverFolder(17));`;
+  const script = `import { serverFolder } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(join(import.meta.dir, "data-folder.ts")))}; process.stdout.write(serverFolder(17));`;
   const child = Bun.spawn([process.execPath, "-e", script], {
     env: { ...process.env, ...env },
     stdout: "pipe",
@@ -198,7 +207,7 @@ test("keeps one folder per major version, and takes STARSHIP_POSTGRES_DIR over i
 test("refuses a folder whose socket path no unix socket can have", async () => {
   const machine = fakeMachine();
   expect(
-    await rejectionOf(ensure(machine, { folder: join(machine.folder, "x".repeat(100)) })),
+    await rejectionOf(ensure(machine, { folder: join(machine.folder, String.repeat(100)("x")) })),
   ).toContain("too long for a unix socket");
 });
 

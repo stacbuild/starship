@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Result, Schema } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema } from "effect";
 import type {
   FindingCluster,
   FixWay,
@@ -87,16 +87,19 @@ const PACKAGE_NAME = "@stacbuild/starship";
 
 const NEXT_FLAGS: ReadonlySet<string> = new Set(["--json", "-h", "--help"]);
 
-const NEXT_USAGE = [
-  "Usage: starship next [--json]",
-  "",
-  "Print the one objective that moves this repository toward Full Starship: a setup fix, a human",
-  "gate, the top-ranked cluster of findings, or the next ladder rung. Exit 0 means Full Starship.",
-  "",
-  "Options:",
-  "  --json      Print one JSON report (NextOutput) instead of text",
-  "  -h, --help  Print this usage",
-].join("\n");
+const NEXT_USAGE = Array.join(
+  [
+    "Usage: starship next [--json]",
+    "",
+    "Print the one objective that moves this repository toward Full Starship: a setup fix, a human",
+    "gate, the top-ranked cluster of findings, or the next ladder rung. Exit 0 means Full Starship.",
+    "",
+    "Options:",
+    "  --json      Print one JSON report (NextOutput) instead of text",
+    "  -h, --help  Print this usage",
+  ],
+  "\n",
+);
 
 const SYNC_STEPS: ReadonlyArray<CheckStep> = [
   "ledgers",
@@ -112,7 +115,7 @@ const FIRST_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture"];
 
 const LINT_LAYERS: ReadonlyArray<PyramidLayer> = ["inputs", "architecture", "static"];
 
-const SETUP_ORDER: ReadonlyArray<string> = ["starship/config", ...Object.keys(SETUP_RULE_META)];
+const SETUP_ORDER: ReadonlyArray<string> = ["starship/config", ...Record.keys(SETUP_RULE_META)];
 
 const NOT_ENABLED = "not enabled by starship.config.ts";
 
@@ -133,7 +136,7 @@ const SETUP_COMMANDS: Partial<Record<SetupRuleId, (session: Session) => Readonly
 };
 
 function parseNextArgs(args: ReadonlyArray<string>): Result.Result<NextFlags, string> {
-  const unknown = args.find((arg) => !NEXT_FLAGS.has(arg));
+  const unknown = Option.getOrUndefined(Array.findFirst(args, (arg) => !NEXT_FLAGS.has(arg)));
   return unknown === undefined
     ? Result.succeed({
         json: args.includes("--json"),
@@ -146,30 +149,32 @@ function setupCandidates(
   findings: ReadonlyArray<SetupFinding>,
   session: Session,
 ): ReadonlyArray<SetupCandidate> {
-  return findings
-    .toSorted((a, b) => SETUP_ORDER.indexOf(a.rule) - SETUP_ORDER.indexOf(b.rule))
-    .map((finding) => ({
-      rule: finding.rule,
-      file: finding.file,
-      detail: finding.detail,
-      blocks: finding.blocks,
-      fix: finding.meta.ways[0],
-      commands: SETUP_COMMANDS[finding.rule]?.(session) ?? [],
-    }));
+  const order: Order.Order<SetupFinding> = Order.make((a, b) => {
+    const diff = SETUP_ORDER.indexOf(a.rule) - SETUP_ORDER.indexOf(b.rule);
+    return diff < 0 ? -1 : diff > 0 ? 1 : 0;
+  });
+  return Array.map(Array.sort(findings, order), (finding) => ({
+    rule: finding.rule,
+    file: finding.file,
+    detail: finding.detail,
+    blocks: finding.blocks,
+    fix: finding.meta.ways[0],
+    commands: SETUP_COMMANDS[finding.rule]?.(session) ?? [],
+  }));
 }
 
 function waysOf(config: StarshipConfig | undefined): (rule: string) => ReadonlyArray<FixWay> {
   const ways = new Map(
-    ruleSources(config).flatMap(({ rules }) =>
-      rules.map((meta): readonly [string, ReadonlyArray<FixWay>] => [meta.id, meta.ways]),
+    Array.flatMap(ruleSources(config), ({ rules }) =>
+      Array.map(rules, (meta): readonly [string, ReadonlyArray<FixWay>] => [meta.id, meta.ways]),
     ),
   );
   return (rule) => ways.get(rule) ?? [];
 }
 
 function customRuleIds(config: StarshipConfig): ReadonlyArray<string> {
-  return config.packs.flatMap((pack) =>
-    pack.pack === "rules" ? pack.rules.map(({ id }) => id) : [],
+  return Array.flatMap(config.packs, (pack) =>
+    pack.pack === "rules" ? Array.map(pack.rules, ({ id }) => id) : [],
   );
 }
 
@@ -204,20 +209,21 @@ function reportOf(outcome: Outcome): NextReport {
     objective: outcome.objective,
     remaining: outcome.remaining,
     rungs,
-    evaluated: NextStep.literals.filter((step) => outcome.evaluated.includes(step)),
-    skippedSteps: NextStep.literals
-      .filter((step) => !outcome.evaluated.includes(step))
-      .map((step) => ({
+    evaluated: Array.filter(NextStep.literals, (step) => outcome.evaluated.includes(step)),
+    skippedSteps: Array.map(
+      Array.filter(NextStep.literals, (step) => !outcome.evaluated.includes(step)),
+      (step) => ({
         step,
         reason: enabled === undefined || enabled.has(step) ? outcome.reason : NOT_ENABLED,
-      })),
+      }),
+    ),
   };
 }
 
 function remainingOf(clusters: ReadonlyArray<FindingCluster>): Remaining {
   return {
     clusters: clusters.length,
-    findings: clusters.reduce((total, cluster) => total + cluster.findings, 0),
+    findings: Array.reduce(clusters, 0, (total, cluster) => total + cluster.findings),
   };
 }
 
@@ -255,9 +261,9 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
   const evaluated: Array<CheckStep> = lock === undefined ? ["setup"] : ["setup", "lock"];
   if (lock?.status === "differs") {
     const laws = {
-      added: lock.diff.added.map(({ id }) => id),
-      changed: lock.diff.changed.map(({ after }) => after.id),
-      removed: lock.diff.removed.map(({ id }) => id),
+      added: Array.map(lock.diff.added, ({ id }) => id),
+      changed: Array.map(lock.diff.changed, ({ after }) => after.id),
+      removed: Array.map(lock.diff.removed, ({ id }) => id),
     };
     return Result.succeed(
       reportOf({
@@ -283,7 +289,7 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
   const enabled = enabledCheckSteps(config);
   const custom = customRuleIds(config);
   const policy = compilePolicy(config, lockWorkspaces(root));
-  const sync = SYNC_STEPS.filter((step) => enabled.has(step));
+  const sync = Array.filter(SYNC_STEPS, (step) => enabled.has(step));
   evaluated.push(...sync);
   const reports = collectStepReports(root, config, new Set(sync), { today: session.today });
   const found: Array<NextFinding> = [...stepFindings(reports, policy), ...lockFindings(lock)];
@@ -295,7 +301,7 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
     reason: string,
   ): Result.Result<NextReport, string> | undefined => {
     const clusters = clustered();
-    return clusters.some(({ layer }) => layers.includes(layer))
+    return Array.some(clusters, ({ layer }) => layers.includes(layer))
       ? Result.succeed(
           reportOf({
             objective: chooseObjective({
@@ -376,7 +382,11 @@ async function evaluate(session: Session): Promise<Result.Result<NextReport, str
 }
 
 function encode(output: NextOutput): string {
-  return `${JSON.stringify(Schema.encodeSync(NextOutput)(output), null, 2)}\n`;
+  const encoded = Schema.encodeResult(NextOutput)(output).pipe(Result.getOrThrow);
+  const json = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(
+    encoded,
+  ).pipe(Result.getOrThrow);
+  return `${json}\n`;
 }
 
 function fail(io: OracleIo, json: boolean, error: string, usage = false): number {
@@ -392,39 +402,41 @@ function fail(io: OracleIo, json: boolean, error: string, usage = false): number
   return 2;
 }
 
-export async function runNextCommand(
-  args: ReadonlyArray<string>,
-  cwd: string,
-  deps: NextCommandDeps = {},
-): Promise<number> {
-  const io = deps.io ?? processIo;
-  const parsed = parseNextArgs(args);
-  if (Result.isFailure(parsed)) {
-    return fail(io, args.includes("--json"), parsed.failure, true);
-  }
-  const { json, help } = parsed.success;
-  if (help) {
-    io.stdout(`${NEXT_USAGE}\n`);
-    return 0;
-  }
-  try {
-    const result = await evaluate({
-      root: findRepoRoot(cwd),
-      today: deps.today ?? todayIsoDate(),
-      bunVersion: deps.bunVersion,
-      checkTypes: deps.checkTypes ?? checkTypes,
-      checkFormat: deps.checkFormat ?? checkFormat,
-      runLintReport: deps.runLintReport ?? ((root) => lintReportOf(runLint, root)),
-      runOracleReport:
-        deps.runOracleReport ?? ((root) => oracleReportOf(runOracleCommand, [], root, io.stderr)),
-    });
-    if (Result.isFailure(result)) {
-      return fail(io, json, result.failure);
+export const runNextCommand: {
+  (cwd: string, deps?: NextCommandDeps): (args: ReadonlyArray<string>) => Promise<number>;
+  (args: ReadonlyArray<string>, cwd: string, deps?: NextCommandDeps): Promise<number>;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  async (args: ReadonlyArray<string>, cwd: string, deps: NextCommandDeps = {}): Promise<number> => {
+    const io = deps.io ?? processIo;
+    const parsed = parseNextArgs(args);
+    if (Result.isFailure(parsed)) {
+      return fail(io, args.includes("--json"), parsed.failure, true);
     }
-    const report = result.success;
-    io.stdout(json ? encode(report) : formatNextText(report));
-    return report.status === "done" ? 0 : 1;
-  } catch (error) {
-    return fail(io, json, error instanceof Error ? error.message : String(error));
-  }
-}
+    const { json, help } = parsed.success;
+    if (help) {
+      io.stdout(`${NEXT_USAGE}\n`);
+      return 0;
+    }
+    try {
+      const result = await evaluate({
+        root: findRepoRoot(cwd),
+        today: deps.today ?? todayIsoDate(),
+        bunVersion: deps.bunVersion,
+        checkTypes: deps.checkTypes ?? checkTypes,
+        checkFormat: deps.checkFormat ?? checkFormat,
+        runLintReport: deps.runLintReport ?? ((root) => lintReportOf(runLint, root)),
+        runOracleReport:
+          deps.runOracleReport ?? ((root) => oracleReportOf(runOracleCommand, [], root, io.stderr)),
+      });
+      if (Result.isFailure(result)) {
+        return fail(io, json, result.failure);
+      }
+      const report = result.success;
+      io.stdout(json ? encode(report) : formatNextText(report));
+      return report.status === "done" ? 0 : 1;
+    } catch (error) {
+      return fail(io, json, error instanceof Error ? error.message : String(error));
+    }
+  },
+);

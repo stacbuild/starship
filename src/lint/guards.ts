@@ -8,8 +8,8 @@ import {
   StarshipKind,
   strictOwnershipOf,
 } from "../core/index.ts";
-import { Schema } from "effect";
-import { adapterOf } from "./rules/io-modules.ts";
+import { Array, Function, Schema, String } from "effect";
+import { adapterOf } from "./rules/adapter-paths.ts";
 import { owningWorkspace, packageRelative } from "./rules/scope.ts";
 
 const WorkspaceGuard = Schema.Struct({
@@ -17,14 +17,14 @@ const WorkspaceGuard = Schema.Struct({
   dir: Schema.String,
   kind: StarshipKind,
   strict: Schema.optionalKey(Schema.Struct({ exclude: Schema.Array(Schema.String) })),
-  allowedPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowedPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   tests: Schema.Boolean,
 });
 
 export type WorkspaceGuard = typeof WorkspaceGuard.Type;
 
 export const GuardsField = {
-  guards: Schema.optionalKey(Schema.Array(WorkspaceGuard)),
+  guards: WorkspaceGuard.pipe(Schema.Array, Schema.optionalKey),
 };
 
 export const GUARDS_SCHEMA_PROPERTY = {
@@ -54,7 +54,11 @@ const GUARD_NOTES: Readonly<
   >
 > = {
   "starship/file-size": { scope: "module", warning: NO_GOLFING, act: "split or extract cleanly" },
-  "starship/thin-shell": { scope: "package", warning: NO_GOLFING, act: "extract cleanly" },
+  "starship/thin-shell": {
+    scope: "package",
+    warning: NO_GOLFING,
+    act: "simplify or extract cleanly",
+  },
   "starship/no-pure-modules-in-shell": {
     scope: "package",
     warning: "Do not add an unused import or global to make the module look like a shell.",
@@ -114,7 +118,7 @@ function holdsTestFile(root: string, dir: string, nested: ReadonlySet<string>): 
       if (
         entry.isDirectory() &&
         !SKIPPED_DIRS.has(entry.name) &&
-        !entry.name.startsWith(".") &&
+        !String.startsWith(".")(entry.name) &&
         !nested.has(path)
       ) {
         pending.push(path);
@@ -124,51 +128,54 @@ function holdsTestFile(root: string, dir: string, nested: ReadonlySet<string>): 
   return false;
 }
 
-export function workspaceGuards(
-  root: string,
-  config: StarshipConfig,
-  policy: CompiledPolicy,
-): ReadonlyArray<WorkspaceGuard> {
-  return policy.workspaces.map((workspace) => {
-    const nested = new Set(
-      policy.workspaces.flatMap((other) => (other.dir === workspace.dir ? [] : [other.dir])),
-    );
-    const strict = strictOwnershipOf(config, workspace);
-    const base: WorkspaceGuard = {
-      name: workspace.name,
-      dir: workspace.dir,
-      kind: workspace.kind,
-      tests: holdsTestFile(root, workspace.dir, nested),
-    };
-    const withPaths: WorkspaceGuard =
-      workspace.allowedPaths === undefined
-        ? base
-        : { ...base, allowedPaths: [...workspace.allowedPaths] };
-    return strict === undefined
-      ? withPaths
-      : { ...withPaths, strict: { exclude: [...strict.exclude] } };
-  });
-}
+export const workspaceGuards: {
+  (config: StarshipConfig, policy: CompiledPolicy): (root: string) => ReadonlyArray<WorkspaceGuard>;
+  (root: string, config: StarshipConfig, policy: CompiledPolicy): ReadonlyArray<WorkspaceGuard>;
+} = Function.dual(
+  3,
+  (root: string, config: StarshipConfig, policy: CompiledPolicy): ReadonlyArray<WorkspaceGuard> =>
+    Array.map(policy.workspaces, (workspace) => {
+      const nested = new Set(
+        Array.flatMap(policy.workspaces, (other) =>
+          other.dir === workspace.dir ? [] : [other.dir],
+        ),
+      );
+      const strict = strictOwnershipOf(config, workspace);
+      const base: WorkspaceGuard = {
+        name: workspace.name,
+        dir: workspace.dir,
+        kind: workspace.kind,
+        tests: holdsTestFile(root, workspace.dir, nested),
+      };
+      const withPaths: WorkspaceGuard =
+        workspace.allowedPaths === undefined
+          ? base
+          : { ...base, allowedPaths: [...workspace.allowedPaths] };
+      return strict === undefined
+        ? withPaths
+        : { ...withPaths, strict: { exclude: [...strict.exclude] } };
+    }),
+);
 
-export function isAllowedWorkspacePath(
-  guard: WorkspaceGuard | undefined,
-  repoRel: string,
-): boolean {
+export const isAllowedWorkspacePath: {
+  (repoRel: string): (guard: WorkspaceGuard | undefined) => boolean;
+  (guard: WorkspaceGuard | undefined, repoRel: string): boolean;
+} = Function.dual(2, (guard: WorkspaceGuard | undefined, repoRel: string): boolean => {
   if (guard?.allowedPaths === undefined) {
     return true;
   }
   const rel = packageRelative(guard, repoRel);
-  return guard.allowedPaths.some((path) => matchGlobWithin(path, rel));
-}
+  return Array.some(guard.allowedPaths, (path) => matchGlobWithin(path, rel));
+});
 
 function strictCovers(guard: WorkspaceGuard, fileRel: string): boolean {
   const { strict } = guard;
   return (
     strict !== undefined &&
-    fileRel.startsWith("src/") &&
+    String.startsWith("src/")(fileRel) &&
     !isTestSupportFile(fileRel) &&
     !(ADAPTER_KINDS.has(guard.kind) && adapterOf(fileRel) !== undefined) &&
-    !strict.exclude.some((glob) => matchGlobWithin(glob, fileRel))
+    !Array.some(strict.exclude, (glob) => matchGlobWithin(glob, fileRel))
   );
 }
 
@@ -180,7 +187,7 @@ function coverageOf(oracles: boolean, tests: boolean): Coverage | undefined {
 }
 
 function capitalize(text: string): string {
-  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+  return `${String.toUpperCase(String.slice(0, 1)(text))}${String.slice(1)(text)}`;
 }
 
 function guardNote(rule: GuardedRule, guard: WorkspaceGuard, fileRel: string): string {
@@ -193,14 +200,29 @@ function guardNote(rule: GuardedRule, guard: WorkspaceGuard, fileRel: string): s
     : `${note.warning} ${SUBJECTS[note.scope][coverage]}: ${note.act} and ${CHECK_AGAIN}.`;
 }
 
-export function withGuardNote(
-  message: string,
-  rule: GuardedRule,
-  guards: ReadonlyArray<WorkspaceGuard> | undefined,
-  rel: string,
-): string {
-  const guard = guards === undefined ? undefined : owningWorkspace(guards, rel);
-  const note =
-    guard === undefined ? undefined : guardNote(rule, guard, packageRelative(guard, rel));
-  return note === undefined ? message : `${message} ${note}`;
-}
+export const withGuardNote: {
+  (
+    rule: GuardedRule,
+    guards: ReadonlyArray<WorkspaceGuard> | undefined,
+    rel: string,
+  ): (message: string) => string;
+  (
+    message: string,
+    rule: GuardedRule,
+    guards: ReadonlyArray<WorkspaceGuard> | undefined,
+    rel: string,
+  ): string;
+} = Function.dual(
+  4,
+  (
+    message: string,
+    rule: GuardedRule,
+    guards: ReadonlyArray<WorkspaceGuard> | undefined,
+    rel: string,
+  ): string => {
+    const guard = guards === undefined ? undefined : owningWorkspace(guards, rel);
+    const note =
+      guard === undefined ? undefined : guardNote(rule, guard, packageRelative(guard, rel));
+    return note === undefined ? message : `${message} ${note}`;
+  },
+);

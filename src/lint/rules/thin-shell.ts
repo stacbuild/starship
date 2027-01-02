@@ -1,7 +1,7 @@
 import { basename, dirname, extname, resolve } from "node:path";
 import type { StarshipKind } from "../../core/index.ts";
 import { formatOxlintMessage, matchGlob, matchGlobWithin } from "../../core/index.ts";
-import { Schema } from "effect";
+import { Array, Option, Schema, String } from "effect";
 import {
   GUARDS_SCHEMA_PROPERTY,
   GuardsField,
@@ -9,6 +9,7 @@ import {
   withGuardNote,
 } from "../guards.ts";
 import { LINT_RULE_META } from "../meta.ts";
+import { SPLIT_JSX_SECTIONS } from "../shell-meta.ts";
 import { isProductionFile } from "../test-files.ts";
 import type { AstNode, RuleDefinition } from "./ast.ts";
 import { functionName } from "./branches.ts";
@@ -24,7 +25,7 @@ import {
   ScopeFields,
 } from "./scope.ts";
 
-export const DEFAULT_SERVICE_MAX_COMPLEXITY = 6;
+export const DEFAULT_SERVICE_MAX_COMPLEXITY = 8;
 
 export const DEFAULT_UI_MAX_COMPLEXITY = 8;
 
@@ -37,7 +38,7 @@ const ThinShellOptions = Schema.Struct({
   ...ScopeFields,
   serviceMaxComplexity: Schema.optionalKey(Schema.Int),
   uiMaxComplexity: Schema.optionalKey(Schema.Int),
-  budgets: Schema.optionalKey(Schema.Array(ThinShellBudgetOption)),
+  budgets: ThinShellBudgetOption.pipe(Schema.Array, Schema.optionalKey),
   ...GuardsField,
 });
 
@@ -61,9 +62,14 @@ function kindOf(options: ThinShellOptions, rel: string): StarshipKind | undefine
 }
 
 function capOf(options: ThinShellOptions, rel: string): ShellCap | undefined {
-  const budget = options.budgets?.findLast(({ paths }) =>
-    paths.some((path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
-  );
+  const budget =
+    options.budgets === undefined
+      ? undefined
+      : Option.getOrUndefined(
+          Array.findLast(options.budgets, ({ paths }) =>
+            Array.some(paths, (path) => matchGlob(path, rel) || matchGlobWithin(path, rel)),
+          ),
+        );
   if (budget !== undefined) {
     return { max: budget.maxComplexity, label: "budget" };
   }
@@ -85,35 +91,44 @@ const FALLBACK_NAMES: ReadonlySet<string> = new Set(["function", "callback", "me
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 function decisionBaseName(name: string): string | undefined {
-  const segment = name.includes(".") ? (name.split(".").at(-1) ?? "") : name;
+  const segment = String.includes(".")(name) ? (String.split(name, ".").at(-1) ?? "") : name;
   return IDENTIFIER.test(segment) && !FALLBACK_NAMES.has(segment) ? segment : undefined;
 }
 
 function rulesModule(rel: string): string {
   const name = `${basename(rel, extname(rel))}-rules.ts`;
-  if (rel.startsWith("src/")) {
+  if (String.startsWith("src/")(rel)) {
     return `src/${name}`;
   }
-  const at = rel.indexOf("/src/");
+  const at = Option.getOrElse(String.indexOf("/src/")(rel), () => -1);
   if (at !== -1) {
-    return `${rel.slice(0, at)}/src/${name}`;
+    return `${String.slice(0, at)(rel)}/src/${name}`;
   }
   const parent = dirname(rel);
   return parent === "." ? name : `${parent}/${name}`;
 }
 
-const ANY_PURE_PACKAGE = "in a domain, vendor, platform, or shared package";
+const BY_CONCERN = "in the package its concern names";
+
+const IN_SHARED = "in a shared package, the only kind with oracles that browser code may import";
+
+const KEEP_PRESENTATION =
+  "Keep presentation formatting, UI copy, and visual tokens in the ui workspace";
+
+function isBrowserUi(options: ThinShellOptions, rel: string): boolean {
+  const workspace = owningWorkspace(options.workspaces, rel);
+  return (
+    workspace?.kind === "ui" &&
+    !Array.some(workspace.uiServerPaths ?? [], (glob) =>
+      matchGlobWithin(glob, packageRelative(workspace, rel)),
+    )
+  );
+}
 
 function decisionHome(options: ThinShellOptions, rel: string): string {
-  const workspace = owningWorkspace(options.workspaces, rel);
-  if (workspace?.kind === "service") {
-    return ANY_PURE_PACKAGE;
-  }
-  if (workspace?.kind === "ui") {
-    const path = packageRelative(workspace, rel);
-    return (workspace.uiServerPaths ?? []).some((glob) => matchGlobWithin(glob, path))
-      ? ANY_PURE_PACKAGE
-      : "in a shared package";
+  const kind = kindOf(options, rel);
+  if (kind === "service" || kind === "ui") {
+    return BY_CONCERN;
   }
   const guard = options.guards === undefined ? undefined : owningWorkspace(options.guards, rel);
   const target = rulesModule(rel);
@@ -125,22 +140,18 @@ function decisionHome(options: ThinShellOptions, rel: string): string {
 const JSX_FILE = /\.[jt]sx$/i;
 
 const SPLIT_SECTIONS =
-  "Split the conditional UI sections into focused subcomponents, or extract a pure view-model helper into a shared package if it encodes rules.";
+  "Split the conditional UI sections into focused subcomponents in the same file.";
 
-const EXTRACT_VIEW_RULES =
-  "Extract pure state or view-model rules into a shared package where an oracle can own them, and split conditional UI sections into focused subcomponents.";
+const EXTRACT_VIEW_RULES = `Split conditional UI sections into focused subcomponents and name each predicate in a private helper in the same file. ${KEEP_PRESENTATION}: in private helpers of this file, or in a browser-only module outside ui.serverPaths. Extract only business and view-model state rules into a package where an oracle owns them: shared, or domain when only server code calls them.`;
 
 const isSlot = (site: ComplexitySite): boolean => site.jsx === true;
-
-const UI_JSX_FIX =
-  "In .tsx ui components, split conditional JSX sections into focused subcomponents and extract pure view-model rules into a shared package.";
 
 function isUiJsx(
   rel: string,
   options: ThinShellOptions,
   sites: ReadonlyArray<ComplexitySite>,
 ): boolean {
-  return kindOf(options, rel) === "ui" && (JSX_FILE.test(rel) || sites.some(isSlot));
+  return kindOf(options, rel) === "ui" && (JSX_FILE.test(rel) || Array.some(sites, isSlot));
 }
 
 function decisionSentence(
@@ -150,12 +161,20 @@ function decisionSentence(
   sites: ReadonlyArray<ComplexitySite>,
 ): ReadonlyArray<string> {
   if (isUiJsx(rel, options, sites)) {
-    return [sites.length > 0 && sites.every(isSlot) ? SPLIT_SECTIONS : EXTRACT_VIEW_RULES];
+    return [sites.length > 0 && Array.every(sites, isSlot) ? SPLIT_SECTIONS : EXTRACT_VIEW_RULES];
   }
   const base = decisionBaseName(name);
-  return base === undefined
-    ? []
-    : [`Move the decisions into a pure \`${base}Decision\` ${decisionHome(options, rel)}.`];
+  if (base === undefined) {
+    return [];
+  }
+  const simplify = `Simplify \`${base}\` or split a private helper in this file first.`;
+  const decision = `a pure \`${base}Decision\``;
+  return isBrowserUi(options, rel)
+    ? [
+        simplify,
+        `${KEEP_PRESENTATION}. If a business or view-model state rule remains, move it into ${decision} ${IN_SHARED}.`,
+      ]
+    : [simplify, `If a rule remains, move it into ${decision} ${decisionHome(options, rel)}.`];
 }
 
 export const thinShell: RuleDefinition = {
@@ -205,7 +224,7 @@ export const thinShell: RuleDefinition = {
     const messageOf = (detail: string, sites: ReadonlyArray<ComplexitySite>): string =>
       withGuardNote(
         isUiJsx(rel, options, sites)
-          ? `${detail} [care] ${UI_JSX_FIX} (run \`starship explain starship/thin-shell\`)`
+          ? `${detail} [${SPLIT_JSX_SECTIONS.safety}] ${SPLIT_JSX_SECTIONS.text} (run \`starship explain starship/thin-shell\`)`
           : formatOxlintMessage(detail, LINT_RULE_META["starship/thin-shell"]),
         "starship/thin-shell",
         options.guards,
@@ -215,10 +234,10 @@ export const thinShell: RuleDefinition = {
       const name = functionName(fn);
       const problem = problemOf(fn, `\`${name}\``);
       if (problem !== undefined) {
-        const detail = [
-          problem.detail,
-          ...decisionSentence(name, rel, options, problem.sites),
-        ].join(" ");
+        const detail = Array.join(
+          [problem.detail, ...decisionSentence(name, rel, options, problem.sites)],
+          " ",
+        );
         context.report({ node: fn, message: messageOf(detail, problem.sites) });
       }
     };

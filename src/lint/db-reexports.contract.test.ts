@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { StarshipConfigInput } from "../core/index.ts";
 import { databaseReexporters } from "./database-reexporters.ts";
@@ -252,9 +253,11 @@ describe("databaseReexporters", () => {
         "libs/hash/src/index.ts": lines('export * from "#sql";'),
         "libs/hash/src/sql.ts": orm,
         "libs/alias/package.json": pkg("@libs/alias", NEON),
-        "libs/alias/tsconfig.json": JSON.stringify({
-          compilerOptions: { paths: { "@/*": ["./src/*"] } },
-        }),
+        "libs/alias/tsconfig.json": Result.getOrThrow(
+          Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+            compilerOptions: { paths: { "@/*": ["./src/*"] } },
+          }),
+        ),
         "libs/alias/src/index.ts": lines('export * from "@/sql";'),
         "libs/alias/src/sql.ts": orm,
         "libs/wild/package.json": pkg("@libs/wild", {

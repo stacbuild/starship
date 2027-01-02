@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, Record, String } from "effect";
 import { readdirSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -12,8 +13,8 @@ const VITEST = /^(?:@vitest\/|vite(?:st)?(?:\/|$))/;
 const sharedResolved = new Map<string, string>();
 
 export const installedKey = (path: string): string => {
-  const start = path.indexOf(INSTALLED);
-  return start < 0 ? path : path.slice(start + INSTALLED.length);
+  const start = Option.getOrElse(String.indexOf(INSTALLED)(path), () => -1);
+  return start < 0 ? path : String.slice(start + INSTALLED.length)(path);
 };
 
 const resolveFrom = (specifier: string, importer: string, cache: Map<string, string>): string => {
@@ -24,53 +25,69 @@ const resolveFrom = (specifier: string, importer: string, cache: Map<string, str
   return known;
 };
 
-export const leaveInstalled = (
-  onInstalled: ((key: string, path: string) => void) | undefined,
-  onVitest: (importer: string) => void,
-  cache: Map<string, string> = sharedResolved,
-): BunPlugin => ({
-  name: "leave-installed-packages",
-  setup: (build) => {
-    build.onResolve({ filter: /^[^./#]/ }, ({ path, importer }) => {
-      if (VITEST.test(path)) {
-        onVitest(importer);
-        return { path, external: true };
-      }
-      if (isBuiltin(path)) {
-        return { path, external: true };
-      }
-      const real = resolveFrom(path, importer, cache);
-      if (!real.includes(INSTALLED)) {
-        return { path: real };
-      }
-      onInstalled?.(installedKey(real), real);
-      return { path: real, external: true };
-    });
-  },
-});
+export const leaveInstalled: {
+  (
+    onVitest: (importer: string) => void,
+    cache?: Map<string, string>,
+  ): (onInstalled: ((key: string, path: string) => void) | undefined) => BunPlugin;
+  (
+    onInstalled: ((key: string, path: string) => void) | undefined,
+    onVitest: (importer: string) => void,
+    cache?: Map<string, string>,
+  ): BunPlugin;
+} = Function.dual(
+  (args) => args.length >= 2 && typeof args[1] === "function",
+  (
+    onInstalled: ((key: string, path: string) => void) | undefined,
+    onVitest: (importer: string) => void,
+    cache: Map<string, string> = sharedResolved,
+  ): BunPlugin => ({
+    name: "leave-installed-packages",
+    setup: (build) => {
+      build.onResolve({ filter: /^[^./#]/ }, ({ path, importer }) => {
+        if (VITEST.test(path)) {
+          onVitest(importer);
+          return { path, external: true };
+        }
+        if (isBuiltin(path)) {
+          return { path, external: true };
+        }
+        const real = resolveFrom(path, importer, cache);
+        if (!String.includes(INSTALLED)(real)) {
+          return { path: real };
+        }
+        onInstalled?.(installedKey(real), real);
+        return { path: real, external: true };
+      });
+    },
+  }),
+);
 
 const oracleFilesUnder = (directory: string): ReadonlyArray<string> =>
-  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+  Array.flatMap(readdirSync(directory, { withFileTypes: true }), (entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      return entry.name.startsWith(".") || SKIPPED_DIRS.includes(entry.name)
+      return String.startsWith(".")(entry.name) || SKIPPED_DIRS.includes(entry.name)
         ? []
         : oracleFilesUnder(path);
     }
     return isOracleFile(entry.name) ? [path] : [];
   });
 
-type RunModules = {
+export type RunModules = {
   readonly installed: ReadonlyMap<string, string>;
   readonly local: ReadonlyArray<string>;
+  readonly imports: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly isComplete: boolean;
 };
+
+type ScannedImports = ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
 
 const scanFiles = async (
   files: ReadonlyArray<string>,
   found: Map<string, string>,
   cache: Map<string, string>,
-): Promise<ReadonlyArray<string> | undefined> => {
+): Promise<ScannedImports | undefined> => {
   try {
     const built = await Bun.build({
       entrypoints: [...files],
@@ -90,7 +107,10 @@ const scanFiles = async (
       metafile: true,
     });
     return built.success && built.metafile !== undefined
-      ? Object.keys(built.metafile.inputs)
+      ? Array.map(Record.toEntries(built.metafile.inputs), ([path, { imports }]) => [
+          resolve(path),
+          Array.flatMap(imports, (each) => (each.external === true ? [] : [resolve(each.path)])),
+        ])
       : undefined;
   } catch {
     return undefined;
@@ -99,7 +119,7 @@ const scanFiles = async (
 
 export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunModules> => {
   if (files.length === 0) {
-    return { installed: new Map(), local: [], isComplete: true };
+    return { installed: new Map(), local: [], imports: new Map(), isComplete: true };
   }
   const found = new Map<string, string>();
   const cache = new Map<string, string>();
@@ -107,11 +127,21 @@ export const findRunModules = async (files: ReadonlyArray<string>): Promise<RunM
   const scans =
     together !== undefined
       ? [together]
-      : await Promise.all(files.map((file) => scanFiles([file], found, cache)));
+      : await Promise.all(Array.map(files, (file) => scanFiles([file], found, cache)));
+  const imports = new Map<string, ReadonlyArray<string>>();
+  for (const [path, imported] of Array.flatMap(scans, (scanned) => scanned ?? [])) {
+    imports.set(path, Array.dedupe([...(imports.get(path) ?? []), ...imported]));
+  }
   return {
-    installed: new Map([...found].toSorted(([a], [b]) => (a < b ? -1 : 1))),
-    local: [...new Set(scans.flatMap((inputs) => inputs ?? []).map((path) => resolve(path)))],
-    isComplete: scans.every((inputs) => inputs !== undefined),
+    installed: new Map(
+      Array.sort(
+        [...found],
+        Order.make<readonly [string, string]>(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    ),
+    local: [...imports.keys()],
+    imports,
+    isComplete: Array.every(scans, (inputs) => inputs !== undefined),
   };
 };
 

@@ -1,3 +1,4 @@
+import { Function } from "effect";
 export type Spent = { readonly wallMs: number; readonly cpuMs: number };
 
 const MICROSECONDS = 1000;
@@ -12,15 +13,21 @@ const threadNow = (): Spent => {
   return { wallMs: monotonic(), cpuMs: (user + system) / MICROSECONDS };
 };
 
-export const plus = (a: Spent, b: Spent): Spent => ({
+export const plus: {
+  (b: Spent): (a: Spent) => Spent;
+  (a: Spent, b: Spent): Spent;
+} = Function.dual(2, (a: Spent, b: Spent): Spent => ({
   wallMs: a.wallMs + b.wallMs,
   cpuMs: a.cpuMs + b.cpuMs,
-});
+}));
 
-export const minus = (a: Spent, b: Spent): Spent => ({
+export const minus: {
+  (b: Spent): (a: Spent) => Spent;
+  (a: Spent, b: Spent): Spent;
+} = Function.dual(2, (a: Spent, b: Spent): Spent => ({
   wallMs: a.wallMs - b.wallMs,
   cpuMs: a.cpuMs - b.cpuMs,
-});
+}));
 
 export const startMeter = (): (() => Spent) => {
   const began = threadNow();

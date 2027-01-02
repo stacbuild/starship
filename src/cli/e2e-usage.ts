@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { parseSync } from "oxc-parser";
 import type { AstNode } from "../lint/rules/ast.ts";
 import { memberName } from "../lint/rules/ast.ts";
@@ -28,7 +29,10 @@ export function collectUsage(files: ReadonlyArray<SourceFile>): E2eUsage {
   const members = new Set<string>();
   const calls = new Set<string>();
   const strings = new Set<string>();
-  const programs = files.flatMap((file) => parseProgram(file) ?? []);
+  const programs = Array.flatMap(files, (file) => {
+    const program = parseProgram(file);
+    return program === undefined ? [] : [program];
+  });
   const values = createValues(programs);
   for (const program of programs) {
     walkAst(program, (node, ancestors) => {

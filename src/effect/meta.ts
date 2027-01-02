@@ -1,3 +1,6 @@
+import { Function, Predicate } from "effect";
+import { DOMAIN_RULE_META } from "./domain-meta.ts";
+
 export type EffectFixSafety = "safe" | "care" | "person";
 
 export type EffectFixWay = {
@@ -32,7 +35,7 @@ export const AMBIENT_WAYS = {
 
 export const SCHEMA_ERROR_TAG_WAY: EffectFixWay = {
   safety: "safe",
-  text: 'Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X>()("X", fields, annotations) {}`, and drop the _tag field.',
+  text: 'Extend Schema.TaggedError instead, `class X extends Schema.TaggedError<X, { readonly brand: unique symbol }>()("X", fields, annotations) {}`, and drop the _tag field.',
 };
 
 export const EFFECT_RULE_META = {
@@ -46,7 +49,8 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding: 'class Missing extends Error { readonly _tag = "Missing" }',
-      fixed: 'class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {}',
+      fixed:
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {}',
     },
   },
   "starship-effect/no-manual-tag-comparison": {
@@ -74,17 +78,17 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding: 'Effect.fail({ _tag: "Missing" } as const)',
-      fixed: "Effect.fail(new Missing())",
+      fixed: "Effect.fail(Missing.make())",
     },
   },
   "starship-effect/no-service-constructor-imports": {
     id: "starship-effect/no-service-constructor-imports",
-    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation.",
+    why: "Services arrive through Layers, so deterministic packages name only the service tag and the service chooses the live implementation. Contract tests and testkits may import a live Layer, because they check the real adapter. The wiring files src/index.* and src/live.* of a domain or vendor package may import their own Layers from ./repo/*, ./http/*, and ./live*, because they only compose and export them. Oracle tests may not, and `new` on a service class stays banned everywhere.",
     ways: [
       { safety: "safe", text: "Access the service with `yield* Service` instead of `new`." },
       {
         safety: "care",
-        text: "Import the service tag, and provide the live Layer in the service package.",
+        text: "Import the service tag, and provide the live Layer in the service package. Compose a package's own live Layers in its src/live.ts or src/index.ts.",
       },
     ],
     example: {
@@ -107,7 +111,7 @@ export const EFFECT_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Declare `class X extends Schema.Opaque<X>()(Schema.Struct({ ... })) {}` with the same fields.",
+        text: "Declare `class X extends Schema.Opaque<X, { readonly brand: unique symbol }>()(Schema.Struct({ ... })) {}` with the same fields.",
       },
       {
         safety: "care",
@@ -115,8 +119,32 @@ export const EFFECT_RULE_META = {
       },
     ],
     example: {
-      finding: 'class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Number }) {}',
-      fixed: "class Pulse extends Schema.Opaque<Pulse>()(Schema.Struct({ at: Schema.Number })) {}",
+      finding: 'class Pulse extends Schema.Class<Pulse>("Pulse")({ at: Schema.Finite }) {}',
+      fixed:
+        "class Pulse extends Schema.Opaque<Pulse, { readonly brand: unique symbol }>()(Schema.Struct({ at: Schema.Finite })) {}",
+    },
+  },
+  "starship-effect/no-error-in-success-channel": {
+    id: "starship-effect/no-error-in-success-channel",
+    why: "An error in the success channel A of Effect<A, E, R> hides a failure from the type checker: retry, catchTag, and the error reporter read only E, so each caller has to inspect the value to learn that the call failed. The rule reads Effect.Effect and Effect.fn.Return annotations, Effect.succeed, and the returns of Effect.gen, Effect.fn, and Effect.fnUntraced. It follows errors through objects, arrays, local variables, Effect.catch* handlers, the `.failure` of a Result, the `.cause` of an Exit, and error classes imported from the repository. A Result, Exit, or Cause may be the whole success value, because the type then states both outcomes to the caller. Nested in an object, array, tuple, Record, or Option it hides the failure again, so the rule rejects it there, and it rejects `Result.Failure` and `Exit.Failure` types everywhere.",
+    ways: [
+      {
+        safety: "care",
+        text: "Fail with the error, `return yield* error` or `Effect.fail(error)`, so it stays in E and the caller chooses to retry, report, or recover.",
+      },
+      {
+        safety: "care",
+        text: "Return plain data about the failure, such as a count, an id, or a status literal.",
+      },
+      {
+        safety: "care",
+        text: "Return the Result from Effect.result, or the Exit from Effect.exit, as the whole success value when the caller needs both outcomes: `return read`, never `return { read }`.",
+      },
+    ],
+    example: {
+      finding:
+        "const read = yield* Effect.result(readBio(channel)); return { bio: null, failure: Result.isFailure(read) ? read.failure : null }",
+      fixed: "return { bio: yield* readBio(channel) }",
     },
   },
   "starship-effect/no-effect-run": {
@@ -191,9 +219,9 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Invoices extends Context.Service<Invoices, { total: ... }>()("acme/Invoices") { static readonly layer = Layer.effect(Invoices, make) }',
+        'class Invoices extends Context.Service<Invoices, { total: ... }>()("@acme/billing/Invoices") { static readonly layer = Layer.effect(Invoices, make) }',
       fixed:
-        'class Invoices extends Context.Service<Invoices>()("acme/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }',
+        'class Invoices extends Context.Service<Invoices>()("@acme/billing/Invoices", { make }) { static readonly layer = Layer.effect(this, this.make) }',
     },
   },
   "starship-effect/one-http-api-group": {
@@ -230,9 +258,9 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {}',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {}',
       fixed:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) { override readonly [ErrorReporter.ignore] = true; }',
     },
   },
   "starship-effect/no-raw-crypto": {
@@ -260,7 +288,7 @@ export const EFFECT_RULE_META = {
   },
   "starship-effect/no-raw-fetch": {
     id: "starship-effect/no-raw-fetch",
-    why: "HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call it only while the file imports no value from effect, such as a service worker. Local bindings named fetch and methods such as worker.fetch(request) pass.",
+    why: "HttpClient returns an Effect with typed errors, interruption, retries, and tracing, and tests swap its Layer; the global fetch gives none of that. The rule bans the global fetch in production files outside tooling packages and the effect pack's hosts. A browser file of a ui package may call fetch, even when it imports effect; a server file (ui.serverPaths) may not. Local bindings named fetch and methods such as worker.fetch(request) pass.",
     ways: [
       {
         safety: "care",
@@ -309,23 +337,30 @@ export const EFFECT_RULE_META = {
     ],
     example: {
       finding:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}, { httpApiStatus: 404 }) {} in @acme/orders',
       fixed:
-        'class Missing extends Schema.TaggedError<Missing>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
+        'class Missing extends Schema.TaggedError<Missing, { readonly brand: unique symbol }>()("Missing", {}) {} in @acme/orders, and the service maps it to a wire error with status 404',
     },
   },
+  ...DOMAIN_RULE_META,
 } satisfies { readonly [id: string]: EffectRuleMeta };
 
 export type EffectRuleId = keyof typeof EFFECT_RULE_META;
 
-export function formatEffectMessage(
-  detail: string,
-  meta: EffectRuleMeta,
-  way: EffectFixWay = meta.ways[0],
-): string {
-  return `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`;
-}
+export const formatEffectMessage: {
+  (meta: EffectRuleMeta, way?: EffectFixWay): (detail: string) => string;
+  (detail: string, meta: EffectRuleMeta, way?: EffectFixWay): string;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (detail: string, meta: EffectRuleMeta, way: EffectFixWay = meta.ways[0]): string =>
+    `${detail} [${way.safety}] ${way.text} (run \`starship explain ${meta.id}\`)`,
+);
 
-export function effectMessage(detail: string, id: EffectRuleId, way?: EffectFixWay): string {
-  return formatEffectMessage(detail, EFFECT_RULE_META[id], way);
-}
+export const effectMessage: {
+  (id: EffectRuleId, way?: EffectFixWay): (detail: string) => string;
+  (detail: string, id: EffectRuleId, way?: EffectFixWay): string;
+} = Function.dual(
+  (args) => Predicate.isString(args[0]),
+  (detail: string, id: EffectRuleId, way?: EffectFixWay): string =>
+    formatEffectMessage(detail, EFFECT_RULE_META[id], way),
+);

@@ -1,11 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "./tsconfig/effect.base.json",
+  "extends": "./tsconfig/effect.hybrid.json",
   "compilerOptions": {
     "types": ["bun"],
     "paths": {
       "oxlint": ["./src/lint/oxlint-types.ts"]
     }
   },
-  "include": ["src", "actions", "templates", "scripts", "*.ts"]
+  "include": ["src", "actions", "templates", "scripts", "evals/*.ts", "*.ts"]
 }

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Result } from "effect";
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { INIT_TEMPLATE_PLACEHOLDERS } from "../context/index.ts";
 import { runFormatCheck } from "./format.ts";
 import { checkSetup, parseCheckArgs, runCheck, runCheckCommand, runCli, runInit } from "./index.ts";
@@ -39,7 +39,7 @@ function makeRepo(): string {
   runInit(dir);
   writeFileSync(
     join(dir, "AGENTS.md"),
-    "# Acme\n\nMinimal app. See `packages/<domain-name>/CONTEXT.md` and `Map<Term>`.\n",
+    "# Acme\n\nMinimal app. See `packages/<domain-name>/GLOSSARY.md` and `Map<Term>`.\n",
   );
   writeFileSync(
     join(dir, "CONTEXT-MAP.md"),
@@ -56,19 +56,32 @@ const WAIVER_PATH = "packages/*/.oxlintrc.json";
 function staleRepo(packs: string, files: Readonly<Record<string, string>> = {}): string {
   const dir = makeRepo();
   const all = {
-    "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["packages/*"] }),
-    "packages/a/package.json": JSON.stringify({ name: "@acme/a" }),
-    "packages/b/package.json": JSON.stringify({ name: "@acme/b" }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: "acme",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+    ),
+    "packages/a/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/a" }),
+    ),
+    "packages/b/package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/b" }),
+    ),
     "packages/a/.oxlintrc.json": "{}\n",
     "packages/b/.oxlintrc.json": "{}\n",
-    "starship.config.ts": [
-      'import { Starship } from "@stacbuild/starship";',
-      `export default Starship.define({ workspaces: { packages: { "@acme/a": { kind: "tooling" }, "@acme/b": { kind: "tooling" } } }, packs: [${packs}] });`,
-      "",
-    ].join("\n"),
+    "starship.config.ts": Array.join(
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        `export default Starship.define({ workspaces: { packages: { "@acme/a": { kind: "tooling" }, "@acme/b": { kind: "tooling" } } }, packs: [${packs}] });`,
+        "",
+      ],
+      "\n",
+    ),
     ...files,
   };
-  for (const [rel, text] of Object.entries(all)) {
+  for (const [rel, text] of Record.toEntries(all)) {
     mkdirSync(join(dir, rel, ".."), { recursive: true });
     writeFileSync(join(dir, rel), text);
   }
@@ -84,31 +97,40 @@ function staleWaiver({
   readonly rule?: string;
   readonly trigger?: string;
 } = {}): string {
-  return [
-    "- id: legacy-oxlint",
-    `  paths: ["${path}"]`,
-    "  reason: Packages move to Starship lint one by one.",
-    `  trigger: ${trigger}`,
-    '  expires: "2026-07-01"',
-    "  remove: Delete each .oxlintrc.json.",
-    "  owner: alice",
-    "  waiveLint:",
-    `    - { rule: ${rule}, path: "${path}" }`,
-    "",
-  ].join("\n");
+  return Array.join(
+    [
+      "- id: legacy-oxlint",
+      `  paths: ["${path}"]`,
+      "  reason: Packages move to Starship lint one by one.",
+      `  trigger: ${trigger}`,
+      '  expires: "2026-07-01"',
+      "  remove: Delete each .oxlintrc.json.",
+      "  owner: alice",
+      "  waiveLint:",
+      `    - { rule: ${rule}, path: "${path}" }`,
+      "",
+    ],
+    "\n",
+  );
 }
 
 function staleFiles(
   dir: string,
   options: Parameters<typeof checkSetup>[1] = {},
 ): ReadonlyArray<string> {
-  return checkSetup(dir, { today: "2026-06-01", ...options })
-    .findings.filter(({ rule }) => rule === STALE)
-    .map(({ file }) => file);
+  return Array.map(
+    Array.filter(
+      checkSetup(dir, { today: "2026-06-01", ...options }).findings,
+      ({ rule }) => rule === STALE,
+    ),
+    ({ file }) => file,
+  );
 }
 
 function staleDetail(dir: string, today: string): string | undefined {
-  return checkSetup(dir, { today }).findings.find(({ rule }) => rule === STALE)?.detail;
+  return Option.getOrUndefined(
+    Array.findFirst(checkSetup(dir, { today }).findings, ({ rule }) => rule === STALE),
+  )?.detail;
 }
 
 const BOTH_CONFIGS = ["packages/a/.oxlintrc.json", "packages/b/.oxlintrc.json"];
@@ -125,20 +147,25 @@ function captureIo() {
         err.push(text);
       },
     },
-    stdout: () => out.join(""),
-    stderr: () => err.join(""),
+    stdout: () => Array.join(out, ""),
+    stderr: () => Array.join(err, ""),
   };
 }
 
 describe("setup self-check and unified check command", () => {
   test("every INIT_TEMPLATE_PLACEHOLDERS token appears in templates/ outside code spans", () => {
     const templatesDir = join(PACKAGE_ROOT, "templates");
-    const combined = readdirSync(templatesDir)
-      .filter((name) => name.endsWith(".md"))
-      .map((name) => readFileSync(join(templatesDir, name), "utf8"))
-      .join("\n");
+    const combined = Array.join(
+      Array.map(
+        Array.filter(readdirSync(templatesDir), (name) => String.endsWith(".md")(name)),
+        (name) => readFileSync(join(templatesDir, name), "utf8"),
+      ),
+      "\n",
+    );
     for (const token of INIT_TEMPLATE_PLACEHOLDERS) {
-      expect(combined.includes(token), `placeholder missing from templates: ${token}`).toBe(true);
+      expect(String.includes(token)(combined), `placeholder missing from templates: ${token}`).toBe(
+        true,
+      );
     }
   });
 
@@ -227,14 +254,14 @@ describe("setup self-check and unified check command", () => {
     const dir = makeRepo();
     const agents = join(dir, ".agents/skills");
     const writing = join(agents, "writing/SKILL.md");
-    writeFileSync(writing, readFileSync(writing, "utf8").replaceAll("\n", "\r\n"));
+    writeFileSync(writing, String.replaceAll("\n", "\r\n")(readFileSync(writing, "utf8")));
     expect(checkSetup(dir).findings).toEqual([]);
 
     writeFileSync(join(agents, "sunsets/SKILL.md"), "# starship sunsets, edited\n");
     writeFileSync(join(agents, "oracles-design/references/extra.md"), "# Extra\n");
     rmSync(join(agents, "oracles-setup"), { recursive: true });
     writeFileSync(join(agents, "log-papercut/SKILL.md"), "# Ours\n");
-    expect(checkSetup(dir).findings.map(({ detail }) => detail)).toEqual([
+    expect(Array.map(checkSetup(dir).findings, ({ detail }) => detail)).toEqual([
       ".agents/skills/log-papercut is not the Starship skill of that name; rename or remove it, then run `bunx starship init`",
       ".agents/skills/oracles-design differs from the installed @stacbuild/starship: references/extra.md is not a file of the installed skill",
       "missing Starship skill .agents/skills/oracles-setup",
@@ -245,7 +272,8 @@ describe("setup self-check and unified check command", () => {
   test("setup asks for a CLAUDE.md that loads AGENTS.md, by import or by symlink", () => {
     const dir = makeRepo();
     const claude = join(dir, "CLAUDE.md");
-    const details = () => checkSetup(dir).findings.map(({ rule, detail }) => `${rule}: ${detail}`);
+    const details = () =>
+      Array.map(checkSetup(dir).findings, ({ rule, detail }) => `${rule}: ${detail}`);
     expect(details()).toEqual([]);
     rmSync(claude);
     expect(details()).toEqual([
@@ -282,8 +310,32 @@ describe("setup self-check and unified check command", () => {
     writeFileSync(join(dir, "notes.md"), unformatted);
     const own = captureIo();
     expect(await runFormatCheck(dir, own.io)).toBe(1);
-    expect(own.stdout()).toContain("✗ format: 1 file(s) need formatting");
-    expect(own.stdout()).toContain("    notes.md\n");
+    expect(own.stdout()).toBe(
+      "✗ format: 1 file(s) need formatting; run `bun fmt --no-script --ignore-pattern='.agents/skills/**' --ignore-pattern='.claude/skills/**'`\n    notes.md\n",
+    );
+    const suggested = /run `bun (?<args>[^`]+)`/.exec(own.stdout())?.groups?.["args"] ?? "";
+    Bun.spawnSync(["sh", "-c", `"$0" ${suggested}`, process.execPath], { cwd: dir });
+    expect(readFileSync(join(dir, "notes.md"), "utf8")).not.toBe(unformatted);
+    expect(readFileSync(join(dir, ".agents/skills/blood/SKILL.md"), "utf8")).toBe(unformatted);
+    expect(checkSetup(dir).findings).toEqual([]);
+  });
+
+  test("the format step skips .codex/skills once it exists, and init adds it to .prettierignore without copying skills there", async () => {
+    const dir = makeRepo();
+    Bun.spawnSync([process.execPath, "fmt", "--no-script"], { cwd: dir });
+    const skill = join(dir, ".codex/skills/foo/SKILL.md");
+    const unformatted = "# Foo\n\n*  one\n*  two\n";
+    mkdirSync(join(skill, ".."), { recursive: true });
+    writeFileSync(skill, unformatted);
+    rmSync(join(dir, ".prettierignore"), { force: true });
+    expect(await runFormatCheck(dir, captureIo().io)).toBe(0);
+
+    runInit(dir);
+    expect(readFileSync(join(dir, ".prettierignore"), "utf8")).toContain("\n/.codex/skills/\n");
+    expect(readdirSync(join(dir, ".codex/skills"))).toEqual(["foo"]);
+    Bun.spawnSync([process.execPath, "fmt", "--no-script"], { cwd: dir });
+    expect(readFileSync(skill, "utf8")).toBe(unformatted);
+    expect(checkSetup(dir).findings).toEqual([]);
   });
 
   test("init appends the skill directories to .prettierignore once, and writes none when bunfig.toml already ignores Markdown", () => {
@@ -311,11 +363,13 @@ describe("setup self-check and unified check command", () => {
     writeFileSync(join(dir, "bunfig.toml"), "# [lint] comment only\n[fmt]\nsemi = true\n");
     const stale = checkSetup(dir);
     expect(stale.blocksAll).toBe(false);
-    expect(stale.findings.map((finding) => finding.rule)).toEqual(["starship/stale-oxlint-config"]);
+    expect(Array.map(stale.findings, (finding) => finding.rule)).toEqual([
+      "starship/stale-oxlint-config",
+    ]);
 
     rmSync(join(dir, "oxlint.config.ts"));
     writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
-    expect(checkSetup(dir).findings.map((finding) => finding.rule)).toEqual([
+    expect(Array.map(checkSetup(dir).findings, (finding) => finding.rule)).toEqual([
       "starship/bunfig-lint",
     ]);
     rmSync(join(dir, "bunfig.toml"));
@@ -327,12 +381,14 @@ describe("setup self-check and unified check command", () => {
     );
     const skillIssues = checkSetup(dir);
     expect(
-      skillIssues.findings.some((f) =>
-        f.detail.includes("missing Starship skill .agents/skills/writing"),
+      Array.some(skillIssues.findings, (f) =>
+        String.includes("missing Starship skill .agents/skills/writing")(f.detail),
       ),
     ).toBe(true);
     expect(
-      skillIssues.findings.some((f) => f.detail.includes("broken Starship skill symlink")),
+      Array.some(skillIssues.findings, (f) =>
+        String.includes("broken Starship skill symlink")(f.detail),
+      ),
     ).toBe(true);
     rmSync(join(dir, ".agents/skills/gone"));
     runInit(dir);
@@ -341,7 +397,7 @@ describe("setup self-check and unified check command", () => {
       join(dir, "sunsets.yaml"),
       "# yaml-language-server: $schema=__STARSHIP_SUNSETS_SCHEMA__\n[]\n",
     );
-    expect(checkSetup(dir).findings.map((finding) => finding.rule)).toEqual([
+    expect(Array.map(checkSetup(dir).findings, (finding) => finding.rule)).toEqual([
       "starship/ledger-schema-placeholder",
     ]);
     writeFileSync(join(dir, "sunsets.yaml"), "[]\n");
@@ -368,14 +424,16 @@ describe("setup self-check and unified check command", () => {
       "Starship.boundaries(), Starship.lintStyle()": true,
       "Starship.boundaries(), Starship.oxlint({})": true,
     };
-    for (const [packs, reports] of Object.entries(enabled)) {
+    for (const [packs, reports] of Record.toEntries(enabled)) {
       const dir = staleRepo(packs);
       expect({ packs, stale: staleFiles(dir) }).toEqual({
         packs,
         stale: reports ? BOTH_CONFIGS : [],
       });
       writeFileSync(join(dir, "bunfig.toml"), '[lint.rules]\n"no-console" = "off"\n');
-      expect(checkSetup(dir).findings.map(({ rule }) => rule)).toContain("starship/bunfig-lint");
+      expect(Array.map(checkSetup(dir).findings, ({ rule }) => rule)).toContain(
+        "starship/bunfig-lint",
+      );
     }
   });
 
@@ -397,6 +455,16 @@ describe("setup self-check and unified check command", () => {
       ".oxlintrc.json": "{}\n",
     });
     expect(staleFiles(one)).toEqual([".oxlintrc.json", "packages/b/.oxlintrc.json"]);
+
+    for (const path of ["packages/[a]", "packages/[a]/.oxlintrc.json"]) {
+      const bracketed = staleRepo(packs, {
+        "sunsets.yaml": staleWaiver({ path }),
+        "packages/[a]/package.json": '{ "name": "@acme/bracketed" }\n',
+        "packages/[a]/.oxlintrc.json": "{}\n",
+      });
+      expect(staleFiles(bracketed)).toContain("packages/b/.oxlintrc.json");
+      expect(staleFiles(bracketed)).not.toContain("packages/[a]/.oxlintrc.json");
+    }
   });
 
   test("an expired, triggered, invalid, unrelated, or undeclared sunset waives no stale Oxlint config, and the finding names why", () => {
@@ -419,7 +487,7 @@ describe("setup self-check and unified check command", () => {
     expect(staleFiles(triggered, { runCommands: false })).toEqual([]);
 
     const invalid = staleRepo(packs, {
-      "sunsets.yaml": staleWaiver().replace("  owner: alice\n", ""),
+      "sunsets.yaml": String.replace("  owner: alice\n", "")(staleWaiver()),
     });
     expect(staleFiles(invalid)).toEqual(BOTH_CONFIGS);
     expect(staleDetail(invalid, "2026-06-01")).toBe(
@@ -442,40 +510,46 @@ describe("setup self-check and unified check command", () => {
     const dir = makeRepo();
     writeFileSync(
       join(dir, "starship.config.ts"),
-      [
-        'import { Starship } from "@stacbuild/starship";',
-        "export default Starship.define({ workspaces: { packages: {} }, packs: [",
-        "  Starship.core(),",
-        "  Starship.sunsets(),",
-        '  Starship.oxlint({ rules: { "starship/no-em-dash": "off", "no-console": "off" }, overrides: [{ files: ["docs/**"], rules: { "starship/no-em-dash": "off" } }] }),',
-        "] });",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          'import { Starship } from "@stacbuild/starship";',
+          "export default Starship.define({ workspaces: { packages: {} }, packs: [",
+          "  Starship.core(),",
+          "  Starship.sunsets(),",
+          '  Starship.oxlint({ rules: { "starship/no-em-dash": "off", "no-console": "off" }, overrides: [{ files: ["docs/**"], rules: { "starship/no-em-dash": "off" } }] }),',
+          "] });",
+          "",
+        ],
+        "\n",
+      ),
     );
     writeFileSync(join(dir, "legacy.md"), "# Legacy\n");
     writeFileSync(
       join(dir, "sunsets.yaml"),
-      [
-        "- id: legacy-dashes",
-        "  paths: [legacy.md]",
-        "  reason: Imported notes keep their punctuation until rewritten.",
-        "  trigger: { kind: state, check: Notes rewritten }",
-        '  expires: "2026-07-01"',
-        "  remove: Rewrite legacy.md.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { path: legacy.md, rule: starship/no-em-dash }",
-        "",
-      ].join("\n"),
+      Array.join(
+        [
+          "- id: legacy-dashes",
+          "  paths: [legacy.md]",
+          "  reason: Imported notes keep their punctuation until rewritten.",
+          "  trigger: { kind: state, check: Notes rewritten }",
+          '  expires: "2026-07-01"',
+          "  remove: Rewrite legacy.md.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { path: legacy.md, rule: starship/no-em-dash }",
+          "",
+        ],
+        "\n",
+      ),
     );
 
     const report = checkSetup(dir);
     expect(report).toMatchObject({ blocksAll: false, blocksLint: true });
     expect(
-      report.findings.map(({ rule, file, detail }) => ({
+      Array.map(report.findings, ({ rule, file, detail }) => ({
         rule,
         file,
-        detail: detail.split(";")[0],
+        detail: String.split(detail, ";")[0],
       })),
     ).toEqual([
       {
@@ -511,7 +585,7 @@ describe("setup self-check and unified check command", () => {
 
   test("parseCheckArgs parses --help, --fast, --only, and rejects invalid combinations", () => {
     expect(Result.getOrUndefined(parseCheckArgs(["--help"]))?.help).toBe(true);
-    expect(Result.getOrUndefined(parseCheckArgs(["--fast"]))).toEqual({
+    expect(parseCheckArgs(["--fast"]).pipe(Result.getOrUndefined)).toEqual({
       help: false,
       fast: true,
       only: undefined,
@@ -520,8 +594,11 @@ describe("setup self-check and unified check command", () => {
       warnDue: false,
       since: undefined,
       summary: false,
+      packages: [],
     });
-    expect(Result.getOrUndefined(parseCheckArgs(["--only", "dag,lint", "--warn-due"]))).toEqual({
+    expect(
+      parseCheckArgs(["--only", "dag,lint", "--warn-due"]).pipe(Result.getOrUndefined),
+    ).toEqual({
       help: false,
       fast: false,
       only: ["dag", "lint"],
@@ -530,16 +607,17 @@ describe("setup self-check and unified check command", () => {
       warnDue: true,
       since: undefined,
       summary: false,
+      packages: [],
     });
     expect(Result.getOrUndefined(parseCheckArgs(["--only=setup,context"]))?.only).toEqual([
       "setup",
       "context",
     ]);
     expect(Result.getOrUndefined(parseCheckArgs(["--keep-going"]))?.keepGoing).toBe(true);
-    expect(Result.isFailure(parseCheckArgs(["--fast", "--only=dag"]))).toBe(true);
-    expect(Result.isFailure(parseCheckArgs(["--only=bogus"]))).toBe(true);
-    expect(Result.isFailure(parseCheckArgs(["--only=dag,"]))).toBe(true);
-    expect(Result.isFailure(parseCheckArgs(["--only"]))).toBe(true);
+    expect(parseCheckArgs(["--fast", "--only=dag"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseCheckArgs(["--only=bogus"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseCheckArgs(["--only=dag,"]).pipe(Result.isFailure)).toBe(true);
+    expect(parseCheckArgs(["--only"]).pipe(Result.isFailure)).toBe(true);
   });
 
   test("synchronous runCheck and runCli reject async steps clearly", () => {

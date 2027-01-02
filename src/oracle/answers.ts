@@ -1,12 +1,16 @@
+import { Array, Function } from "effect";
 import { join } from "node:path";
 import type { PackageCheck } from "./engine/checks.ts";
 import type { EngineReply } from "./engine/run.ts";
 import { runOnEngine } from "./engine/run.ts";
 import type { Environment } from "./environment.ts";
+import type { FileInputs } from "./file-inputs.ts";
+import { fileInputsOf } from "./file-inputs.ts";
+import { lawClaims } from "./free-riders.ts";
 import type { DependencyContext } from "./installed-packages.ts";
 import { dependencyContext } from "./installed-packages.ts";
-import type { ResultSource } from "./kept-results.ts";
-import { keepResult, restoreResult, startAfter } from "./kept-results.ts";
+import type { RestoredFile, ResultSource } from "./kept-results.ts";
+import { keepFiles, keepResult, restoreFiles, restoreResult, startAfter } from "./kept-results.ts";
 import type { OracleCache } from "./oracle-cache.ts";
 import { oracleCache } from "./oracle-cache.ts";
 import type { PackageInputs } from "./package-inputs.ts";
@@ -30,6 +34,7 @@ export type PreparedCheck = {
 export type Answer = {
   readonly reply: EngineReply;
   readonly isReused: boolean;
+  readonly keepFiles: () => void;
   readonly keep: () => void;
 };
 
@@ -48,6 +53,8 @@ type Lookup = {
   readonly inputs: PackageInputs | undefined;
   readonly source: ResultSource | undefined;
   readonly missReason: string | undefined;
+  readonly files: ReadonlyArray<FileInputs>;
+  readonly restored: ReadonlyArray<RestoredFile>;
 };
 
 export type Answers = {
@@ -60,12 +67,13 @@ const ALLOWS_SQLITE = "allowEmbeddedSqlite";
 const REUSED: Answer = {
   reply: { kind: "ended", code: 0, stdout: "", stderr: "" },
   isReused: true,
+  keepFiles: () => undefined,
   keep: () => undefined,
 };
 const UNANSWERED: EngineReply = { kind: "failed", problem: "the Bun engine did not start" };
 
 const decidingArgs = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
-  args.filter((arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
+  Array.filter(args, (arg, at) => !UNDECIDING.has(arg) && !UNDECIDING.has(args[at - 1] ?? ""));
 
 const lookUp = async (
   cache: OracleCache,
@@ -73,8 +81,9 @@ const lookUp = async (
   settings: AnswerSettings,
   context: DependencyContext,
 ): Promise<Lookup> => {
+  const none = { check, inputs: undefined, source: undefined, files: [], restored: [] };
   if (!settings.reusesResults) {
-    return { check, inputs: undefined, source: undefined, missReason: undefined };
+    return { ...none, missReason: undefined };
   }
   const looked = await inputsOf({
     root: check.root,
@@ -85,19 +94,20 @@ const lookUp = async (
     context,
   });
   if (looked.kind === "unkeyed") {
-    return { check, inputs: undefined, source: undefined, missReason: looked.reason };
+    return { ...none, missReason: looked.reason };
   }
-  const restored = await restoreResult(check, {
-    cache,
-    inputs: looked.inputs,
-  });
-  return restored.kind === "hit"
-    ? { check, inputs: looked.inputs, source: restored.source, missReason: undefined }
-    : { check, inputs: looked.inputs, source: undefined, missReason: restored.reason };
+  const { inputs } = looked;
+  const found = await restoreResult(check, { cache, inputs });
+  if (found.kind === "hit") {
+    return { ...none, inputs, source: found.source, missReason: undefined };
+  }
+  const files = check.isSubset ? [] : fileInputsOf({ ...check, inputs });
+  const restored = await restoreFiles(files, { cache, root: check.root });
+  return { ...none, inputs, missReason: found.reason, files, restored };
 };
 
 const tellSource = (lookups: ReadonlyArray<Lookup>, tell: AnswerSettings["tell"]): void => {
-  const { length } = lookups.filter(({ source }) => source === "the remote cache");
+  const { length } = Array.filter(lookups, ({ source }) => source === "the remote cache");
   if (length > 0) {
     tell(`took the result of ${length} package(s) from the remote cache`);
   }
@@ -118,20 +128,30 @@ const answerAll = async (
   settings: AnswerSettings,
 ): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
   const { bun, env, signals, tell, isExhaustive } = settings;
-  const startedAt = startAfter(checks.map((check) => join(check.directory, SCHEMA_MISTAKES)));
+  const startedAt = startAfter(
+    Array.map(checks, (check) => join(check.directory, SCHEMA_MISTAKES)),
+  );
   const context = dependencyContext([root]);
-  const lookups = await Promise.all(checks.map((check) => lookUp(cache, check, settings, context)));
+  const lookups = await Promise.all(
+    Array.map(checks, (check) => lookUp(cache, check, settings, context)),
+  );
   tellSource(lookups, tell);
   tellMisses(lookups, tell);
-  const asked = lookups.filter(({ source }) => source === undefined);
+  const asked = Array.filter(lookups, ({ source }) => source === undefined);
   const replies = runOnEngine({
     build: { root, bun, cache, signals, tell, context },
-    checks: asked.map(
-      ({ check: { directory, args, oracleFiles, allowsSqlite, isSubset } }): PackageCheck => ({
+    checks: Array.map(
+      asked,
+      ({
+        check: { directory, args, oracleFiles, allowsSqlite, isSubset },
+        restored,
+      }): PackageCheck => ({
         root,
         directory,
         args,
         oracleFiles,
+        laws: lawClaims(directory, oracleFiles),
+        kept: Array.map(restored, ({ kept }) => kept),
         isExhaustive,
         isSubset,
         allowsSqlite,
@@ -139,22 +159,48 @@ const answerAll = async (
     ),
     env,
   });
-  const answers = new Map(checks.map((check) => [check, Promise.resolve(REUSED)]));
-  for (const [index, { check, inputs }] of asked.entries()) {
+  const answers = new Map(Array.map(checks, (check) => [check, Promise.resolve(REUSED)]));
+  for (const [index, { check, inputs, files, restored }] of asked.entries()) {
+    const keepsNothing = (what: string, error: unknown): void => {
+      tell(`${what} of ${check.directory} is not kept: ${describeError(error)}`);
+    };
     const answered = replies[index] ?? Promise.resolve(UNANSWERED);
     answers.set(
       check,
       answered.then((reply) => ({
         reply,
         isReused: false,
+        keepFiles: () => {
+          if (reply.kind !== "ended" || reply.fileReads === undefined || files.length === 0) {
+            return;
+          }
+          try {
+            keepFiles(cache, {
+              ...check,
+              files,
+              reads: reply.fileReads,
+              startedAt,
+            });
+          } catch (error) {
+            keepsNothing("the result of an oracle file", error);
+          }
+        },
         keep: () => {
           if (inputs === undefined || reply.kind !== "ended" || reply.inputs === undefined) {
             return;
           }
           try {
-            keepResult(check, { cache, inputs, read: reply.inputs, startedAt });
+            keepResult(check, {
+              cache,
+              inputs,
+              read: [
+                ...reply.inputs,
+                ...Array.flatMap(restored, (each) => [...each.inputs.files, ...each.read]),
+              ],
+              startedAt,
+            });
           } catch (error) {
-            tell(`the result of ${check.directory} is not kept: ${describeError(error)}`);
+            keepsNothing("the result", error);
           }
         },
       })),
@@ -163,10 +209,10 @@ const answerAll = async (
   return answers;
 };
 
-export const answerChecks = (
-  checks: ReadonlyArray<PreparedCheck>,
-  settings: AnswerSettings,
-): Answers => {
+export const answerChecks: {
+  (settings: AnswerSettings): (checks: ReadonlyArray<PreparedCheck>) => Answers;
+  (checks: ReadonlyArray<PreparedCheck>, settings: AnswerSettings): Answers;
+} = Function.dual(2, (checks: ReadonlyArray<PreparedCheck>, settings: AnswerSettings): Answers => {
   const groups = new Map<string, Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>>>();
   const caches: Array<OracleCache> = [];
   const answersIn = (root: string): Promise<ReadonlyMap<PreparedCheck, Promise<Answer>>> => {
@@ -175,7 +221,7 @@ export const answerChecks = (
     return answerAll(
       root,
       cache,
-      checks.filter((each) => each.root === root),
+      Array.filter(checks, (each) => each.root === root),
       settings,
     );
   };
@@ -188,12 +234,13 @@ export const answerChecks = (
         (await answers.get(check)) ?? {
           reply: UNANSWERED,
           isReused: false,
+          keepFiles: () => undefined,
           keep: () => undefined,
         }
       );
     },
     finish: async () => {
-      await Promise.all(caches.map((cache) => cache.finish()));
+      await Promise.all(Array.map(caches, (cache) => cache.finish()));
     },
   };
-};
+});

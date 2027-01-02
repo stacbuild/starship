@@ -14,7 +14,7 @@ starship <command> [options]
 | [`check`](#check) | Run every check: types, format, lint, oracles, and what the packs declare |
 | [`next`](#next) | Print the one next objective toward Full Starship |
 | [`dag`](#dag) | Print the workspace dependency graph |
-| [`explain`](#explain) | Explain a rule, or list every rule |
+| [`explain`](#explain) | Explain a rule, list every rule, or print the kind matrix |
 | [`typecheck`](#typecheck) | Check the types, and the Effect diagnostics, of every workspace |
 | [`lint`](#lint) | Run Oxlint with the Starship policy |
 | [`oracle`](#oracle) | Run oracle files through the gap check |
@@ -34,12 +34,14 @@ An unknown command or flag prints the usage and exits 1; `next` exits 2.
 ## check
 
 ```text
-starship check [--only <steps> | --fast] [--since <commit>] [--summary] [--keep-going] [--skip-commands] [--warn-due]
+starship check [--only <steps> | --fast] [--package <name>]... [--since <commit>] [--summary] [--keep-going] [--skip-commands] [--warn-due]
 ```
 
 Verifies Starship setup first (valid `starship.config.ts`, Bun >= 1.5.0 for the steps that run Bun's tools, no
 stale standalone Oxlint configs, no `[lint]` section in `bunfig.toml`, linked Starship skills, resolved ledger schema headers, no retired lint rule
-such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, and a `strict` rule for each
+such as `starship/no-em-dash` in `Starship.oxlint` or a sunset `waiveLint`, no `starship/` rule in `waiveLint`
+that neither lint nor a check reads from it, no directory or glob in a `waiveLint` for
+`oracle/require-oracle-tests`, and a `strict` rule for each
 `platform` or `tooling` package that holds oracle files), then runs every
 enabled step in order:
 
@@ -48,22 +50,27 @@ enabled step in order:
 | `ledgers` | `Starship.sunsets()`, `Starship.papercuts()` | The sunsets and papercuts ledgers |
 | `dag` | `Starship.boundaries()` or `Starship.core()` | The workspace DAG, custom rules on manifest edges, and shadowed zones |
 | `tsconfig` | `Starship.tsconfig()` or `Starship.core()` | Every tracked `tsconfig.json` and `tsconfig.*.json` in a declared workspace resolves and meets the strict floor |
-| `context` | `Starship.context()` | Context-plane files, line caps (with a warning from 90% of the `CONTEXT.md` cap), links, and template placeholders |
+| `context` | `Starship.context()` | Context-plane files, line caps (with a warning from 90% of the package `GLOSSARY.md` cap), links, template placeholders, Markdown files outside the [allowed paths](config.md#allowed-markdown-files), and package glossaries that redefine a root term |
 | `prose` | `Starship.prose()` or `Starship.core()` | Em-dashes in every text file git lists, and the markdown prose rules in `.md` and `.mdx` files |
-| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, test files without a canonical test suffix, and exports no reached module imports |
+| `deadcode` | `Starship.deadCode()` or `Starship.core()` | Workspace source files no entry reaches, test files without a canonical test suffix, exports no reached module imports, and `shared` exports that a single package uses |
 | `e2e` | `Starship.e2e()` | No retry flag in an E2E workspace's `package.json` scripts, and, with `coverage`, an E2E test for every API endpoint, file route, and opted-in union tag. It reads the files and runs no browser, so it prints `declared, not run`. It warns when no CI workflow runs the E2E tests |
 | `lock` | `Starship.oracle()` without `lock: false` | The oracle laws against the lock file |
 | `typecheck` | always | [`starship typecheck`](#typecheck) |
-| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills` and `.claude/skills` |
+| `format` | always | `bun fmt --check` over the repository, with the `[fmt]` settings of `bunfig.toml`; it skips `.agents/skills`, `.claude/skills`, and `.codex/skills` |
 | `lint` | always | `starship lint` |
 | `ownership` | `Starship.oracle()` | [`starship oracle --ownership-only`](#ownership-only): no production function or file of a strict package without an owning oracle. It runs no test, so it takes seconds |
 | `oracle` | `Starship.oracle()` | `starship oracle` |
 
-`tsconfig`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
+`tsconfig`, `context`, `prose`, `deadcode`, and `e2e` share one listing of the files git tracks (or, outside a
 git repository, a walk of the tree). The `context` step does not run the prose rules:
 `--only=context` runs the context step alone, and `--only=prose` runs the prose step alone. An active sunset whose
-`waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, or `starship/unused-export`
-for a path downgrades that `deadcode` finding to a `!` warning.
+`waiveLint` names `starship/dead-file`, `starship/misnamed-test-file`, `starship/unused-export`, or
+`starship/shared-single-consumer`
+for a path downgrades that `deadcode` finding to a `!` warning. One that names
+`starship/tsconfig-effect-plugin` does the same for that `tsconfig` finding, and one that names
+`starship/allowed-markdown` or `starship/context` for that `context` finding: see
+[sunsets](config.md#sunsets-papercuts-and-context). A directory or glob waiver
+[never covers a file you just added](#new-files-under-a-waived-directory).
 
 It prints one `✓`, `!`, or `✗` line per section or finding. The exit code is the highest across
 all selected steps: `0` when everything passed, `1` on findings or usage errors, `2` on blocking
@@ -82,6 +89,7 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 | :--- | :--- |
 | `--fast` | Run every step but `oracle`, with `ownership` in it, for a pre-push hook or a CI pipeline that runs `starship oracle` in its own job. |
 | `--only <steps>` | Run `setup` plus the named comma-separated steps (`setup`, `ledgers`, `dag`, `tsconfig`, `context`, `prose`, `deadcode`, `e2e`, `lock`, `typecheck`, `format`, `lint`, `ownership`, `oracle`). Exits 1 if a named step is disabled by `starship.config.ts`. Cannot be combined with `--fast`. |
+| `--package <name>` | Check one package in the steps that work per package: see [One package](#one-package). |
 | `--since <commit>` | Label each finding `[new]` or `[inherited]` by the findings of this commit: see [New and inherited findings](#new-and-inherited-findings). |
 | `--summary` | Print counts by rule and by workspace instead of each finding, with the same steps and exit codes: see [Counts by rule and workspace](#counts-by-rule-and-workspace). |
 | `--keep-going` | Run the `oracle` step even when an earlier step failed. |
@@ -91,6 +99,49 @@ failure, such as an oracle law that differs from the lock file, `starship check`
 `starship check` also behaves as if `--warn-due` were passed when `STARSHIP_WARN_DUE_SUNSETS=1`,
 or when `GITHUB_REF` is `refs/heads/main` and `GITHUB_EVENT_NAME` is `push` or
 `workflow_dispatch`, so a sunset that falls due never blocks a hotfix deploy from `main`.
+
+### One package
+
+`starship check --package <name>` checks the package you work on:
+
+```text
+starship check --fast --package @acme/orders
+starship check --only=lint,typecheck --package packages/orders,packages/model
+```
+
+Name a package in full (`@acme/orders`), by the part after its scope (`orders`), or by its directory from the
+repository root (`packages/orders`). Repeat the flag or separate names with commas. A name that no
+workspace matches exits `1`.
+
+| Steps | With `--package` |
+| :--- | :--- |
+| `tsconfig`, `prose`, `typecheck`, `format`, `lint`, `ownership`, `oracle` | Only the files, `tsconfig.json` projects, and oracles under the directories of the named packages |
+| `context` | Only the `GLOSSARY.md`, the `CONTEXT-MAP.md` row, and the Markdown files of the named packages |
+| `deadcode` | Only the findings in files of the named packages. The step still reads the whole repository, so an export that another package imports counts as used |
+| `setup`, `ledgers`, `dag`, `e2e`, `lock` | The whole repository, since a change in one package can break these for another |
+
+`typecheck` still reports an error in a file of another package that a named package imports. `--package`
+works with `--fast`, `--only`, `--summary`, and `--since`. Run `starship check` without it before you open a
+pull request.
+
+### New files under a waived directory
+
+A sunset `waiveLint` entry for a directory or a glob, such as `packages/orders/**`, covers the files that were there
+before you started. It does not cover a file you add, in `starship lint` and in each check step
+that reads waivers. A file counts as added in either case:
+
+- `git status` lists it as untracked or added. A file that git reports as renamed is not added.
+- You pass `--since <commit>`, and the file does not exist in that commit.
+
+Once the file is committed, a check without `--since` cannot tell it from an old one, and Starship never
+guesses a base commit. To catch such files in CI, run
+`starship check --since "$(git merge-base origin/<target branch> HEAD)"`. For `starship/context`, a workspace is
+new when its `package.json` is.
+
+An entry whose `path` is the file itself, such as `packages/orders/src/refund.ts`, waives it also when it is
+new. `oracle/require-oracle-tests` accepts only such entries: a directory or a glob there fails setup
+and `starship lint` with `starship/broad-oracle-test-waiver`. A path such as `src/[id].test.ts` counts as a file
+when that file exists.
 
 ### Counts by rule and workspace
 
@@ -264,17 +315,18 @@ resumes the loop.
 ## dag
 
 ```text
-starship dag [--json | --mermaid]
+starship dag [--json | --mermaid | --rules]
 ```
 
 Prints the workspace graph grouped by kind, with every production edge. `--json` prints the report
-as JSON and `--mermaid` prints a Mermaid `graph TD`; pass at most one. Findings go to stderr, and
-the command exits 1 when one fails.
+as JSON and `--mermaid` prints a Mermaid `graph TD`; pass at most one flag. Findings go to
+stderr, and the command exits 1 when one fails. `--rules` prints what
+[`starship explain kinds`](#explain-kinds) prints instead of the graph, judges no edge, and exits 0.
 
 ## explain
 
 ```text
-starship explain [rule-id]
+starship explain [rule-id | kinds]
 ```
 
 With a rule id, prints the rule's reason, its fixes ranked `[safe]`, `[care]`, and `[person]`, and
@@ -285,7 +337,7 @@ rules `Starship.rules([...])` declares. The [rules reference](rules.md) holds th
 ```text
 $ starship explain starship/kind-matrix
 starship/kind-matrix
-  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it.
+  why: Dependencies point down service -> domain | vendor -> platform -> shared and ui -> ui library -> shared, and only tooling depends on a service or an app ui package, so a change to a lower layer never has to know about the layers above it. A platform package that declares platform: { serviceOnly: true } serves only service packages, ui server paths, tooling, and other serviceOnly platform packages, so retries and error reporting stay out of domain code.
   fix:
     [care] Move the code both packages need into a package of a lower kind.
     [care] Invert the dependency: the lower package declares a port and the service wires it.
@@ -294,6 +346,29 @@ starship/kind-matrix
     finding: @acme/model (shared) depends on @acme/db (platform)
     fixed: @acme/db depends on @acme/model, and @acme/model keeps only pure values.
 ```
+
+### explain kinds
+
+`starship explain kinds` prints, for each kind and modifier, which kinds it may use and which use it.
+Starship judges each pair with the evaluator that `starship lint` runs on imports. The rows are
+`shared`, `wire`, `platform`, `platform (serviceOnly)`, `vendor`, `domain`, `service`, `ui (app)`,
+`ui (library)`, `e2e`, and `tooling`:
+
+```text
+$ starship explain kinds
+Kind dependency matrix
+  [server]  only from files under ui.serverPaths, and only a package that ui.allowServer lists
+  [dev]     only from devDependencies and test files
+...
+platform (serviceOnly): { kind: "platform", platform: { serviceOnly: true } }
+  may use:  shared, platform, platform (serviceOnly), e2e [dev], tooling [dev]
+  used by:  platform (serviceOnly), service, ui (app) [server], e2e, tooling
+```
+
+After the matrix it lists the packs, the packages with their modifiers, and the rules that
+`starship.config.ts` adds: custom rules, the database package, `externalImports`, and the
+`allowImports` of `Starship.e2e`. When the config is missing or invalid, it prints the matrix, names
+the problem on stderr, and exits 0.
 
 ## typecheck
 
@@ -327,7 +402,7 @@ compiler; 2 when `starship.config.ts` does not load, `@effect/tsgo` is missing w
 ## lint
 
 ```text
-starship lint [--summary] [bun lint arguments...]
+starship lint [--package <name>]... [--summary] [bun lint arguments...]
 ```
 
 Runs the `bun lint` built into the Bun that runs Starship, with
@@ -343,17 +418,27 @@ oracle plugins from the declared packs. Otherwise it uses the first legacy `oxli
 Starship's default preset. It refuses Bun older than 1.5.0 with exit code 2. Pass
 `--print-config <file>` to inspect the resolved config.
 
-Two checks run beside the lint:
+`starship lint` runs Oxlint rules only: run [`starship check --fast --package <name>`](#one-package) to also check
+`deadcode` (`starship/unused-export`, `starship/shared-single-consumer`), `context`, `tsconfig`, `typecheck`,
+and `format` for a package.
+
+Two checks run beside the lint. When the generated config is over 256 KiB, they run one after the
+other, so at most two `bun lint` processes hold it at once:
 
 - `bun lint --doctor` must report an Oxlint config that is not ignored, no `bunfig.toml` `[lint]`
   override, no file it cannot lint, and no configured rule that does not run.
 - Every test file `bun test` would run under the targets must appear in `bun lint --list-files`.
+  `pathIgnorePatterns` of the `[test]` section in `bunfig.toml` name the files it does not run.
 
 When either check finds a problem, `starship lint` prints it and exits 2 even if the lint passed.
 A passing run ends with `✓ starship lint: 345 file(s) linted, no errors`. A run with a machine format,
 such as `--format=json`, or with a flag that prints information, such as `--list-files`, leaves that line out.
 `--no-inline-config` makes Oxlint ignore every `oxlint-disable` comment: turn a rule off only
 through `Starship.oxlint({ overrides })` in `starship.config.ts` or a sunset `waiveLint` entry.
+
+`starship lint --package <name>` lints the directory of a package, from any directory in the repository. It takes
+the names that [`starship check --package`](#one-package) takes, and it adds the directory to any files you also
+pass. A package without a file to lint passes.
 
 `starship lint --summary` prints the errors as counts by rule and by workspace, in the form
 [`starship check --summary`](#counts-by-rule-and-workspace) uses, and exits with the code of a run without it.
@@ -381,10 +466,11 @@ needs nothing but Bun and Starship: the package holds its own copy of `@tanstack
 | `--json` | Print one JSON report instead of the `oracle-gaps` stream. |
 | `--authored <dir>` | Add authored mutants (`oracle-gaps --mutants`). |
 | `--only <id,id>` | Run only these mutants, with only the oracle files that own their code: a partial run. |
-| `--seed <n>` | The campaign seed (default 1). |
+| `--seed <n>` | The campaign seed (default 1). `starship oracle` takes it only from this option. A direct `bun test` run takes it from `ORACLE_SEED`, as in `ORACLE_SEED=<n> bun test ./<file>.oracle.test.ts`, and draws a random seed without it. Neither reads `STARSHIP_SEED`: `starship oracle` prints a warning when it is set. |
+| `--baseline-seeds <n>` | How many seeds each oracle file must pass on before any mutant is judged (default 5, or 1 with `--only`). The first is `--seed`, and the others are made from it, so every run uses the same ones. Mutants are judged on `--seed` alone. A failure on another seed fails the package, judges none of its mutants, and prints the `ORACLE_SEED=<seed> bun test ./<file>` line that replays it. |
 | `--contexts <n>` | Worker threads, shared by all packages (default: one per CPU core, from 2 to 16). |
 | `--test-timeout <ms>` | The time limit of each test, for the baseline and every mutant (default 65000). |
-| `--env-prefix <name>` | The replay variables' prefix, as `configureOracles` sets it (default `ORACLE`). |
+| `--env-prefix <name>` | The prefix of the replay variables, as `configureOracles` sets it (default `ORACLE`): `ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and `ORACLE_UNIT`. When `configureOracles` sets `APP`, pass `--env-prefix APP`, and a direct `bun test` run reads `APP_SEED`. The `Replay:` line of a failure sets the ones it needs. |
 | `--source <a,b>` | Files to mutate, relative to the package (default: every production file under `src/` and every file an `owns` entry names). Only the oracle files that own code in these files run, including those that reach it through calls. |
 | `--out <dir>` | The directory for the `oracle-gaps` reports (default: a new temporary directory). |
 | `--exhaustive` | Judge every mutant by whole runs of its tests, without the shortcuts of [Single histories first](#single-histories-first). It checks the engine and takes about 10 to 20 times as long. |
@@ -399,7 +485,10 @@ mutant in code no oracle owns fails the run. Each run leaves out of ownership th
 `exclude` paths, every production file under `src/repo/**` or `src/http/**` of a `domain` or
 `vendor` package that passes Lock B1 and Lock B2 (`evaluateAdapterLocks`, the predicate behind
 `starship/adapter-io` and `starship/adapter-branches`), and the `waiveOwnership` paths of the
-sunsets ledger. An adapter that fails either lock is owned, even when lint has not run. See
+sunsets ledger. An adapter that fails either lock is owned, even when lint has not run. An owned
+function can call code in an excluded file: a mutant there that no law kills counts under
+`more in excluded files` and is no gap, unless an `owns` entry names its code or it is an authored
+mutant. In any other file, such a mutant is a gap. See
 [Strict ownership](config.md#strict-ownership).
 
 Exit codes: 0 when every oracle file loads and runs a law, every law passes, every calibration
@@ -490,6 +579,17 @@ and all three runs must agree. The result of a package with such a file is not
 A mutant is also killed, by `bounded work`, when it makes more than 100 times the calls of the
 busiest unmutated test, or when its tests together make more than 10 times the calls they make
 without it. Both limits are at least 100,000 calls.
+
+### Entries that a law does not earn
+
+A law must kill a mutant in each source file that its `owns` names. An entry where it kills none is a gap,
+also when other laws kill every mutant there:
+
+```text
+free-rider owns: law "refund-rules" in src/refund.oracle.test.ts claims src/ledger.ts but reaches 0 mutants in it. Remove src/ledger.ts from its owns, or add a history whose observations depend on it
+```
+
+`--json` lists such an entry in `gaps` with the outcome `free-rider`.
 
 ### Mistakes in schemas
 
@@ -590,6 +690,12 @@ Any change to one of these makes the package run again:
   `patchedDependencies`), Bun, or Starship (including Starship's own engine dependencies);
 - an option that can change a verdict, such as `--seed` or `allowEmbeddedSqlite`, or a variable an oracle sees, except those
   that describe the machine, such as `PATH`, `HOME`, `LANG`, and `CI`.
+
+A package that runs again still uses the results of its unchanged oracle files, and runs only the others.
+The result of an oracle file depends on the sources it owns, everything that these and the file itself
+import, and the files that it reads. Totals and gaps equal those of a run without the cache, and the
+verdict ends with the number of files it took over, such as `2 oracle file(s) unchanged since an earlier
+run`.
 
 When a package misses the cache, `starship oracle` prints a one-line reason on stderr (such as
 `cache miss for @acme/cards: sources changed`, `dependencies changed`, `config changed`,
@@ -698,7 +804,8 @@ starship laws --diff --html [--out <file>] [--package <name>]...
 
 Prints every oracle law grouped by layer (`DOMAIN`, `VENDOR`, `SHARED`, `PLATFORM`, `APP`,
 `TOOLING`, then `UNDECLARED` for a package `starship.config.ts` does not declare), then by package,
-then by oracle file (its name without `.oracle.test.<ext>`). It reads the laws statically, as
+then by [feature](#laws-by-feature), or by oracle file (its name without `.oracle.test.<ext>`) in a
+package whose laws name no feature. It reads the laws statically, as
 `starship oracle lock` does, so it runs no oracle. A locked law prints its id without the
 `<package>-` prefix, its owns count, and its full `statement` wrapped at 96 columns.
 
@@ -709,7 +816,7 @@ under `(no longer in an oracle file)`. When a law is pending, the output ends wi
 directive.
 
 ```text
-      refund-rules  [CHANGED]  114/750 chars (+23)
+      refund-rules  [CHANGED]  114/1600 chars (+23)
       rules: 1 new, 1 moved, 1 edited, 2 same
        1         A refund fails when:
        2         • the order has no payment yet.
@@ -734,6 +841,29 @@ Text without color puts `^` under each added or dropped word and `~` under each 
 filler. Colored text shows the same words in bold red or green, and underlines moved words and
 fillers. Control characters in a law print as `\u{1B}`.
 
+### Laws by feature
+
+`law.feature` holds the slug of a feature. When a law of a package has one, `starship laws` groups that
+package by feature slug, in the text and in the `--html` page:
+
+```text
+  @acme/identity
+    Bio verification (bio-verification, 3 laws)
+      A person proves that they own a profile by placing a code in its bio.
+```
+
+The name and the summary come from the `## Features` section of the package's `GLOSSARY.md`, or of the
+workspace its `featuresFrom` names: a `### <Name>` heading and the first paragraph under it.
+[Law features](config.md#law-features) gives the slug of a heading. A slug with no heading there
+prints alone, as `bio-verification (3 laws)`. The count covers the laws printed under the heading, so with `--diff` it counts pending laws. Laws without a
+feature come last, under `(unassigned)`, or `(no longer in an oracle file)` once removed.
+
+`oracles.lock` stores the slug as `feature` and sorts each package by feature, then `id`. A law whose
+feature differs from the lock is `[CHANGED]` and prints `feature    <old> -> <new>`. A Starship version
+without `feature` support rejects a lock that has it, so upgrade every checkout before you lock.
+
+### Laws options
+
 | Option | Effect |
 | :--- | :--- |
 | `--diff` | Print only the new, changed, and removed laws, or `✓ oracles.lock: <N> law(s) locked, 0 pending` when none differ, then each law with an [oracle body change](#oracle-body-changes). Fails when the config has no `Starship.oracle()` or sets `lock: false`. |
@@ -741,7 +871,7 @@ fillers. Control characters in a law print as `\u{1B}`.
 | `--out <file>` | Write the `--html` page to this file, relative to the current directory, and print one line with its path. It refuses the lock file. |
 | `--brief` | Print one line per law: `• <id>  [<N> owns]  [status]`. |
 | `--full` | Also print the `limits`, `owns` entries, and `file:line` of locked laws, and the unchanged `statement` or `limits` of changed laws. |
-| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws, bodyDrift }`, where each law has `id`, `package`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, and `beforePackage`. A removed law has `null` for `group`, `file`, and `line`. |
+| `--json` | Print `{ repo, lockFile, summary: { total, locked, added, changed, removed }, laws, bodyDrift }`, where each law has `id`, `package`, `feature`, `kind`, `group`, `file`, `line`, `status`, `statement`, `owns`, and, when they apply, `beforeStatement`, `limits`, `beforeLimits`, `beforePackage`, `featureName`, `featureSummary`, and `beforeFeature`. `feature` is `null` for a law without one, and `group` is always the oracle file. A removed law has `null` for `group`, `file`, and `line`. |
 | `--color`, `--no-color` | Color the text, or never color it. By default the text has color when stdout is a terminal that shows it and `NO_COLOR` is unset. |
 | `--package <name>` | Keep the laws of a package, named in full (`@acme/accounts`) or by the part after its scope (`accounts`). Repeat it or separate names with commas. A name no workspace matches fails. When it hides pending laws, the output counts them, since `starship oracle lock` locks those too. |
 
@@ -767,7 +897,11 @@ starship init [--force]
 Writes each missing file: `sunsets.yaml`, `papercuts.yaml`, `starship.config.ts` (declaring every
 discovered workspace as kind `tooling`, with the seven pyramid packs listed one by one beside
 `sunsets`, `papercuts`, and `context`), `AGENTS.md`, `CLAUDE.md` (the line `@AGENTS.md`),
-`CONTEXT-MAP.md`, and `GLOSSARY.md`. It skips files that exist, and `--force` overwrites them.
+`CONTEXT-MAP.md`, and `GLOSSARY.md`. It skips files that exist, and `--force` overwrites them. It
+also writes a starter `GLOSSARY.md` into each `domain` and stateful `vendor` package that has none, and
+never overwrites one. It writes none into a package whose missing `GLOSSARY.md` an active sunset waives
+under [`starship/context`](config.md#sunsets-papercuts-and-context). `init` does not run the `command` triggers of
+the sunsets ledger.
 
 Then it copies each Starship skill, nested files included, into `.agents/skills/<name>`, and links
 `.claude/skills/<name>` to the copy:

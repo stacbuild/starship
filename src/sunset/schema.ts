@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Record, Schema } from "effect";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 
@@ -80,7 +80,7 @@ export const LintWaiver = Schema.Struct({
     Schema.isPattern(LINT_RULE, { toJsonSchema: () => ({ pattern: LINT_RULE.source }) }),
   ).annotate({
     description:
-      "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`).",
+      "Full Oxlint rule name, plugin prefix included (for example `starship/boundary-imports` or `no-console`), or a check rule that waivers cover (for example `starship/dead-file`, `starship/context`, or `starship/tsconfig-effect-plugin`).",
   }),
   path: NonEmptyString.annotate({
     description:
@@ -178,7 +178,7 @@ export type Sunset = typeof SunsetEntry.Type;
 
 export function sunsetsJsonSchema() {
   const doc = Schema.toJsonSchemaDocument(SunsetsFile, { onExcessProperty: "error" });
-  const hasDefs = Object.keys(doc.definitions).length > 0;
+  const hasDefs = Record.keys(doc.definitions).length > 0;
   return hasDefs
     ? {
         $schema: "https://json-schema.org/draft/2020-12/schema",

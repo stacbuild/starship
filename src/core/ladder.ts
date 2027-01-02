@@ -1,12 +1,27 @@
-import { Schema } from "effect";
+import { Array, Function, Option, Schema } from "effect";
+import {
+  databaseSnippet,
+  dbUsers,
+  isApp,
+  isShell,
+  jsonString,
+  leaves,
+  oracleOwners,
+  productKind,
+  quoted,
+  uiSnippet,
+  uiWorkspaces,
+  usesEffect,
+} from "./ladder-signals.ts";
+import type { Facts, RepoSignals, SignalWorkspace } from "./ladder-signals.ts";
 import { packLayers } from "./layers.ts";
-import type { PackLayers } from "./layers.ts";
 import type { PyramidLayer, RungConfig } from "./objective.ts";
 import { DEFAULT_MAX_STATEMENT_CHARS } from "./packs.ts";
 import type { EffectPack, OraclePack } from "./packs.ts";
-import { SHELL_KINDS, STRICT_KINDS } from "./schema.ts";
-import type { StarshipKind } from "./schema.ts";
+import { STRICT_KINDS } from "./schema.ts";
 import type { StarshipConfig } from "./starship.ts";
+
+export type { RepoSignals, SignalWorkspace };
 
 export const RungId = Schema.Literals([
   "sunsets",
@@ -36,24 +51,6 @@ export const RungId = Schema.Literals([
 
 export type RungId = typeof RungId.Type;
 
-export type SignalWorkspace = {
-  readonly name: string;
-  readonly kind: StarshipKind | undefined;
-  readonly ui: boolean;
-  readonly library: boolean;
-  readonly dependencies: ReadonlyArray<string>;
-  readonly serverPaths: ReadonlyArray<string>;
-  readonly e2e: boolean;
-  readonly oracleFiles: number;
-};
-
-export type RepoSignals = {
-  readonly workspaces: ReadonlyArray<SignalWorkspace>;
-  readonly rootDependencies: ReadonlyArray<string>;
-  readonly maxCodeLines: number;
-  readonly oracleInstall: string | undefined;
-};
-
 export type RungObjectiveInput = {
   readonly rung: RungId;
   readonly layer: PyramidLayer;
@@ -70,47 +67,6 @@ export type RungStates = {
   readonly skipped: ReadonlyArray<{ readonly rung: RungId; readonly reason: string }>;
 };
 
-const UI_FRAMEWORKS: ReadonlyArray<string> = [
-  "react",
-  "react-dom",
-  "preact",
-  "solid-js",
-  "vue",
-  "svelte",
-  "next",
-  "astro",
-  "@tanstack/react-start",
-  "react-router",
-];
-
-const DB_CLIENTS: ReadonlyArray<string> = [
-  "drizzle-orm",
-  "@effect/sql",
-  "@effect/sql-pg",
-  "@effect/sql-mysql2",
-  "@effect/sql-sqlite-bun",
-  "@effect/sql-sqlite-node",
-  "@effect/sql-d1",
-  "@effect/sql-drizzle",
-  "postgres",
-  "pg",
-  "kysely",
-  "@prisma/client",
-  "mysql2",
-  "better-sqlite3",
-  "@libsql/client",
-  "@neondatabase/serverless",
-  "@planetscale/database",
-];
-
-type Facts = {
-  readonly tags: ReadonlyArray<string>;
-  readonly layers: PackLayers;
-  readonly effect: EffectPack | undefined;
-  readonly oracle: OraclePack | undefined;
-  readonly signals: RepoSignals;
-};
-
 type Edit = Omit<RungConfig, "file">;
 
 type Rung = {
@@ -125,39 +81,6 @@ type Rung = {
   readonly install?: (facts: Facts) => string | undefined;
 };
 
-const usesAny = (workspace: SignalWorkspace, names: ReadonlyArray<string>): boolean =>
-  workspace.dependencies.some((name) => names.includes(name));
-
-const quoted = (names: ReadonlyArray<string>): string =>
-  names.map((name) => JSON.stringify(name)).join(", ");
-
-const productKind = ({ kind }: SignalWorkspace): boolean =>
-  kind !== undefined && kind !== "tooling";
-
-const isShell = ({ kind }: SignalWorkspace): boolean =>
-  kind !== undefined && SHELL_KINDS.includes(kind);
-
-const isApp = (workspace: SignalWorkspace): boolean => isShell(workspace) && !workspace.library;
-
-const oracleOwners = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
-  signals.workspaces.filter((workspace) => workspace.oracleFiles > 0 && !isShell(workspace));
-
-const uiWorkspaces = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
-  signals.workspaces.filter(
-    (workspace) =>
-      workspace.kind === "ui" &&
-      workspace.serverPaths.length > 0 &&
-      usesAny(workspace, UI_FRAMEWORKS),
-  );
-
-const dbUsers = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
-  signals.workspaces.filter((workspace) => usesAny(workspace, DB_CLIENTS));
-
-const usesEffect = ({ signals }: Facts): boolean =>
-  [signals.rootDependencies, ...signals.workspaces.map(({ dependencies }) => dependencies)].some(
-    (dependencies) => dependencies.includes("effect"),
-  );
-
 const tagged =
   (tag: string) =>
   ({ tags }: Facts): boolean =>
@@ -170,30 +93,6 @@ const inOracle = (snippet: string) => (): Edit => ({
   target: "oracle",
   snippet,
 });
-
-const leaves = ({ signals }: Facts): ReadonlyArray<SignalWorkspace> =>
-  signals.workspaces.filter(
-    ({ dependencies }) => !signals.workspaces.some(({ name }) => dependencies.includes(name)),
-  );
-
-const dependents = (signals: RepoSignals, workspace: SignalWorkspace): number =>
-  signals.workspaces.filter(({ dependencies }) => dependencies.includes(workspace.name)).length;
-
-const databaseSnippet = (facts: Facts): string =>
-  dbUsers(facts)
-    .toSorted((a, b) => dependents(facts.signals, b) - dependents(facts.signals, a))
-    .slice(0, 1)
-    .map(({ name }) => `Starship.database({ package: ${JSON.stringify(name)} }),`)
-    .join("");
-
-const uiSnippet = (facts: Facts): string =>
-  uiWorkspaces(facts)
-    .filter(({ ui }) => !ui)
-    .map(
-      ({ name, serverPaths }) =>
-        `${JSON.stringify(name)}: { kind: "ui", ui: { serverPaths: [${quoted(serverPaths)}], allowServer: [] } },`,
-    )
-    .join("\n");
 
 const LINT = "starship lint";
 
@@ -222,16 +121,17 @@ const RUNGS: ReadonlyArray<Rung> = [
     why: "Every workspace is tooling, so the kind matrix allows any dependency: declare real kinds from the bottom of the graph up.",
     skill: "starship-architecture",
     verify: "starship check --only dag",
-    on: ({ signals }) => signals.workspaces.some(productKind),
+    on: ({ signals }) => Array.some(signals.workspaces, productKind),
     applies: {
       when: ({ signals }) => signals.workspaces.length > 1,
       reason: "the repository has one workspace",
     },
     edit: (facts) => ({
       at: "workspaces",
-      snippet: leaves(facts)
-        .map(({ name }) => `${JSON.stringify(name)}: { kind: "shared" },`)
-        .join("\n"),
+      snippet: Array.join(
+        Array.map(leaves(facts), ({ name }) => `${jsonString(name)}: { kind: "shared" },`),
+        "\n",
+      ),
     }),
   },
   {
@@ -240,7 +140,8 @@ const RUNGS: ReadonlyArray<Rung> = [
     why: "A ui workspace with server files but no ui declaration has no server boundary, so none of those files may import a server package.",
     skill: "starship-architecture",
     verify: "starship check --only dag",
-    on: (facts) => uiWorkspaces(facts).length > 0 && uiWorkspaces(facts).every(({ ui }) => ui),
+    on: (facts) =>
+      uiWorkspaces(facts).length > 0 && Array.every(uiWorkspaces(facts), ({ ui }) => ui),
     applies: {
       when: (facts) => uiWorkspaces(facts).length > 0,
       reason: "no ui workspace depends on a UI framework with server paths",
@@ -268,7 +169,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     verify: LINT,
     on: tagged("ambientEnv"),
     applies: {
-      when: ({ signals }) => signals.workspaces.some(productKind),
+      when: ({ signals }) => Array.some(signals.workspaces, productKind),
       reason: "every workspace is tooling",
     },
     edit: inPacks('Starship.ambientEnv({ allow: [{ kind: ["service", "ui", "tooling"] }] }),'),
@@ -337,7 +238,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     on: ({ effect }) => effect !== undefined && effect.banVendorTransport !== false,
     applies: {
       when: (facts) =>
-        usesEffect(facts) && facts.signals.workspaces.some(({ kind }) => kind === "vendor"),
+        usesEffect(facts) && Array.some(facts.signals.workspaces, ({ kind }) => kind === "vendor"),
       reason: "no vendor workspace, or no Effect",
     },
     edit: () => ({ at: "pack-options", target: "effect", snippet: "banVendorTransport: true," }),
@@ -362,7 +263,7 @@ const RUNGS: ReadonlyArray<Rung> = [
     verify: LINT,
     on: tagged("thinShell"),
     applies: {
-      when: ({ signals }) => signals.workspaces.some(isShell),
+      when: ({ signals }) => Array.some(signals.workspaces, isShell),
       reason: "no workspace is kind service or ui",
     },
     edit: inPacks("Starship.thinShell(),"),
@@ -394,11 +295,14 @@ const RUNGS: ReadonlyArray<Rung> = [
     on: ({ oracle, signals }) =>
       oracle !== undefined &&
       ((oracle.strict ?? []).length > 0 ||
-        signals.workspaces.some(({ kind }) => kind !== undefined && STRICT_KINDS.includes(kind))),
+        Array.some(
+          signals.workspaces,
+          ({ kind }) => kind !== undefined && STRICT_KINDS.includes(kind),
+        )),
     edit: (facts) => ({
       at: "pack-options",
       target: "oracle",
-      snippet: `strict: [{ packages: [${quoted(oracleOwners(facts).map(({ name }) => name))}] }],`,
+      snippet: `strict: [{ packages: [${quoted(Array.map(oracleOwners(facts), ({ name }) => name))}] }],`,
     }),
   },
   {
@@ -431,17 +335,17 @@ const RUNGS: ReadonlyArray<Rung> = [
     on: tagged("e2e"),
     applies: {
       when: ({ signals }) =>
-        signals.workspaces.some(({ e2e }) => e2e) || signals.workspaces.some(isApp),
+        Array.some(signals.workspaces, ({ e2e }) => e2e) || Array.some(signals.workspaces, isApp),
       reason: "no E2E workspace and no service or app ui workspace",
     },
     edit: ({ signals }) => {
-      const e2eWorkspaces = signals.workspaces.filter(({ e2e }) => e2e);
+      const e2eWorkspaces = Array.filter(signals.workspaces, ({ e2e }) => e2e);
       return e2eWorkspaces.length === 0
         ? undefined
         : {
             at: "packs",
             snippet: `Starship.e2e({ workspaces: [${quoted(
-              e2eWorkspaces.map(({ name }) => name),
+              Array.map(e2eWorkspaces, ({ name }) => name),
             )}], coverage: false }),`,
           };
     },
@@ -458,7 +362,7 @@ const RUNGS: ReadonlyArray<Rung> = [
   {
     id: "context",
     layer: "context",
-    why: "Agents need AGENTS.md, CONTEXT-MAP.md, GLOSSARY.md, and a CONTEXT.md per domain, all within their line caps.",
+    why: "Agents need AGENTS.md, CONTEXT-MAP.md, a root GLOSSARY.md, and a GLOSSARY.md per domain, all within their line caps.",
     skill: "writing",
     verify: "starship check --only context",
     on: tagged("context"),
@@ -468,10 +372,14 @@ const RUNGS: ReadonlyArray<Rung> = [
 
 function factsOf(config: StarshipConfig, signals: RepoSignals): Facts {
   return {
-    tags: config.packs.map(({ pack }) => pack),
+    tags: Array.map(config.packs, ({ pack }) => pack),
     layers: packLayers(config),
-    effect: config.packs.find((pack): pack is EffectPack => pack.pack === "effect"),
-    oracle: config.packs.find((pack): pack is OraclePack => pack.pack === "oracle"),
+    effect: Option.getOrUndefined(
+      Array.findFirst(config.packs, (pack): pack is EffectPack => pack.pack === "effect"),
+    ),
+    oracle: Option.getOrUndefined(
+      Array.findFirst(config.packs, (pack): pack is OraclePack => pack.pack === "oracle"),
+    ),
     signals,
   };
 }
@@ -479,18 +387,21 @@ function factsOf(config: StarshipConfig, signals: RepoSignals): Facts {
 const missing = (rung: Rung, facts: Facts): boolean =>
   !rung.on(facts) && (rung.applies === undefined || rung.applies.when(facts));
 
-export function rungStates(config: StarshipConfig, signals: RepoSignals): RungStates {
+export const rungStates: {
+  (signals: RepoSignals): (config: StarshipConfig) => RungStates;
+  (config: StarshipConfig, signals: RepoSignals): RungStates;
+} = Function.dual(2, (config: StarshipConfig, signals: RepoSignals): RungStates => {
   const facts = factsOf(config, signals);
   return {
-    on: RUNGS.flatMap(({ id, on }) => (on(facts) ? [id] : [])),
-    missing: RUNGS.flatMap((rung) => (missing(rung, facts) ? [rung.id] : [])),
-    skipped: RUNGS.flatMap(({ id, on, applies }) =>
+    on: Array.flatMap(RUNGS, ({ id, on }) => (on(facts) ? [id] : [])),
+    missing: Array.flatMap(RUNGS, (rung) => (missing(rung, facts) ? [rung.id] : [])),
+    skipped: Array.flatMap(RUNGS, ({ id, on, applies }) =>
       applies === undefined || on(facts) || applies.when(facts)
         ? []
         : [{ rung: id, reason: applies.reason }],
     ),
   };
-}
+});
 
 type RungDraft = { -readonly [Key in keyof RungObjectiveInput]: RungObjectiveInput[Key] };
 
@@ -513,11 +424,16 @@ function objectiveOf(rung: Rung, facts: Facts): RungObjectiveInput {
   return draft;
 }
 
-export function nextRung(
-  config: StarshipConfig,
-  signals: RepoSignals,
-): RungObjectiveInput | undefined {
-  const facts = factsOf(config, signals);
-  const rung = RUNGS.find((candidate) => missing(candidate, facts));
-  return rung === undefined ? undefined : objectiveOf(rung, facts);
-}
+export const nextRung: {
+  (signals: RepoSignals): (config: StarshipConfig) => RungObjectiveInput | undefined;
+  (config: StarshipConfig, signals: RepoSignals): RungObjectiveInput | undefined;
+} = Function.dual(
+  2,
+  (config: StarshipConfig, signals: RepoSignals): RungObjectiveInput | undefined => {
+    const facts = factsOf(config, signals);
+    const rung = Option.getOrUndefined(
+      Array.findFirst(RUNGS, (candidate) => missing(candidate, facts)),
+    );
+    return rung === undefined ? undefined : objectiveOf(rung, facts);
+  },
+);

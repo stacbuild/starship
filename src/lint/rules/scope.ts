@@ -6,16 +6,20 @@ import {
   RuntimeTarget,
   StarshipKind,
 } from "../../core/index.ts";
-import { Option, Predicate, Schema } from "effect";
+import { Array, Function, Option, Predicate, Schema, String } from "effect";
 
 const ScopedWorkspace = Schema.Struct({
   name: Schema.String,
   dir: Schema.String,
   kind: StarshipKind,
   db: Schema.optionalKey(Schema.String),
-  uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  uiServerPaths: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   uiLibrary: Schema.optionalKey(Schema.Boolean),
-  targets: Schema.optionalKey(Schema.Array(RuntimeTarget)),
+  domainReads: Schema.optionalKey(Schema.Boolean),
+  sharedSchemas: Schema.optionalKey(Schema.Boolean),
+  vendorParsers: Schema.optionalKey(Schema.Boolean),
+  vendorDrivers: Schema.optionalKey(Schema.Boolean),
+  targets: RuntimeTarget.pipe(Schema.Array, Schema.optionalKey),
 });
 
 type ScopedWorkspace = typeof ScopedWorkspace.Type;
@@ -64,45 +68,111 @@ export function isLintedFile(filename: string): boolean {
   return filename.length > 0 && filename !== "<input>";
 }
 
-export function repoRelative(root: string, path: string): string | undefined {
-  const rel = relative(canonicalDir(resolve(root)), canonicalFile(path)).replaceAll("\\", "/");
-  return rel === ".." || rel.startsWith("../") || isAbsolute(rel) ? undefined : rel;
-}
+export const repoRelative: {
+  (path: string): (root: string) => string | undefined;
+  (root: string, path: string): string | undefined;
+} = Function.dual(2, (root: string, path: string): string | undefined => {
+  const rel = String.replaceAll(
+    "\\",
+    "/",
+  )(relative(canonicalDir(resolve(root)), canonicalFile(path)));
+  return rel === ".." || String.startsWith("../")(rel) || isAbsolute(rel) ? undefined : rel;
+});
 
 function depth(dir: string): number {
   return dir === "." ? 0 : dir.length;
 }
 
-export function owningWorkspace<W extends { readonly dir: string }>(
-  workspaces: ReadonlyArray<W>,
-  rel: string,
-): W | undefined {
-  let best: W | undefined;
-  for (const workspace of workspaces) {
-    const dir = workspace.dir.replaceAll("\\", "/");
-    const inside = dir === "." || rel === dir || rel.startsWith(`${dir}/`);
-    if (inside && (best === undefined || depth(dir) > depth(best.dir))) {
-      best = workspace;
+export const owningWorkspace: {
+  (
+    rel: string,
+  ): <W extends { readonly dir: string }>(workspaces: ReadonlyArray<W>) => W | undefined;
+  <W extends { readonly dir: string }>(workspaces: ReadonlyArray<W>, rel: string): W | undefined;
+} = Function.dual(
+  2,
+  <W extends { readonly dir: string }>(
+    workspaces: ReadonlyArray<W>,
+    rel: string,
+  ): W | undefined => {
+    let best: W | undefined;
+    for (const workspace of workspaces) {
+      const dir = String.replaceAll("\\", "/")(workspace.dir);
+      const inside = dir === "." || rel === dir || String.startsWith(`${dir}/`)(rel);
+      if (inside && (best === undefined || depth(dir) > depth(best.dir))) {
+        best = workspace;
+      }
     }
-  }
-  return best;
-}
+    return best;
+  },
+);
 
-export function packageRelative(workspace: { readonly dir: string }, rel: string): string {
+export const packageRelative: {
+  (rel: string): (workspace: { readonly dir: string }) => string;
+  (workspace: { readonly dir: string }, rel: string): string;
+} = Function.dual(2, (workspace: { readonly dir: string }, rel: string): string => {
   if (workspace.dir === ".") {
     return rel;
   }
-  return rel === workspace.dir ? "" : rel.slice(workspace.dir.length + 1);
-}
+  return rel === workspace.dir ? "" : String.slice(workspace.dir.length + 1)(rel);
+});
 
-export function selects(
-  selector: RuleSelector,
-  workspace: { readonly name: string; readonly kind: string },
-): boolean {
-  return Predicate.isString(selector)
-    ? selector === workspace.name
-    : selector.kind.some((kind) => kind === workspace.kind);
-}
+const PARSER_PATH = /^src\/parsers\//;
+
+export const isVendorParserPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, vendorParsers }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "vendor" && vendorParsers === true && PARSER_PATH.test(fileRelative),
+);
+
+const DRIVER_PATH = /^src\/drivers\//;
+
+export const isVendorDriverPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, vendorDrivers }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "vendor" && vendorDrivers === true && DRIVER_PATH.test(fileRelative),
+);
+
+const READ_PATH = /^src\/reads\//;
+
+export const isDomainReadPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, domainReads }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "domain" && domainReads === true && READ_PATH.test(fileRelative),
+);
+
+const SCHEMA_PATH = /^src\/schemas\//;
+
+export const isSharedSchemaPath: {
+  (fileRelative: string): (workspace: ScopedWorkspace) => boolean;
+  (workspace: ScopedWorkspace, fileRelative: string): boolean;
+} = Function.dual(
+  2,
+  ({ kind, sharedSchemas }: ScopedWorkspace, fileRelative: string): boolean =>
+    kind === "shared" && sharedSchemas === true && SCHEMA_PATH.test(fileRelative),
+);
+
+export const selects: {
+  (workspace: {
+    readonly name: string;
+    readonly kind: string;
+  }): (selector: RuleSelector) => boolean;
+  (selector: RuleSelector, workspace: { readonly name: string; readonly kind: string }): boolean;
+} = Function.dual(
+  2,
+  (selector: RuleSelector, workspace: { readonly name: string; readonly kind: string }): boolean =>
+    Predicate.isString(selector)
+      ? selector === workspace.name
+      : Array.some(selector.kind, (kind) => kind === workspace.kind),
+);
 
 export function describeWorkspace(workspace: {
   readonly name: string;

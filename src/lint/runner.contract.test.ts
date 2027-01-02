@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Schema } from "effect";
+import { Array, Option, Order, Record, Result, Schema, String } from "effect";
+import { writeLintConfigCache } from "./cache.ts";
+import { createStarshipOxlintConfig } from "./config.ts";
 import {
   bunVersionProblem,
   doctorArgsOf,
@@ -29,7 +39,7 @@ const dirs: Array<string> = [];
 function project(files: Readonly<Record<string, string>>): string {
   const dir = mkdtempSync(join(tmpdir(), "starship-lint-runner-"));
   dirs.push(dir);
-  for (const [name, text] of Object.entries(files)) {
+  for (const [name, text] of Record.toEntries(files)) {
     const target = join(dir, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
@@ -37,48 +47,20 @@ function project(files: Readonly<Record<string, string>>): string {
   return dir;
 }
 
-type LintDiagnostic = {
-  code?: string;
-  filename?: string;
-};
+const LintDiagnostic = Schema.Struct({
+  code: Schema.optionalKey(Schema.String),
+  filename: Schema.optionalKey(Schema.String),
+});
 
-function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
-  return Array.isArray(value);
-}
+const LintReport = Schema.fromJsonString(
+  Schema.Struct({
+    diagnostics: Schema.Array(LintDiagnostic),
+  }),
+);
 
-function parseDiagnostics(jsonText: string): Array<LintDiagnostic> {
-  const parsed: unknown = JSON.parse(jsonText);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return [];
-  }
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key === "diagnostics" && isUnknownArray(value)) {
-      const out: Array<LintDiagnostic> = [];
-      for (const item of value) {
-        if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-          let code: string | undefined;
-          let filename: string | undefined;
-          for (const [field, val] of Object.entries(item)) {
-            if (field === "code" && typeof val === "string") {
-              code = val;
-            } else if (field === "filename" && typeof val === "string") {
-              filename = val;
-            }
-          }
-          const diag: LintDiagnostic = {};
-          if (code !== undefined) {
-            diag.code = code;
-          }
-          if (filename !== undefined) {
-            diag.filename = filename;
-          }
-          out.push(diag);
-        }
-      }
-      return out;
-    }
-  }
-  return [];
+function parseDiagnostics(jsonText: string): ReadonlyArray<typeof LintDiagnostic.Type> {
+  const decoded = Schema.decodeOption(LintReport)(jsonText);
+  return Option.isSome(decoded) ? decoded.value.diagnostics : [];
 }
 
 const DoctorConfig = Schema.Struct({
@@ -88,7 +70,7 @@ const DoctorConfig = Schema.Struct({
   ignored: Schema.NullOr(Schema.String),
 });
 
-const decodeDoctor = Schema.decodeUnknownSync(
+const decodeDoctor = Schema.decodeUnknownResult(
   Schema.fromJsonString(Schema.Struct({ config: DoctorConfig })),
 );
 
@@ -103,7 +85,7 @@ async function doctorConfig(args: ReadonlyArray<string>): Promise<typeof DoctorC
     child.exited,
   ]);
   expect({ exitCode, errors }).toEqual({ exitCode: 0, errors: "" });
-  return decodeDoctor(report).config;
+  return decodeDoctor(report).pipe(Result.getOrThrow).config;
 }
 
 afterEach(() => {
@@ -112,10 +94,63 @@ afterEach(() => {
   }
 });
 
+async function probesWith(configBytes: number): Promise<string> {
+  const dir = project({ "oxlint.json": String.repeat(configBytes)(" ") });
+  const bun = join(dir, "bun");
+  const log = join(dir, "probes.log");
+  writeFileSync(
+    bun,
+    Array.join(
+      [
+        "#!/bin/sh",
+        'case "$*" in',
+        `*--doctor*) echo "doctor starts" >> "${log}"`,
+        "  tries=0",
+        `  while [ $tries -lt 300 ] && ! grep -q list "${log}"; do tries=$((tries + 1)); done`,
+        `  echo "doctor ends" >> "${log}";;`,
+        `*--list-files*) echo "list starts" >> "${log}";;`,
+        "esac",
+        "",
+      ],
+      "\n",
+    ),
+  );
+  chmodSync(bun, 0o755);
+  await runStarshipLint(["."], dir, bun, {
+    root: dir,
+    configPath: join(dir, "oxlint.json"),
+    ignoreFlags: [],
+  });
+  return readFileSync(log, "utf8");
+}
+
+async function lintIgnoringFixtures(bunfig: string): Promise<number> {
+  const dir = project({
+    "bunfig.toml": bunfig,
+    "tsconfig.json": '{ "compilerOptions": { "strict": true } }\n',
+    "src/a.ts": "export const a = 1;\n",
+    "fixtures/one/b.test.ts": "debugger;\n",
+  });
+  const generated = writeLintConfigCache(
+    dir,
+    createStarshipOxlintConfig({ ignorePatterns: ["fixtures/**"] }),
+    { allowTempFallback: true },
+  );
+  try {
+    return await runStarshipLint(["."], dir, process.execPath, generated);
+  } finally {
+    generated.cleanup?.();
+  }
+}
+
 describe("starship-lint runner", () => {
   test("fails a test file that arms a real timer, and passes it without", async () => {
-    const config = `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`;
-    const tsconfig = JSON.stringify({ compilerOptions: { lib: ["es2024", "dom"], strict: true } });
+    const config = `export { default } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(DEFAULT_CONFIG))};\n`;
+    const tsconfig = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { lib: ["es2024", "dom"], strict: true },
+      }),
+    );
     const waits = project({
       "oxlint.config.ts": config,
       "tsconfig.json": tsconfig,
@@ -132,10 +167,17 @@ describe("starship-lint runner", () => {
 
   test("refuses every way a test file can arm a real timer across all Bun test casings, and only in tests", async () => {
     const dir = project({
-      "oxlint.config.ts": `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`,
-      "tsconfig.json": JSON.stringify({
-        compilerOptions: { lib: ["es2024", "dom"], strict: true, allowJs: true, jsx: "react-jsx" },
-      }),
+      "oxlint.config.ts": `export { default } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(DEFAULT_CONFIG))};\n`,
+      "tsconfig.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          compilerOptions: {
+            lib: ["es2024", "dom"],
+            strict: true,
+            allowJs: true,
+            jsx: "react-jsx",
+          },
+        }),
+      ),
       "a.test.ts": "setTimeout(() => undefined, 1);\n",
       "b.spec.ts": "export const signal = AbortSignal.timeout(10);\n",
       "c.test.tsx": "globalThis.setTimeout(() => undefined, 1);\n",
@@ -164,9 +206,13 @@ describe("starship-lint runner", () => {
     );
     const [report] = await Promise.all([new Response(lint.stdout).text(), lint.exited]);
     const timerFiles = new Set(
-      parseDiagnostics(report)
-        .filter((diag) => diag.code === "starship(no-real-timers-in-tests)")
-        .map((diag) => diag.filename ?? ""),
+      Array.map(
+        Array.filter(
+          parseDiagnostics(report),
+          (diag) => diag.code === "starship(no-real-timers-in-tests)",
+        ),
+        (diag) => diag.filename ?? "",
+      ),
     );
     const expectedTestFiles = [
       "a.test.ts",
@@ -221,8 +267,12 @@ describe("starship-lint runner", () => {
   });
 
   test("fails when bun test would run a test file that bun lint skips", async () => {
-    const config = `export { default } from ${JSON.stringify(DEFAULT_CONFIG)};\n`;
-    const tsconfig = JSON.stringify({ compilerOptions: { lib: ["es2024", "dom"], strict: true } });
+    const config = `export { default } from ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(DEFAULT_CONFIG))};\n`;
+    const tsconfig = Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        compilerOptions: { lib: ["es2024", "dom"], strict: true },
+      }),
+    );
     const skipped = project({
       "oxlint.config.ts": config,
       "tsconfig.json": tsconfig,
@@ -239,6 +289,12 @@ describe("starship-lint runner", () => {
     expect(await runStarshipLint(["."], linted)).toBe(0);
   });
 
+  test("fails a test file that ignorePatterns hides from bun lint, and passes one that bunfig.toml hides from bun test", async () => {
+    expect(await lintIgnoringFixtures("")).toBe(2);
+    expect(await lintIgnoringFixtures('[test]\npathIgnorePatterns = ["other/**"]\n')).toBe(2);
+    expect(await lintIgnoringFixtures('[test]\npathIgnorePatterns = ["fixtures/**"]\n')).toBe(0);
+  });
+
   test("fails when the doctor fails, however much it prints", async () => {
     const dir = project({});
     const bun = join(dir, "bun");
@@ -248,6 +304,12 @@ describe("starship-lint runner", () => {
     );
     chmodSync(bun, 0o755);
     expect(await runStarshipLint(["."], dir, bun)).toBe(2);
+  });
+
+  test("runs --doctor and --list-files at once, and in turn when the generated config is over 256 KiB", async () => {
+    const [light, heavy] = await Promise.all([probesWith(1024), probesWith(256 * 1024 + 1)]);
+    expect(String.endsWith("doctor ends\n")(light)).toBe(true);
+    expect(heavy).toBe("doctor starts\ndoctor ends\nlist starts\n");
   });
 });
 
@@ -384,12 +446,15 @@ describe("unloadableConfig", () => {
   test("names the config bun lint cannot load, and nothing for any other failure", () => {
     expect(
       unloadableConfig(
-        [
-          "error: Cannot load the configuration file /repo/oxlint.config.ts:",
-          "error: sunsets.yaml is invalid",
-          "",
-          "Bun v1.5.0 (macOS arm64)",
-        ].join("\n"),
+        Array.join(
+          [
+            "error: Cannot load the configuration file /repo/oxlint.config.ts:",
+            "error: sunsets.yaml is invalid",
+            "",
+            "Bun v1.5.0 (macOS arm64)",
+          ],
+          "\n",
+        ),
       ),
     ).toBe("/repo/oxlint.config.ts");
     expect(unloadableConfig("error: unknown rule linebreak-style\n")).toBeUndefined();
@@ -406,15 +471,76 @@ describe("unlintedTestProblems", () => {
       "e.ts": "",
     });
     const tests = runnableTestFiles(["."], dir);
-    expect(tests.map((file) => file.slice(file.lastIndexOf("/") + 1))).toEqual([
-      "a.test.ts",
-      "b.TEST.TS",
-    ]);
-    const lintedA = tests.filter((file) => file.endsWith("a.test.ts")).join("\n");
+    expect(
+      Array.map(tests, (file) =>
+        String.slice(Option.getOrElse(String.lastIndexOf("/")(file), () => -1) + 1)(file),
+      ),
+    ).toEqual(["a.test.ts", "b.TEST.TS"]);
+    const lintedA = Array.join(
+      Array.filter(tests, (file) => String.endsWith("a.test.ts")(file)),
+      "\n",
+    );
     expect(unlintedTestProblems(tests, lintedA, dir)).toEqual([
       "1 test file(s) that bun test runs are not linted (rename to a lowercase extension or stop ignoring them): b.TEST.TS",
     ]);
-    expect(unlintedTestProblems(tests, tests.join("\n"), dir)).toEqual([]);
+    expect(unlintedTestProblems(tests, Array.join(tests, "\n"), dir)).toEqual([]);
+  });
+});
+
+describe("runnableTestFiles", () => {
+  test("lists the files bun test runs for each kind of pathIgnorePatterns", async () => {
+    const names = [
+      "a.test.ts",
+      "e.gen.test.ts",
+      "evals/b.test.ts",
+      "evals/x/c.test.ts",
+      "src/d.gen.test.ts",
+      "src/evals/f.test.ts",
+      "src/g.test.ts",
+    ];
+    const runs = Array.map(
+      [
+        '["evals/**"]',
+        '"evals/**"',
+        '["evals"]',
+        '["evals/"]',
+        '["./evals/**"]',
+        '["/evals/**"]',
+        '["**/evals/**"]',
+        '["*.gen.test.ts"]',
+        '["**/*.gen.test.ts"]',
+        '["src/*"]',
+        '["{evals,src}/**"]',
+        '["!src/g.test.ts"]',
+        '["evals/**", "src/g.test.ts"]',
+        "[]",
+      ],
+      async (patterns) => {
+        const dir = project({
+          ...Record.fromEntries(
+            Array.map(names, (name) => [
+              name,
+              "process.stdout.write(`RAN ${import.meta.path}\\n`);\n",
+            ]),
+          ),
+          "bunfig.toml": `[test]\npathIgnorePatterns = ${patterns}\n`,
+        });
+        const child = Bun.spawn([process.execPath, "test"], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "ignore",
+        });
+        const output = await new Response(child.stdout).text();
+        const ran = Array.flatMap(String.split(output, "\n"), (line) =>
+          String.startsWith("RAN ")(line) ? [realpathSync(String.slice(4)(line))] : [],
+        );
+        expect({ patterns, files: runnableTestFiles(["."], dir) }).toEqual({
+          patterns,
+          files: Array.sort(ran, Order.String),
+        });
+      },
+    );
+    await Promise.all(runs);
   });
 });
 
@@ -429,12 +555,14 @@ function doctorReportJson(overrides: {
     readonly not_run: ReadonlyArray<{ readonly rule: string; readonly reason: string }>;
   };
 }): string {
-  return JSON.stringify({
-    config: { path: "oxlint.config.ts", kind: "oxlint", ignored: null },
-    files: { not_linted: {} },
-    rules: { not_run: [] },
-    ...overrides,
-  });
+  return Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      config: { path: "oxlint.config.ts", kind: "oxlint", ignored: null },
+      files: { not_linted: {} },
+      rules: { not_run: [] },
+      ...overrides,
+    }),
+  );
 }
 
 describe("doctorProblems", () => {

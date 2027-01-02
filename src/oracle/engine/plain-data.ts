@@ -1,3 +1,4 @@
+import { Array, Function, Order, String } from "effect";
 import { types } from "node:util";
 import { renderNumber, renderText } from "./rendering.ts";
 
@@ -26,7 +27,7 @@ const LAST_TIME = 1e14;
 
 const { getOwnPropertyDescriptor, getPrototypeOf, prototype: OBJECT, setPrototypeOf } = Object;
 const { ownKeys } = Reflect;
-const { isArray, prototype: ARRAY } = Array;
+const { isArray, prototype: ARRAY } = globalThis.Array;
 const { isProxy } = types;
 const { stringify } = JSON;
 
@@ -62,7 +63,7 @@ const meet = (value: Walked, depth: number): Met => {
   };
   met.push(mine);
   if (met.length === FEW + 1) {
-    metByValue = new Map(met.map((known) => [known.value, known]));
+    metByValue = new Map(Array.map(met, (known) => [known.value, known]));
   } else if (met.length > FEW) {
     metByValue.set(value, mine);
   }
@@ -141,7 +142,7 @@ const takeRecord = (value: Walked, depth: number): Plain | typeof NOT_PLAIN => {
   if (isShown) {
     text += prototype === null ? "null-proto{" : "Object{";
   }
-  for (const name of inOrder ? names : names.toSorted()) {
+  for (const name of inOrder ? names : Array.sort(names, Order.String)) {
     const property = getOwnPropertyDescriptor(value, name);
     if (property === undefined || !isUsual(property)) {
       return NOT_PLAIN;
@@ -164,7 +165,7 @@ const takeAgain = (known: Met, depth: number): Plain | typeof NOT_PLAIN => {
     return NOT_PLAIN;
   }
   deepest = Math.max(deepest, depth + height);
-  text += renders ? text.slice(start, end) : "";
+  text += renders ? String.slice(start, end)(text) : "";
   return copy;
 };
 
@@ -197,7 +198,7 @@ const renderPrimitive = (value: string | number | boolean | null | undefined): s
       return value.length < SHORTER_THAN_UUID ? stringify(value) : renderText(value);
     case "number": {
       const isSpecial = value === 0 || (value > FIRST_TIME && value < LAST_TIME);
-      return isSpecial ? renderNumber(value) : String(value);
+      return isSpecial ? renderNumber(value) : globalThis.String(value);
     }
     case "boolean":
       return value ? "boolean:true" : "boolean:false";
@@ -233,11 +234,14 @@ const take = (value: unknown, depth: number): Plain | typeof NOT_PLAIN => {
   }
 };
 
-export const takePlain = (value: unknown, withText: boolean): Taken | undefined => {
+export const takePlain: {
+  (withText: boolean): (value: unknown) => Taken | undefined;
+  (value: unknown, withText: boolean): Taken | undefined;
+} = Function.dual(2, (value: unknown, withText: boolean): Taken | undefined => {
   met = [];
   text = "";
   deepest = 0;
   renders = withText;
   const copy = take(value, 0);
   return copy === NOT_PLAIN ? undefined : { value: copy, text };
-};
+});

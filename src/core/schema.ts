@@ -52,8 +52,8 @@ export const SubpathPrefix = Schema.String.check(Schema.isPattern(SUBPATH_PREFIX
 export const ZoneRule = Schema.Struct({
   name: ZoneName,
   paths: Schema.NonEmptyArray(RelativePath),
-  allowZones: Schema.optionalKey(Schema.Array(ZoneName)),
-  denyZones: Schema.optionalKey(Schema.Array(ZoneName)),
+  allowZones: ZoneName.pipe(Schema.Array, Schema.optionalKey),
+  denyZones: ZoneName.pipe(Schema.Array, Schema.optionalKey),
   allowExternal: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -74,14 +74,44 @@ export const UiWorkspaceConfig = Schema.Union([UiServerConfig, UiLibraryConfig])
 
 export type UiWorkspaceConfig = typeof UiWorkspaceConfig.Type;
 
+export const PlatformWorkspaceConfig = Schema.Struct({
+  serviceOnly: Schema.optionalKey(Schema.Boolean),
+});
+
+export type PlatformWorkspaceConfig = typeof PlatformWorkspaceConfig.Type;
+
+export const VendorWorkspaceConfig = Schema.Struct({
+  parsers: Schema.optionalKey(Schema.Boolean),
+  drivers: Schema.optionalKey(Schema.Boolean),
+});
+
+export type VendorWorkspaceConfig = typeof VendorWorkspaceConfig.Type;
+
+export const DomainWorkspaceConfig = Schema.Struct({
+  reads: Schema.optionalKey(Schema.Boolean),
+});
+
+export type DomainWorkspaceConfig = typeof DomainWorkspaceConfig.Type;
+
+export const SharedWorkspaceConfig = Schema.Struct({
+  schemas: Schema.optionalKey(Schema.Boolean),
+});
+
+export type SharedWorkspaceConfig = typeof SharedWorkspaceConfig.Type;
+
 export const WorkspaceDecl = Schema.Struct({
   kind: StarshipKind,
   db: Schema.optionalKey(DbSliceName),
   ui: Schema.optionalKey(UiWorkspaceConfig),
+  platform: Schema.optionalKey(PlatformWorkspaceConfig),
+  vendor: Schema.optionalKey(VendorWorkspaceConfig),
+  domain: Schema.optionalKey(DomainWorkspaceConfig),
+  shared: Schema.optionalKey(SharedWorkspaceConfig),
   wire: Schema.optionalKey(Schema.Boolean),
-  targets: Schema.optionalKey(Schema.NonEmptyArray(RuntimeTarget)),
-  zones: Schema.optionalKey(Schema.Array(ZoneRule)),
-  allowedPaths: Schema.optionalKey(Schema.NonEmptyArray(RelativePath)),
+  targets: RuntimeTarget.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+  zones: ZoneRule.pipe(Schema.Array, Schema.optionalKey),
+  allowedPaths: RelativePath.pipe(Schema.NonEmptyArray, Schema.optionalKey),
+  featuresFrom: Schema.optionalKey(PackageName),
 });
 
 export type WorkspaceDecl = typeof WorkspaceDecl.Type;
@@ -158,7 +188,7 @@ export const CompiledDatabase = Schema.Struct({
   schemaPrefix: Schema.String,
   runtimeSubpath: Schema.String,
   allowedSubpaths: Schema.Array(Schema.String),
-  exports: Schema.optionalKey(Schema.Array(Schema.String)),
+  exports: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 export type CompiledDatabase = typeof CompiledDatabase.Type;

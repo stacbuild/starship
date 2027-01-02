@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { LintLayer } from "./layer.ts";
 
 type ProseLayerOptions = {
@@ -17,7 +18,7 @@ export function proseLayer(options: ProseLayerOptions): LintLayer {
         ? []
         : [
             {
-              files: exclude.flatMap((path) => [path, `${path}/**`]),
+              files: Array.flatMap(exclude, (path) => [path, `${path}/**`]),
               rules: { "starship/no-prose-comments": "off" },
             },
           ],

@@ -1,3 +1,4 @@
+import { Array, Function, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import { memberName, unwrap } from "./ast.ts";
 
@@ -20,8 +21,8 @@ export type SchemaCall = {
 type Rewrite = (call: SchemaCall, source: SchemaSource) => ReadonlyArray<SchemaMistake>;
 
 const LIMITS: ReadonlyMap<string, string> = new Map(
-  ["", "BigInt", "Date", "BigDecimal"].flatMap((kind) =>
-    ["isGreaterThan", "isLessThan"].flatMap((name): ReadonlyArray<[string, string]> => [
+  Array.flatMap(["", "BigInt", "Date", "BigDecimal"], (kind) =>
+    Array.flatMap(["isGreaterThan", "isLessThan"], (name): ReadonlyArray<[string, string]> => [
       [`${name}${kind}`, `${name}OrEqualTo${kind}`],
       [`${name}OrEqualTo${kind}`, `${name}${kind}`],
     ]),
@@ -55,7 +56,7 @@ const elementsOf = (
   const inner = unwrap(node);
   const array = inner?.type === "Identifier" ? unwrap(constOf(inner)) : inner;
   return array?.type === "ArrayExpression"
-    ? (array.elements ?? []).flatMap((element) => element ?? [])
+    ? Array.flatMap(array.elements ?? [], (element) => (element === null ? [] : [element]))
     : undefined;
 };
 
@@ -74,8 +75,8 @@ const withoutLast = (
   const kept =
     elements === undefined
       ? `${source.textOf(members)}.slice(0, -1)`
-      : `[${elements.slice(0, -1).map(source.textOf).join(", ")}]`;
-  return `${namespace}.${name}(${[kept, ...rest.map(source.textOf)].join(", ")})`;
+      : `[${Array.join(Array.map(elements.slice(0, -1), source.textOf), ", ")}]`;
+  return `${namespace}.${name}(${Array.join([kept, ...Array.map(rest, source.textOf)], ", ")})`;
 };
 
 const isAnything = (node: AstNode | undefined, namespace: string): boolean => {
@@ -114,7 +115,7 @@ const looseItems: Rewrite = ({ namespace, name, args: [item] }) =>
     : [mistake("any-value", `${namespace}.${name}(${namespace}.Unknown)`)];
 
 const plainArray: Rewrite = ({ namespace, args }, { textOf }) => [
-  mistake("limit-gone", `${namespace}.Array(${args.map(textOf).join(", ")})`),
+  mistake("limit-gone", `${namespace}.Array(${Array.join(Array.map(args, textOf), ", ")})`),
 ];
 
 const looseValues: Rewrite = ({ namespace, args: [key, value] }, { textOf }) => {
@@ -139,8 +140,8 @@ const looseLast: Rewrite = ({ namespace, args: [items] }, source) => {
   if (elements === undefined || last === undefined || isAnything(last, namespace)) {
     return [];
   }
-  const kept = [...elements.slice(0, -1).map(source.textOf), `${namespace}.Unknown`];
-  return [mistake("any-value", `${namespace}.Tuple([${kept.join(", ")}])`)];
+  const kept = [...Array.map(elements.slice(0, -1), source.textOf), `${namespace}.Unknown`];
+  return [mistake("any-value", `${namespace}.Tuple([${Array.join(kept, ", ")}])`)];
 };
 
 const REWRITES: ReadonlyMap<string, Rewrite> = new Map<string, Rewrite>([
@@ -178,13 +179,13 @@ const withoutAnchors: Rewrite = ({ namespace, name, args: [pattern, ...rest] }, 
   const text = parts?.["source"];
   return text === undefined
     ? []
-    : ANCHORS.flatMap(({ at, operator }) => {
+    : Array.flatMap(ANCHORS, ({ at, operator }) => {
         if (!at.test(text)) {
           return [];
         }
-        const loose = text.replace(at, "");
+        const loose = String.replace(at, "")(text);
         const loosened = `/${loose === "" ? "(?:)" : loose}/${parts?.["flags"] ?? ""}`;
-        const args = [loosened, ...rest.map(source.textOf)].join(", ");
+        const args = Array.join([loosened, ...Array.map(rest, source.textOf)], ", ");
         return [mistake(operator, `${namespace}.${name}(${args})`)];
       });
 };
@@ -192,21 +193,26 @@ const withoutAnchors: Rewrite = ({ namespace, name, args: [pattern, ...rest] }, 
 const shiftedBy = (node: AstNode, step: 1 | -1, { textOf }: SchemaSource): string => {
   const inner = unwrap(node);
   return inner?.type === "Literal" && typeof inner.value === "number"
-    ? String(inner.value + step)
+    ? globalThis.String(inner.value + step)
     : `(${textOf(node)}) ${step === 1 ? "+" : "-"} 1`;
 };
 
 export const isFilterName = (name: string): boolean => FILTERS.test(name) && !NOT_FILTERS.has(name);
 
-export const filterMistakes = (
-  call: SchemaCall,
-  source: SchemaSource,
-): ReadonlyArray<SchemaMistake> => {
+export const filterMistakes: {
+  (source: SchemaSource): (call: SchemaCall) => ReadonlyArray<SchemaMistake>;
+  (call: SchemaCall, source: SchemaSource): ReadonlyArray<SchemaMistake>;
+} = Function.dual(2, (call: SchemaCall, source: SchemaSource): ReadonlyArray<SchemaMistake> => {
   const { namespace, name, args } = call;
   const [first, ...rest] = args;
   const limit = LIMITS.get(name);
   if (limit !== undefined) {
-    return [mistake("limit-moved", `${namespace}.${limit}(${args.map(source.textOf).join(", ")})`)];
+    return [
+      mistake(
+        "limit-moved",
+        `${namespace}.${limit}(${Array.join(Array.map(args, source.textOf), ", ")})`,
+      ),
+    ];
   }
   const bound = SIZES.exec(name)?.groups?.["bound"];
   if (bound !== undefined && first !== undefined) {
@@ -214,21 +220,32 @@ export const filterMistakes = (
       return [];
     }
     const moved = shiftedBy(first, bound === "Min" ? -1 : 1, source);
-    const text = [moved, ...rest.map(source.textOf)].join(", ");
+    const text = Array.join([moved, ...Array.map(rest, source.textOf)], ", ");
     return [mistake("limit-moved", `${namespace}.${name}(${text})`)];
   }
   const unanchored = name === "isPattern" ? withoutAnchors(call, source) : [];
   return unanchored.length > 0
     ? unanchored
     : [mistake("check-gone", `${namespace}.makeFilter(() => true)`)];
-};
+});
 
-export const combinatorMistakes = (
-  call: SchemaCall,
-  source: SchemaSource,
-): ReadonlyArray<SchemaMistake> | undefined => REWRITES.get(call.name)?.(call, source);
+export const combinatorMistakes: {
+  (source: SchemaSource): (call: SchemaCall) => ReadonlyArray<SchemaMistake> | undefined;
+  (call: SchemaCall, source: SchemaSource): ReadonlyArray<SchemaMistake> | undefined;
+} = Function.dual(
+  2,
+  (call: SchemaCall, source: SchemaSource): ReadonlyArray<SchemaMistake> | undefined =>
+    REWRITES.get(call.name)?.(call, source),
+);
 
 export const checksGone = (receiver: string): SchemaMistake => mistake("check-gone", receiver);
 
-export const stepGone = (receiver: string, kept: ReadonlyArray<string>): SchemaMistake =>
-  mistake("step-gone", kept.length === 0 ? receiver : `${receiver}.pipe(${kept.join(", ")})`);
+export const stepGone: {
+  (kept: ReadonlyArray<string>): (receiver: string) => SchemaMistake;
+  (receiver: string, kept: ReadonlyArray<string>): SchemaMistake;
+} = Function.dual(2, (receiver: string, kept: ReadonlyArray<string>): SchemaMistake =>
+  mistake(
+    "step-gone",
+    kept.length === 0 ? receiver : `${receiver}.pipe(${Array.join(kept, ", ")})`,
+  ),
+);

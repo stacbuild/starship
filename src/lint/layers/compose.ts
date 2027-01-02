@@ -1,3 +1,4 @@
+import { Array, Order, Record, String } from "effect";
 import { fileURLToPath } from "node:url";
 import type { JsPlugin, OxlintConfig, OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import type { RuleScope } from "../rule-entries.ts";
@@ -21,6 +22,7 @@ const DEFAULT_IGNORE_PATTERNS: ReadonlyArray<string> = [
   "**/.tanstack/**",
   "**/.agents/skills/**",
   "**/.claude/skills/**",
+  "**/.codex/skills/**",
   "**/routeTree.gen.ts",
   "**/worker-configuration.d.ts",
 ];
@@ -62,13 +64,13 @@ type ComposeOptions = {
 };
 
 function prefixesOf(name: string): ReadonlyArray<string> {
-  const prefixes: Array<string> = [];
-  let index = name.indexOf("/");
-  while (index !== -1) {
-    prefixes.push(name.slice(0, index));
-    index = name.indexOf("/", index + 1);
-  }
-  return prefixes;
+  const parts = String.split(name, "/");
+  return parts.length <= 1
+    ? []
+    : Array.map(
+        Array.makeBy(parts.length - 1, (index) => index + 1),
+        (end) => Array.join(Array.take(parts, end), "/"),
+      );
 }
 
 function nativePluginOf(name: string): string | undefined {
@@ -86,8 +88,8 @@ function mergeOverride(override: OxlintOverride, rules: ReadonlyMap<string, Rule
     ? override
     : {
         ...override,
-        rules: Object.fromEntries(
-          Object.entries(hostOverrideRules(override.rules)).map(([name, entry]) => [
+        rules: Record.fromEntries(
+          Array.map(Record.toEntries(hostOverrideRules(override.rules)), ([name, entry]) => [
             name,
             mergeRuleEntry(rules.get(name), entry),
           ]),
@@ -105,7 +107,10 @@ function nativePlugins(
       plugins.add(plugin);
     }
   }
-  return [...plugins].toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    [...plugins],
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 function usedJsPlugins(
@@ -113,9 +118,9 @@ function usedJsPlugins(
   candidates: ReadonlyArray<JsPlugin>,
   always: ReadonlyArray<JsPlugin>,
 ): ReadonlyArray<JsPlugin> {
-  const prefixes = new Set(entries.flatMap(([name]) => prefixesOf(name)));
+  const prefixes = new Set(Array.flatMap(entries, ([name]) => prefixesOf(name)));
   const byName = new Map<string, JsPlugin>();
-  for (const plugin of [...candidates.filter(({ name }) => prefixes.has(name)), ...always]) {
+  for (const plugin of [...Array.filter(candidates, ({ name }) => prefixes.has(name)), ...always]) {
     if (!byName.has(plugin.name)) {
       byName.set(plugin.name, plugin);
     }
@@ -125,21 +130,21 @@ function usedJsPlugins(
 
 export function composeLayers(options: ComposeOptions): OxlintConfig {
   const rules = new Map<string, RuleEntry>(
-    options.layers.flatMap((layer) => Object.entries(layer.rules)),
+    Array.flatMap(options.layers, (layer) => Record.toEntries(layer.rules)),
   );
-  for (const [name, entry] of (options.rules ?? []).flatMap((table) =>
-    Object.entries(hostRules(table)),
+  for (const [name, entry] of Array.flatMap(options.rules ?? [], (table) =>
+    Record.toEntries(hostRules(table)),
   )) {
     const scope = KIND_AWARE_RULES.includes(name) ? options.scope : undefined;
     rules.set(name, mergeRuleEntry(rules.get(name), entry, scope));
   }
   const overrides = [
-    ...options.layers.flatMap((layer) => layer.overrides),
-    ...(options.overrides ?? []).map((override) => mergeOverride(override, rules)),
+    ...Array.flatMap(options.layers, (layer) => layer.overrides),
+    ...Array.map(options.overrides ?? [], (override) => mergeOverride(override, rules)),
   ];
   const entries = [
     ...rules,
-    ...overrides.flatMap((override) => Object.entries(override.rules ?? {})),
+    ...Array.flatMap(overrides, (override) => Record.toEntries(override.rules ?? {})),
   ];
   return {
     categories: { correctness: "off" },
@@ -153,7 +158,7 @@ export function composeLayers(options: ComposeOptions): OxlintConfig {
     ],
     jsPlugins: usedJsPlugins(
       entries,
-      [...UPSTREAM_JS_PLUGINS, ...options.layers.flatMap((layer) => layer.jsPlugins)],
+      [...UPSTREAM_JS_PLUGINS, ...Array.flatMap(options.layers, (layer) => layer.jsPlugins)],
       [
         { name: STARSHIP_PLUGIN_NAME, specifier: STARSHIP_PLUGIN_SPECIFIER },
         ...(options.jsPlugins ?? []),
@@ -162,6 +167,6 @@ export function composeLayers(options: ComposeOptions): OxlintConfig {
     options: { reportUnusedDisableDirectives: "error", typeAware: options.typeAware },
     overrides,
     plugins: nativePlugins(entries),
-    rules: Object.fromEntries(rules),
+    rules: Record.fromEntries(rules),
   };
 }

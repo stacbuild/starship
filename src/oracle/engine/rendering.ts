@@ -1,3 +1,4 @@
+import { Array, Order, Record, Result, Schema, String } from "effect";
 import { realClocks } from "./clocks.ts";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -24,18 +25,30 @@ export const enterHistoryNames = (): (() => void) => {
   };
 };
 
-const withoutUuids = (text: string): string =>
-  text.length < UUID_LENGTH
-    ? text
-    : text.replace(UUID, (uuid) => {
-        const key = uuid.toLowerCase();
-        const name = names.uuids.get(key) ?? `uuid#${names.uuids.size}`;
-        names.uuids.set(key, name);
-        return name;
-      });
+const withoutUuids = (text: string): string => {
+  if (text.length < UUID_LENGTH) {
+    return text;
+  }
+  let out = "";
+  let lastIndex = 0;
+  for (const match of String.matchAll(UUID)(text)) {
+    const index = match.index ?? lastIndex;
+    const uuid = match[0];
+    const key = String.toLowerCase(uuid);
+    const name = names.uuids.get(key) ?? `uuid#${names.uuids.size}`;
+    names.uuids.set(key, name);
+    out += String.slice(lastIndex, index)(text) + name;
+    lastIndex = index + uuid.length;
+  }
+  return out + String.slice(lastIndex)(text);
+};
 
 export const renderText = (text: string): string =>
-  JSON.stringify(withoutUuids(text.slice(0, LONGEST_TEXT)));
+  Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(
+      withoutUuids(String.slice(0, LONGEST_TEXT)(text)),
+    ),
+  );
 
 const isAroundNow = (value: number): boolean =>
   Number.isInteger(value) && Math.abs(value - startedAt) < TEN_YEARS_MS;
@@ -44,7 +57,7 @@ export const renderNumber = (value: number): string => {
   if (isAroundNow(value)) {
     return "time";
   }
-  return Object.is(value, -0) ? "-0" : String(value);
+  return Object.is(value, -0) ? "-0" : globalThis.String(value);
 };
 
 const inherits = <Value extends object>(value: Value, base: unknown): boolean => {
@@ -83,8 +96,11 @@ const renderInstance = <Value extends object>(
   if (isPrintable(value)) {
     return `${name}(${render(value.toJSON())})`;
   }
-  if (Symbol.toStringTag in value && String(value[Symbol.toStringTag]).startsWith("Temporal.")) {
-    return `${name}(${String(value)})`;
+  if (
+    Symbol.toStringTag in value &&
+    String.startsWith("Temporal.")(globalThis.String(value[Symbol.toStringTag]))
+  ) {
+    return `${name}(${globalThis.String(value)})`;
   }
   const known = names.objects.get(value) ?? `${name}#${names.objects.size}`;
   names.objects.set(value, known);
@@ -96,7 +112,7 @@ const renderRecord = <Value extends object>(
   render: (value: unknown) => string,
 ): string => {
   let text = "";
-  for (const key of Object.keys(value).toSorted()) {
+  for (const key of Array.sort(Record.keys(value), Order.String)) {
     const property = Object.getOwnPropertyDescriptor(value, key);
     const isAccessor = property !== undefined && !("value" in property);
     text += `${key}:${isAccessor ? "accessor" : render(property?.value)},`;
@@ -111,7 +127,7 @@ const renderObject = <Value extends object>(
 ): string => {
   const inner = (part: unknown): string => renderAt(part, seen, depth + 1);
   if (Array.isArray(value)) {
-    return `[${value.map(inner).join(",")}]`;
+    return `[${Array.join(Array.map(value, inner), ",")}]`;
   }
   if (isError(value)) {
     return `Error:${value.name}:${withoutUuids(value.message)}:${inner(value.cause)}`;
@@ -120,13 +136,16 @@ const renderObject = <Value extends object>(
     return `Date:${isAroundNow(value.getTime()) ? "time" : value.getTime()}`;
   }
   if (isMap(value)) {
-    return `Map{${[...value].map(([key, entry]) => `${inner(key)}=>${inner(entry)}`).join(",")}}`;
+    return `Map{${Array.join(
+      Array.map([...value], ([key, entry]) => `${inner(key)}=>${inner(entry)}`),
+      ",",
+    )}}`;
   }
   if (isSet(value)) {
-    return `Set{${[...value].map(inner).join(",")}}`;
+    return `Set{${Array.join(Array.map([...value], inner), ",")}}`;
   }
   if (isBytes(value)) {
-    return `${value.constructor.name}(${Array.from(value).join(",")})`;
+    return `${value.constructor.name}(${Array.join(globalThis.Array.from(value, globalThis.String), ",")})`;
   }
   if ("then" in value && typeof value.then === "function") {
     return "Promise";
@@ -156,7 +175,7 @@ const renderAt = (value: unknown, seen: Set<object>, depth: number): string => {
     return "…";
   }
   if (value === null || value === undefined) {
-    return String(value);
+    return globalThis.String(value);
   }
   switch (typeof value) {
     case "number":

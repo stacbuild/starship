@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Array, Record, Result, Schema, String } from "effect";
 import type { NextReport, StarshipConfigInput } from "../core/index.ts";
 import { CORE_RULE_META, NextOutput } from "../core/index.ts";
 import { writeOracleLock } from "../oracle/lock.ts";
@@ -15,17 +15,28 @@ import {
   starshipVersion,
   TYPECHECK_RULE_META,
 } from "./index.ts";
+import { COHERENCE_AUDIT } from "./objective-text.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
 const TODAY = "2026-06-01";
 
 const APP = "@acme/app";
 
-const CLEAN_LINT: NextRun = { exitCode: 0, report: JSON.stringify({ diagnostics: [] }) };
+const CLEAN_LINT: NextRun = {
+  exitCode: 0,
+  report: Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ diagnostics: [] }),
+  ),
+};
 
 const CLEAN_ORACLE: NextRun = {
   exitCode: 0,
-  report: JSON.stringify({ exitCode: 0, packages: [] }),
+  report: Result.getOrThrow(
+    Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+      exitCode: 0,
+      packages: [],
+    }),
+  ),
 };
 
 const CLEAN_TYPES: TypecheckRun = { status: "checked", checker: "bun check", projects: [] };
@@ -45,7 +56,8 @@ const BASE_PACKS: StarshipConfigInput["packs"] = [
   { pack: "context" },
 ];
 
-const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(NextOutput));
+const decodeOutput = (input: unknown) =>
+  Schema.decodeUnknownResult(Schema.fromJsonString(NextOutput))(input).pipe(Result.getOrThrow);
 
 const dirs: Array<string> = [];
 
@@ -62,7 +74,7 @@ function tempDir(): string {
 }
 
 function write(dir: string, files: Readonly<Record<string, string>>): void {
-  for (const [rel, text] of Object.entries(files)) {
+  for (const [rel, text] of Record.toEntries(files)) {
     mkdirSync(join(dir, rel, ".."), { recursive: true });
     writeFileSync(join(dir, rel), text);
   }
@@ -75,33 +87,39 @@ function writeConfig(dir: string, packs: StarshipConfigInput["packs"]): void {
   };
   writeFileSync(
     join(dir, "starship.config.ts"),
-    `export default ${JSON.stringify(config, null, 2)};\n`,
+    `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(config))};\n`,
   );
 }
 
 function writeConfigCode(dir: string, packs: ReadonlyArray<string>): void {
   writeFileSync(
     join(dir, "starship.config.ts"),
-    [
-      'import { Starship } from "@stacbuild/starship";',
-      "",
-      "export default Starship.define({",
-      `  workspaces: { packages: { ${JSON.stringify(APP)}: { kind: "tooling" } } },`,
-      "  packs: [",
-      ...packs.map((pack) => `    ${pack}`),
-      "  ],",
-      "});",
-      "",
-    ].join("\n"),
+    Array.join(
+      [
+        'import { Starship } from "@stacbuild/starship";',
+        "",
+        "export default Starship.define({",
+        `  workspaces: { packages: { ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(APP))}: { kind: "tooling" } } },`,
+        "  packs: [",
+        ...Array.map(packs, (pack) => `    ${pack}`),
+        "  ],",
+        "});",
+        "",
+      ],
+      "\n",
+    ),
   );
 }
 
 function oracleFile(id: string): string {
-  return [
-    'import { oracleProperty } from "@stacbuild/starship/oracle";',
-    `oracleProperty({ id: ${JSON.stringify(id)}, law: { statement: "The answer stays 42." } });`,
-    "",
-  ].join("\n");
+  return Array.join(
+    [
+      'import { oracleProperty } from "@stacbuild/starship/oracle";',
+      `oracleProperty({ id: ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(id))}, law: { statement: "The answer stays 42." } });`,
+      "",
+    ],
+    "\n",
+  );
 }
 
 function makeRepo(packs: StarshipConfigInput["packs"] = BASE_PACKS): string {
@@ -114,12 +132,19 @@ function makeRepo(packs: StarshipConfigInput["packs"] = BASE_PACKS): string {
     "CONTEXT-MAP.md":
       "# Acme context map\n\n| Workspace | Kind | Owns |\n| :--- | :--- | :--- |\n| `.` | `tooling` | Root |\n",
     "GLOSSARY.md": "# Acme Glossary\n\n- **Order:** A purchase.\n",
-    "package.json": JSON.stringify({ name: APP, private: true, exports: "./src/index.ts" }),
-    "tsconfig.json": JSON.stringify({
-      extends: "@stacbuild/starship/tsconfig.json",
-      compilerOptions: { types: [] },
-      include: ["src"],
-    }),
+    "package.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        name: APP,
+        exports: "./src/index.ts",
+      }),
+    ),
+    "tsconfig.json": Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        extends: "@stacbuild/starship/tsconfig.json",
+        compilerOptions: { types: [] },
+        include: ["src"],
+      }),
+    ),
     "src/index.ts": "export const answer = 42;\n",
   });
   writeConfig(dir, packs);
@@ -170,7 +195,7 @@ async function runNext(
     },
     ...deps,
   });
-  return { exitCode, stdout: out.join(""), stderr: err.join(""), calls };
+  return { exitCode, stdout: Array.join(out, ""), stderr: Array.join(err, ""), calls };
 }
 
 function reportOf(stdout: string): NextReport {
@@ -196,15 +221,17 @@ type Diagnostic = {
 function lintRun(exitCode: number, diagnostics: ReadonlyArray<Diagnostic>): NextRun {
   return {
     exitCode,
-    report: JSON.stringify({
-      diagnostics: diagnostics.map(({ code, filename, line, message, severity }) => ({
-        message,
-        code,
-        severity: severity ?? "error",
-        filename,
-        labels: [{ span: { offset: 0, length: 1, line, column: 1 } }],
-      })),
-    }),
+    report: Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        diagnostics: Array.map(diagnostics, ({ code, filename, line, message, severity }) => ({
+          message,
+          code,
+          severity: severity ?? "error",
+          filename,
+          labels: [{ span: { offset: 0, length: 1, line, column: 1 } }],
+        })),
+      }),
+    ),
   };
 }
 
@@ -219,55 +246,64 @@ const LADDER_PACKS: ReadonlyArray<string> = [
 
 const FILE_SIZE_SNIPPET = 'Starship.fileSize({ budgets: [{ max: 100, paths: ["**/src/**"] }] }),';
 
-const BIG_ELEMENTS = Array.from({ length: 98 }, (_, index) =>
+const BIG_ELEMENTS = globalThis.Array.from({ length: 98 }, (_, index) =>
   index === 3 ? `  ${index}, // trailing` : `  ${index},`,
 );
 
 const LADDER_SOURCES = {
-  "src/index.ts": [
-    'import { total } from "./big.ts";',
-    'import { route } from "./shell/route.ts";',
-    "",
-    "export const answer = route(total, [total]);",
-    "",
-  ].join("\n"),
-  "src/big.ts": [
-    "// leading note",
-    "",
-    "/*",
-    " * block note",
-    " */",
-    "export const total = [",
-    ...BIG_ELEMENTS.slice(0, 50),
-    "",
-    "  // inner note",
-    ...BIG_ELEMENTS.slice(50),
-    "].length;",
-    "",
-  ].join("\n"),
-  "src/shell/route.ts": [
-    "export function route(value: number, values: ReadonlyArray<number>): number {",
-    "  let sum = value > 0 ? value : 0;",
-    "  if (sum > 10 && sum < 100) {",
-    "    sum = sum || 1;",
-    "  }",
-    "  for (const item of values) {",
-    "    sum += item;",
-    "  }",
-    "  while (sum > 1000) {",
-    "    sum -= 1000;",
-    "  }",
-    "  switch (sum) {",
-    "    case 1:",
-    "      return 1;",
-    "    case 2:",
-    "      return 2;",
-    "    default:",
-    "      return [value].map((n) => (n > 0 && n < 5 ? n : sum)).length;",
-    "  }",
-    "}",
-    "",
-  ].join("\n"),
+  "src/index.ts": Array.join(
+    [
+      'import { total } from "./big.ts";',
+      'import { route } from "./shell/route.ts";',
+      "",
+      "export const answer = route(total, [total]);",
+      "",
+    ],
+    "\n",
+  ),
+  "src/big.ts": Array.join(
+    [
+      "// leading note",
+      "",
+      "/*",
+      " * block note",
+      " */",
+      "export const total = [",
+      ...BIG_ELEMENTS.slice(0, 50),
+      "",
+      "  // inner note",
+      ...BIG_ELEMENTS.slice(50),
+      "].length;",
+      "",
+    ],
+    "\n",
+  ),
+  "src/shell/route.ts": Array.join(
+    [
+      "export function route(value: number, values: ReadonlyArray<number>): number {",
+      "  let sum = value > 0 ? value : 0;",
+      "  if (sum > 10 && sum < 100) {",
+      "    sum = sum || 1;",
+      "  }",
+      "  for (const item of values) {",
+      "    sum += item;",
+      "  }",
+      "  while (sum > 1000) {",
+      "    sum -= 1000;",
+      "  }",
+      "  switch (sum) {",
+      "    case 1:",
+      "      return 1;",
+      "    case 2:",
+      "      return 2;",
+      "    default:",
+      "      return [value].map((n) => (n > 0 && n < 5 ? n : sum)).length;",
+      "  }",
+      "}",
+      "",
+    ],
+    "\n",
+  ),
 };
 
 function ladderRepo(packs: ReadonlyArray<string>): string {
@@ -282,18 +318,27 @@ const skippedFor = async (
 ): Promise<ReadonlyArray<string>> => {
   const dir = makeRepo();
   write(dir, {
-    "starship.config.ts": `export default ${JSON.stringify({
-      workspaces: { packages: { [APP]: decl } },
-      packs: BASE_PACKS,
-    })};\n`,
+    "starship.config.ts": `export default ${Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+        workspaces: { packages: { [APP]: decl } },
+        packs: BASE_PACKS,
+      }),
+    )};\n`,
   });
-  return reportOf((await runNext(dir)).stdout).rungs.skipped.map(({ rung }) => rung);
+  return Array.map(reportOf((await runNext(dir)).stdout).rungs.skipped, ({ rung }) => rung);
 };
 
 describe("starship next", () => {
   test("a repository without starship.config.ts gets the install and init commands as a Setup objective", async () => {
     const dir = tempDir();
-    write(dir, { "package.json": JSON.stringify({ name: APP, private: true }) });
+    write(dir, {
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: APP,
+          private: true,
+        }),
+      ),
+    });
     const fresh = await runNext(dir);
     expect(fresh.exitCode).toBe(1);
     const report = reportOf(fresh.stdout);
@@ -313,11 +358,13 @@ describe("starship next", () => {
     expect(report.rungs).toEqual({ on: [], missing: [], skipped: [] });
 
     write(dir, {
-      "package.json": JSON.stringify({
-        name: APP,
-        private: true,
-        devDependencies: { "@stacbuild/starship": starshipVersion() },
-      }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: APP,
+          private: true,
+          devDependencies: { "@stacbuild/starship": starshipVersion() },
+        }),
+      ),
     });
     const installed = await runNext(dir, []);
     expect(installed.exitCode).toBe(1);
@@ -349,18 +396,21 @@ describe("starship next", () => {
     });
 
     write(dir, {
-      "sunsets.yaml": [
-        "- id: legacy-oxlint",
-        "  paths: [.oxlintrc.json]",
-        "  reason: Lint moves to Starship in its own PR.",
-        "  trigger: { kind: state, check: Lint moved }",
-        '  expires: "2026-07-01"',
-        "  remove: Delete .oxlintrc.json.",
-        "  owner: alice",
-        "  waiveLint:",
-        "    - { rule: starship/stale-oxlint-config, path: .oxlintrc.json }",
-        "",
-      ].join("\n"),
+      "sunsets.yaml": Array.join(
+        [
+          "- id: legacy-oxlint",
+          "  paths: [.oxlintrc.json]",
+          "  reason: Lint moves to Starship in its own PR.",
+          "  trigger: { kind: state, check: Lint moved }",
+          '  expires: "2026-07-01"',
+          "  remove: Delete .oxlintrc.json.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { rule: starship/stale-oxlint-config, path: .oxlintrc.json }",
+          "",
+        ],
+        "\n",
+      ),
     });
     expect((await nextOn(dir, TODAY)).objective).toMatchObject(tsconfigRung);
     expect((await nextOn(dir, "2026-07-02")).objective).toMatchObject({
@@ -371,11 +421,59 @@ describe("starship next", () => {
     });
   });
 
+  test("an active waiver of starship/tsconfig-effect-plugin lets next move on until it expires", async () => {
+    const dir = makeRepo();
+    writeConfigCode(dir, [
+      "Starship.boundaries(),",
+      "Starship.tsconfig(),",
+      "Starship.effect(),",
+      "Starship.sunsets(),",
+      "Starship.papercuts(),",
+      "Starship.context(),",
+    ]);
+    const cluster = { _tag: "Cluster", rule: "starship/tsconfig-effect-plugin" };
+    expect((await nextOn(dir, TODAY)).objective).toMatchObject(cluster);
+    write(dir, {
+      "sunsets.yaml": Array.join(
+        [
+          "- id: legacy-effect-plugin",
+          "  paths: [tsconfig.json]",
+          "  reason: The Effect plugin comes in its own PR.",
+          "  trigger: { kind: state, check: Plugin added }",
+          '  expires: "2026-07-01"',
+          "  remove: Extend the Effect preset.",
+          "  owner: alice",
+          "  waiveLint:",
+          "    - { rule: starship/tsconfig-effect-plugin, path: tsconfig.json }",
+          "",
+        ],
+        "\n",
+      ),
+    });
+    expect((await nextOn(dir, TODAY)).objective).toMatchObject({ _tag: "Rung" });
+    expect((await nextOn(dir, "2026-07-02")).objective).toMatchObject({ _tag: "Cluster" });
+  });
+
+  test("a stray Markdown file is a cluster of its own rule, with the fix in the sample", async () => {
+    const dir = makeRepo();
+    write(dir, { "src/README.md": "# Source\n" });
+    const { objective } = await nextOn(dir, TODAY);
+    expect(objective).toMatchObject({
+      _tag: "Cluster",
+      step: "context",
+      rule: "starship/allowed-markdown",
+      files: [{ file: "src/README.md" }],
+    });
+    const messages =
+      objective?._tag === "Cluster" ? Array.map(objective.samples, ({ message }) => message) : [];
+    expect(Array.join(messages, "")).toContain("Fix: Delete this file.");
+  });
+
   test("an architecture lint cluster outranks a static one and keeps 5 files and 10 samples", async () => {
     const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
     const guard = "Oracles guard this module: move the code cleanly and re-run `starship check`.";
-    const kindMatrix = [4, 3, 1, 1, 1, 1, 1].flatMap((count, index) =>
-      Array.from({ length: count }, (_, line) => ({
+    const kindMatrix = Array.flatMap([4, 3, 1, 1, 1, 1, 1], (count, index) =>
+      globalThis.Array.from({ length: count }, (_, line) => ({
         code: "starship(boundary-imports)",
         filename: `src/k${index}.ts`,
         line: line + 1,
@@ -454,12 +552,22 @@ describe("starship next", () => {
   test("an architecture cluster from the dag step stops before lint and oracle run", async () => {
     const dir = makeRepo();
     write(dir, {
-      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
-      "packages/model/package.json": JSON.stringify({
-        name: "@acme/model",
-        dependencies: { "@acme/web": "workspace:*" },
-      }),
-      "packages/web/package.json": JSON.stringify({ name: "@acme/web" }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
+      "packages/model/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "@acme/model",
+          dependencies: { "@acme/web": "workspace:*" },
+        }),
+      ),
+      "packages/web/package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({ name: "@acme/web" }),
+      ),
     });
     rmSync(join(dir, "src"), { recursive: true });
     const config: StarshipConfigInput = {
@@ -468,7 +576,10 @@ describe("starship next", () => {
       },
       packs: BASE_PACKS,
     };
-    writeFileSync(join(dir, "starship.config.ts"), `export default ${JSON.stringify(config)};\n`);
+    writeFileSync(
+      join(dir, "starship.config.ts"),
+      `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(config))};\n`,
+    );
     const result = await runNext(dir);
     expect(result.exitCode).toBe(1);
     expect(result.calls).toEqual([]);
@@ -519,6 +630,13 @@ describe("starship next", () => {
     const text = await runNext(dir, [], { runLintReport: lintOnce(failing) });
     expect(text.stdout).toStartWith("■ next: stop for human approval (oracle-lock)\n");
     expect(text.stdout).toContain("  laws:    + added answer-stays\n");
+    expect(text.stdout).toContain(
+      `  audit:   ${Array.join(COHERENCE_AUDIT, `\n${String.repeat(11)(" ")}`)}\n  ask:`,
+    );
+    expect(COHERENCE_AUDIT).toHaveLength(3);
+    expect(COHERENCE_AUDIT[0]).toContain("`starship laws --package <pkg>`");
+    expect(COHERENCE_AUDIT[2]).toContain("step 10 of the `oracles-design` skill");
+    expect(gated.stdout).not.toContain("oracles-design");
 
     writeOracleLock(dir, lockWorkspaces(dir), {});
     const unlocked = reportOf(
@@ -570,7 +688,7 @@ describe("starship next", () => {
     const first = await runNext(ladderRepo(LADDER_PACKS));
     expect(first.exitCode).toBe(1);
     const fileSize = reportOf(first.stdout);
-    expect(fileSize.rungs.skipped.map(({ rung }) => rung)).toEqual([
+    expect(Array.map(fileSize.rungs.skipped, ({ rung }) => rung)).toEqual([
       "kinds",
       "ui",
       "database",
@@ -595,7 +713,11 @@ describe("starship next", () => {
       rung: "oracle",
       config: { snippet: "Starship.oracle()," },
     });
-    expect(JSON.stringify(oracle.objective)).not.toContain("bun add");
+    expect(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(oracle.objective).pipe(
+        Result.getOrThrow,
+      ),
+    ).not.toContain("bun add");
 
     const text = await runNext(dir, []);
     expect(text.stdout).toStartWith("→ next rung: oracle (specs)\n");
@@ -612,7 +734,7 @@ describe("starship next", () => {
       {
         pack: "oracle",
         lock: {},
-        maxStatementChars: 750,
+        maxStatementChars: 1100,
         banFakeAttribution: true,
         strict: [{ packages: [APP] }],
       },
@@ -627,7 +749,7 @@ describe("starship next", () => {
     expect(report.objective).toEqual({ _tag: "Done" });
     expect(report.remaining).toEqual({ clusters: 0, findings: 0 });
     expect(report.rungs.missing).toEqual([]);
-    expect(report.rungs.skipped.map(({ rung }) => rung)).toEqual([
+    expect(Array.map(report.rungs.skipped, ({ rung }) => rung)).toEqual([
       "kinds",
       "ui",
       "database",
@@ -652,39 +774,41 @@ describe("starship next", () => {
     const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
     const failing: NextRun = {
       exitCode: 1,
-      report: JSON.stringify({
-        exitCode: 1,
-        packages: [
-          {
-            package: dir,
-            name: APP,
-            status: "failed",
-            exitCode: 1,
-            strictOwnership: false,
-            unownedFunctions: [],
-            gaps: [
-              {
-                id: "1",
-                key: "k",
-                outcome: "Survived",
-                source: join(dir, "src/index.ts"),
-                line: 1,
-                original: "42",
-                replacement: "0",
-              },
-            ],
-            failures: [
-              {
-                file: join(dir, "src/answer.oracle.test.ts"),
-                test: "answer-stays",
-                kind: "law",
-                detail: "counterexample 41",
-              },
-            ],
-            problems: [],
-          },
-        ],
-      }),
+      report: Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          exitCode: 1,
+          packages: [
+            {
+              package: dir,
+              name: APP,
+              status: "failed",
+              exitCode: 1,
+              strictOwnership: false,
+              unownedFunctions: [],
+              gaps: [
+                {
+                  id: "1",
+                  key: "k",
+                  outcome: "Survived",
+                  source: join(dir, "src/index.ts"),
+                  line: 1,
+                  original: "42",
+                  replacement: "0",
+                },
+              ],
+              failures: [
+                {
+                  file: join(dir, "src/answer.oracle.test.ts"),
+                  test: "answer-stays",
+                  kind: "law",
+                  detail: "counterexample 41",
+                },
+              ],
+              problems: [],
+            },
+          ],
+        }),
+      ),
     };
     const result = await runNext(dir, ["--json"], { runOracleReport: async () => failing });
     expect(result.exitCode).toBe(1);
@@ -808,14 +932,18 @@ describe("starship next", () => {
     expect(unreadable.exitCode).toBe(2);
     const error = decodeOutput(unreadable.stdout);
     expect(error.status).toBe("error");
-    expect(JSON.stringify(error)).toContain("the bun lint JSON report does not decode");
+    expect(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(error).pipe(
+        Result.getOrThrow,
+      ),
+    ).toContain("the bun lint JSON report does not decode");
   });
 
   test("the Starship repository itself is Full Starship with its expected rungs skipped", async () => {
     const result = await runNext(PACKAGE_ROOT);
     const report = reportOf(result.stdout);
     expect(report.rungs.missing).toEqual([]);
-    expect(report.rungs.skipped.map(({ rung }) => rung)).toEqual([
+    expect(Array.map(report.rungs.skipped, ({ rung }) => rung)).toEqual([
       "kinds",
       "ui",
       "database",
@@ -852,20 +980,18 @@ describe("starship next", () => {
       { pack: "fileSize", budgets: [{ max: 500, paths: ["**/src/**"] }] },
     ];
     write(dir, {
-      "package.json": JSON.stringify({
-        name: APP,
-        version: "1.0.0",
-        exports: "./src/index.ts",
-        dependencies: { react: "19.0.0" },
-      }),
-      "starship.config.ts": `export default ${JSON.stringify(
-        { workspaces: { packages: { [APP]: { kind: "ui" } } }, packs },
-        null,
-        2,
-      )};\n`,
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: APP,
+          version: "1.0.0",
+          exports: "./src/index.ts",
+          dependencies: { react: "19.0.0" },
+        }),
+      ),
+      "starship.config.ts": `export default ${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))({ workspaces: { packages: { [APP]: { kind: "ui" } } }, packs }))};\n`,
     });
     const report = reportOf((await runNext(dir)).stdout);
-    expect(report.rungs.skipped.some(({ rung }) => rung === "ui")).toBe(true);
+    expect(Array.some(report.rungs.skipped, ({ rung }) => rung === "ui")).toBe(true);
     expect(report.objective).toMatchObject({
       _tag: "Rung",
       rung: "thinShell",
@@ -885,43 +1011,47 @@ describe("starship next", () => {
     const dir = makeRepo([...BASE_PACKS, { pack: "oracle" }]);
     const lintWithOracleLint: NextRun = {
       exitCode: 1,
-      report: JSON.stringify({
-        diagnostics: [
-          {
-            code: "oracle(law-concise)",
-            severity: "error",
-            filename: "src/answer.oracle.test.ts",
-            message: "statement is too long (run `starship explain oracle/law-concise`)",
-            labels: [{ span: { line: 4, column: 1 } }],
-          },
-        ],
-      }),
+      report: Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          diagnostics: [
+            {
+              code: "oracle(law-concise)",
+              severity: "error",
+              filename: "src/answer.oracle.test.ts",
+              message: "statement is too long (run `starship explain oracle/law-concise`)",
+              labels: [{ span: { line: 4, column: 1 } }],
+            },
+          ],
+        }),
+      ),
     };
     const failingOracle: NextRun = {
       exitCode: 1,
-      report: JSON.stringify({
-        exitCode: 1,
-        packages: [
-          {
-            package: dir,
-            name: APP,
-            status: "failed",
-            exitCode: 1,
-            strictOwnership: false,
-            unownedFunctions: [],
-            gaps: [],
-            failures: [
-              {
-                file: join(dir, "src/answer.oracle.test.ts"),
-                test: "answer-stays",
-                kind: "law",
-                detail: "counterexample 41",
-              },
-            ],
-            problems: [],
-          },
-        ],
-      }),
+      report: Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          exitCode: 1,
+          packages: [
+            {
+              package: dir,
+              name: APP,
+              status: "failed",
+              exitCode: 1,
+              strictOwnership: false,
+              unownedFunctions: [],
+              gaps: [],
+              failures: [
+                {
+                  file: join(dir, "src/answer.oracle.test.ts"),
+                  test: "answer-stays",
+                  kind: "law",
+                  detail: "counterexample 41",
+                },
+              ],
+              problems: [],
+            },
+          ],
+        }),
+      ),
     };
     const result = await runNext(dir, ["--json"], {
       runLintReport: async () => lintWithOracleLint,

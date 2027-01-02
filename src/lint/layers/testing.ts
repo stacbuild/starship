@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { OxlintOverride, RuleEntry } from "../oxlint-types.ts";
 import { TEST_FILES, TEST_SUPPORT_FILES } from "../test-files.ts";
 import type { LintLayer, RuleTable } from "./layer.ts";
@@ -49,7 +50,7 @@ function testFileRules(testBlocks: ReadonlyArray<string>): ReadonlyArray<TestFil
 export function testingLayer(options: TestingLayerOptions): LintLayer {
   return {
     rules: { "starship/no-vitest": "error" },
-    overrides: testFileRules(options.testBlocks).map(({ files, rules }): OxlintOverride => ({
+    overrides: Array.map(testFileRules(options.testBlocks), ({ files, rules }): OxlintOverride => ({
       files: [...files],
       rules,
     })),

@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { createRequire } from "node:module";
 import { relative } from "node:path";
@@ -8,25 +9,59 @@ const LIMIT_MS = 100;
 
 type Wait = { ms: number; where: string };
 type Ledger = { waits: Array<Wait>; open: boolean };
+type StackFrame = { readonly call: string; readonly file: string };
 
 let runningTest: Ledger | undefined;
 const hooks: Ledger = { waits: [], open: true };
 
-function armedAt(): string {
-  const files = (new Error().stack ?? "")
-    .split("\n")
-    .map((line) => /(\/[^\s()]+:\d+):\d+\)?$/.exec(line.trim())?.[1])
-    .filter((file): file is string => file !== undefined && !file.startsWith(import.meta.path));
-  const file = files.find((path) => !path.includes("/node_modules/")) ?? files[0];
-  return file === undefined ? "a place the stack does not show" : relative(process.cwd(), file);
+const STACK_LINE = /^at\s+(?:async\s+)?(?:(.+?)\s+\()?(?:file:\/\/)?(\/.+:\d+):\d+\)?$/;
+const BROWSER_SERVER_PACKAGE = /\/node_modules\/(?:playwright-core|patchright-core)\//;
+const NETWORK_IDLE_METHOD = /(?:^|[.\s])_startNetworkIdleTimer$/;
+
+function stackFrames(): ReadonlyArray<StackFrame> {
+  const frames: Array<StackFrame> = [];
+  for (const line of String.split(new Error().stack ?? "", "\n")) {
+    const match = STACK_LINE.exec(String.trim(line));
+    const file = match?.[2];
+    if (file !== undefined && !String.startsWith(import.meta.path)(file)) {
+      frames.push({ call: match?.[1] ?? "", file });
+    }
+  }
+  return frames;
 }
 
-function arm(ms: number): (held?: boolean) => void {
+function armedAt(frames: ReadonlyArray<StackFrame>): string {
+  const frame =
+    Option.getOrUndefined(
+      Array.findFirst(frames, ({ file }) => !String.includes("/node_modules/")(file)),
+    ) ?? frames[0];
+  return frame === undefined
+    ? "a place the stack does not show"
+    : relative(process.cwd(), frame.file);
+}
+
+function isIgnoredBookkeeping(frames: ReadonlyArray<StackFrame>): boolean {
+  for (const frame of frames) {
+    if (!BROWSER_SERVER_PACKAGE.test(frame.file)) {
+      return false;
+    }
+    if (NETWORK_IDLE_METHOD.test(frame.call)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function arm(ms: number, allowBookkeeping = false): (held?: boolean) => void {
   if (ms <= 0) {
     return () => undefined;
   }
+  const frames = stackFrames();
+  if (allowBookkeeping && isIgnoredBookkeeping(frames)) {
+    return () => undefined;
+  }
   const ledger = runningTest ?? hooks;
-  const wait = { ms, where: armedAt() };
+  const wait = { ms, where: armedAt(frames) };
   return (held = true) => {
     if (ledger.open && held) {
       ledger.waits.push(wait);
@@ -99,7 +134,7 @@ const guardedPromisedInterval = async function* <T = void>(
     while (true) {
       const ticked = arm(Math.max(1, delayOf(ms)));
       const tick = await ticks.next();
-      if (tick.done) {
+      if (tick.done === true) {
         return;
       }
       ticked(options?.ref !== false);
@@ -132,7 +167,7 @@ const guardedSetTimeout = (callback: TimerCallback, ms?: number, ...args: Array<
   if (typeof callback !== "function") {
     return realSetTimeout(callback, ms, ...args);
   }
-  const fired = arm(delayOf(ms));
+  const fired = arm(delayOf(ms), true);
   const timer = realSetTimeout(
     (...values: Array<unknown>) => {
       fired(holds(timer));
@@ -205,7 +240,7 @@ AbortSignal.timeout = (ms: number) => {
 
 function check(ledger: Ledger, who: string) {
   const waits = ledger.waits.splice(0);
-  const total = waits.reduce((sum, wait) => sum + wait.ms, 0);
+  const total = Array.reduce(waits, 0, (sum, wait) => sum + wait.ms);
   if (total <= LIMIT_MS) {
     return;
   }
@@ -213,16 +248,19 @@ function check(ledger: Ledger, who: string) {
   for (const { ms, where } of waits) {
     byPlace.set(where, (byPlace.get(where) ?? 0) + ms);
   }
-  const places = [...byPlace]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([where, ms]) => `  ${ms} ms armed at ${where}`);
+  const places = Array.map(
+    [...byPlace].sort((a, b) => b[1] - a[1]).slice(0, 5),
+    ([where, ms]) => `  ${ms} ms armed at ${where}`,
+  );
   throw new Error(
-    [
-      `${who} waited ${total} ms for real time; the limit is ${LIMIT_MS} ms. Timers that fired:`,
-      ...places,
-      "Tests never wait for real time: move the clock instead (TestClock with it.effect from @stacbuild/starship/testing).",
-    ].join("\n"),
+    Array.join(
+      [
+        `${who} waited ${total} ms for real time; the limit is ${LIMIT_MS} ms. Timers that fired:`,
+        ...places,
+        "Tests never wait for real time: move the clock instead (TestClock with it.effect from @stacbuild/starship/testing).",
+      ],
+      "\n",
+    ),
   );
 }
 
@@ -231,7 +269,7 @@ const HOOKS = "Hooks outside a test (beforeAll, afterAll, afterEach, describe)";
 let testsOverlapped = false;
 
 beforeEach(() => {
-  if (runningTest?.open) {
+  if (runningTest?.open === true) {
     testsOverlapped = true;
   }
   if (testsOverlapped) {
@@ -249,7 +287,7 @@ afterEach(() => {
   }
   const ledger = runningTest;
   runningTest = undefined;
-  if (!ledger) {
+  if (ledger === undefined) {
     return;
   }
   ledger.open = false;

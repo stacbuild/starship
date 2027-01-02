@@ -38,7 +38,7 @@ example. `oracles-review` step 2 lists them all.
 **`oracles.lock` is the one human gate.** In feature or pull request work, do
 not stop to have a law approved before you write it. Probe the behavior, write
 the oracle file with the laws you propose, finish steps 2 to 8 and the rest of
-the task, then stop once at [the lock gate](#10-stop-once-at-the-lock-gate).
+the task, then stop once at [the lock gate](#stop-once-at-the-lock-gate).
 Only an `/oracles-explore` session the developer started stops earlier, to
 settle findings and laws together.
 
@@ -51,17 +51,50 @@ is an **adopted law**.
 - **Adding or changing a law** (its promise, domain, checkpoint, assumptions,
   `limits`, or the freedoms it allows) shows in the lock diff. Write it, keep
   the probe or result that shows why, and present both at the gate.
-- **Every law cites an authority:** `GLOSSARY.md`, a `CONTEXT.md`, an ADR, or
-  an external spec. Production output is evidence, never authority: a rule that
+- **Every law cites an authority that already exists:** a spec, an issue or
+  ticket, an external contract, an existing ADR under `docs/`, or a term in the root or a package
+  `GLOSSARY.md`. Production output is evidence, never authority: a rule that
   exists only because production does it is model hacking. When the law and the
   code disagree, the adopted law decides.
 - **When nothing decides a rule,** take the reading the task supports best,
-  write it into `GLOSSARY.md`, the package's `CONTEXT.md`, or an ADR in the same
-  change, cite that, and list the rival reading at the gate. When neither
+  cite the issue or the term it comes from (a missing term goes into
+  `GLOSSARY.md`), list the rival reading at the gate, and ask there for the
+  authoritative source. Never create an ADR or Markdown doc to restate a rule
+  that `oracles.lock` owns. When neither
   reading is safe to build on, state the case as a limit and ask at the gate.
 - **A task prompt or feature brief is never law approval.** Only a person who
   has read the law text approves it. A subagent returns its proposed laws to
   the agent that started it, and never runs `starship oracle lock`.
+
+**Group laws by workflow, not by file.** One law covers one business workflow
+or domain concept, such as "a refund pays once", and its `owns` list names every
+file that workflow uses.
+
+- Never write a law per small file, and never cut one workflow into parts or
+  join unrelated promises to reach a character count. When a statement passes
+  `maxStatementChars`, move histories and mechanics into the model or `limits`.
+- Split a workflow into two laws only when its halves are distinct: each has its
+  own promise, and a change to one leaves the other true. Requesting a refund
+  and settling it with the bank are two halves.
+- Move code that is not domain behavior out before you write a law for it.
+  Retries, polling, and observability scrubbing go to a `platform` package (the
+  `starship-architecture` skill), so no domain law mentions them.
+- Never write a law for UI presentation. Display formatting, copy, and visual
+  tokens, such as tooltip truncation, hover labels, and default theme swatch
+  names, stay in the `ui` workspace and out of `oracles.lock`. Check one that
+  needs a test in a `<name>.contract.test.ts` file beside it, outside
+  `ui.serverPaths`. Domain and view-model state rules, such as transitions,
+  prices, permissions, and invariants, go to `domain` or `shared` with a law. Browser code may import
+  only `shared` of the two.
+- With `Starship.oracle({ features: true })`, each law belongs to one feature of
+  the `## Features` section in the package's `GLOSSARY.md`, or in that of the
+  workspace its `featuresFrom` names. Set `law.feature` to the slug of the
+  `### <Feature Name>` heading, start the `id` with it, and keep one feature per
+  file: `bio-verification` holds `bio-verification.check-and-expire` in
+  `bio-verification.oracle.test.ts` or `bio-verification.expiry.oracle.test.ts`.
+  For a new feature, add its heading and a one-sentence summary first.
+- Delete a sweep law, one that owns leftover files to clear a gap, when another
+  law covers those files. Deleting an adopted law shows in the lock diff.
 
 When two readings predict different behavior, use the law discovery card
 (`instruments/law-discovery.md` in the reference docs).
@@ -164,7 +197,27 @@ Put the evidence in the pull request description: law, reach, before and after,
 mutant, gaps, and limits ([evidence.md](references/evidence.md)). When review
 findings arrive, load `oracles-evaluate-review`.
 
-## 10. Stop once at the lock gate
+## 10. Feature-scoped coherence audit (before presenting `oracles.lock`)
+
+Do this for every package whose laws you added or changed, right before the
+lock gate below. Run `starship laws --package <pkg>` and read all the laws of
+each touched feature together, the adopted ones included. Read each law top to
+bottom as one capability, not as a list that grew by appending:
+
+- **Merge split halves.** A write and its read, a success and its failure,
+  sibling variants of one provider, or a thin wrapper and the code it calls are
+  one law. Rewrite it whole, so no rule appears twice.
+- **Fix the headline and the bullets.** The first line names everything the law
+  promises. Rewrite one that has gone stale, and remove bullets that repeat a
+  rule or belong to another capability.
+- **Retire fake-stub CRUD laws.** When the test driver implements most of the
+  behavior the law states, the law checks the driver, not production.
+- **Keep the real rules.** Never merge unrelated capabilities, and never drop a
+  rule, to lower the law count.
+
+When the audit changes a law, run steps 5 to 8 again before you go on.
+
+### Stop once at the lock gate
 
 Come here when the whole task is done: the feature works, `starship oracle`
 leaves no gap, and the tests, the build, and `starship check` pass except for

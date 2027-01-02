@@ -10,19 +10,25 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { Option, Result, Schema } from "effect";
+import { Array, Function, Option, Order, Record, Result, Schema, String } from "effect";
+import { matchGlobWithin } from "../core/index.ts";
 import type { Answer, Answers, PreparedCheck } from "./answers.ts";
 import { answerChecks } from "./answers.ts";
 import { declarativeBindings, isDeclarativeModule } from "./declarative.ts";
+import { BASELINE_SEEDS } from "./engine/baseline-seeds.ts";
 import { tanstackDirectory } from "./engine/engine-files.ts";
 import { TYPE_ERROR } from "./engine/type-rejections.ts";
 import { isOn } from "./environment.ts";
 import { isProductionFile } from "./files.ts";
+import { freeRiderGaps, freeRiderProblems } from "./free-riders.ts";
 import type { OwnershipAnswer } from "./engine/ownership-answers.ts";
+import type { GapResults, MutantResult } from "./gap-results.ts";
+import { readResults } from "./gap-results.ts";
 import { askOwnership } from "./ownership-only.ts";
 import { ownedSources } from "./owns.ts";
 import { discoverOracleFiles, isDirectory, walkPackage } from "./package-files.ts";
 import { writeSchemaMistakes } from "./schema-mistakes.ts";
+import { baselineSeedCount } from "./runner-args.ts";
 import type { OracleSignals, SignalRelay } from "./signals.ts";
 import { createRelay, processSignals } from "./signals.ts";
 import { byOracleLoads } from "./source-order.ts";
@@ -34,6 +40,7 @@ import { timingsOf, timingsSection, timingsText, withTimings } from "./timings.t
 export { declarativeBindings } from "./declarative.ts";
 export { ORACLE_USAGE, parseOracleArgs } from "./runner-args.ts";
 export type { OracleCliOptions, ParsedOracleArgs } from "./runner-args.ts";
+export type { GapResults } from "./gap-results.ts";
 export { discoverOracleFiles } from "./package-files.ts";
 export type { OracleSignal, OracleSignals } from "./signals.ts";
 export type { OracleIo } from "./streams.ts";
@@ -55,6 +62,7 @@ export type RunOracleOptions = {
   readonly authored?: string;
   readonly only?: string;
   readonly seed?: string;
+  readonly baselineSeeds?: number;
   readonly contexts?: number;
   readonly testTimeout?: number;
   readonly envPrefix?: string;
@@ -101,6 +109,7 @@ export type OraclePackageReport = {
   readonly out: string | null;
   readonly report: string | null;
   readonly reused: boolean;
+  readonly reusedFiles?: ReadonlyArray<string>;
   readonly partial: boolean;
   readonly provisional: boolean;
   readonly mutants: number;
@@ -131,6 +140,8 @@ const SOURCE_ROOT = "src";
 const NON_GAP_OUTCOMES = new Set(["killed", "unowned", TYPE_ERROR]);
 
 const DEFAULT_ENV_PREFIX = "ORACLE";
+
+const MISTAKEN_SEED = "STARSHIP_SEED";
 
 const PASSED_ENV = new Set([
   "APPDATA",
@@ -176,42 +187,6 @@ const PROBLEM_LINE = /^(?:refused: |fix: |oracle-gaps: error )/;
 
 const REPLAY_LINE = /^(\s*)(replay|Replay|Rerun): (.*)$/;
 
-const BaselineEntry = Schema.Struct({
-  file: Schema.String,
-  ordinary: Schema.optionalKey(Schema.Boolean),
-  failure: Schema.optionalKey(Schema.String),
-  laws: Schema.optionalKey(Schema.Array(Schema.String)),
-  passed: Schema.optionalKey(Schema.Finite),
-  failed: Schema.optionalKey(Schema.Finite),
-  skipped: Schema.optionalKey(Schema.Finite),
-});
-
-const MutantResult = Schema.Struct({
-  id: Schema.String,
-  number: Schema.optionalKey(Schema.Finite),
-  key: Schema.optionalKey(Schema.String),
-  source: Schema.optionalKey(Schema.String),
-  function: Schema.optionalKey(Schema.String),
-  schema: Schema.optionalKey(Schema.Boolean),
-  position: Schema.optionalKey(Schema.Finite),
-  line: Schema.optionalKey(Schema.Finite),
-  original: Schema.optionalKey(Schema.String),
-  replacement: Schema.optionalKey(Schema.String),
-  outcome: Schema.String,
-  class: Schema.optionalKey(Schema.String),
-  detectedOutcome: Schema.optionalKey(Schema.String),
-  authored: Schema.optionalKey(Schema.Boolean),
-  probeGuard: Schema.optionalKey(Schema.Boolean),
-});
-
-const GapResults = Schema.Struct({
-  provisional: Schema.optionalKey(Schema.Boolean),
-  baseline: Schema.Array(BaselineEntry),
-  results: Schema.Array(MutantResult),
-});
-
-export type GapResults = typeof GapResults.Type;
-
 const DependencyMap = Schema.Record(Schema.String, Schema.String);
 
 const PackageManifest = Schema.Struct({
@@ -222,7 +197,7 @@ const PackageManifest = Schema.Struct({
   workspaces: Schema.optionalKey(
     Schema.Union([
       Schema.Array(Schema.String),
-      Schema.Struct({ packages: Schema.optionalKey(Schema.Array(Schema.String)) }),
+      Schema.Struct({ packages: Schema.String.pipe(Schema.Array, Schema.optionalKey) }),
     ]),
   ),
 });
@@ -230,8 +205,6 @@ const PackageManifest = Schema.Struct({
 type PackageManifest = typeof PackageManifest.Type;
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(PackageManifest));
-
-const decodeResults = Schema.decodeUnknownResult(Schema.fromJsonString(GapResults));
 
 function readManifest(dir: string): PackageManifest | undefined {
   const path = join(dir, "package.json");
@@ -292,7 +265,7 @@ function workspaceRootOf(start: string): string | undefined {
 }
 
 function normalizePattern(pattern: string): string {
-  return pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  return String.replace(/\/+$/, "")(String.replace(/^\.\//, "")(String.trim(pattern)));
 }
 
 type WorkspaceCandidate = {
@@ -306,8 +279,8 @@ export function workspacePackageDirs(root: string): ReadonlyArray<string> {
   const excludes: Array<Bun.Glob> = [];
   for (const raw of workspacePatterns(readManifest(root))) {
     const pattern = normalizePattern(raw);
-    if (pattern.startsWith("!")) {
-      const negated = normalizePattern(pattern.slice(1));
+    if (String.startsWith("!")(pattern)) {
+      const negated = normalizePattern(String.slice(1)(pattern));
       if (negated.length > 0) {
         excludes.push(new Bun.Glob(negated), new Bun.Glob(`${negated}/**`));
       }
@@ -320,11 +293,11 @@ export function workspacePackageDirs(root: string): ReadonlyArray<string> {
   for (const pattern of includes) {
     const glob = new Bun.Glob(`${pattern}/package.json`);
     for (const file of glob.scanSync({ cwd: root, onlyFiles: true, followSymlinks: true })) {
-      const rel = file.replaceAll("\\", "/");
+      const rel = String.replaceAll("\\", "/")(file);
       if (
         rel !== "package.json" &&
-        !rel.split("/").includes("node_modules") &&
-        !excludes.some((exclude) => exclude.match(dirname(rel)))
+        !String.split(rel, "/").includes("node_modules") &&
+        !Array.some(excludes, (exclude) => exclude.match(dirname(rel)))
       ) {
         candidates.add(rel);
       }
@@ -335,79 +308,113 @@ export function workspacePackageDirs(root: string): ReadonlyArray<string> {
     const canonicalDir = canonicalPath(join(root, dirname(packageJson)));
     if (canonicalDir !== undefined && canonicalDir !== rootCanonical) {
       const direct =
-        relative(rootCanonical, canonicalDir).replaceAll("\\", "/") === dirname(packageJson);
+        String.replaceAll("\\", "/")(relative(rootCanonical, canonicalDir)) ===
+        dirname(packageJson);
       located.push({ packageJson, canonicalDir, direct });
     }
   }
   const byCanonical = new Map<string, string>();
-  for (const candidate of located.toSorted(
-    (a, b) => Number(b.direct) - Number(a.direct) || a.packageJson.localeCompare(b.packageJson),
+  for (const candidate of Array.sort(
+    located,
+    Order.make<WorkspaceCandidate>((a, b) => {
+      const byDirect = Number(b.direct) - Number(a.direct);
+      return byDirect < 0
+        ? -1
+        : byDirect > 0
+          ? 1
+          : String.localeCompare(b.packageJson)(a.packageJson);
+    }),
   )) {
     if (!byCanonical.has(candidate.canonicalDir)) {
       byCanonical.set(candidate.canonicalDir, candidate.packageJson);
     }
   }
-  return [...byCanonical.values()]
-    .map((packageJson) => join(root, dirname(packageJson)))
-    .toSorted((a, b) => a.localeCompare(b));
+  return Array.sort(
+    Array.map([...byCanonical.values()], (packageJson) => join(root, dirname(packageJson))),
+    Order.make<string>((a, b) => String.localeCompare(b)(a)),
+  );
 }
 
 export function productionSources(packageDir: string): ReadonlyArray<string> {
   return walkPackage(packageDir, join(packageDir, SOURCE_ROOT), isProductionFile);
 }
 
-export function defaultSources(
-  packageDir: string,
-  oracleFiles: ReadonlyArray<string>,
-): ReadonlyArray<string> {
-  return [
-    ...new Set([...productionSources(packageDir), ...ownedSources(packageDir, oracleFiles)]),
-  ].toSorted((a, b) => a.localeCompare(b));
-}
+export const defaultSources: {
+  (oracleFiles: ReadonlyArray<string>): (packageDir: string) => ReadonlyArray<string>;
+  (packageDir: string, oracleFiles: ReadonlyArray<string>): ReadonlyArray<string>;
+} = Function.dual(
+  2,
+  (packageDir: string, oracleFiles: ReadonlyArray<string>): ReadonlyArray<string> =>
+    Array.sort(
+      [...new Set([...productionSources(packageDir), ...ownedSources(packageDir, oracleFiles)])],
+      Order.make<string>((a, b) => String.localeCompare(b)(a)),
+    ),
+);
 
 export function oracleDocsDir(): string {
   return join(tanstackDirectory(), "docs");
 }
 
-export function oracleEnv(
-  base: Readonly<Record<string, string | undefined>>,
-  envPrefix: string = DEFAULT_ENV_PREFIX,
-): Readonly<Record<string, string | undefined>> {
-  const prefixes = [...PASSED_ENV_PREFIXES, DEFAULT_ENV_PREFIX, envPrefix].map(
-    (prefix) => `${prefix}_`,
-  );
-  return Object.fromEntries(
-    Object.entries(base).filter(
-      ([name]) =>
-        PASSED_ENV.has(name.toUpperCase()) || prefixes.some((prefix) => name.startsWith(prefix)),
-    ),
-  );
-}
+export const oracleEnv: {
+  (
+    envPrefix?: string,
+  ): (
+    base: Readonly<Record<string, string | undefined>>,
+  ) => Readonly<Record<string, string | undefined>>;
+  (
+    base: Readonly<Record<string, string | undefined>>,
+    envPrefix?: string,
+  ): Readonly<Record<string, string | undefined>>;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null,
+  (
+    base: Readonly<Record<string, string | undefined>>,
+    envPrefix: string = DEFAULT_ENV_PREFIX,
+  ): Readonly<Record<string, string | undefined>> => {
+    const prefixes = Array.map(
+      [...PASSED_ENV_PREFIXES, DEFAULT_ENV_PREFIX, envPrefix],
+      (prefix) => `${prefix}_`,
+    );
+    return Record.fromEntries(
+      Array.filter(
+        Record.toEntries(base),
+        ([name]) =>
+          PASSED_ENV.has(String.toUpperCase(name)) ||
+          Array.some(prefixes, (prefix) => String.startsWith(prefix)(name)),
+      ),
+    );
+  },
+);
 
 function shellWord(word: string): string {
-  return /^[\w./=:@+-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
+  return /^[\w./=:@+-]+$/.test(word)
+    ? word
+    : `'${String.replaceAll("'", globalThis.String.raw`'\''`)(word)}'`;
 }
 
-export function inPackage(line: string, packageDir: string): string {
+export const inPackage: {
+  (packageDir: string): (line: string) => string;
+  (line: string, packageDir: string): string;
+} = Function.dual(2, (line: string, packageDir: string): string => {
   const [, indent = "", label = "", command] = REPLAY_LINE.exec(line) ?? [];
   return command === undefined
     ? line
     : `${indent}${label}: cd ${shellWord(packageDir)} && ${command}`;
-}
+});
 
 const CAMPAIGN_UNIT =
   /^(?:fixed seed -?\d+|random seed|fixed history|constructed history|enumerated history): /;
 
 function unitOf(test: string): string {
-  return (test.split(" > ").at(-1) ?? test).replace(CAMPAIGN_UNIT, "");
+  return String.replace(CAMPAIGN_UNIT, "")(String.split(test, " > ").at(-1) ?? test);
 }
 
 function failureKind(test: string, detail: string): OracleFailureKind {
-  const last = test.split(" > ").at(-1) ?? test;
-  if (last.startsWith("calibration: ") || last.startsWith("probe ")) {
+  const last = String.split(test, " > ").at(-1) ?? test;
+  if (String.startsWith("calibration: ")(last) || String.startsWith("probe ")(last)) {
     return "calibration";
   }
-  if (last === "reach" || detail.includes("did not enter")) {
+  if (last === "reach" || String.includes("did not enter")(detail)) {
     return "reach";
   }
   return "law";
@@ -427,17 +434,24 @@ function lawFailures(entry: BaselineEntry): ReadonlyArray<OracleFailure> {
       },
     ];
   }
-  const named = tests.map((test) => {
-    const short = test.startsWith(`${entry.file} > `) ? test.slice(entry.file.length + 3) : test;
+  const named = Array.map(tests, (test) => {
+    const short = String.startsWith(`${entry.file} > `)(test)
+      ? String.slice(entry.file.length + 3)(test)
+      : test;
     const prefix = `${short}: `;
     const detail =
-      entry.failure?.startsWith(prefix) === true ? entry.failure.slice(prefix.length) : "";
+      entry.failure !== undefined && String.startsWith(prefix)(entry.failure)
+        ? String.slice(prefix.length)(entry.failure)
+        : "";
     return { short, detail, kind: failureKind(short, detail) };
   });
   const unreached = new Set(
-    named.filter((test) => test.kind === "reach").map((test) => unitOf(test.short)),
+    Array.map(
+      Array.filter(named, (test) => test.kind === "reach"),
+      (test) => unitOf(test.short),
+    ),
   );
-  return named.map((test) => ({
+  return Array.map(named, (test) => ({
     file: entry.file,
     test: test.short,
     kind: test.kind === "law" && unreached.has(unitOf(test.short)) ? "reach" : test.kind,
@@ -480,33 +494,46 @@ function entryFailures(entry: BaselineEntry, owned: boolean): ReadonlyArray<Orac
   ];
 }
 
-export function baselineFailures(
-  results: GapResults,
-  oracleFiles: ReadonlyArray<string> = [],
-  full = false,
-): ReadonlyArray<OracleFailure> {
-  const owned = new Set(oracleFiles);
-  const failures = results.baseline.flatMap((entry) => entryFailures(entry, owned.has(entry.file)));
-  if (!full) {
-    return failures;
-  }
-  const ran = new Set(results.baseline.map((entry) => entry.file));
-  const missing = oracleFiles.flatMap((file): ReadonlyArray<OracleFailure> =>
-    ran.has(file)
-      ? []
-      : [
-          {
-            file,
-            test: "",
-            kind: "missing",
-            detail: "the engine never ran this oracle file, so none of its laws judges a mutant",
-          },
-        ],
-  );
-  return [...failures, ...missing];
-}
-
-type MutantResult = GapResults["results"][number];
+export const baselineFailures: {
+  (
+    oracleFiles?: ReadonlyArray<string>,
+    full?: boolean,
+  ): (results: GapResults) => ReadonlyArray<OracleFailure>;
+  (
+    results: GapResults,
+    oracleFiles?: ReadonlyArray<string>,
+    full?: boolean,
+  ): ReadonlyArray<OracleFailure>;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null && !Array.isArray(args[0]),
+  (
+    results: GapResults,
+    oracleFiles: ReadonlyArray<string> = [],
+    full: boolean = false,
+  ): ReadonlyArray<OracleFailure> => {
+    const owned = new Set(oracleFiles);
+    const failures = Array.flatMap(results.baseline, (entry) =>
+      entryFailures(entry, owned.has(entry.file)),
+    );
+    if (!full) {
+      return failures;
+    }
+    const ran = new Set(Array.map(results.baseline, (entry) => entry.file));
+    const missing = Array.flatMap(oracleFiles, (file): ReadonlyArray<OracleFailure> =>
+      ran.has(file)
+        ? []
+        : [
+            {
+              file,
+              test: "",
+              kind: "missing",
+              detail: "the engine never ran this oracle file, so none of its laws judges a mutant",
+            },
+          ],
+    );
+    return [...failures, ...missing];
+  },
+);
 
 function isGap(result: MutantResult): boolean {
   return (
@@ -524,17 +551,37 @@ function inDeclarativeBinding(result: MutantResult, declarative: ReadonlySet<str
   return result.authored !== true && declarative.has(functionKey(result));
 }
 
-export function resultGaps(results: GapResults): ReadonlyArray<OracleGap> {
-  return results.results.filter(isGap).map((result) => ({
-    id: result.id,
-    key: result.key ?? result.id,
-    outcome: result.outcome,
-    source: result.source ?? "",
-    line: result.line ?? null,
-    original: result.original ?? null,
-    replacement: result.replacement ?? null,
-  }));
+type SourceMatcher = (source: string) => boolean;
+
+function isExcludedCallTree(result: MutantResult, excluded: SourceMatcher): boolean {
+  return (
+    result.outcome === "uncovered" && result.authored !== true && excluded(result.source ?? "")
+  );
 }
+
+export const resultGaps: {
+  (exclude?: ReadonlyArray<string>): (results: GapResults) => ReadonlyArray<OracleGap>;
+  (results: GapResults, exclude?: ReadonlyArray<string>): ReadonlyArray<OracleGap>;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null && "results" in args[0],
+  (results: GapResults, exclude: ReadonlyArray<string> = []): ReadonlyArray<OracleGap> => {
+    const excluded = sourceExcluder(exclude);
+    const found = Array.filter(
+      results.results,
+      (result) => isGap(result) && !isExcludedCallTree(result, excluded),
+    );
+    const gaps = Array.map(found, (result) => ({
+      id: result.id,
+      key: result.key ?? result.id,
+      outcome: result.outcome,
+      source: result.source ?? "",
+      line: result.line ?? null,
+      original: result.original ?? null,
+      replacement: result.replacement ?? null,
+    }));
+    return [...gaps, ...freeRiderGaps(results.freeRiders ?? [])];
+  },
+);
 
 export type OracleOwnership = {
   readonly unowned: number;
@@ -559,34 +606,57 @@ function declarativeSetFor(
   return keys;
 }
 
-function sourceExcluder(globs: ReadonlyArray<string>): (source: string) => boolean {
-  const matchers = globs.flatMap((glob) => {
-    const pattern = normalizePattern(glob);
-    return pattern.length === 0 ? [] : [new Bun.Glob(pattern), new Bun.Glob(`${pattern}/**`)];
-  });
-  return (source) => matchers.some((matcher) => matcher.match(source));
+function sourceExcluder(globs: ReadonlyArray<string>): SourceMatcher {
+  const patterns = Array.filter(
+    Array.map(globs, (glob) => normalizePattern(glob)),
+    (pattern) => pattern.length > 0,
+  );
+  const matchers = Array.flatMap(patterns, (pattern) => [
+    new Bun.Glob(pattern),
+    new Bun.Glob(`${pattern}/**`),
+  ]);
+  return (source) =>
+    Array.some(matchers, (matcher) => matcher.match(source)) ||
+    Array.some(patterns, (pattern) => matchGlobWithin(pattern, source));
 }
 
-export function unownedMutants(
-  results: GapResults,
-  declarative: ReadonlySet<string> = new Set(),
-  exclude: ReadonlyArray<string> = [],
-): OracleOwnership {
-  const excluded = sourceExcluder(exclude);
-  const unowned = results.results.filter(
-    (result) =>
-      result.probeGuard !== true &&
-      result.outcome === "unowned" &&
-      !inDeclarativeBinding(result, declarative) &&
-      result.authored !== true,
-  );
-  const owed = unowned.filter((result) => !excluded(result.source ?? ""));
-  return {
-    unowned: owed.length,
-    functions: [...new Set(owed.map(functionKey))].toSorted((a, b) => a.localeCompare(b)),
-    excluded: unowned.length - owed.length,
-  };
-}
+export const unownedMutants: {
+  (
+    declarative?: ReadonlySet<string>,
+    exclude?: ReadonlyArray<string>,
+  ): (results: GapResults) => OracleOwnership;
+  (
+    results: GapResults,
+    declarative?: ReadonlySet<string>,
+    exclude?: ReadonlyArray<string>,
+  ): OracleOwnership;
+} = Function.dual(
+  (args) => typeof args[0] === "object" && args[0] !== null && "results" in args[0],
+  (
+    results: GapResults,
+    declarative: ReadonlySet<string> = new Set(),
+    exclude: ReadonlyArray<string> = [],
+  ): OracleOwnership => {
+    const excluded = sourceExcluder(exclude);
+    const unowned = Array.filter(
+      results.results,
+      (result) =>
+        result.probeGuard !== true &&
+        result.outcome === "unowned" &&
+        !inDeclarativeBinding(result, declarative) &&
+        result.authored !== true,
+    );
+    const owed = Array.filter(unowned, (result) => !excluded(result.source ?? ""));
+    return {
+      unowned: owed.length,
+      functions: Array.sort(
+        [...new Set(Array.map(owed, functionKey))],
+        Order.make<string>((a, b) => String.localeCompare(b)(a)),
+      ),
+      excluded: unowned.length - owed.length,
+    };
+  },
+);
 
 type PackageTarget = {
   readonly dir: string;
@@ -630,16 +700,18 @@ function resolveTargets(options: RunOracleOptions): ReadonlyArray<PackageTarget>
       return [{ dir: cwd, name: null, problem: `no package.json at or above ${cwd}` }];
     }
     if (workspacePatterns(readManifest(here)).length > 0) {
-      return workspace.map(named);
+      return Array.map(workspace, named);
     }
     return [named(here)];
   }
-  return targets.map((target) => {
+  return Array.map(targets, (target) => {
     const path = resolve(cwd, target);
     if (isDirectory(path) && readManifest(path) !== undefined) {
       return named(path);
     }
-    const match = workspace.find((dir) => readManifest(dir)?.name === target);
+    const match = Option.getOrUndefined(
+      Array.findFirst(workspace, (dir) => readManifest(dir)?.name === target),
+    );
     if (match !== undefined) {
       return named(match);
     }
@@ -697,9 +769,11 @@ function gapsArgs(
     "--package",
     target.dir,
     "--source",
-    sources.join(","),
+    Array.join(sources, ","),
     "--seed",
     options.seed ?? DEFAULT_SEED,
+    BASELINE_SEEDS,
+    globalThis.String(baselineSeedCount(options)),
     "--out",
     out,
   ];
@@ -710,10 +784,10 @@ function gapsArgs(
     args.push("--only", options.only);
   }
   if (options.contexts !== undefined) {
-    args.push("--contexts", String(options.contexts));
+    args.push("--contexts", globalThis.String(options.contexts));
   }
   if (options.testTimeout !== undefined) {
-    args.push("--test-timeout", String(options.testTimeout));
+    args.push("--test-timeout", globalThis.String(options.testTimeout));
   }
   if (options.envPrefix !== undefined) {
     args.push("--env-prefix", options.envPrefix);
@@ -733,7 +807,7 @@ function statusOfExit(code: number): OraclePackageStatus {
 
 function slugOf(target: PackageTarget, root: string): string {
   const label = target.name ?? relative(root, target.dir);
-  const slug = label.replaceAll(/[^A-Za-z0-9._-]+/g, "+").replace(/^[+.]+/, "");
+  const slug = String.replace(/^[+.]+/, "")(String.replaceAll(/[^A-Za-z0-9._-]+/g, "+")(label));
   return slug.length > 0 ? slug : "package";
 }
 
@@ -748,7 +822,10 @@ function prepareOut(out: string): string | undefined {
   }
 }
 
-function outcomeOf(result: MutantResult): string {
+function outcomeOf(result: MutantResult, excluded: SourceMatcher): string {
+  if (isExcludedCallTree(result, excluded)) {
+    return "unowned";
+  }
   if (
     result.class === "indeterminate" &&
     (result.outcome === "survived" || result.outcome === "uncovered")
@@ -765,36 +842,25 @@ function outcomeOf(result: MutantResult): string {
 }
 
 function undecidedHint(gaps: ReadonlyArray<OracleGap>): ReadonlyArray<string> {
-  const undecided = gaps.filter((gap) => UNDECIDED_OUTCOMES.has(gap.outcome));
+  const undecided = Array.filter(gaps, (gap) => UNDECIDED_OUTCOMES.has(gap.outcome));
   if (undecided.length === 0) {
     return [];
   }
-  const timeouts = undecided.filter((gap) => gap.outcome === "timeout").length;
+  const timeouts = Array.filter(undecided, (gap) => gap.outcome === "timeout").length;
   return [
     `undecided: ${timeouts} timeout and ${undecided.length - timeouts} indeterminate gap(s) that no law judged, also not when each mutant ran once more with nothing else running. Make the tests that reach them faster, or independent of the clock and of random values`,
   ];
 }
 
-function withCallTreeGaps(results: GapResults): GapResults {
+function withCallTreeGaps(results: GapResults, exclude: ReadonlyArray<string> = []): GapResults {
+  const excluded = sourceExcluder(exclude);
   return {
     ...results,
-    results: results.results.map((result) => ({ ...result, outcome: outcomeOf(result) })),
+    results: Array.map(results.results, (result) => ({
+      ...result,
+      outcome: outcomeOf(result, excluded),
+    })),
   };
-}
-
-function readResults(path: string): Result.Result<GapResults, string> {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    return Result.fail(`the engine finished, but ${path} is unreadable: ${describeError(error)}`);
-  }
-  const decoded = decodeResults(text);
-  return Result.isFailure(decoded)
-    ? Result.fail(
-        `the engine finished, but ${path} is not a gap report: ${decoded.failure.message}`,
-      )
-    : Result.succeed(withCallTreeGaps(decoded.success));
 }
 
 function isDeclarativeSource(dir: string, source: string): boolean {
@@ -810,14 +876,15 @@ function withoutOracleFiles(options: RunOracleOptions, target: PackageTarget): O
   const { strict, exclude, lastResort } = strictnessOf(options, target);
   const excluded = sourceExcluder(exclude);
   const unowned = strict
-    ? productionSources(target.dir).filter(
+    ? Array.filter(
+        productionSources(target.dir),
         (source) => !excluded(source) && !isDeclarativeSource(target.dir, source),
       )
     : [];
   if (unowned.length === 0) {
     return emptyReport(target, "skipped", 0, { strictOwnership: strict, strictExclude: exclude });
   }
-  const owed = `${unowned.length} production file(s) and no *.oracle.test.ts file, so no oracle owns ${unowned.join(", ")}`;
+  const owed = `${unowned.length} production file(s) and no *.oracle.test.ts file, so no oracle owns ${Array.join(unowned, ", ")}`;
   return emptyReport(target, "failed", 1, {
     sources: unowned,
     strictOwnership: true,
@@ -838,7 +905,7 @@ function unownedProblem(
   { lastResort }: Strictness,
   { unowned, functions }: OracleOwnership,
 ): string {
-  const owed = `${unowned} mutant(s) in functions no oracle owns: ${functions.join(", ")}. Own each with an owns entry`;
+  const owed = `${unowned} mutant(s) in functions no oracle owns: ${Array.join(functions, ", ")}. Own each with an owns entry`;
   return options.strictOwnership === true
     ? `--strict-ownership: ${owed}, or remove the dead code`
     : `strict ownership (Starship.oracle strict in starship.config.ts): ${owed}, remove the dead code, or add its file ${lastResort}`;
@@ -865,7 +932,7 @@ function planCheck(options: RunOracleOptions, target: PackageTarget, out: string
   const sources =
     options.sources === undefined
       ? defaultSources(target.dir, oracleFiles)
-      : options.sources.map((source) => source.replace(/^\.\//, ""));
+      : Array.map(options.sources, (source) => String.replace(/^\.\//, "")(source));
   if (sources.length === 0) {
     return ends(
       emptyReport(target, "refused", 2, {
@@ -908,7 +975,7 @@ function answersTo(
   const isExhaustive = options.exhaustive === true;
   const isWhole = options.only === undefined && options.authored === undefined;
   return answerChecks(
-    planned.flatMap((plan) => (plan.kind === "check" ? [plan.check] : [])),
+    Array.flatMap(planned, (plan) => (plan.kind === "check" ? [plan.check] : [])),
     {
       bun: options.bun ?? process.execPath,
       env: oracleEnv(env, options.envPrefix),
@@ -938,13 +1005,13 @@ function checkPackage(
   const problems: Array<string> = [];
   const replays: Array<string> = [];
   const read = (text: string, write: (text: string) => void): void => {
-    for (const line of text.split("\n").slice(0, -1)) {
+    for (const line of String.split(text, "\n").slice(0, -1)) {
       const shown = inPackage(line, target.dir);
       if (PROBLEM_LINE.test(line)) {
         problems.push(line);
       }
       if (shown !== line) {
-        replays.push(shown.trim());
+        replays.push(String.trim(shown));
       }
       if (options.json !== true) {
         write(`${shown}\n`);
@@ -980,6 +1047,9 @@ function reportOn(
   answer: Answer,
 ): OraclePackageReport {
   const report = checkPackage(options, target, check, answer);
+  if (report.gapsExitCode === 0) {
+    answer.keepFiles();
+  }
   if (report.status === "passed" && report.gaps.length === 0) {
     answer.keep();
   }
@@ -1001,7 +1071,8 @@ function timed(
   ) {
     return { ...report, timings: null };
   }
-  const timings = timingsOf(reply.timings, results.success.results);
+  const judged = withCallTreeGaps(results.success, report.strictExclude);
+  const timings = timingsOf(reply.timings, judged.results);
   writeFileSync(path, withTimings(readFileSync(path, "utf8"), timings));
   appendFileSync(join(out, "summary.md"), timingsSection(timings));
   return { ...report, timings };
@@ -1015,11 +1086,20 @@ function judgedFiles(
   if (options.sources === undefined) {
     return oracleFiles;
   }
-  const selected = new Set(options.sources.map((source) => source.replace(/^\.\//, "")));
-  return oracleFiles.filter((file) => {
+  const selected = new Set(
+    Array.map(options.sources, (source) => String.replace(/^\.\//, "")(source)),
+  );
+  return Array.filter(oracleFiles, (file) => {
     const owned = ownedSources(target.dir, [file]);
-    return owned.length === 0 || owned.some((source) => selected.has(source));
+    return owned.length === 0 || Array.some(owned, (source) => selected.has(source));
   });
+}
+
+function reuseOf(
+  { reusedFiles = [] }: GapResults,
+  isReused: boolean | undefined,
+): Pick<OraclePackageReport, "reusedFiles"> {
+  return reusedFiles.length > 0 && isReused !== true ? { reusedFiles } : {};
 }
 
 function judge(
@@ -1029,37 +1109,41 @@ function judge(
     readonly out: string;
     readonly problems: ReadonlyArray<string>;
   },
-  results: GapResults,
+  rawResults: GapResults,
 ): OraclePackageReport {
+  const strictness = strictnessOf(options, target);
+  const results = withCallTreeGaps(rawResults, strictness.exclude);
   const partial = options.only !== undefined;
   const oracleFiles = shared.oracleFiles ?? [];
   const declarative = declarativeSetFor(target.dir, shared.sources ?? []);
-  const counted = results.results.filter(
+  const counted = Array.filter(
+    results.results,
     (result) =>
       result.probeGuard !== true &&
       !(result.outcome === "unowned" && inDeclarativeBinding(result, declarative)),
   );
-  const strictness = strictnessOf(options, target);
   const ownership = unownedMutants(results, declarative, strictness.exclude);
   const report = {
     ...shared,
     report: join(shared.out, "summary.md"),
     provisional: results.provisional === true,
+    ...reuseOf(results, shared.reused),
     mutants: counted.length,
-    killed: counted.filter((result) => result.outcome === "killed").length,
-    typeErrors: counted.filter((result) => result.outcome === TYPE_ERROR).length,
+    killed: Array.filter(counted, (result) => result.outcome === "killed").length,
+    typeErrors: Array.filter(counted, (result) => result.outcome === TYPE_ERROR).length,
     strictOwnership: strictness.strict,
     strictExclude: strictness.exclude,
     unowned: ownership.unowned,
     excludedUnowned: ownership.excluded,
     unownedFunctions: ownership.functions,
   };
-  if (partial && results.results.length === 0) {
+  const { failedSeeds = [] } = results;
+  if (partial && results.results.length === 0 && failedSeeds.length === 0) {
     return emptyReport(target, "refused", 2, {
       ...report,
       problems: [
         ...shared.problems,
-        `refused: --only ${options.only ?? ""} matched no mutant of ${shared.sources?.join(", ") ?? "the sources"}`,
+        `refused: --only ${options.only ?? ""} matched no mutant of ${shared.sources === undefined ? "the sources" : Array.join(shared.sources, ", ")}`,
         "fix: copy each id from a `gap` line of a full run, such as src/x.ts:M3 as printed",
       ],
     });
@@ -1067,10 +1151,18 @@ function judge(
   const failures = baselineFailures(results, judgedFiles(options, target, oracleFiles), !partial);
   const gaps = resultGaps(results);
   const problems = [...shared.problems];
-  if (gaps.some((gap) => gap.outcome === "setup-error")) {
+  if (Array.some(gaps, (gap) => gap.outcome === "setup-error")) {
     problems.push(SETUP_ERROR_HINT);
   }
-  problems.push(...undecidedHint(gaps));
+  problems.push(
+    ...Array.map(
+      failedSeeds,
+      ({ file, seed, replay }) =>
+        `baseline seed: ${file} passes on seed ${options.seed ?? DEFAULT_SEED} and fails on seed ${seed}, so no mutant was judged. ${inPackage(`Replay: ${replay}`, target.dir)}`,
+    ),
+    ...undecidedHint(gaps),
+    ...freeRiderProblems(results.freeRiders ?? []),
+  );
   if (report.provisional && failures.length === 0) {
     problems.push("oracle-gaps marked the report provisional: a baseline oracle file failed");
   }
@@ -1105,7 +1197,10 @@ function timingLines({ timings, reused }: OraclePackageReport): ReadonlyArray<st
   return timings === null ? [NO_TIMINGS] : timingsText(timings);
 }
 
-export function renderOracleReport(report: OraclePackageReport, cwd: string): string {
+export const renderOracleReport: {
+  (cwd: string): (report: OraclePackageReport) => string;
+  (report: OraclePackageReport, cwd: string): string;
+} = Function.dual(2, (report: OraclePackageReport, cwd: string): string => {
   const name = label(report, cwd);
   if (report.status === "skipped") {
     return `- starship oracle ${name}: no *.oracle.test.ts files, nothing to check\n`;
@@ -1127,10 +1222,13 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
       ...(report.ownershipOnly ? ["ownership only, no test or mutant ran"] : []),
       ...(report.partial ? ["partial run (--only)"] : []),
       ...(report.reused ? ["unchanged since an earlier run"] : []),
+      ...(report.reusedFiles === undefined
+        ? []
+        : [`${report.reusedFiles.length} oracle file(s) unchanged since an earlier run`]),
       ...(report.gaps.length > 0 && report.exitCode === 0 ? ["gaps allowed (--allow-gaps)"] : []),
     ];
     lines.push(
-      `${mark} starship oracle ${name}: ${report.status}, ${totals}${notes.length > 0 ? `; ${notes.join("; ")}` : ""}`,
+      `${mark} starship oracle ${name}: ${report.status}, ${totals}${notes.length > 0 ? `; ${Array.join(notes, "; ")}` : ""}`,
     );
   } else {
     const exit = report.gapsExitCode === null ? "" : ` (oracle-gaps exit ${report.gapsExitCode})`;
@@ -1152,7 +1250,7 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   }
   if (report.unowned > 0 && report.status === "passed") {
     lines.push(
-      `    warning: ${report.unowned} mutant(s) in functions no oracle owns (--strict-ownership fails on them): ${report.unownedFunctions.join(", ")}`,
+      `    warning: ${report.unowned} mutant(s) in functions no oracle owns (--strict-ownership fails on them): ${Array.join(report.unownedFunctions, ", ")}`,
     );
   }
   for (const problem of report.problems) {
@@ -1161,9 +1259,9 @@ export function renderOracleReport(report: OraclePackageReport, cwd: string): st
   if (report.report !== null) {
     lines.push(`    report: ${report.report}`);
   }
-  lines.push(...timingLines(report).map((line) => (line === "" ? "" : `    ${line}`)));
-  return `${lines.join("\n")}\n`;
-}
+  lines.push(...Array.map(timingLines(report), (line) => (line === "" ? "" : `    ${line}`)));
+  return `${Array.join(lines, "\n")}\n`;
+});
 
 function uniqueSlug(slug: string, used: Set<string>): string {
   let candidate = slug;
@@ -1247,10 +1345,10 @@ async function ownershipReports(
   targets: ReadonlyArray<PackageTarget>,
   signals: SignalRelay,
 ): Promise<ReadonlyArray<OraclePackageReport>> {
-  const planned = targets.map((target) => planOwnership(options, target));
-  const asked = planned.flatMap((plan) => (plan.kind === "ask" ? [plan] : []));
+  const planned = Array.map(targets, (target) => planOwnership(options, target));
+  const asked = Array.flatMap(planned, (plan) => (plan.kind === "ask" ? [plan] : []));
   const answers = await askOwnership(
-    asked.map(({ target, oracleFiles, sources }) => ({
+    Array.map(asked, ({ target, oracleFiles, sources }) => ({
       directory: target.dir,
       oracleFiles,
       sources,
@@ -1261,14 +1359,21 @@ async function ownershipReports(
     return [];
   }
   const answered = new Map(
-    asked.flatMap((plan, index) => {
+    Array.flatMap(asked, (plan, index) => {
       const answer = answers[index];
       return answer === undefined ? [] : [[plan.target, ownershipReport(options, plan, answer)]];
     }),
   );
-  return planned
-    .flatMap((plan) => (plan.kind === "report" ? plan.report : (answered.get(plan.target) ?? [])))
-    .map((report) => ({ ...report, ownershipOnly: true }));
+  return Array.map(
+    Array.flatMap(planned, (plan) => {
+      if (plan.kind === "report") {
+        return [plan.report];
+      }
+      const report = answered.get(plan.target);
+      return report === undefined ? [] : [report];
+    }),
+    (report) => ({ ...report, ownershipOnly: true }),
+  );
 }
 
 function nothingChecked({ ownershipOnly }: RunOracleOptions): string {
@@ -1277,9 +1382,21 @@ function nothingChecked({ ownershipOnly }: RunOracleOptions): string {
     : "starship oracle: no *.oracle.test.ts files found, nothing to check\n";
 }
 
+function ignoredSeed({ env, envPrefix, ownershipOnly }: RunOracleOptions): string | undefined {
+  const seedVariable = `${envPrefix ?? DEFAULT_ENV_PREFIX}_SEED`;
+  const value = { ...process.env, ...env }[MISTAKEN_SEED] ?? "";
+  return value === "" || ownershipOnly === true || seedVariable === MISTAKEN_SEED
+    ? undefined
+    : `starship oracle: ${MISTAKEN_SEED} is ignored: pass --seed <n> to starship oracle, or set ${seedVariable}=<n> for a direct bun test run\n`;
+}
+
 export async function runOracle(options: RunOracleOptions): Promise<OracleRunResult> {
   const io = options.io ?? processIo;
   const cwd = resolve(options.cwd);
+  const warning = ignoredSeed(options);
+  if (warning !== undefined) {
+    io.stderr(warning);
+  }
   const targets = resolveTargets(options);
   let base = options.out === undefined ? undefined : resolve(cwd, options.out);
   const outRoot = (): string => {
@@ -1302,7 +1419,7 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
   };
   const checkMutants = async (): Promise<void> => {
     const announceSkips = (options.targets ?? []).length > 0 || targets.length === 1;
-    const planned = targets.map((target) =>
+    const planned = Array.map(targets, (target) =>
       planCheck(options, target, join(outRoot(), uniqueSlug(slugOf(target, cwd), used))),
     );
     const answers = answersTo(options, planned, relay);
@@ -1326,11 +1443,18 @@ export async function runOracle(options: RunOracleOptions): Promise<OracleRunRes
     relay.dispose();
   }
   const stoppedBy = relay.received();
-  const failedCode = packages.find((report) => report.exitCode !== 0)?.exitCode;
+  const failedCode = Option.getOrUndefined(
+    Array.findFirst(packages, (report) => report.exitCode !== 0),
+  )?.exitCode;
   const exitCode = failedCode ?? (stoppedBy === undefined ? 0 : stoppedBy === "SIGINT" ? 130 : 143);
   if (options.json === true) {
-    io.stdout(`${JSON.stringify({ exitCode, packages }, null, 2)}\n`);
-  } else if (packages.length > 0 && packages.every((report) => report.status === "skipped")) {
+    io.stdout(
+      `${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown, { space: 2 }))({ exitCode, packages }))}\n`,
+    );
+  } else if (
+    packages.length > 0 &&
+    Array.every(packages, (report) => report.status === "skipped")
+  ) {
     io.stdout(nothingChecked(options));
   }
   return { exitCode, packages };

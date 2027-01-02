@@ -1,7 +1,7 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { Option, Schema } from "effect";
-import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement, StarshipKind } from "../core/index.ts";
+import { Array, Option, Record, Schema, String } from "effect";
+import { DEFAULT_MAX_STATEMENT_CHARS, evaluateTestPlacement } from "../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import {
   bare,
@@ -16,6 +16,9 @@ import {
   unwrap,
   walk,
 } from "./ast.ts";
+import { noFakeAttribution, noReadmeAuthority } from "./authority.ts";
+import { noDeclarationOnlyLaw } from "./declaration-only-laws.ts";
+import { featureFindings } from "./features.ts";
 import {
   isOracleFile,
   isSourceFile,
@@ -23,6 +26,7 @@ import {
   isTestkitFile,
   isTestSupportFile,
 } from "./files.ts";
+import { isOraclePropertyCall, lawText } from "./law-text.ts";
 import { oracleMessage } from "./meta.ts";
 import { clearPackageCache, nearestPackage } from "./package-files.ts";
 import { clearPackageLawCaches } from "./package-laws.ts";
@@ -31,8 +35,14 @@ import { noRedundantCalleeLaw } from "./redundant-laws.ts";
 import type { OracleLintPlugin, RuleContext, RuleDefinition } from "./rule.ts";
 import type { SymbolicValue } from "./scope.ts";
 import { noSiblingLawSprawl } from "./sprawl.ts";
-import type { StaticLookup } from "./static-text.ts";
-import { findStaticProperty, normalizeLawText, staticText } from "./static-text.ts";
+import { normalizeLawText } from "./static-text.ts";
+import {
+  OracleWorkspace,
+  WORKSPACES_SCHEMA,
+  owningWorkspace,
+  rootRelative,
+  workspaceRelative,
+} from "./workspaces.ts";
 import {
   FAST_CHECK_MODULE,
   FUNCTION_TYPES,
@@ -77,7 +87,7 @@ export const DEFAULT_TEST_HARNESSES: ReadonlyArray<string> = [STARSHIP_HARNESS, 
 const DEFAULT_HARNESSES: ReadonlySet<string> = new Set(DEFAULT_TEST_HARNESSES);
 
 const HarnessOptions = Schema.Struct({
-  harnesses: Schema.optionalKey(Schema.Array(Schema.String)),
+  harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const decodeHarnessOptions = Schema.decodeUnknownOption(HarnessOptions);
@@ -227,7 +237,9 @@ function insideFacade(filename: string): boolean {
   const owner = nearestPackage(filename);
   return (
     owner?.name === FACADE_PACKAGE &&
-    relative(owner.dir, resolve(filename)).replaceAll("\\", "/").startsWith(FACADE_DIR)
+    String.startsWith(FACADE_DIR)(
+      String.replaceAll("\\", "/")(relative(owner.dir, resolve(filename))),
+    )
   );
 }
 
@@ -285,7 +297,7 @@ function registrationOf(
   if (
     name === undefined ||
     !names.has(name) ||
-    !modifiers.every((modifier) => REGISTRAR_MODIFIERS.has(modifier))
+    !Array.every(modifiers, (modifier) => REGISTRAR_MODIFIERS.has(modifier))
   ) {
     return undefined;
   }
@@ -319,8 +331,11 @@ function isRequire(callee: AstNode | null | undefined): boolean {
 }
 
 function hasValueSpecifier(node: AstNode, kindField: "importKind" | "exportKind"): boolean {
-  const specifiers = (node.specifiers ?? []).filter(isAstNode);
-  return specifiers.length === 0 || specifiers.some((specifier) => specifier[kindField] !== "type");
+  const specifiers = Array.filter(node.specifiers ?? [], isAstNode);
+  return (
+    specifiers.length === 0 ||
+    Array.some(specifiers, (specifier) => specifier[kindField] !== "type")
+  );
 }
 
 function moduleReference(node: AstNode): ModuleReference | undefined {
@@ -386,7 +401,7 @@ const noDirectTanstack: RuleDefinition = {
         });
       }
     };
-    return Object.fromEntries(MODULE_LISTENERS.map((type) => [type, check]));
+    return Record.fromEntries(Array.map(MODULE_LISTENERS, (type) => [type, check]));
   },
 };
 
@@ -554,11 +569,11 @@ function ambientValue(value: SymbolicValue | undefined): string | undefined {
       }
       return global === "Date" ? "Date()" : undefined;
     }
-    const key = [global, ...value.path].join(".");
+    const key = Array.join([global, ...value.path], ".");
     return AMBIENT_GLOBALS.has(key) ? `${key}()` : undefined;
   }
   if (moduleOf(value) === "node:crypto") {
-    const key = value.path.join(".");
+    const key = Array.join(value.path, ".");
     return AMBIENT_CRYPTO.has(key) ? `crypto.${key}()` : undefined;
   }
   return undefined;
@@ -579,10 +594,6 @@ function ambientCall(node: AstNode): string | undefined {
 
 function isFunctionNode(node: AstNode | undefined): node is AstNode {
   return node !== undefined && FUNCTION_TYPES.has(node.type);
-}
-
-function isOraclePropertyCall(node: AstNode): boolean {
-  return isValue(valueOf(node.callee), ORACLE_MODULE, "oracleProperty");
 }
 
 type Impurity = {
@@ -786,7 +797,8 @@ const replayableSeed: RuleDefinition = {
       Option.getOrUndefined(decodeReplayOptions(context.options?.[0]))?.envPrefix ??
       DEFAULT_ENV_PREFIX;
     const isReplayVariable = (name: string): boolean =>
-      name.startsWith(`${prefix}_`) && REPLAY_SETTINGS.has(name.slice(prefix.length + 1));
+      String.startsWith(`${prefix}_`)(name) &&
+      REPLAY_SETTINGS.has(String.slice(prefix.length + 1)(name));
     const reported = new Set<AstNode>();
     const report = (node: AstNode, detail: string): void => {
       if (reported.has(node)) {
@@ -897,7 +909,7 @@ const replayableSeed: RuleDefinition = {
 function isTypeLevel(node: AstNode): boolean {
   let current = node.parent ?? undefined;
   while (current !== undefined) {
-    if (current.type.startsWith("TS") && !isValueWrapper(current)) {
+    if (String.startsWith("TS")(current.type) && !isValueWrapper(current)) {
       return true;
     }
     current = current.parent ?? undefined;
@@ -974,7 +986,7 @@ function declaresName(statement: AstNode, name: string): boolean {
       ? (single(statement.declaration) ?? statement)
       : statement;
   if (inner.type === "VariableDeclaration") {
-    return (inner.declarations ?? []).some((declarator) => bindsName(declarator.id, name));
+    return Array.some(inner.declarations ?? [], (declarator) => bindsName(declarator.id, name));
   }
   return (
     (inner.type === "FunctionDeclaration" || inner.type === "ClassDeclaration") &&
@@ -1014,7 +1026,10 @@ function guardOf(statement: AstNode): GuardFinding {
     const statements = blockStatements(node);
     if (statements !== undefined) {
       const index = statements.indexOf(child);
-      const declared = statements.findIndex((candidate) => declaresName(candidate, "probing"));
+      const declared = Option.getOrElse(
+        Array.findFirstIndex(statements, (candidate) => declaresName(candidate, "probing")),
+        () => -1,
+      );
       if (declared !== -1) {
         const declaration = statements[declared];
         return declaration !== undefined && declared < index && isGuardStatement(declaration)
@@ -1029,7 +1044,8 @@ function guardOf(statement: AstNode): GuardFinding {
       (node.type === "ForStatement" ||
         node.type === "ForInStatement" ||
         node.type === "ForOfStatement") &&
-      ((node.type === "ForStatement" ? node.init : node.left)?.declarations ?? []).some(
+      Array.some(
+        (node.type === "ForStatement" ? node.init : node.left)?.declarations ?? [],
         (declarator) => bindsName(declarator.id, "probing"),
       )
     ) {
@@ -1076,7 +1092,7 @@ function probeProblem(member: AstNode): string | undefined {
     return "call the hook optionally, `globalThis.__oracleProbe?.(...)`";
   }
   const args = call.arguments ?? [];
-  if (args.length !== 2 || args.some((arg) => arg?.type === "SpreadElement")) {
+  if (args.length !== 2 || Array.some(args, (arg) => arg?.type === "SpreadElement")) {
     return "pass exactly a probe name and a condition";
   }
   if (!PROBE_NAME.test(literalString(args[0]) ?? "")) {
@@ -1192,76 +1208,20 @@ const probeForm: RuleDefinition = {
   },
 };
 
-type OracleWorkspace = {
-  readonly name: string;
-  readonly dir: string;
-  readonly kind: StarshipKind;
-  readonly uiServerPaths?: ReadonlyArray<string>;
-};
-
 type RequireOracleTestsOption = {
   readonly root?: string;
   readonly workspaces: ReadonlyArray<OracleWorkspace>;
   readonly e2e: ReadonlySet<string>;
   readonly harnesses: ReadonlySet<string>;
+  readonly checkUiBrowserPureModules: boolean;
 };
-
-function canonical(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    const absolute = resolve(path);
-    const parent = dirname(absolute);
-    return parent === absolute ? absolute : join(canonical(parent), basename(absolute));
-  }
-}
-
-function canonicalFile(path: string): string {
-  return join(canonical(dirname(resolve(path))), basename(path));
-}
-
-function normalize(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-function owningWorkspace(
-  workspaces: ReadonlyArray<OracleWorkspace>,
-  rel: string,
-): OracleWorkspace | undefined {
-  let best: OracleWorkspace | undefined;
-  for (const workspace of workspaces) {
-    const inside =
-      workspace.dir === "." || rel === workspace.dir || rel.startsWith(`${workspace.dir}/`);
-    if (inside && (best === undefined || depth(workspace.dir) > depth(best.dir))) {
-      best = workspace;
-    }
-  }
-  return best;
-}
-
-function depth(dir: string): number {
-  return dir === "." ? 0 : dir.length;
-}
-
-function workspaceRelative(dir: string, rel: string): string {
-  return dir === "." ? rel : rel.slice(dir.length + 1);
-}
 
 const RequireOracleTestsOptions = Schema.Struct({
   root: Schema.optionalKey(Schema.String),
-  workspaces: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        name: Schema.String,
-        dir: Schema.String,
-        kind: StarshipKind,
-        db: Schema.optionalKey(Schema.String),
-        uiServerPaths: Schema.optionalKey(Schema.Array(Schema.String)),
-      }),
-    ),
-  ),
-  e2e: Schema.optionalKey(Schema.Array(Schema.String)),
-  harnesses: Schema.optionalKey(Schema.Array(Schema.String)),
+  workspaces: OracleWorkspace.pipe(Schema.Array, Schema.optionalKey),
+  e2e: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  harnesses: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  checkUiBrowserPureModules: Schema.optionalKey(Schema.Boolean),
 });
 
 const decodeRequireOracleTestsOptions = Schema.decodeUnknownOption(RequireOracleTestsOptions);
@@ -1274,6 +1234,7 @@ function requireOracleTestsOption(
     workspaces: decoded?.workspaces ?? [],
     e2e: new Set(decoded?.e2e ?? []),
     harnesses: harnessesOf(options),
+    checkUiBrowserPureModules: decoded?.checkUiBrowserPureModules === true,
   };
   return decoded?.root === undefined ? base : { ...base, root: decoded.root };
 }
@@ -1287,7 +1248,7 @@ function registrationLabel(node: AstNode, harnesses: ReadonlySet<string>): strin
   const registration = registrationCall(node, SUITE_REGISTRARS, harnesses);
   return registration === undefined
     ? undefined
-    : [registration.name, ...registration.modifiers].join(".");
+    : Array.join([registration.name, ...registration.modifiers], ".");
 }
 
 function testCodeOf(node: AstNode, harnesses: ReadonlySet<string>): TestCode | undefined {
@@ -1327,22 +1288,10 @@ const requireOracleTests: RuleDefinition = {
         type: "object",
         properties: {
           root: { type: "string" },
-          workspaces: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                name: { type: "string" },
-                dir: { type: "string" },
-                kind: { type: "string" },
-                db: { type: "string" },
-                uiServerPaths: { type: "array", items: { type: "string" } },
-              },
-              required: ["name", "dir", "kind"],
-            },
-          },
+          workspaces: WORKSPACES_SCHEMA,
           e2e: { type: "array", items: { type: "string" } },
           harnesses: HARNESSES_SCHEMA,
+          checkUiBrowserPureModules: { type: "boolean" },
         },
         additionalProperties: false,
       },
@@ -1354,8 +1303,7 @@ const requireOracleTests: RuleDefinition = {
       return {};
     }
     const option = requireOracleTestsOption(context.options);
-    const root = canonical(option.root ?? findRepoRoot(context.filename));
-    const rel = normalize(relative(root, canonicalFile(context.filename)));
+    const rel = rootRelative(option.root ?? findRepoRoot(context.filename), context.filename);
     const workspace = owningWorkspace(option.workspaces, rel);
     if (workspace === undefined) {
       return {};
@@ -1368,6 +1316,11 @@ const requireOracleTests: RuleDefinition = {
         kind: workspace.kind,
         fileRelative: workspaceRelative(workspace.dir, rel),
         uiServerPaths: workspace.uiServerPaths,
+        checkUiBrowserPureModules: option.checkUiBrowserPureModules,
+        domainReads: workspace.domainReads,
+        sharedSchemas: workspace.sharedSchemas,
+        vendorParsers: workspace.vendorParsers,
+        vendorDrivers: workspace.vendorDrivers,
         isE2eWorkspace: option.e2e.has(workspace.name),
       });
       return placement.allowed ? {} : { Program: (node) => report(node, `${placement.detail}.`) };
@@ -1404,28 +1357,6 @@ const requireOracleTests: RuleDefinition = {
   },
 };
 
-const constLookup: StaticLookup = (identifier) => {
-  const declaration = declarationOf(identifier);
-  return declaration?.kind === "variable" &&
-    declaration.declarationKind === "const" &&
-    declaration.path?.length === 0
-    ? single(declaration.node.init)
-    : undefined;
-};
-
-function lawText(call: AstNode, field: string): { node: AstNode; text: string } | undefined {
-  const law = findStaticProperty(call.arguments?.[0], "law", constLookup);
-  if (law.kind !== "found") {
-    return undefined;
-  }
-  const value = findStaticProperty(law.value, field, constLookup);
-  if (value.kind !== "found") {
-    return undefined;
-  }
-  const text = staticText(value.value, constLookup);
-  return text === undefined ? undefined : { node: value.value, text };
-}
-
 const ConciseOptions = Schema.Struct({ maxChars: Schema.optionalKey(Schema.Int) });
 
 const decodeConciseOptions = Schema.decodeUnknownOption(ConciseOptions);
@@ -1434,8 +1365,7 @@ const lawConcise: RuleDefinition = {
   meta: {
     type: "suggestion",
     docs: {
-      description:
-        "Keep each oracleProperty law.statement within maxChars characters (750 by default), counted after collapsing whitespace, so a reviewer can read and approve the law.",
+      description: `Keep each oracleProperty law.statement within maxChars characters (${DEFAULT_MAX_STATEMENT_CHARS} by default), counted after collapsing whitespace, so a reviewer can read and approve the law.`,
     },
     schema: [
       {
@@ -1473,43 +1403,40 @@ const lawConcise: RuleDefinition = {
   },
 };
 
-const FAKE_ATTRIBUTION: ReadonlyArray<RegExp> = [
-  /\bDecision by\b.+\(GitHub\s+[^)]+\)/i,
-  /\(GitHub\s+[^)]+\)/i,
-];
+const LawFeatureRuleOptions = Schema.Struct({
+  root: Schema.optionalKey(Schema.String),
+  workspaces: Schema.Array(OracleWorkspace),
+});
 
-const noFakeAttribution: RuleDefinition = {
+const decodeLawFeatureOptions = Schema.decodeUnknownOption(LawFeatureRuleOptions);
+
+const lawFeature: RuleDefinition = {
   meta: {
     type: "problem",
     docs: {
       description:
-        "Keep person and GitHub approval stamps out of oracleProperty law.authority; authority points to where the rule is documented.",
+        "Every law of an oracle file names one feature that the ## Features section of its GLOSSARY.md lists, has an id of the form <feature>.<slug>, and sits in <feature>.oracle.test.* or <feature>.<part>.oracle.test.*; and every listed feature has a law.",
     },
-    schema: [],
+    schema: [
+      {
+        type: "object",
+        properties: { root: { type: "string" }, workspaces: WORKSPACES_SCHEMA },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
-    if (!inOracleFile(context)) {
+    const option = Option.getOrUndefined(decodeLawFeatureOptions(context.options?.[0]));
+    if (option === undefined || !inOracleFile(context)) {
       return {};
     }
+    const { filename } = context;
+    const { workspaces, root = findRepoRoot(filename) } = option;
     return {
-      CallExpression(node) {
-        if (!isOraclePropertyCall(node)) {
-          return;
+      Program(program) {
+        for (const { node, detail } of featureFindings({ root, workspaces, filename, program })) {
+          context.report({ node, message: oracleMessage(detail, "oracle/law-feature") });
         }
-        const authority = lawText(node, "authority");
-        if (
-          authority === undefined ||
-          !FAKE_ATTRIBUTION.some((pattern) => pattern.test(authority.text))
-        ) {
-          return;
-        }
-        context.report({
-          node: authority.node,
-          message: oracleMessage(
-            "This law.authority carries a person's approval stamp, such as `Decision by <name> (GitHub <login>)`. An agent cannot prove who approved a law, and oracles.lock records human review. Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.",
-            "oracle/no-fake-attribution",
-          ),
-        });
       },
     };
   },
@@ -1527,9 +1454,12 @@ export const oraclePlugin: OracleLintPlugin = {
     "require-oracle-tests": requireOracleTests,
     "law-concise": lawConcise,
     "no-fake-attribution": noFakeAttribution,
+    "no-readme-authority": noReadmeAuthority,
     "law-readability": lawReadability,
+    "no-declaration-only-law": noDeclarationOnlyLaw,
     "no-redundant-callee-law": noRedundantCalleeLaw,
     "no-sibling-law-sprawl": noSiblingLawSprawl,
+    "law-feature": lawFeature,
   },
 };
 

@@ -1,3 +1,4 @@
+import { Array, Function, Option, String } from "effect";
 import { matchModulePattern, matchPackagePattern, packageNameOf } from "../../core/index.ts";
 import type { AstNode } from "./ast.ts";
 import { memberName, propertyName, stringLiteralValue, unwrapTypeWrappers } from "./ast.ts";
@@ -119,9 +120,13 @@ const HTTP_MODULES: ReadonlyArray<string> = [
   "node:http",
   "node:https",
   "node:http2",
+  "node:dns",
+  "node:dns/promises",
   "http",
   "https",
   "http2",
+  "dns",
+  "dns/promises",
 ];
 
 const OTHER_IO_MODULES: ReadonlyArray<string> = [
@@ -152,6 +157,15 @@ export const NATIVE_PACKAGES: ReadonlyArray<string> = [
   "nitro-links",
   "nitro-ui-*",
   "@nitro-webview/*",
+];
+
+export const BROWSER_DRIVER_PACKAGES: ReadonlyArray<string> = [
+  "playwright",
+  "playwright-core",
+  "patchright",
+  "patchright-core",
+  "puppeteer",
+  "puppeteer-core",
 ];
 
 const PLATFORM_PACKAGE = /^@effect\/platform(?:-[a-z0-9-]+)?$/;
@@ -192,21 +206,14 @@ const BUN_DATABASE_MEMBERS: ReadonlySet<string> = new Set([
   "RedisClient",
 ]);
 
-const ADAPTER_DIRS: ReadonlyArray<readonly ["repo" | "http", string]> = [
-  ["repo", "src/repo/"],
-  ["http", "src/http/"],
-];
-
-export function adapterOf(fileRelative: string): "repo" | "http" | undefined {
-  const path = fileRelative.replaceAll("\\", "/").replace(/^\.\//, "");
-  return ADAPTER_DIRS.find(([, dir]) => path.startsWith(dir))?.[0];
-}
-
 const anyPackage = (patterns: ReadonlyArray<string>, specifier: string): boolean =>
-  patterns.some((pattern) => matchPackagePattern(pattern, specifier));
+  Array.some(patterns, (pattern) => matchPackagePattern(pattern, specifier));
 
 const anyModule = (patterns: ReadonlyArray<string>, specifier: string): boolean =>
-  patterns.some((pattern) => matchModulePattern(pattern, specifier));
+  Array.some(patterns, (pattern) => matchModulePattern(pattern, specifier));
+
+export const isBrowserDriverModule = (specifier: string): boolean =>
+  anyPackage(BROWSER_DRIVER_PACKAGES, specifier);
 
 export type DatabaseEngine = "embedded SQLite" | "a database engine";
 
@@ -225,15 +232,17 @@ function bunEngineOf(member: string): DatabaseEngine | undefined {
 }
 
 const bunDatabaseNames = (use: Pick<ModuleUse, "specifier" | "names">): ReadonlyArray<string> =>
-  use.specifier === "bun" ? (use.names ?? []).filter((name) => BUN_DATABASE_MEMBERS.has(name)) : [];
+  use.specifier === "bun"
+    ? Array.filter(use.names ?? [], (name) => BUN_DATABASE_MEMBERS.has(name))
+    : [];
 
 export function databaseEngineOf(
   use: Pick<ModuleUse, "specifier" | "names">,
 ): DatabaseEngine | undefined {
-  const engines = bunDatabaseNames(use).map(bunEngineOf);
+  const engines = Array.map(bunDatabaseNames(use), bunEngineOf);
   return (
     moduleEngineOf(use.specifier) ??
-    engines.find((engine) => engine === "a database engine") ??
+    Option.getOrUndefined(Array.findFirst(engines, (engine) => engine === "a database engine")) ??
     engines[0]
   );
 }
@@ -241,21 +250,22 @@ export function databaseEngineOf(
 export const isOrm = (specifier: string): boolean => anyPackage(ORM_PACKAGES, specifier);
 
 export function globalEngineOf({ name }: Pick<GlobalUse, "name">): DatabaseEngine | undefined {
-  return name.startsWith(`${BUN}.`) ? bunEngineOf(name.slice(BUN.length + 1)) : undefined;
+  return String.startsWith(`${BUN}.`)(name)
+    ? bunEngineOf(String.slice(BUN.length + 1)(name))
+    : undefined;
 }
 
-const WIRING_FILE = /^src\/index\.[cm]?tsx?$/;
-
-export const isWiringFile = (fileRelative: string): boolean => WIRING_FILE.test(fileRelative);
-
-export function isDatabaseModule(sets: IoSets, specifier: string): boolean {
-  return (
+export const isDatabaseModule: {
+  (specifier: string): (sets: IoSets) => boolean;
+  (sets: IoSets, specifier: string): boolean;
+} = Function.dual(
+  2,
+  (sets: IoSets, specifier: string): boolean =>
     moduleEngineOf(specifier) !== undefined ||
     (sets.databasePackage !== undefined && matchPackagePattern(sets.databasePackage, specifier)) ||
     anyPackage([...DATABASE_PACKAGES, ...(sets.ormPackages ?? [])], specifier) ||
-    anyModule(DATABASE_MODULES, specifier)
-  );
-}
+    anyModule(DATABASE_MODULES, specifier),
+);
 
 const isPlatformHttpName = (name: string): boolean =>
   name === HTTP_API_CLIENT || PLATFORM_HTTP_MODULE.test(name);
@@ -265,32 +275,45 @@ function isPlatformHttp(use: Pick<ModuleUse, "specifier" | "names">): boolean {
   if (!PLATFORM_PACKAGE.test(name)) {
     return false;
   }
-  const [module] = use.specifier.slice(name.length + 1).split("/");
+  const [module] = String.split(String.slice(name.length + 1)(use.specifier), "/");
   if (module !== undefined && module !== "") {
     return isPlatformHttpName(module);
   }
-  return use.names === undefined || use.names.some(isPlatformHttpName);
+  return use.names === undefined || Array.some(use.names, isPlatformHttpName);
 }
 
+export const isConfiguredHttpModule: {
+  (specifier: string): (sets: IoSets) => boolean;
+  (sets: IoSets, specifier: string): boolean;
+} = Function.dual(2, (sets: IoSets, specifier: string): boolean =>
+  anyModule(sets.httpPackages ?? [], specifier),
+);
+
 function isHttpApiClient(use: Pick<ModuleUse, "specifier" | "names">): boolean {
-  const base = HTTP_API_MODULES.find((module) => matchModulePattern(module, use.specifier));
+  const base = Option.getOrUndefined(
+    Array.findFirst(HTTP_API_MODULES, (module) => matchModulePattern(module, use.specifier)),
+  );
   if (base === undefined) {
     return false;
   }
-  const [module] = use.specifier.slice(base.length + 1).split("/");
+  const [module] = String.split(String.slice(base.length + 1)(use.specifier), "/");
   return module !== undefined && module !== ""
     ? module === HTTP_API_CLIENT
     : use.names?.includes(HTTP_API_CLIENT) === true;
 }
 
-export function isHttpModule(sets: IoSets, use: Pick<ModuleUse, "specifier" | "names">): boolean {
-  return (
+export const isHttpModule: {
+  (use: Pick<ModuleUse, "specifier" | "names">): (sets: IoSets) => boolean;
+  (sets: IoSets, use: Pick<ModuleUse, "specifier" | "names">): boolean;
+} = Function.dual(
+  2,
+  (sets: IoSets, use: Pick<ModuleUse, "specifier" | "names">): boolean =>
+    anyPackage(HTTP_PACKAGES, use.specifier) ||
     anyModule(HTTP_MODULES, use.specifier) ||
-    anyPackage([...HTTP_PACKAGES, ...(sets.httpPackages ?? [])], use.specifier) ||
+    isConfiguredHttpModule(sets, use.specifier) ||
     isPlatformHttp(use) ||
-    isHttpApiClient(use)
-  );
-}
+    isHttpApiClient(use),
+);
 
 function isOtherIoModule(specifier: string): boolean {
   return anyModule(OTHER_IO_MODULES, specifier);
@@ -299,7 +322,10 @@ function isOtherIoModule(specifier: string): boolean {
 const isNativeModule = (specifier: string): boolean =>
   anyPackage(NATIVE_PACKAGES, specifier) && !anyPackage(UI_FRAMEWORK_PACKAGES, specifier);
 
-export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
+export const moduleIoOf: {
+  (use: ModuleUse): (sets: IoSets) => IoClass | undefined;
+  (sets: IoSets, use: ModuleUse): IoClass | undefined;
+} = Function.dual(2, (sets: IoSets, use: ModuleUse): IoClass | undefined => {
   if (use.typeOnly) {
     return undefined;
   }
@@ -313,43 +339,60 @@ export function moduleIoOf(sets: IoSets, use: ModuleUse): IoClass | undefined {
     return "other I/O";
   }
   return isNativeModule(use.specifier) ? "a native module" : undefined;
-}
+});
 
-export const hasDatabaseModule = (
-  ormPackages: ReadonlyArray<string>,
-  packageName: string,
-): boolean =>
-  isDatabaseModule({ ormPackages }, packageName) ||
-  DATABASE_MODULES.some((module) => packageNameOf(module) === packageName);
+export const hasDatabaseModule: {
+  (packageName: string): (ormPackages: ReadonlyArray<string>) => boolean;
+  (ormPackages: ReadonlyArray<string>, packageName: string): boolean;
+} = Function.dual(
+  2,
+  (ormPackages: ReadonlyArray<string>, packageName: string): boolean =>
+    isDatabaseModule({ ormPackages }, packageName) ||
+    Array.some(DATABASE_MODULES, (module) => packageNameOf(module) === packageName),
+);
 
-export const isDatabaseValue = (
-  ormPackages: ReadonlyArray<string>,
-  { specifier, imported }: { readonly specifier: string; readonly imported: string | undefined },
-): boolean =>
-  isDatabaseModule({ ormPackages }, specifier) ||
-  (imported !== undefined && bunDatabaseNames({ specifier, names: [imported] }).length > 0);
+export const isDatabaseValue: {
+  (arg1: {
+    readonly specifier: string;
+    readonly imported: string | undefined;
+  }): (ormPackages: ReadonlyArray<string>) => boolean;
+  (
+    ormPackages: ReadonlyArray<string>,
+    arg1: { readonly specifier: string; readonly imported: string | undefined },
+  ): boolean;
+} = Function.dual(
+  2,
+  (
+    ormPackages: ReadonlyArray<string>,
+    { specifier, imported }: { readonly specifier: string; readonly imported: string | undefined },
+  ): boolean =>
+    isDatabaseModule({ ormPackages }, specifier) ||
+    (imported !== undefined && bunDatabaseNames({ specifier, names: [imported] }).length > 0),
+);
 
 export function globalIoOf(use: GlobalUse): IoClass {
   if (globalEngineOf(use) !== undefined) {
     return "database";
   }
-  return use.name.startsWith(`${BUN}.`) ? "other I/O" : "HTTP";
+  return String.startsWith(`${BUN}.`)(use.name) ? "other I/O" : "HTTP";
 }
 
 function allTyped(specifiers: ReadonlyArray<AstNode | null>, field: "importKind" | "exportKind") {
-  return specifiers.length > 0 && specifiers.every((specifier) => specifier?.[field] === "type");
+  return (
+    specifiers.length > 0 && Array.every(specifiers, (specifier) => specifier?.[field] === "type")
+  );
 }
 
 function importUse(node: AstNode, specifier: string): ModuleUse {
   const specifiers = node.specifiers ?? [];
   const whole =
-    specifiers.length === 0 || specifiers.some((item) => item?.type !== "ImportSpecifier");
+    specifiers.length === 0 || Array.some(specifiers, (item) => item?.type !== "ImportSpecifier");
   return {
     node,
     specifier,
     names: whole
       ? undefined
-      : specifiers.flatMap((item) =>
+      : Array.flatMap(specifiers, (item) =>
           item === null || item.importKind === "type" ? [] : [propertyName(item.imported) ?? ""],
         ),
     typeOnly: node.importKind === "type" || allTyped(specifiers, "importKind"),
@@ -364,7 +407,7 @@ function exportUse(node: AstNode, specifier: string): ModuleUse {
     names:
       node.type === "ExportAllDeclaration"
         ? undefined
-        : specifiers.flatMap((item) =>
+        : Array.flatMap(specifiers, (item) =>
             item === null || item.exportKind === "type" ? [] : [propertyName(item.local) ?? ""],
           ),
     typeOnly: node.exportKind === "type" || allTyped(specifiers, "exportKind"),
@@ -393,6 +436,12 @@ function moduleUseOf(node: AstNode, parent: AstNode | undefined): ModuleUse | un
       return specifier === undefined
         ? undefined
         : { node, specifier, names: undefined, typeOnly: parent?.importKind === "type" };
+    }
+    case "TSImportType": {
+      const specifier = stringLiteralValue(node.source);
+      return specifier === undefined
+        ? undefined
+        : { node, specifier, names: undefined, typeOnly: true };
     }
     case "CallExpression": {
       const specifier =
@@ -425,7 +474,7 @@ function destructured(
   if (pattern?.type !== "ObjectPattern" || holder?.type !== "Identifier") {
     return [];
   }
-  return (pattern.properties ?? []).flatMap((property) => {
+  return Array.flatMap(pattern.properties ?? [], (property) => {
     const key =
       property?.type !== "Property"
         ? undefined
@@ -466,7 +515,7 @@ function globalUsesOf(node: AstNode, ancestors: ReadonlyArray<AstNode>): Readonl
 }
 
 function rootName(use: GlobalUse): string {
-  return use.name.split(".")[0] ?? use.name;
+  return String.split(use.name, ".")[0] ?? use.name;
 }
 
 type GlobalCandidate = {
@@ -492,7 +541,7 @@ export function scanIo(program: AstNode): IoScan {
   });
   return {
     modules,
-    globals: candidates.flatMap(({ use, chain }) =>
+    globals: Array.flatMap(candidates, ({ use, chain }) =>
       names.shadows(rootName(use), chain) ? [] : [use],
     ),
   };

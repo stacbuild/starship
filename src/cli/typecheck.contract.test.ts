@@ -1,3 +1,4 @@
+import { Array, Option, Record, Result, Schema, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,21 +25,25 @@ afterEach(() => {
   }
 });
 
-const json = (value: unknown): string => JSON.stringify(value);
+const json = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 const tsconfig = (preset: "tsconfig.json" | "effect/tsconfig.json"): string =>
   json({ extends: `@stacbuild/starship/${preset}`, include: ["src"] });
 
 const WRONG_TYPE = 'export const count: number = "one";\n';
 
-const FLOATING = [
-  'import { Effect } from "effect";',
-  "",
-  "export const run = (): void => {",
-  "  Effect.succeed(1);",
-  "};",
-  "",
-].join("\n");
+const FLOATING = Array.join(
+  [
+    'import { Effect } from "effect";',
+    "",
+    "export const run = (): void => {",
+    "  Effect.succeed(1);",
+    "};",
+    "",
+  ],
+  "\n",
+);
 
 const configOf = (packs: ReadonlyArray<Pack>) =>
   Starship.define({
@@ -60,11 +65,11 @@ function makeRepo({ files, links = {} }: RepoOptions): string {
     workspaces: ["packages/*"],
     scripts: { check: "exit 0", fmt: "exit 0" },
   });
-  for (const [rel, text] of Object.entries({ "package.json": manifest, ...files })) {
+  for (const [rel, text] of Record.toEntries({ "package.json": manifest, ...files })) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     writeFileSync(join(dir, rel), text);
   }
-  for (const [name, target] of Object.entries({
+  for (const [name, target] of Record.toEntries({
     "@stacbuild/starship": PACKAGE_ROOT,
     ...links,
   })) {
@@ -82,7 +87,7 @@ function captureIo(): CapturedIo {
   const push = (text: string): void => {
     chunks.push(text);
   };
-  return { io: { stdout: push, stderr: push }, text: () => chunks.join("") };
+  return { io: { stdout: push, stderr: push }, text: () => Array.join(chunks, "") };
 }
 
 describe("starship typecheck", () => {
@@ -165,8 +170,8 @@ describe("starship typecheck", () => {
         "packages/model/tsconfig.json": tsconfig("tsconfig.json"),
         "packages/model/src/index.ts":
           'export const order: { total: { cents: number } } = Object.assign({}, { total: { cents: "1" } });\n',
-        ...Object.fromEntries(
-          Object.entries(app).map(([file, text]) => [`packages/app/${file}`, text]),
+        ...Record.fromEntries(
+          Array.map(Record.toEntries(app), ([file, text]) => [`packages/app/${file}`, text]),
         ),
       },
       links: { "@x/model": "../../packages/model", "@effect/tsgo": TSGO_ROOT },
@@ -183,7 +188,7 @@ describe("starship typecheck", () => {
     const text = await new Response(cli.stdout).text();
     expect(await cli.exited).toBe(1);
     expect(text).toStartWith("packages/model/src/index.ts(1,");
-    expect(text.match(/error TS2322:/g)).toHaveLength(1);
+    expect(String.match(/error TS2322:/g)(text).pipe(Option.getOrNull)).toHaveLength(1);
     expect(text).toMatch(/error TS2322:.*\n\s+\S.*\n/);
     expect(text).toContain("✗ typecheck: 2 of 2 project(s) fail effect-tsgo tsrs:");
   });

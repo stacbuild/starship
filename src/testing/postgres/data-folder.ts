@@ -1,3 +1,4 @@
+import { Array, Function, Record, Result, Schema, String } from "effect";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -48,15 +49,31 @@ const STAMP_FILE = "starship-settings";
 
 const MAX_SOCKET_PATH_BYTES_ON_MACOS = 103;
 
-export const settingsStamp = (major: number, settings: Settings = SETTINGS): string =>
-  createHash("sha256")
-    .update(JSON.stringify({ major, initdb: INITDB_FLAGS, settings }))
-    .digest("hex");
+export const settingsStamp: {
+  (settings?: Settings): (major: number) => string;
+  (major: number, settings?: Settings): string;
+} = Function.dual(
+  (args) => typeof args[0] === "number",
+  (major: number, settings: Settings = SETTINGS): string =>
+    createHash("sha256")
+      .update(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          major,
+          initdb: INITDB_FLAGS,
+          settings,
+        }).pipe(Result.getOrThrow),
+      )
+      .digest("hex"),
+);
 
 const configurationOf = (settings: Settings): string =>
-  Object.entries(settings)
-    .map(([name, value]) => `${name} = '${value.replaceAll("'", "''")}'\n`)
-    .join("");
+  Array.join(
+    Array.map(
+      Record.toEntries(settings),
+      ([name, value]) => `${name} = '${String.replaceAll("'", "''")(value)}'\n`,
+    ),
+    "",
+  );
 
 export const dataOf = (folder: string): string => join(folder, "data");
 
@@ -73,7 +90,7 @@ function memoryHasRoom(): boolean {
 
 export function serverFolder(major = DEFAULT_POSTGRES_MAJOR): string {
   const chosen = process.env[FOLDER_ENV];
-  if (chosen) {
+  if (chosen !== undefined && chosen !== "") {
     return chosen;
   }
   const disk = join(homedir(), ".cache", "starship", `postgres-${major}`);
@@ -100,7 +117,7 @@ export function ownFolder(folder: string): void {
 
 export function stampOf(folder: string): string | undefined {
   try {
-    return readFileSync(join(dataOf(folder), STAMP_FILE), "utf8").trim();
+    return String.trim(readFileSync(join(dataOf(folder), STAMP_FILE), "utf8"));
   } catch {
     return undefined;
   }
@@ -108,7 +125,7 @@ export function stampOf(folder: string): string | undefined {
 
 export function sweepInits(folder: string): void {
   for (const name of readdirSync(folder)) {
-    if (!name.startsWith("init-")) {
+    if (!String.startsWith("init-")(name)) {
       continue;
     }
     try {
@@ -119,7 +136,10 @@ export function sweepInits(folder: string): void {
   }
 }
 
-export function initialize(bin: string, folder: string, major: number, settings: Settings): void {
+export const initialize: {
+  (folder: string, major: number, settings: Settings): (bin: string) => void;
+  (bin: string, folder: string, major: number, settings: Settings): void;
+} = Function.dual(4, (bin: string, folder: string, major: number, settings: Settings): void => {
   const data = dataOf(folder);
   if (existsSync(data)) {
     if (readdirSync(data).length > 0) {
@@ -145,4 +165,4 @@ export function initialize(bin: string, folder: string, major: number, settings:
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
-}
+});

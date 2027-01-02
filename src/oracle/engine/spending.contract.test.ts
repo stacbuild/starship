@@ -1,3 +1,4 @@
+import { String } from "effect";
 import { describe, expect, test } from "bun:test";
 import type { CaseSearch, MutantCopy, Task, TaskReply } from "./messages.ts";
 import { createPhases } from "./phases.ts";
@@ -49,7 +50,7 @@ describe("the time of an oracle file", () => {
     spending.add(CONFIRMING, spentIn(500, 250));
     spending.add(copyOf(7, A), spentIn(9000, 8000));
 
-    expect(spending.files((file) => file.replace("/pkg/", ""))).toEqual([
+    expect(spending.files((file) => String.replace("/pkg/", "")(file))).toEqual([
       {
         file: "src/a.oracle.test.ts",
         baseline: { cpuSeconds: 0, wallSeconds: 0 },
@@ -62,6 +63,19 @@ describe("the time of an oracle file", () => {
       },
     ]);
   });
+});
+
+test("a run on another baseline seed counts as an unmutated run", () => {
+  const spending = createSpending();
+  spending.add({ ...CONFIRMING, seed: "7" }, spentIn(2000, 1000));
+
+  expect(spending.files((file) => String.replace("/pkg/", "")(file))).toEqual([
+    {
+      file: "src/b.oracle.test.ts",
+      baseline: { cpuSeconds: 1, wallSeconds: 2 },
+      mutants: { cpuSeconds: 0, wallSeconds: 0 },
+    },
+  ]);
 });
 
 describe("the slowest mutants", () => {

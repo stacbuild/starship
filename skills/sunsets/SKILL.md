@@ -26,7 +26,9 @@ trigger and human owner.
    - `id`: unique kebab-case identifier.
    - `paths`: non-empty list of repo-relative file paths, directories, or globs
      covering the workaround (every pattern must match at least one live file;
-     a directory covers every file under it).
+     a directory covers every file under it). Write a route folder such as
+     `"src/app/users/[userId]/page.tsx"` as it is on disk, without escapes,
+     and quote it.
    - `reason`: one factual sentence explaining why the workaround exists.
    - `trigger`:
      - `{ kind: semver, package: <name>, condition: "<range>" }`: best choice
@@ -51,9 +53,18 @@ trigger and human owner.
      `{ rule: <plugin/rule>, path: <file, directory, or glob> }`. The host's
      Oxlint config spreads `sunsetLintOverrides(root)` into `overrides`, so
      the rule is off for that path until the entry is deleted. Every `path`
-     must match a file and fall under the entry's `paths`. Quote a rule id
+     must match a file and fall under the entry's `paths`. A directory or glob
+     never covers a file you just added. `oracle/require-oracle-tests` takes
+     only exact file paths (`starship/broad-oracle-test-waiver`). Quote a rule id
      that starts with `@` (`rule: "@nkzw/no-instanceof"`): YAML rejects an
-     unquoted `@`, and an invalid ledger stops `starship lint`. A test suite
+     unquoted `@`, and an invalid ledger stops `starship lint`. It also
+     downgrades the findings of a few check rules to warnings while the entry
+     is active: `starship/dead-file`, `starship/misnamed-test-file`,
+     `starship/unused-export`, `starship/shared-single-consumer`,
+     `starship/stale-oxlint-config`,
+     `starship/allowed-markdown`, `starship/tsconfig-effect-plugin`, and
+     `starship/context` (a package's missing `GLOSSARY.md` and
+     `CONTEXT-MAP.md` row). Any other `starship/` check rule fails setup. A test suite
      still waiting to be renamed to a test kind or ported to oracles uses
      `{ rule: oracle/require-oracle-tests, path: <its files> }`.
    - `waiveOwnership` (optional): code strict oracle ownership skips while

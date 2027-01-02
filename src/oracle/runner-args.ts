@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 export type OracleCliOptions = {
   targets: Array<string>;
   json: boolean;
@@ -10,6 +11,7 @@ export type OracleCliOptions = {
   authored?: string;
   only?: string;
   seed?: string;
+  baselineSeeds?: number;
   contexts?: number;
   testTimeout?: number;
   envPrefix?: string;
@@ -29,45 +31,53 @@ export type ParsedOracleArgs =
   | { readonly kind: "docs" }
   | { readonly kind: "invalid"; readonly error: string };
 
-export const ORACLE_USAGE = [
-  "Usage: starship oracle [package...] [options]",
-  "",
-  "Runs every *.oracle.test.ts file of each package through the gap check of @tanstack/oracles,",
-  "on Starship's Bun engine, and fails on a failing, skipped, or unloaded baseline oracle file,",
-  "calibration, or declared state, and on any gap. Without a package it checks the package that",
-  "holds the working directory, or every workspace package from the workspace root.",
-  "",
-  "`starship oracle lock` writes every law into the Starship.oracle({ lock }) file, which",
-  "`starship check` compares with the oracle files. Run it only with explicit user approval.",
-  "",
-  "Options:",
-  "  --allow-gaps          Report gaps without failing (exploration only)",
-  "  --strict-ownership    Also fail on any mutant in a function no oracle owns, in every",
-  "                        package (Starship.oracle({ strict }) turns it on per package)",
-  "  --ownership-only      Only find the functions no oracle owns in each strict package, from",
-  "                        the source and in seconds: run no test, law, or mutant",
-  "  --json                Print one JSON report instead of the oracle-gaps stream",
-  "  --authored <dir>      Authored mutants (oracle-gaps --mutants)",
-  "  --only <id,id>        Run only these mutants (a partial run)",
-  "  --seed <n>            Campaign seed (default 1)",
-  "  --contexts <n>        Worker threads of the engine (default one per CPU, from 2 to 16)",
-  "  --test-timeout <ms>   Time limit per test, for the baseline and every mutant",
-  "  --env-prefix <name>   Prefix of the replay variables, as configureOracles sets it (default ORACLE)",
-  "  --source <a,b>        Sources to mutate, relative to the package (default: every production",
-  "                        file under src/ and every file an owns entry names)",
-  "  --out <dir>           Directory for the oracle-gaps reports",
-  "  --exhaustive          Run every test that can reach a mutant, without a shortcut or a stop at",
-  "                        the first rejection (a check of the engine itself)",
-  "  --no-cache            Judge every package, also one that did not change since it last passed",
-  "  --timings             Also report the seconds of each phase and oracle file, and the slowest",
-  "                        mutants and tests, in the output, --json, results.json, and summary.md",
-  "  --docs                Print the directory of the @tanstack/oracles reference docs",
-].join("\n");
+export const ORACLE_USAGE = Array.join(
+  [
+    "Usage: starship oracle [package...] [options]",
+    "",
+    "Runs every *.oracle.test.ts file of each package through the gap check of @tanstack/oracles,",
+    "on Starship's Bun engine, and fails on a failing, skipped, or unloaded baseline oracle file,",
+    "calibration, or declared state, and on any gap. Without a package it checks the package that",
+    "holds the working directory, or every workspace package from the workspace root.",
+    "",
+    "`starship oracle lock` writes every law into the Starship.oracle({ lock }) file, which",
+    "`starship check` compares with the oracle files. Run it only with explicit user approval.",
+    "",
+    "Options:",
+    "  --allow-gaps          Report gaps without failing (exploration only)",
+    "  --strict-ownership    Also fail on any mutant in a function no oracle owns, in every",
+    "                        package (Starship.oracle({ strict }) turns it on per package)",
+    "  --ownership-only      Only find the functions no oracle owns in each strict package, from",
+    "                        the source and in seconds: run no test, law, or mutant",
+    "  --json                Print one JSON report instead of the oracle-gaps stream",
+    "  --authored <dir>      Authored mutants (oracle-gaps --mutants)",
+    "  --only <id,id>        Run only these mutants (a partial run)",
+    "  --seed <n>            Campaign seed (default 1). A direct run takes it from ORACLE_SEED, as in",
+    "                        `ORACLE_SEED=<n> bun test <file>.oracle.test.ts`, and is random without it",
+    "  --baseline-seeds <n>  Seeds each oracle file must pass on without a mutant: --seed, and n - 1",
+    "                        more made from it (default 5, or 1 with --only)",
+    "  --contexts <n>        Worker threads of the engine (default one per CPU, from 2 to 16)",
+    "  --test-timeout <ms>   Time limit per test, for the baseline and every mutant",
+    "  --env-prefix <name>   Prefix of the replay variables ORACLE_SEED, ORACLE_PATH, ORACLE_PROPERTY,",
+    "                        and ORACLE_UNIT, as configureOracles sets it (default ORACLE)",
+    "  --source <a,b>        Sources to mutate, relative to the package (default: every production",
+    "                        file under src/ and every file an owns entry names)",
+    "  --out <dir>           Directory for the oracle-gaps reports",
+    "  --exhaustive          Run every test that can reach a mutant, without a shortcut or a stop at",
+    "                        the first rejection (a check of the engine itself)",
+    "  --no-cache            Judge every package, also one that did not change since it last passed",
+    "  --timings             Also report the seconds of each phase and oracle file, and the slowest",
+    "                        mutants and tests, in the output, --json, results.json, and summary.md",
+    "  --docs                Print the directory of the @tanstack/oracles reference docs",
+  ],
+  "\n",
+);
 
 const VALUE_FLAGS = new Set([
   "--authored",
   "--only",
   "--seed",
+  "--baseline-seeds",
   "--contexts",
   "--test-timeout",
   "--env-prefix",
@@ -95,9 +105,13 @@ const ENV_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function flagValue(args: ReadonlyArray<string>, index: number): FlagValue {
   const arg = args[index] ?? "";
-  const equals = arg.indexOf("=");
-  if (arg.startsWith("--") && equals !== -1) {
-    return { flag: arg.slice(0, equals), value: arg.slice(equals + 1), next: index + 1 };
+  const equals = Option.getOrElse(String.indexOf("=")(arg), () => -1);
+  if (String.startsWith("--")(arg) && equals !== -1) {
+    return {
+      flag: String.slice(0, equals)(arg),
+      value: String.slice(equals + 1)(arg),
+      next: index + 1,
+    };
   }
   if (VALUE_FLAGS.has(arg)) {
     return { flag: arg, value: args[index + 1], next: index + 2 };
@@ -138,7 +152,7 @@ function collectArgs(args: ReadonlyArray<string>): Collected {
         return { kind: "invalid", error: `${flag} needs a value` };
       }
       values.set(flag, value);
-    } else if (flag.startsWith("-")) {
+    } else if (String.startsWith("-")(flag)) {
       return { kind: "invalid", error: `Unknown option: ${flag}` };
     } else {
       targets.push(flag);
@@ -153,6 +167,22 @@ function positive(name: string, value: string | undefined): string | undefined {
     : undefined;
 }
 
+const DEFAULT_BASELINE_SEEDS = 5;
+
+export function baselineSeedCount({
+  baselineSeeds,
+  only,
+  ownershipOnly,
+}: {
+  readonly baselineSeeds?: number;
+  readonly only?: string;
+  readonly ownershipOnly?: boolean;
+}): number {
+  return (
+    baselineSeeds ?? (only === undefined && ownershipOnly !== true ? DEFAULT_BASELINE_SEEDS : 1)
+  );
+}
+
 export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   const collected = collectArgs(args);
   if (collected.kind !== "flags") {
@@ -160,7 +190,9 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   }
   const { targets, values, flags } = collected;
   if (flags.has("--ownership-only")) {
-    const other = [...flags, ...values.keys()].find((flag) => !OWNERSHIP_FLAGS.has(flag));
+    const other = Option.getOrUndefined(
+      Array.findFirst([...flags, ...values.keys()], (flag) => !OWNERSHIP_FLAGS.has(flag)),
+    );
     if (other !== undefined) {
       return {
         kind: "invalid",
@@ -174,7 +206,11 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   }
   const contexts = values.get("--contexts");
   const testTimeout = values.get("--test-timeout");
-  const count = positive("--contexts", contexts) ?? positive("--test-timeout", testTimeout);
+  const baselineSeeds = values.get("--baseline-seeds");
+  const count =
+    positive("--contexts", contexts) ??
+    positive("--test-timeout", testTimeout) ??
+    positive("--baseline-seeds", baselineSeeds);
   if (count !== undefined) {
     return { kind: "invalid", error: count };
   }
@@ -186,8 +222,11 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
     };
   }
   const source = values.get("--source");
-  const sources = source?.split(",").map((part) => part.trim());
-  if (sources?.some((part) => part.length === 0) === true) {
+  const sources =
+    source === undefined
+      ? undefined
+      : Array.map(String.split(source, ","), (part) => String.trim(part));
+  if (sources !== undefined && Array.some(sources, (part) => part.length === 0)) {
     return {
       kind: "invalid",
       error: `--source names an empty file in "${source ?? ""}": separate the files with single commas, such as --source src/a.ts,src/b.ts`,
@@ -217,6 +256,9 @@ export function parseOracleArgs(args: ReadonlyArray<string>): ParsedOracleArgs {
   }
   if (seed !== undefined) {
     options.seed = seed;
+  }
+  if (baselineSeeds !== undefined) {
+    options.baselineSeeds = Number(baselineSeeds);
   }
   if (contexts !== undefined) {
     options.contexts = Number(contexts);

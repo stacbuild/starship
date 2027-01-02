@@ -1,4 +1,5 @@
-import { Result } from "effect";
+import { Array, Option, Result, String } from "effect";
+import { takePackageArgs } from "./package-scope.ts";
 
 export const CHECK_STEPS = [
   "setup",
@@ -31,7 +32,8 @@ export const SYNC_CHECK_STEPS: ReadonlyArray<CheckStep> = [
   "lock",
 ];
 
-export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = CHECK_STEPS.filter(
+export const FAST_CHECK_STEPS: ReadonlyArray<CheckStep> = Array.filter(
+  CHECK_STEPS,
   (step) => step !== "oracle",
 );
 
@@ -46,6 +48,7 @@ export type ParsedCheckArgs = {
   readonly warnDue: boolean;
   readonly since: string | undefined;
   readonly summary: boolean;
+  readonly packages: ReadonlyArray<string>;
 };
 
 export function shouldWarnDue(warnFlag: boolean): boolean {
@@ -57,8 +60,13 @@ export function shouldWarnDue(warnFlag: boolean): boolean {
 }
 
 export function parseCheckArgs(
-  args: ReadonlyArray<string>,
+  input: ReadonlyArray<string>,
 ): Result.Result<ParsedCheckArgs, string> {
+  const taken = takePackageArgs(input);
+  if (Result.isFailure(taken)) {
+    return Result.fail(taken.failure);
+  }
+  const { rest: args, packages } = taken.success;
   let help = false;
   let fast = false;
   let skipCommands = false;
@@ -85,30 +93,32 @@ export function parseCheckArgs(
       warnDue = true;
     } else if (arg === "--summary") {
       summary = true;
-    } else if (arg === "--since" || arg.startsWith("--since=")) {
-      since = arg === "--since" ? args[++i] : arg.slice("--since=".length);
-      if (since === undefined || since.trim().length === 0 || since.startsWith("-")) {
+    } else if (arg === "--since" || String.startsWith("--since=")(arg)) {
+      since = arg === "--since" ? args[++i] : String.slice("--since=".length)(arg);
+      if (since === undefined || String.trim(since).length === 0 || String.startsWith("-")(since)) {
         return Result.fail("--since requires a commit");
       }
-    } else if (arg === "--only" || arg.startsWith("--only=")) {
-      const raw = arg === "--only" ? args[++i] : arg.slice("--only=".length);
-      if (raw === undefined || raw.trim().length === 0) {
+    } else if (arg === "--only" || String.startsWith("--only=")(arg)) {
+      const raw = arg === "--only" ? args[++i] : String.slice("--only=".length)(arg);
+      if (raw === undefined || String.trim(raw).length === 0) {
         return Result.fail("--only requires a comma-separated list of steps");
       }
       only ??= [];
-      for (const token of raw.split(",")) {
-        const step = token.trim();
+      for (const token of String.split(raw, ",")) {
+        const step = String.trim(token);
         if (step.length === 0) {
           return Result.fail(
-            `--only contains an empty step name (valid steps: ${CHECK_STEPS.join(", ")})`,
+            `--only contains an empty step name (valid steps: ${Array.join(CHECK_STEPS, ", ")})`,
           );
         }
         if (!CHECK_STEP_SET.has(step)) {
           return Result.fail(
-            `Unknown check step: ${step} (valid steps: ${CHECK_STEPS.join(", ")})`,
+            `Unknown check step: ${step} (valid steps: ${Array.join(CHECK_STEPS, ", ")})`,
           );
         }
-        const typed = CHECK_STEPS.find((candidate) => candidate === step);
+        const typed = Option.getOrUndefined(
+          Array.findFirst(CHECK_STEPS, (candidate) => candidate === step),
+        );
         if (typed !== undefined && !only.includes(typed)) {
           only.push(typed);
         }
@@ -121,5 +131,15 @@ export function parseCheckArgs(
   if (fast && only !== undefined) {
     return Result.fail("Pass either --fast or --only, not both");
   }
-  return Result.succeed({ help, fast, only, skipCommands, keepGoing, warnDue, since, summary });
+  return Result.succeed({
+    help,
+    fast,
+    only,
+    skipCommands,
+    keepGoing,
+    warnDue,
+    since,
+    summary,
+    packages,
+  });
 }

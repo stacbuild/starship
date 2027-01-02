@@ -1,3 +1,4 @@
+import { Array, Function, Option, Order, String } from "effect";
 import { parseSync } from "oxc-parser";
 import type { StaticExportEntry, StaticImportEntry } from "oxc-parser";
 import { ALL_NAMES } from "./graph.ts";
@@ -45,7 +46,7 @@ const DECLARATION_EXPORT =
 
 const IDENTIFIER_SPECIAL = /[$]/g;
 
-function importedName(entry: StaticImportEntry): string {
+export function importedName(entry: StaticImportEntry): string {
   const kind: string = entry.importName.kind;
   return kind === "NamespaceObject"
     ? ALL_NAMES
@@ -65,15 +66,20 @@ function exportedName(entry: StaticExportEntry): string | undefined {
 }
 
 function occurrences(text: string, name: string): number {
-  const escaped = name.replaceAll(IDENTIFIER_SPECIAL, String.raw`\$&`);
-  return text.match(new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, "g"))?.length ?? 0;
+  const escaped = String.replaceAll(IDENTIFIER_SPECIAL, globalThis.String.raw`\$&`)(name);
+  return (
+    Option.getOrNull(String.match(new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, "g"))(text))
+      ?.length ?? 0
+  );
 }
 
 function usedLocally(text: string, statementStart: number, local: string | null): boolean {
   if (local === null) {
     return false;
   }
-  const own = DECLARATION_EXPORT.test(text.slice(statementStart, statementStart + 200)) ? 1 : 2;
+  const own = DECLARATION_EXPORT.test(String.slice(statementStart, statementStart + 200)(text))
+    ? 1
+    : 2;
   return occurrences(text, local) > own;
 }
 
@@ -81,8 +87,8 @@ function matchesOf(
   pattern: RegExp,
   text: string,
 ): ReadonlyArray<{ readonly at: number; readonly groups: ReadonlyArray<string | undefined> }> {
-  return [...text.matchAll(pattern)].map((match) => ({
-    at: match.indices?.[1]?.[0] ?? match.index,
+  return Array.map([...String.matchAll(pattern)(text)], (match) => ({
+    at: match.indices?.[1]?.[0] ?? match.index ?? 0,
     groups: [...match],
   }));
 }
@@ -101,7 +107,10 @@ function mergeExports(exports: ReadonlyArray<ScannedExport>): ReadonlyArray<Scan
   return [...byName.values()];
 }
 
-export function scanModule(file: string, text: string): ScannedModule {
+export const scanModule: {
+  (text: string): (file: string) => ScannedModule;
+  (file: string, text: string): ScannedModule;
+} = Function.dual(2, (file: string, text: string): ScannedModule => {
   const record = parseSync(/\.[cm]?[jt]sx?$/.test(file) ? file : `${file}.ts`, text).module;
   const consumed = new Set<number>();
   const references: Array<ScannedReference> = [];
@@ -115,7 +124,7 @@ export function scanModule(file: string, text: string): ScannedModule {
     consumed.add(statement.moduleRequest.start);
     references.push({
       specifier: statement.moduleRequest.value,
-      names: statement.entries.map(importedName),
+      names: Array.map(statement.entries, importedName),
     });
   }
   for (const statement of record.staticExports) {
@@ -151,19 +160,19 @@ export function scanModule(file: string, text: string): ScannedModule {
   }
   for (const call of record.dynamicImports) {
     consumed.add(call.moduleRequest.start);
-    const raw = text.slice(call.moduleRequest.start, call.moduleRequest.end);
+    const raw = String.slice(call.moduleRequest.start, call.moduleRequest.end)(text);
     const literal = STATIC_LITERAL.exec(raw)?.[2];
     const prefix = TEMPLATE_PREFIX.exec(raw)?.[1];
     if (literal !== undefined) {
       references.push({ specifier: literal, names: [ALL_NAMES] });
-    } else if (prefix?.startsWith(".") === true) {
+    } else if (prefix !== undefined && String.startsWith(".")(prefix)) {
       prefixes.push(prefix);
     } else {
       open = true;
     }
   }
   for (const meta of record.importMetas) {
-    const call = META_CALL.exec(text.slice(meta.end, meta.end + 300));
+    const call = META_CALL.exec(String.slice(meta.end, meta.end + 300)(text));
     const value = call?.[3];
     if (call !== null && value !== undefined) {
       consumed.add(meta.end + (call.indices?.[2]?.[0] ?? 0));
@@ -184,16 +193,24 @@ export function scanModule(file: string, text: string): ScannedModule {
       references.push({ specifier: groups[2] ?? "", names: [groups[3] ?? ALL_NAMES] });
     }
   }
-  const urls = matchesOf(URL_REFERENCE, text).map(({ at, groups }) => {
+  const urls = Array.map(matchesOf(URL_REFERENCE, text), ({ at, groups }) => {
     consumed.add(at);
     return groups[2] ?? "";
   });
-  const literals = matchesOf(PATH_LITERAL, text).flatMap(({ at, groups }) =>
+  const literals = Array.flatMap(matchesOf(PATH_LITERAL, text), ({ at, groups }) =>
     consumed.has(at) ? [] : [groups[2] ?? ""],
   );
   return {
     references,
-    exports: mergeExports(exports.toSorted((a, b) => a.at - b.at).map(({ entry }) => entry)),
+    exports: mergeExports(
+      Array.map(
+        Array.sort(
+          exports,
+          Order.mapInput(Order.Number, (item: { readonly at: number }) => item.at),
+        ),
+        ({ entry }) => entry,
+      ),
+    ),
     stars,
     prefixes,
     globs,
@@ -201,4 +218,4 @@ export function scanModule(file: string, text: string): ScannedModule {
     literals,
     open,
   };
-}
+});

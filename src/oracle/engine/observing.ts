@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type { Observation } from "@tanstack/oracles";
 import type { LawVerdict, Route } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import { takePlain } from "./plain-data.ts";
@@ -22,7 +23,7 @@ type Observing = {
 let current: TestObservations | undefined;
 
 const digestOf = (texts: ReadonlyArray<string>): string =>
-  texts.length > 0 ? String(Bun.hash(texts.join("\n"))) : "";
+  texts.length > 0 ? String(Bun.hash(Array.join(texts, "\n"))) : "";
 
 export const observeTest = ({
   onVerdict = () => undefined,

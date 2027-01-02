@@ -1,3 +1,6 @@
+import { Function } from "effect";
+import { DEFAULT_MAX_STATEMENT_CHARS } from "../core/index.ts";
+
 export type OracleFixSafety = "safe" | "care" | "person";
 
 export type OracleFixWay = {
@@ -80,7 +83,7 @@ export const ORACLE_RULE_META = {
   },
   "oracle/require-oracle-tests": {
     id: "oracle/require-oracle-tests",
-    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests sit at the boundary: anywhere in service, platform, and tooling workspaces, under src/repo or src/http in domain and vendor workspaces, under ui.serverPaths in ui workspaces, and nowhere in shared workspaces. Service and ui workspaces hold no oracle test, because pure logic belongs in a package an oracle can own. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
+    why: "A test file's name says what it proves: *.oracle.test.* states laws over pure behavior, *.contract.test.* checks a real boundary such as Postgres, HTTP, the filesystem, or a process, or the presentation code in the browser files of a ui workspace, and *.e2e.test.* drives a running stack from a declared E2E workspace. Contract tests go anywhere in service, ui, platform, and tooling workspaces, and under src/repo or src/http in domain and vendor workspaces. They go in src/reads, src/parsers, src/drivers, or src/schemas only where the workspace turns that directory on, and nowhere else in shared workspaces. Starship.thinShell({ checkUiBrowserPureModules: true }) keeps the contract tests of a ui workspace under ui.serverPaths. Service and ui workspaces hold no oracle test, because business logic belongs in a package an oracle can own. Shared test support lives in *.testkit.* files, which register no tests, so production files hold no test code.",
     ways: [
       {
         safety: "safe",
@@ -88,7 +91,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty. In a service or ui workspace, move the pure logic and its oracle into a domain, vendor, platform, or shared package first.",
+        text: "Rename a test that checks a real boundary to <name>.contract.test.<ext> and move it under the workspace's contract paths, or state pure behavior as laws in a <name>.oracle.test.<ext> file with oracleProperty. In a service or ui workspace, move the business logic and its oracle into a domain, vendor, platform, or shared package first. A test of the formatting, copy, or visual tokens in a ui stays there as a contract test, unless checkUiBrowserPureModules is true.",
       },
       {
         safety: "care",
@@ -123,7 +126,7 @@ export const ORACLE_RULE_META = {
       },
     ],
     example: {
-      finding: "This law.statement has 1240 characters, over the 750-character limit.",
+      finding: `This law.statement has ${DEFAULT_MAX_STATEMENT_CHARS + 490} characters, over the ${DEFAULT_MAX_STATEMENT_CHARS}-character limit.`,
       fixed: "statement: A refund returns the paid amount once. It never exceeds that amount.",
     },
   },
@@ -133,22 +136,44 @@ export const ORACLE_RULE_META = {
     ways: [
       {
         safety: "safe",
-        text: "Point authority at where the rule is written: GLOSSARY.md, a CONTEXT.md, an ADR, or an external spec.",
+        text: "Point authority at where the rule is written: GLOSSARY.md, an ADR, or an external spec.",
       },
       {
         safety: "person",
-        text: "Ask the developer to write an undocumented decision into GLOSSARY.md, a CONTEXT.md, or an ADR first.",
+        text: "Ask the developer to write an undocumented decision into GLOSSARY.md or an ADR first.",
       },
     ],
     example: {
       finding:
         'authority: "Decision by Ada (GitHub ada), 2026-01-02: refunds never exceed payment"',
-      fixed: 'authority: "packages/orders/CONTEXT.md, Refunds"',
+      fixed: 'authority: "packages/orders/GLOSSARY.md, Refund"',
+    },
+  },
+  "oracle/no-readme-authority": {
+    id: "oracle/no-readme-authority",
+    why: "A README that a package writes about itself is not an independent authority. The author writes it next to the law, so the two agree even when both are wrong, and it becomes a second rulebook beside oracles.lock.",
+    ways: [
+      {
+        safety: "care",
+        text: "Cite a source that already exists: an upstream spec, an issue or ticket, an external standard or contract, or the GLOSSARY.md definition of the term, which holds nouns and scope only.",
+      },
+      {
+        safety: "care",
+        text: "Delete the README rules that the law already states. Do NOT create a new ADR or Markdown doc to restate behavioral rules that oracles.lock already owns: that is the same README under another name.",
+      },
+      {
+        safety: "person",
+        text: "When only the README states the rule, ask a person for the authoritative source and cite that.",
+      },
+    ],
+    example: {
+      finding: 'authority: "packages/membership/README.md, A check of the bios"',
+      fixed: 'authority: "GLOSSARY.md, Verification Code"',
     },
   },
   "oracle/law-readability": {
     id: "oracle/law-readability",
-    why: "A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs, and internal names hide the promise or make them read the implementation first.",
+    why: "A person approves every law in oracles.lock, often without the code open. Keeping each law inline in the oracle file in short active sentences and bullets lets them check each promise at a glance; imported or computed laws, formulas, proof preambles, passive verbs that hide who acts, and internal names hide the promise or make them read the implementation first.",
     ways: [
       {
         safety: "safe",
@@ -156,7 +181,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.`",
+        text: "Write one promise per sentence or `- ` bullet, in at most 20 words, with the actor first: `A refund returns the paid amount once.` A state (`the code is expired`) or an ability (`the bio cannot be read`) needs no actor.",
       },
       {
         safety: "care",
@@ -173,6 +198,34 @@ export const ORACLE_RULE_META = {
       fixed: "A refund never exceeds the paid amount. The ledger ignores a repeated request.",
     },
   },
+  "oracle/no-declaration-only-law": {
+    id: "oracle/no-declaration-only-law",
+    why: "Event constants, a Schema.Struct without checks, and static Layer wiring decide nothing. A law over them repeats the declaration, catches no defect, and gives a person one more law to approve. An HttpApiSchema annotation such as HttpApiSchema.status(404) is a wire contract, so a law may own it. Strict ownership already treats the standard declarative forms as code that needs no owner, so listing one next to real logic claims coverage the law cannot give.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Remove the declarative entry from owns when the law also owns logic. Delete the law when it owns nothing else.",
+      },
+      {
+        safety: "care",
+        text: "When strict ownership then reports the code as unowned, replace the custom wrapper factory with a standard declarative form: Schema.TaggedStruct, Schema.Struct, or a static Layer.mergeAll or Layer.provideMerge over named Layers.",
+      },
+      {
+        safety: "care",
+        text: "When the law states a real decision, own the function that makes it. Never add a branch or a function to a declaration to satisfy this rule.",
+      },
+      {
+        safety: "person",
+        text: "Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'law "two-events" owns src/events.ts, which only holds `event<Started>()("verification.started")`',
+      fixed:
+        'src/events.ts holds `Schema.TaggedStruct("verification.started", { requestId: Schema.String })`, and "two-events" is gone',
+    },
+  },
   "oracle/no-redundant-callee-law": {
     id: "oracle/no-redundant-callee-law",
     why: "A law on a workflow already promises what the helpers it calls do. A second law that owns only those helpers, in the same file or in a module the workflow imports, repeats that promise and gives a person one more law to approve. @tanstack/oracles mutates the whole static call tree of an owned function; a whole-file owns entry covers only that file's own functions.",
@@ -187,7 +240,7 @@ export const ORACLE_RULE_META = {
       },
       {
         safety: "care",
-        text: "When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file: a law with a whole-file owns entry is never flagged.",
+        text: "When the module is a rule several workflows share, such as a glob matcher, let its one law own the whole file. A whole-file owns entry passes when two or more other laws reach the file, or when package.json exports the file or something in it.",
       },
       {
         safety: "person",
@@ -203,11 +256,15 @@ export const ORACLE_RULE_META = {
   },
   "oracle/no-sibling-law-sprawl": {
     id: "oracle/no-sibling-law-sprawl",
-    why: "Several short laws over one harness or one tiny module split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. One law with a bullet per promise reads better and runs once.",
+    why: "Several short laws over one harness, one small module, or a handful of tiny files split a single promise into pieces a person approves one by one, and each piece reruns the same campaign. A law whose files or functions other laws already own adds a review and no coverage. Four or more laws that each own only the same src/file.ts#symbol split one function into pieces, so they fail at any file size and statement length. One law with a headline that names the whole capability and plain rules under it reads better and runs once. Laws of different features are never compared, and a shared package may keep a law per small helper unless those laws name one feature.",
     ways: [
       {
         safety: "care",
-        text: "Fold the laws into one: a bullet per promise in its statement, and every state, constructed history, and calibration of the old laws kept.",
+        text: "Consolidate the laws that state one capability: rewrite them as one cohesive headline and plain rules without repetition, and keep every state, constructed history, and calibration. Never paste unrelated bullets onto an unrelated headline.",
+      },
+      {
+        safety: "care",
+        text: "Move the rules of a few tiny helpers into the law of the workflow that calls them, and rewrite its headline so the first line still names the whole law.",
       },
       {
         safety: "care",
@@ -221,17 +278,54 @@ export const ORACLE_RULE_META = {
     example: {
       finding:
         'laws "token-hash", "token-length", and "code-hash" each own only src/tokens.ts, a module of 23 non-blank lines',
-      fixed: 'law "tokens" owns src/tokens.ts and states the three promises as bullets',
+      fixed:
+        'law "tokens" owns src/tokens.ts, and its headline names how tokens and codes are hashed',
+    },
+  },
+  "oracle/law-feature": {
+    id: "oracle/law-feature",
+    why: "With Starship.oracle({ features: true }), a person reviews oracles.lock one feature at a time. The ## Features section of the package's GLOSSARY.md, or of the workspace featuresFrom names, lists the features. Each law names one in law.feature and starts its id with it, as in `<feature>.<slug>`. One oracle file holds one feature, and every listed feature has a law, so a reader finds all laws of a feature and no feature is only a promise.",
+    ways: [
+      {
+        safety: "safe",
+        text: "Set law.feature to one of the slugs the finding lists, and write the law id as `<feature>.<slug>` with a lowercase kebab-case slug, such as `bio-verification.check-and-expire`.",
+      },
+      {
+        safety: "safe",
+        text: "Name the file `<feature>.oracle.test.ts` or `<feature>.<part>.oracle.test.ts`, and move each law of another feature into that feature's file.",
+      },
+      {
+        safety: "care",
+        text: "Add the missing feature to ## Features as `### <Feature Name>` with a one-sentence summary below it, and only with a law that uses it. Delete a feature no law needs.",
+      },
+      {
+        safety: "person",
+        text: "A new law id is a new entry in oracles.lock. Show `starship laws --diff` to the developer and run `starship oracle lock` only with their approval.",
+      },
+    ],
+    example: {
+      finding:
+        'law "check-and-expire" in packages/accounts/src/checks.oracle.test.ts has no law.feature',
+      fixed:
+        'packages/accounts/src/bio-verification.oracle.test.ts holds law "bio-verification.check-and-expire" with law.feature "bio-verification", and packages/accounts/GLOSSARY.md lists ### Bio verification',
     },
   },
 } satisfies { readonly [id: string]: OracleRuleMeta };
 
 export type OracleRuleId = keyof typeof ORACLE_RULE_META;
 
-export function formatOracleMessage(detail: string, meta: OracleRuleMeta): string {
-  return `${detail} (run \`starship explain ${meta.id}\`)`;
-}
+export const formatOracleMessage: {
+  (meta: OracleRuleMeta): (detail: string) => string;
+  (detail: string, meta: OracleRuleMeta): string;
+} = Function.dual(
+  2,
+  (detail: string, meta: OracleRuleMeta): string =>
+    `${detail} (run \`starship explain ${meta.id}\`)`,
+);
 
-export function oracleMessage(detail: string, id: OracleRuleId): string {
-  return formatOracleMessage(detail, ORACLE_RULE_META[id]);
-}
+export const oracleMessage: {
+  (id: OracleRuleId): (detail: string) => string;
+  (detail: string, id: OracleRuleId): string;
+} = Function.dual(2, (detail: string, id: OracleRuleId): string =>
+  formatOracleMessage(detail, ORACLE_RULE_META[id]),
+);

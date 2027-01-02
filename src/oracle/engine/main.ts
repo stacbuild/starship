@@ -1,3 +1,4 @@
+import { Array, Order, Record, String } from "effect";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import type { EngineTimings } from "../timings.ts";
@@ -33,19 +34,22 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   const post = (check: number, answer: PackageAnswer): void => {
     packages[check]?.postMessage(answer);
   };
-  const inputs = checks.map(() => new Set<string>());
+  const inputs = Array.map(checks, () => new Set<string>());
+  const fileReads = Array.map(checks, () => new Map<string, Set<string>>());
   const untraced = new Set<number>();
-  const spending = checks.map(createSpending);
+  const spending = Array.map(checks, createSpending);
   const directories = new Map<number, string>();
   const runners: Runners = startRunners(workers, {
     onReply: (queued, reply) => {
       post(queued.package, { kind: "reply", id: queued.id, reply });
     },
-    onRead: (owner, path) => {
+    onRead: (owner, path, oracleFile) => {
       if (path === undefined) {
         untraced.add(owner);
       } else {
         inputs[owner]?.add(path);
+        const known = fileReads[owner]?.get(oracleFile) ?? new Set();
+        fileReads[owner]?.set(oracleFile, known.add(path));
       }
     },
     onSpent: ({ package: owner, task }, reply) => {
@@ -117,7 +121,17 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
       case "ended": {
         const { code, stdout, stderr, isRepeatable, timings } = message;
         const isTraced = isRepeatable && !untraced.has(check);
-        const traced = isTraced ? { inputs: [...(inputs[check] ?? [])].toSorted() } : {};
+        const traced = isTraced
+          ? {
+              inputs: Array.sort([...(inputs[check] ?? [])], Order.String),
+              fileReads: Record.fromEntries(
+                Array.map([...(fileReads[check] ?? [])], ([file, paths]) => [
+                  relative(directories.get(check) ?? "", file),
+                  Array.sort([...paths], Order.String),
+                ]),
+              ),
+            }
+          : {};
         const timed = timings === undefined ? {} : { timings: withSpending(check, timings) };
         end({ check, code, stdout, stderr, ...traced, ...timed });
       }
@@ -125,11 +139,11 @@ const run = (checks: ReadonlyArray<PackageCheck>): void => {
   };
 
   const packageUrl = new URL(
-    import.meta.url.endsWith(".ts") ? "./package.ts" : "./package.js",
+    String.endsWith(".ts")(import.meta.url) ? "./package.ts" : "./package.js",
     import.meta.url,
   ).href;
 
-  const packages = checks.map((check, index) => {
+  const packages = Array.map(checks, (check, index) => {
     const thread = new Worker(packageUrl);
     thread.onmessage = ({ data }: MessageEvent<PackageMessage>) => {
       receive(index, data);

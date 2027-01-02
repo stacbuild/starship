@@ -1,12 +1,14 @@
+import { Array, Function, Option, String } from "effect";
 import { basename, dirname, extname } from "node:path";
 import type { WorkspaceGuard } from "../guards.ts";
 import { isAllowedWorkspacePath } from "../guards.ts";
+import { adapterOf } from "./adapter-paths.ts";
 import type { AstNode } from "./ast.ts";
 import { memberAccess, unwrapTypeWrappers } from "./ast.ts";
 import { isAstNode, walkAst } from "./branches.ts";
 import type { IoClass, IoSets } from "./io-modules.ts";
 import { inTypeContext, isBinding, isReference } from "./bindings.ts";
-import { adapterOf, globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
+import { globalIoOf, moduleIoOf, scanIo } from "./io-modules.ts";
 import { packageRelative } from "./scope.ts";
 
 export type IoPackages = {
@@ -47,7 +49,7 @@ function lineOf(node: AstNode): number {
 
 function statementsOf(program: AstNode): ReadonlyArray<AstNode> {
   const body: unknown = program.body;
-  return Array.isArray(body) ? body.filter(isAstNode) : [];
+  return Array.isArray(body) ? Array.filter(body, isAstNode) : [];
 }
 
 function isServiceClass(node: AstNode): boolean {
@@ -94,12 +96,12 @@ export function patternNames(pattern: AstNode | null | undefined): ReadonlyArray
     case "Identifier":
       return pattern.name === undefined ? [] : [pattern.name];
     case "ObjectPattern":
-      return (pattern.properties ?? []).flatMap((property) => {
+      return Array.flatMap(pattern.properties ?? [], (property) => {
         const target = property?.type === "RestElement" ? property.argument : property?.value;
         return isAstNode(target) ? patternNames(target) : [];
       });
     case "ArrayPattern":
-      return (pattern.elements ?? []).flatMap(patternNames);
+      return Array.flatMap(pattern.elements ?? [], patternNames);
     case "AssignmentPattern":
       return patternNames(pattern.left);
     case "RestElement":
@@ -121,7 +123,7 @@ function declaredIn(node: AstNode): ReadonlyArray<Declared> {
     case "ClassDeclaration":
       return [{ node, names: ownName(node), kind: classKind(node) }];
     case "VariableDeclaration":
-      return (node.declarations ?? []).flatMap((declarator) =>
+      return Array.flatMap(node.declarations ?? [], (declarator) =>
         declarator === null
           ? []
           : [
@@ -226,30 +228,30 @@ function declarationIo(
   }
   const scan = scanIo(declared.node);
   const found = new Set<IoClass>([
-    ...[...values].flatMap((name) => {
+    ...Array.flatMap([...values], (name) => {
       const io = locals.get(name);
       return io === undefined ? [] : [io];
     }),
-    ...scan.modules.flatMap((use) => {
+    ...Array.flatMap(scan.modules, (use) => {
       const io = moduleIoOf(sets, use);
       return io === undefined ? [] : [io];
     }),
-    ...scan.globals.map(globalIoOf),
+    ...Array.map(scan.globals, globalIoOf),
   ]);
-  return ADAPTERS.find(([io]) => found.has(io))?.[0];
+  return Option.getOrUndefined(Array.findFirst(ADAPTERS, ([io]) => found.has(io)))?.[0];
 }
 
-export function fileAnatomy(
-  program: AstNode,
-  io: IoPackages | undefined,
-): ReadonlyArray<Declaration> {
+export const fileAnatomy: {
+  (io: IoPackages | undefined): (program: AstNode) => ReadonlyArray<Declaration>;
+  (program: AstNode, io: IoPackages | undefined): ReadonlyArray<Declaration>;
+} = Function.dual(2, (program: AstNode, io: IoPackages | undefined): ReadonlyArray<Declaration> => {
   const sets: IoSets = {
     ormPackages: [...(io?.db ?? [])],
     httpPackages: [...(io?.http ?? [])],
   };
   const locals = ioLocals(program, sets);
-  const initial = statementsOf(program).flatMap((statement) =>
-    topLevelDeclared(statement).flatMap((declared) => {
+  const initial = Array.flatMap(statementsOf(program), (statement) =>
+    Array.flatMap(topLevelDeclared(statement), (declared) => {
       if (declared.names.length === 0) {
         return [];
       }
@@ -274,7 +276,7 @@ export function fileAnatomy(
       }
     }
   }
-  const resolved = initial.map((item) => ({ ...item }));
+  const resolved = Array.map(initial, (item) => ({ ...item }));
   let changed = true;
   while (changed) {
     changed = false;
@@ -289,7 +291,9 @@ export function fileAnatomy(
           found.add(refIo);
         }
       }
-      const propagated = ADAPTERS.find(([kind]) => found.has(kind))?.[0];
+      const propagated = Option.getOrUndefined(
+        Array.findFirst(ADAPTERS, ([kind]) => found.has(kind)),
+      )?.[0];
       if (propagated !== undefined) {
         item.io = propagated;
         for (const name of item.names) {
@@ -299,18 +303,18 @@ export function fileAnatomy(
       }
     }
   }
-  return resolved.map(({ names, line, kind, io: itemIo, references }) => ({
+  return Array.map(resolved, ({ names, line, kind, io: itemIo, references }) => ({
     names,
     line,
     kind,
     io: itemIo,
     references,
   }));
-}
+});
 
 function capped(items: ReadonlyArray<string>, max: number): string {
   const more = items.length - max;
-  return [...items.slice(0, max), ...(more > 0 ? [`and ${more} more`] : [])].join(", ");
+  return Array.join([...items.slice(0, max), ...(more > 0 ? [`and ${more} more`] : [])], ", ");
 }
 
 function firstName(declaration: Declaration): string {
@@ -319,35 +323,37 @@ function firstName(declaration: Declaration): string {
 
 function located(declarations: ReadonlyArray<Declaration>): string {
   return capped(
-    declarations.map((declaration) => `${firstName(declaration)} line ${declaration.line}`),
+    Array.map(declarations, (declaration) => `${firstName(declaration)} line ${declaration.line}`),
     MAX_NAMES,
   );
 }
 
 function kebabCase(name: string): string {
-  return name
-    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
-    .replaceAll(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .toLowerCase();
+  return String.toLowerCase(
+    String.replaceAll(
+      /([a-z0-9])([A-Z])/g,
+      "$1-$2",
+    )(String.replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")(name)),
+  );
 }
 
 function serviceDiagnosis(declarations: ReadonlyArray<Declaration>): string | undefined {
-  const services = declarations.filter((declaration) => declaration.kind === "service");
+  const services = Array.filter(declarations, (declaration) => declaration.kind === "service");
   return services.length < 2
     ? undefined
     : `It declares ${services.length} Context.Service classes (${located(services)}): move each into its own file: ${capped(
-        services.map((service) => `${kebabCase(firstName(service))}.ts`),
+        Array.map(services, (service) => `${kebabCase(firstName(service))}.ts`),
         MAX_NAMES,
       )}.`;
 }
 
 function adapterDir(rel: string, adapter: "repo" | "http"): string {
-  if (rel.startsWith("src/")) {
+  if (String.startsWith("src/")(rel)) {
     return `src/${adapter}/`;
   }
-  const at = rel.indexOf("/src/");
+  const at = Option.getOrElse(String.indexOf("/src/")(rel), () => -1);
   if (at !== -1) {
-    return `${rel.slice(0, at)}/src/${adapter}/`;
+    return `${String.slice(0, at)(rel)}/src/${adapter}/`;
   }
   const parent = dirname(rel);
   return parent === "." ? `${adapter}/` : `${parent}/${adapter}/`;
@@ -359,8 +365,8 @@ function isInsideAdapterDir(rel: string, guard: WorkspaceGuard | undefined): boo
   const pkgRel = guard === undefined ? rel : packageRelative(guard, rel);
   return (
     adapterOf(pkgRel) !== undefined ||
-    rel.startsWith(adapterDir(rel, "repo")) ||
-    rel.startsWith(adapterDir(rel, "http"))
+    String.startsWith(adapterDir(rel, "repo"))(rel) ||
+    String.startsWith(adapterDir(rel, "http"))(rel)
   );
 }
 
@@ -371,7 +377,9 @@ function adapterTarget(
 ): string | undefined {
   const dir = adapterDir(rel, adapter);
   const candidate = `${dir}${basename(rel, extname(rel))}.ts`;
-  return rel.startsWith(dir) || !isAllowedWorkspacePath(guard, candidate) ? undefined : candidate;
+  return String.startsWith(dir)(rel) || !isAllowedWorkspacePath(guard, candidate)
+    ? undefined
+    : candidate;
 }
 
 type IoMove = {
@@ -391,7 +399,10 @@ function ioAction(moves: ReadonlyArray<IoMove>, inAdapter: boolean): string {
   }
   return second === undefined
     ? `move the I/O into ${first.target} and ${KEEP_PURE}`
-    : `move ${moves.map(({ label, target }) => `the ${label} into ${target}`).join(", ")}, and ${KEEP_PURE}`;
+    : `move ${Array.join(
+        Array.map(moves, ({ label, target }) => `the ${label} into ${target}`),
+        ", ",
+      )}, and ${KEEP_PURE}`;
 }
 
 function mixedIoDiagnosis(
@@ -402,23 +413,27 @@ function mixedIoDiagnosis(
   if (guard !== undefined && !ADAPTER_KINDS.has(guard.kind)) {
     return undefined;
   }
-  const pure = declarations.filter(
+  const pure = Array.filter(
+    declarations,
     (declaration) =>
       (declaration.kind === "function" || declaration.kind === "value") &&
       declaration.io === undefined,
   );
-  const present = ADAPTERS.flatMap(([io, adapter, label]) => {
-    const found = declarations.filter((declaration) => declaration.io === io);
+  const present = Array.flatMap(ADAPTERS, ([io, adapter, label]) => {
+    const found = Array.filter(declarations, (declaration) => declaration.io === io);
     return found.length === 0 ? [] : [{ adapter, label, found }];
   });
   if (pure.length === 0 || present.length === 0) {
     return undefined;
   }
-  const mixes = present.map(({ label, found }) => `${label} (${located(found)})`).join(" and ");
+  const mixes = Array.join(
+    Array.map(present, ({ label, found }) => `${label} (${located(found)})`),
+    " and ",
+  );
   const inAdapter = isInsideAdapterDir(rel, guard);
   const moves = inAdapter
     ? []
-    : present.flatMap(({ adapter, label }) => {
+    : Array.flatMap(present, ({ adapter, label }) => {
         const target = adapterTarget(rel, adapter, guard);
         return target === undefined ? [] : [{ label, target }];
       });
@@ -428,7 +443,7 @@ function mixedIoDiagnosis(
 function componentsOf(
   declarations: ReadonlyArray<Declaration>,
 ): ReadonlyArray<ReadonlyArray<Declaration>> {
-  const parent = declarations.map((_, index) => index);
+  const parent = Array.map(declarations, (_, index) => index);
   const find = (index: number): number => {
     let root = index;
     for (let next = parent[root]; next !== undefined && next !== root; next = parent[root]) {
@@ -460,7 +475,7 @@ function componentsOf(
       group.push(declaration);
     }
   }
-  return [...groups.values()].filter((group) => group.length >= 2);
+  return Array.filter([...groups.values()], (group) => group.length >= 2);
 }
 
 function groupsDiagnosis(declarations: ReadonlyArray<Declaration>): string | undefined {
@@ -468,18 +483,31 @@ function groupsDiagnosis(declarations: ReadonlyArray<Declaration>): string | und
   if (groups.length < 2) {
     return undefined;
   }
-  const listed = groups.map((group) => `{${capped(group.map(firstName), MAX_NAMES)}}`);
+  const listed = Array.map(
+    groups,
+    (group) => `{${capped(Array.map(group, firstName), MAX_NAMES)}}`,
+  );
   return `It holds ${groups.length} groups that never reference each other: ${capped(listed, MAX_GROUPS)}: move each group into a module named after its concept.`;
 }
 
-export function anatomyDiagnosis(
-  declarations: ReadonlyArray<Declaration>,
-  rel: string,
-  guard?: WorkspaceGuard,
-): string | undefined {
-  return (
+export const anatomyDiagnosis: {
+  (
+    rel: string,
+    guard?: WorkspaceGuard,
+  ): (declarations: ReadonlyArray<Declaration>) => string | undefined;
+  (
+    declarations: ReadonlyArray<Declaration>,
+    rel: string,
+    guard?: WorkspaceGuard,
+  ): string | undefined;
+} = Function.dual(
+  (args) => Array.isArray(args[0]),
+  (
+    declarations: ReadonlyArray<Declaration>,
+    rel: string,
+    guard?: WorkspaceGuard,
+  ): string | undefined =>
     serviceDiagnosis(declarations) ??
     mixedIoDiagnosis(declarations, rel, guard) ??
-    groupsDiagnosis(declarations)
-  );
-}
+    groupsDiagnosis(declarations),
+);

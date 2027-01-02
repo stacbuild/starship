@@ -1,3 +1,4 @@
+import { Array, Option, String } from "effect";
 import { posix } from "node:path";
 import { isDeclarationFile, isSourceFile, isTestFile, matchGlobWithin } from "../core/index.ts";
 import type { DiscoveredWorkspace } from "../dag/index.ts";
@@ -7,7 +8,7 @@ import type { Resolver } from "./resolve.ts";
 type EntryOptions = {
   readonly entry: ReadonlyArray<string>;
   readonly ignore: ReadonlyArray<string>;
-  readonly packageExports: "public" | "internal";
+  readonly packageExports: "public" | "internal" | undefined;
 };
 
 type EntryInput = {
@@ -50,9 +51,11 @@ function entry(file: string | undefined, isPublic: boolean): ReadonlyArray<Graph
 }
 
 function targetPattern(dir: string, target: string): RegExp | undefined {
-  const path = posix.normalize(posix.join(dir, target)).replace(/^\.\//, "");
-  return target.includes("*")
-    ? new RegExp(`^${path.replaceAll(PATTERN_LITERAL, String.raw`\$&`).replaceAll("*", ".*")}$`)
+  const path = String.replace(/^\.\//, "")(posix.normalize(posix.join(dir, target)));
+  return String.includes("*")(target)
+    ? new RegExp(
+        `^${String.replaceAll("*", ".*")(String.replaceAll(PATTERN_LITERAL, globalThis.String.raw`\$&`)(path))}$`,
+      )
     : undefined;
 }
 
@@ -62,11 +65,11 @@ function targetEntries(
   targets: ReadonlyArray<string>,
   isPublic: boolean,
 ): ReadonlyArray<GraphEntry> {
-  return targets.flatMap((target) => {
+  return Array.flatMap(targets, (target) => {
     const pattern = targetPattern(workspace.dir, target);
     return pattern === undefined
       ? entry(input.resolver.file(posix.join(workspace.dir, target)), isPublic)
-      : input.files.flatMap((file) => (pattern.test(file) ? entry(file, isPublic) : []));
+      : Array.flatMap(input.files, (file) => (pattern.test(file) ? entry(file, isPublic) : []));
   });
 }
 
@@ -75,15 +78,18 @@ function scriptEntries(
   dirs: ReadonlyArray<string>,
   scripts: ReadonlyMap<string, string>,
 ): ReadonlyArray<GraphEntry> {
-  return [...scripts.values()].flatMap((script) =>
-    script.split(SCRIPT_SEPARATOR).flatMap((raw) => {
-      const token = raw.replaceAll(/^["']+|["']+$/g, "");
-      if (!token.includes("/") && !isModuleFile(token)) {
+  return Array.flatMap([...scripts.values()], (script) =>
+    Array.flatMap(String.split(script, SCRIPT_SEPARATOR), (raw) => {
+      const token = String.replaceAll(/^["']+|["']+$/g, "")(raw);
+      if (!String.includes("/")(token) && !isModuleFile(token)) {
         return [];
       }
-      const hit = dirs
-        .map((dir) => input.resolver.file(posix.join(dir, token)))
-        .find((file) => file !== undefined);
+      const hit = Option.getOrUndefined(
+        Array.findFirst(
+          Array.map(dirs, (dir) => input.resolver.file(posix.join(dir, token))),
+          (file) => file !== undefined,
+        ),
+      );
       return entry(hit, false);
     }),
   );
@@ -93,12 +99,13 @@ function manifestEntries(
   input: EntryInput,
   workspace: DiscoveredWorkspace,
 ): ReadonlyArray<GraphEntry> {
-  const manifestPublic = input.options.packageExports === "public";
+  const manifestPublic =
+    (input.options.packageExports ?? (workspace.isPrivate ? "internal" : "public")) === "public";
   return [
     ...targetEntries(
       input,
       workspace,
-      [...workspace.exports.values()].flatMap((target) =>
+      Array.flatMap([...workspace.exports.values()], (target) =>
         target.kind === "files" ? target.files : [],
       ),
       manifestPublic,
@@ -106,8 +113,9 @@ function manifestEntries(
     ...targetEntries(
       input,
       workspace,
-      [workspace.main, workspace.module, workspace.types, ...workspace.browser].flatMap((target) =>
-        target === undefined ? [] : [target],
+      Array.flatMap(
+        [workspace.main, workspace.module, workspace.types, ...workspace.browser],
+        (target) => (target === undefined ? [] : [target]),
       ),
       manifestPublic,
     ),
@@ -121,20 +129,19 @@ function conventionEntries(
   input: EntryInput,
   workspace: DiscoveredWorkspace,
 ): ReadonlyArray<GraphEntry> {
-  const tanstack = workspace.dependencies.some((dependency) =>
+  const tanstack = Array.some(workspace.dependencies, (dependency) =>
     TANSTACK_DEPENDENCIES.has(dependency.name),
   );
-  return input.sources.flatMap((file) => {
+  return Array.flatMap(input.sources, (file) => {
     if (input.resolver.workspaceOf(file) !== workspace.dir) {
       return [];
     }
-    const rel = workspace.dir === "." ? file : file.slice(workspace.dir.length + 1);
+    const rel = workspace.dir === "." ? file : String.slice(workspace.dir.length + 1)(file);
     const route =
-      rel.startsWith(TANSTACK_ROUTES) &&
-      !rel
-        .slice(TANSTACK_ROUTES.length)
-        .split("/")
-        .some((segment) => segment.startsWith("-"));
+      String.startsWith(TANSTACK_ROUTES)(rel) &&
+      !Array.some(String.split(String.slice(TANSTACK_ROUTES.length)(rel), "/"), (segment) =>
+        String.startsWith("-")(segment),
+      );
     return [
       ...entry(SCRIPTS_FILE.test(rel) ? file : undefined, false),
       ...entry(CONFIG_FILE.test(rel) || rel === "alchemy.run.ts" ? file : undefined, true),
@@ -144,11 +151,11 @@ function conventionEntries(
 }
 
 function matches(patterns: ReadonlyArray<string>, file: string): boolean {
-  return patterns.some((pattern) => matchGlobWithin(pattern, file));
+  return Array.some(patterns, (pattern) => matchGlobWithin(pattern, file));
 }
 
 function fileEntries(input: EntryInput): ReadonlyArray<GraphEntry> {
-  return input.sources.flatMap((file) => [
+  return Array.flatMap(input.sources, (file) => [
     ...entry(isTestFile(file) || !input.reportable(file) ? file : undefined, false),
     ...entry(isDeclarationFile(file) ? file : undefined, true),
     ...entry(matches(input.options.entry, file) ? file : undefined, false),
@@ -159,15 +166,15 @@ function fileEntries(input: EntryInput): ReadonlyArray<GraphEntry> {
 export function deadCodeEntries(input: EntryInput): ReadonlyArray<GraphEntry> {
   const merged = new Map<string, boolean>();
   for (const found of [
-    ...input.workspaces.flatMap((workspace) => [
+    ...Array.flatMap(input.workspaces, (workspace) => [
       ...manifestEntries(input, workspace),
       ...conventionEntries(input, workspace),
     ]),
     ...scriptEntries(input, ["."], input.rootScripts),
     ...fileEntries(input),
-    ...input.pathTargets.map((file) => ({ file, public: true })),
+    ...Array.map(input.pathTargets, (file) => ({ file, public: true })),
   ]) {
     merged.set(found.file, (merged.get(found.file) ?? false) || found.public);
   }
-  return [...merged].map(([file, isPublic]) => ({ file, public: isPublic }));
+  return Array.map([...merged], ([file, isPublic]) => ({ file, public: isPublic }));
 }

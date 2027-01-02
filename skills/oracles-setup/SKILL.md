@@ -155,18 +155,20 @@ workspace kind decides which packages are strict:
 
 | Kind | Strict | Left out of ownership |
 | :--- | :--- | :--- |
-| `shared` | always | nothing |
-| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2 |
+| `shared` | always | `src/schemas/**` with `shared: { schemas: true }` |
+| `domain`, `vendor` | always | each production file under `src/repo/**` or `src/http/**` that passes Lock B1 and Lock B2, each `*.page-script.{ts,mts,cts}` file under `src/http/**`, in a `domain`, `src/reads/**` with `domain: { reads: true }`, and in a `vendor`, `src/parsers/**` with `vendor: { parsers: true }` and `src/drivers/**` with `vendor: { drivers: true }` |
 | `platform`, `tooling` | when a `strict` rule selects it | the `exclude` paths of every rule that selects it |
 
 Lock B1 (`starship/adapter-io`) requires an adapter to reach its I/O: a file
 under `src/repo/**` imports the database set, and one under `src/http/**` the
-HTTP set or `fetch`. Lock B2 (`starship/adapter-branches`) caps it at 6
+HTTP set, another `vendor` workspace, or `fetch`. Lock B2 (`starship/adapter-branches`) caps it at 6
 branch points per function and 12 per file. `starship oracle` evaluates both
 on every run, so a pure file parked in an adapter directory, or an adapter
 that grew decisions, becomes owned and fails the run until an oracle owns it.
-Starship still mutates every excluded file and judges every mutant an oracle
-reaches there, so a gap in an excluded file still fails.
+Starship still mutates every excluded file. A surviving mutant there fails the
+run when an `owns` entry names its code or when it is an authored mutant. When
+an owned function only calls the excluded code, a mutant that no law kills
+counts as unowned in an excluded file and does not fail the run.
 
 A `platform` or `tooling` package that holds an `*.oracle.test.*` file needs a
 `strict` rule, or a sunset whose `waiveOwnership` covers the package:
@@ -189,10 +191,10 @@ Starship.oracle({
 
 Exclude only thin I/O adapters: files that build a query or request, decode
 the result, and return it. Every business decision (a limit, a state
-transition, a price, a permission) stays in a pure module an oracle owns, so
-an excluded path never hides logic from the gap check. Widen `exclude` only
-when a new adapter file appears, never to make a run pass; `oracles-review`
-reports either change as a quiet exclusion.
+transition, a price, a permission) stays in a pure module an oracle owns,
+because the gap check does not fail on excluded code that an oracle only
+calls. Widen `exclude` only when a new adapter file appears, never to make a
+run pass; `oracles-review` reports either change as a quiet exclusion.
 
 A `shared`, `domain`, or `vendor` package that oracles do not own yet, such
 as a vendor client with no oracles, stages its exclusion in `sunsets.yaml`
@@ -202,14 +204,35 @@ while the entry exists. Ask the developer before adding one, and shrink its
 paths as oracles take the code over.
 
 **Law lock.** `Starship.oracle()` turns on the lock. `starship check` compares every law (its `id`, package,
-`statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
+`feature`, `statement`, and `limits`) with `oracles.lock` (or `lock.file`) and fails
 with a word diff while they differ. `lock.exclude` takes package-name globs
 whose laws stay out of the lock. Do not write the lock now: step 7 writes it
 once a person approves the first oracle's laws. Ask the developer
 before you protect the lock file with a `CODEOWNERS` entry.
 
-The rules. With `Starship.oracle()` and the plugin, all of these are errors.
-Leave `lock`, `maxStatementChars`, and `banFakeAttribution` unset: `false` turns
+**Law features.** `Starship.oracle({ features: true })` is opt-in. It turns on
+`oracle/law-feature`, so a person reviews `oracles.lock` one feature at a time.
+Ask the developer before you turn it on in a repository with adopted laws: law
+ids and file names change, and the lock diff shows each one.
+
+1. List the features in the `GLOSSARY.md` of each package that holds laws, each
+   with a one-sentence summary:
+
+   ```md
+   ## Features
+
+   ### Bio verification
+
+   A member proves that they own a social account by adding a code to its bio.
+   ```
+
+2. When a package holds laws for the features of another one, such as a `shared`
+   contract package, name that package instead of listing features twice:
+   `"@your/social-ids": { kind: "shared", featuresFrom: "@your/accounts" }`.
+3. Name the feature's slug in each law (`oracles-design` step 1).
+
+The rules. With `Starship.oracle()` and the plugin, all of these are errors,
+except `oracle/law-feature`, which needs `features: true`. Leave `lock`, `maxStatementChars`, and `banFakeAttribution` unset: `false` turns
 one off, and only the developer decides that.
 
 | Rule | Applies to | Rejects |
@@ -221,22 +244,26 @@ one off, and only the developer decides that.
 | `oracle/replayable-seed` | oracle files | ambient seeds, hardcoded seeds passed to `fc.sample`, `fc.statistics`, `fc.assert`, or `fc.check`, `fc.configureGlobal`, and reads or writes of the replay variables (`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_PROPERTY`, and the rest), destructured or through `globalThis.process` |
 | `oracle/probe-form` | production source | any `__oracleProbe` use other than the form the gap check strips (`oracles-design` step 5) |
 | `oracle/require-oracle-tests` | every source file | a test file that names no kind or sits where its workspace kind forbids it, a testkit that registers a test, and test code in a production file outside `tooling` and the test harnesses (see **Test kinds**) |
-| `oracle/law-concise` | oracle files | a `law.statement` longer than 750 characters, or than `maxStatementChars` |
+| `oracle/law-concise` | oracle files | a `law.statement` longer than 1600 characters, or than `maxStatementChars` |
 | `oracle/no-fake-attribution` | oracle files | a person's approval stamp in `law.authority`, such as `Decision by <name> (GitHub <login>)` |
-| `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb, a code formula, or an internal camelCase name outside `allowTerms` |
-| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports |
-| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 700 characters, and laws of one package that own only the same file of at most 120 non-blank lines, under the same 700-character limit |
+| `oracle/no-readme-authority` | oracle files | a `law.authority` that points at a `README.md` of the repository; a URL and a path under `node_modules` pass |
+| `oracle/law-feature` | oracle files, with `features: true` | a `law.feature` that is missing or names no feature of the package, an `id` other than `<feature>.<slug>`, a file name other than `<feature>[.<part>].oracle.test.ts`, a file with laws of two features, and a listed feature without a law |
+| `oracle/law-readability` | oracle files | a `law.statement` sentence or bullet over 20 words, or one with a semicolon, a "For every" preamble, a passive verb that hides who acts (`is approved`, never `is expired` or `cannot be read`), a code formula, or an internal camelCase name outside `allowTerms` |
+| `oracle/no-declaration-only-law` | oracle files | a law whose owned code holds no function, no regular expression, no schema check or filter, and no `HttpApiSchema` annotation, and an `owns` entry of that sort beside real logic. Constants that combine constants of other files, and an Effect `Config` without a function, are declarations too |
+| `oracle/no-redundant-callee-law` | oracle files | a law whose `owns` entries are all functions that another law of the package already reaches through the code it owns, across relative imports, or whole files that exactly one other law reaches and `package.json` does not export |
+| `oracle/no-sibling-law-sprawl` | oracle files | laws of one file that share an `owns` list and a driver, when there are more than 3 or the two shortest statements total at most 1550 characters; a law whose owned code other laws of the package already own, when it sits in at most 200 non-blank lines and the two statements total at most 1550 characters; two laws that own code of one same file only, when it has at most 200 non-blank lines and the two statements total at most 1550 characters; laws that each own only the same `src/file.ts#symbol`, when there are more than 3; and laws whose owned files total at most 70 non-blank lines each, from the third on (in a `shared` package, only laws that name the same feature). Laws of different features are never compared |
 
 **Test kinds.** `oracle/require-oracle-tests` is an error whenever
 `Starship.oracle()` is in `packs`. Starship passes it the workspace table from
 `starship.config.ts` (each workspace's kind and `ui.serverPaths`), the
-`Starship.e2e` workspaces, and `testHarnesses`, so it takes no options. Every
+`Starship.e2e` workspaces, `testHarnesses`, and `checkUiBrowserPureModules` of
+`Starship.thinShell`, so it takes no options. Every
 test file names its kind in the segment before `.test.<ext>`:
 
 | File | Proves | Run by |
 | :--- | :--- | :--- |
 | `<name>.oracle.test.ts` | laws over pure behavior | `starship oracle` |
-| `<name>.contract.test.ts` | our code against a real boundary (Postgres, HTTP, files, a process) | the ordinary test command |
+| `<name>.contract.test.ts` | our code against a real boundary (Postgres, HTTP, files, a process), or the presentation code in the browser files of a `ui` | the ordinary test command |
 | `<name>.e2e.test.ts` | a running stack, driven from outside | the host's E2E runner |
 | `<name>.testkit.ts` | nothing: shared fixtures, models, drivers, fakes | nothing |
 
@@ -245,10 +272,10 @@ Each kind then has its places:
 
 | Workspace | oracle | contract | e2e |
 | :--- | :--- | :--- | :--- |
-| `shared` | anywhere | never | never |
-| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**` | never |
+| `shared` | anywhere | never, except under a turned-on `src/schemas/**` | never |
+| `domain`, `vendor` | anywhere | only under `src/repo/**` and `src/http/**`, and under a turned-on `src/reads/**` of a `domain`, or `src/parsers/**` or `src/drivers/**` of a `vendor` | never |
 | `service` | never | anywhere | never |
-| `ui` | never | only under `ui.serverPaths`; never without `ui` | never |
+| `ui` | never | anywhere; only under `ui.serverPaths` with `checkUiBrowserPureModules: true` | never |
 | `platform`, `tooling` | anywhere | anywhere | never |
 | an E2E workspace `Starship.e2e` lists | never | never | anywhere |
 
@@ -262,7 +289,10 @@ fails a production file outside `tooling` that imports a test file or a
 testkit, and `starship/contract-boundary` fails a contract test in a `service`,
 `ui`, `domain`, `vendor`, or `shared` workspace that reaches no real boundary,
 directly or through one testkit it imports; `platform` and `tooling` are
-exempt. `@stacbuild/starship/testing/postgres` counts as a boundary. Name a
+exempt. Outside `ui.serverPaths`, a `ui` contract test needs no boundary unless
+`checkUiBrowserPureModules` is `true`: it imports a browser production file of
+its own workspace, loads no file under `ui.serverPaths`, and reaches no
+database. `@stacbuild/starship/testing/postgres` counts as a boundary. Name a
 repository's own boundary harness, such as another Postgres test package, in
 `Starship.oracle({ contractBoundaries: ["@your/testing/postgres"] })`.
 
@@ -276,10 +306,12 @@ Never list a package to make a run pass.
 When you classify an existing test: a test that checks a real boundary is a
 contract test, and moves under the workspace's contract paths; a test of pure
 behavior becomes laws in an oracle file (`oracles-design`), after the logic
-leaves a `service` or `ui` workspace; a fixture module
+leaves a `service` or `ui` workspace; a test of the formatting, copy, or visual
+tokens in a `ui` becomes a contract test beside that code; a fixture module
 becomes a testkit. A suite that cannot move in one PR stays where it is under
 a `sunsets.yaml` entry whose `waiveLint` lists `oracle/require-oracle-tests`
-and the paths still waiting, with a trigger and an owner (the `sunsets`
+and the exact path of each file still waiting, never a directory or a glob
+(`starship/broad-oracle-test-waiver`), with a trigger and an owner (the `sunsets`
 skill). Ask the developer before adding that entry, and shrink its paths as
 files move.
 
@@ -367,10 +399,12 @@ failure under `--strict-ownership` or in a strict package (step 3). A
 module-level `Schema.*` or `effect/http-api` contract definition (`HttpApi`,
 `HttpApiEndpoint`, `HttpApiGroup`, `HttpApiMiddleware`, `HttpApiSchema`,
 `HttpApiSecurity`), a tagged error class carrying only
-`override readonly [ErrorReporter.ignore] = <boolean>`, and an abstract port
+`override readonly [ErrorReporter.ignore] = <boolean>`, an abstract port
 with an empty body and no `make`,
-`class X extends Context.Service<X, Shape>()(id) {}`, hold no logic, so none
-counts as unowned.
+`class X extends Context.Service<X, Shape>()(id) {}`, and static `Layer`
+wiring (`Layer.mergeAll`, `Layer.merge`, `Layer.provide`, or
+`Layer.provideMerge` over named Layers) hold no logic, so none counts as
+unowned.
 
 In an oracle file, only `oracleProperty` registers tests. A plain test there
 is not a kill, and lint rejects it. The driver records production errors as
@@ -427,6 +461,10 @@ Options:
 
 - `--seed <n>`: the campaign seed (1 by default), so the baseline and every
   mutant run the same histories, and every kill is reproducible.
+- `--baseline-seeds <n>`: how many seeds each oracle file must pass on without a
+  mutant (5 by default: `--seed` and 4 more made from it, the same in every
+  run; 1 by default with `--only`). `--baseline-seeds 1` checks only `--seed`.
+  Mutants run on `--seed` alone.
 - `--only <id,id>`: only these mutants (the `<id>` of a `gap` line). A partial
   run: finish with a full run before calling gaps closed.
 - `--authored <dir>`: authored mutants, as the

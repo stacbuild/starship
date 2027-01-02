@@ -1,6 +1,8 @@
 import type { FixWay, RuleMeta } from "../core/index.ts";
+import { CONTRACT_LINT_RULE_META } from "./contract-meta.ts";
 import { DATABASE_LINT_RULE_META } from "./database-meta.ts";
 import { E2E_LINT_RULE_META } from "./e2e-meta.ts";
+import { PAGE_SCRIPT_RULE_META } from "./rules/page-scripts.ts";
 import { SHELL_LINT_RULE_META } from "./shell-meta.ts";
 import { VITEST_LINT_RULE_META } from "./vitest-meta.ts";
 
@@ -88,7 +90,7 @@ export const LINT_RULE_META = {
     ways: [
       {
         safety: "care",
-        text: "Route the fact to its home: domain rules to oracle files, architecture to CONTEXT.md, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.",
+        text: "Route the fact to its home: domain rules to oracle files, architecture to CONTEXT-MAP.md or docs/, workarounds to sunsets.yaml, friction to papercuts.yaml, quirks to test assertions, history to git.",
       },
       { safety: "safe", text: "Delete the comment when the code already says it." },
     ],
@@ -235,7 +237,7 @@ export const LINT_RULE_META = {
   ...SHELL_LINT_RULE_META,
   "starship/io-imports": {
     id: "starship/io-imports",
-    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
+    why: "I/O stays in adapters so every other file is pure and an oracle can own it: in domain and vendor packages only src/repo/ opens the database and only src/http/ speaks HTTP, and so does src/drivers/ of a vendor package that declares vendor: { drivers: true }, src/parsers/ of a vendor package that declares vendor: { parsers: true } reaches no file system, network, process, or runtime module either, and a shared package reaches no I/O at all: no database, HTTP, or runtime module, no React Native or Expo module, and no browser state such as document or localStorage, so web and mobile apps can both import it. Type-only imports carry no I/O and pass.",
     ways: [
       {
         safety: "safe",
@@ -291,23 +293,27 @@ export const LINT_RULE_META = {
   },
   "starship/adapter-imports": {
     id: "starship/adapter-imports",
-    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts loads the adapters it re-exports the same way; an abstract port lets an oracle provide an in-memory Layer instead.",
+    why: "Core code that imports an adapter loads its SQL or HTTP client everywhere, oracles included, so the only way to run the rules is against a real database, and importing the package's own src/index.ts or src/live.ts loads the adapters behind it the same way; an abstract port lets an oracle provide an in-memory Layer instead. A type-only import, `import type` or `typeof import(...)`, still lets the adapter decide the shape the core depends on, so it fails too. In a domain package that declares domain: { reads: true }, src/reads/** depends on the core and on no adapter, and core and oracle files never import it, so a read model can follow a screen without changing a rule.",
     ways: [
       {
-        safety: "safe",
-        text: "Change an import used only for types to `import type`.",
+        safety: "care",
+        text: "Move a type the core shares with the adapter, such as the port's shape or a row, into a core module, and import it from both sides.",
       },
       {
         safety: "care",
-        text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and re-export that Layer from src/index.ts.",
+        text: "Declare the port in the core with `class Orders extends Context.Service<Orders, Shape>()(id) {}` and no static layer, export the live Layer from src/repo/ or src/http/, and wire that Layer in src/live.ts or re-export it from src/index.ts.",
       },
       {
         safety: "care",
-        text: "Import a sibling core module directly instead of the package's own src/index.ts, which loads every adapter it re-exports.",
+        text: "Import a sibling core module directly instead of the package's own src/index.ts or src/live.ts, which loads every adapter behind it.",
       },
       {
         safety: "care",
-        text: "Move a constant or a pure function the core needs out of the adapter, and import it from both sides.",
+        text: "Move a constant or a pure function the core needs out of the adapter or src/reads/**, and import it from both sides.",
+      },
+      {
+        safety: "care",
+        text: "Declare the port of a read in src/reads/**, and let the adapter under src/repo/** import and implement it.",
       },
       {
         safety: "person",
@@ -317,7 +323,7 @@ export const LINT_RULE_META = {
     example: {
       finding: 'packages/orders/src/checkout.ts imports "./repo/orders.ts"',
       fixed:
-        "src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, and src/index.ts re-exports both",
+        "src/orders.ts declares the Orders port, src/repo/orders.ts exports ordersLive, src/live.ts composes it into OrdersLive, and src/index.ts re-exports Orders and OrdersLive",
     },
   },
   "starship/adapter-io": {
@@ -332,12 +338,40 @@ export const LINT_RULE_META = {
         safety: "care",
         text: "Merge the file into the adapter that does the I/O it supports.",
       },
+      {
+        safety: "care",
+        text: "When the file calls a third-party SDK, move the SDK client into a `vendor` package, or list the SDK in `Starship.ioWalls({ httpPackages: [...] })` so src/http/ may wrap it.",
+      },
     ],
     example: {
       finding: "packages/tickets/src/http/parse.ts sits in src/http/ but reaches no HTTP module",
       fixed: "packages/tickets/src/parse.ts holds the parser, and an oracle owns it",
     },
   },
+  "starship/driver-io": {
+    id: "starship/driver-io",
+    why: "A vendor package that declares vendor: { drivers: true } takes src/drivers/** out of strict oracle ownership because a driver steers a browser or a web protocol; a file there that reaches neither, itself or through src/drivers/** and src/http/**, is a parser or a rule hiding from its checks.",
+    ways: [
+      {
+        safety: "care",
+        text: "Move a pure parser to src/parsers/** under vendor: { parsers: true }, where contract tests run it on saved fixtures, and other pure logic into the package's core, where an oracle owns it.",
+      },
+      {
+        safety: "care",
+        text: "Merge the file into the driver that does the I/O it supports.",
+      },
+      {
+        safety: "person",
+        text: "When the file calls a third-party SDK over HTTP, or takes an HTTP or browser port as an argument, ask the owner to list the SDK or the port's module, such as @acme/browser/driver/read, in Starship.ioWalls httpPackages. A type-only import of a listed module counts here.",
+      },
+    ],
+    example: {
+      finding: "packages/sellers/src/drivers/price.ts only formats a price",
+      fixed:
+        "packages/sellers/src/price.ts formats the price and has an oracle, and src/drivers/checkout.ts imports it and drives a Playwright Page",
+    },
+  },
+  "starship/page-script-isolation": PAGE_SCRIPT_RULE_META,
   "starship/adapter-branches": {
     id: "starship/adapter-branches",
     why: "An adapter is excluded from strict oracle ownership, so every decision in it goes unchecked; the caps keep each adapter function and file thin enough that its branches are I/O plumbing, not domain rules.",
@@ -415,78 +449,7 @@ export const LINT_RULE_META = {
       fixed: "src/features/cards/card-view.ts#spendActionsOf decides, and an oracle owns it",
     },
   },
-  "starship/contract-boundary": {
-    id: "starship/contract-boundary",
-    why: "A contract test exists to check our code against a real boundary; in a domain, vendor, shared, service, or ui workspace, one that touches no database, HTTP, file system, process, or declared boundary module is an oracle in disguise. Platform and tooling workspaces are exempt, since their boundary is an SDK, a host runtime, or the toolchain.",
-    ways: [
-      {
-        safety: "safe",
-        text: "In a domain, vendor, or shared workspace, rename the file to <name>.oracle.test.<ext> and state its rules as oracle laws.",
-      },
-      {
-        safety: "care",
-        text: "In a service or ui workspace, move the pure logic the test checks into a domain, vendor, platform, or shared package that holds its oracle.",
-      },
-      {
-        safety: "care",
-        text: "Exercise the real boundary directly, or through a *.testkit.* module that opens it, such as a database from @stacbuild/starship/testing/postgres.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to list the harness module in Starship.oracle contractBoundaries.",
-      },
-    ],
-    example: {
-      finding: "src/repo/orders.contract.test.ts imports only the pure pricing module",
-      fixed: "src/repo/orders.contract.test.ts opens a test database through the Postgres harness",
-    },
-  },
-  "starship/no-test-imports": {
-    id: "starship/no-test-imports",
-    why: "Production code ships to users; a test file or testkit it imports drags test runners, fixtures, and fakes into the build.",
-    ways: [
-      {
-        safety: "care",
-        text: "Move the shared value into a production module and import it from both sides.",
-      },
-      {
-        safety: "care",
-        text: "Pass the fake in through a Layer at the test's composition root.",
-      },
-    ],
-    example: {
-      finding: 'src/orders.ts imports "./orders.testkit.ts"',
-      fixed: "src/orders.testkit.ts imports src/orders.ts, never the reverse",
-    },
-  },
-  "starship/oracle-purity": {
-    id: "starship/oracle-purity",
-    why: "An oracle runs its code thousands of times, once for each generated history and mutant; with a database behind it, that takes minutes and gigabytes, and the verdict depends on the engine as well as on the code.",
-    ways: [
-      {
-        safety: "care",
-        text: "Have the code require an Effect service, and provide a fake Layer that keeps its state in memory.",
-      },
-      {
-        safety: "care",
-        text: "Move the decision out of src/repo/ or src/http/ into a pure function, and let the oracle own that.",
-      },
-      {
-        safety: "care",
-        text: "Check SQL, triggers, and row security in a *.contract.test.* file against a real database.",
-      },
-      {
-        safety: "person",
-        text: "Ask the owner to list a package whose product is a client-side SQLite store in Starship.oracle allowEmbeddedSqlite.",
-      },
-    ],
-    example: {
-      finding:
-        'src/orders.oracle.test.ts reaches a database engine ("@electric-sql/pglite") through packages/db/src/memory.testkit.ts',
-      fixed:
-        "src/orders.oracle.test.ts provides an in-memory Layer for the Orders port, and src/repo/orders.contract.test.ts opens Postgres",
-    },
-  },
+  ...CONTRACT_LINT_RULE_META,
   ...E2E_LINT_RULE_META,
   ...VITEST_LINT_RULE_META,
 } satisfies { readonly [id: string]: RuleMeta };

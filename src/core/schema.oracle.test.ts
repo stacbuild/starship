@@ -1,6 +1,6 @@
 import { differs, fc, oracleProperty, pass } from "@stacbuild/starship/oracle";
 import type { OracleLaw } from "@stacbuild/starship/oracle";
-import { Schema } from "effect";
+import { Array, Option, Record, Schema, String } from "effect";
 import type {
   AmbientEnvPack,
   ContextPack,
@@ -28,35 +28,42 @@ import type {
 } from "./packs.ts";
 import type {
   CustomRule,
+  DomainWorkspaceConfig,
+  PlatformWorkspaceConfig,
   RuleSelector,
+  SharedWorkspaceConfig,
   StarshipKind,
   UiWorkspaceConfig,
+  VendorWorkspaceConfig,
   WorkspaceDecl,
 } from "./schema.ts";
 import { Starship } from "./starship.ts";
 import type { StarshipConfig, StarshipConfigInput } from "./starship.ts";
 
 const LAW = {
-  statement: [
-    "A valid config becomes plain data with every option.",
-    "These throw a schema error:",
-    "- Neither core nor boundaries.",
-    "- A repeated pack, rule, or zone, or an unknown key.",
-    "- A slice outside domain and vendor, or lacking its pack.",
-    "- A ui config outside ui, wire outside shared, or targets outside both.",
-    "- A ui library with server paths or packages.",
-    "- A zone naming an undeclared zone.",
-    "- A malformed name, path, pattern, target, or allowed term, or an empty needed list.",
-    "- A strict rule selecting nothing or anything but platform and tooling.",
-    "- A limit, budget, or cap below 1.",
-    "- A custom rule taking a starship id or denying nothing.",
-    "- An external ban or exception with no package.",
-    "- An e2e pack disabled without a reason, or with bad workspaces or coverage.",
-  ].join("\n"),
+  statement: Array.join(
+    [
+      "A valid config becomes plain data with every option.",
+      "Schema errors:",
+      "- Neither core nor boundaries.",
+      "- A repeated pack, rule, or zone, or unknown key.",
+      "- A slice outside domain and vendor, or lacking its pack.",
+      "- A ui, platform, vendor, domain, or shared config on another kind, wire outside shared, or targets outside ui and shared.",
+      "- A ui library with server paths or packages.",
+      "- A zone naming an undeclared zone.",
+      "- A malformed name, path, pattern, target, or term, or an empty needed list.",
+      "- A strict rule selecting nothing or anything but platform and tooling.",
+      "- A limit, budget, or cap below 1.",
+      "- A custom rule taking a starship id or denying nothing.",
+      "- An external ban or exception with no package.",
+      "- An e2e pack disabled without reason, or with bad workspaces or coverage.",
+    ],
+    "\n",
+  ),
   authority:
-    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both).",
+    "Starship v2 blueprint, sections 1.1 (one starship.config.ts, db on domain or vendor) and 1.2 (plain-data packs), approved for SV1; Track E F0 brief (zones and allowedPaths on any workspace entry); Wave 1 PR 1 brief (declarative strict ownership with exclude globs on Starship.oracle); Wave 1 PR 2 brief (file-size budgets as a plain-data pack); Wave 1 PR A brief (oracle lock, statement limit, and attribution options on Starship.oracle, and thin-shell budgets as a plain-data pack); Starship M2 blueprint, sections 1.1 (seven pyramid packs, Starship.boundaries() or Starship.core() as the foundation) and 1.3 (package patterns in custom rule deny lists and externalImports bans); Starship M3 blueprint, sections 4 (Starship.e2e workspaces declared and kind tooling, coverage packages), 5 (kind-derived strict ownership, Starship.ioWalls adapter caps), and 6 (contractBoundaries); starship#48, items 2 to 5 (law readability options, service and ui kinds, ui config on kind ui only, no strict rule for service or ui, and zero-argument Starship.thinShell with complexity caps); starship#87, #88, #89, and #92 (disabled e2e opt-out with reason, wire flag on kind shared only, browserPackages on Starship.thinShell, and allowPaths on Starship.ambientEnv); starship#136, #133, and #119 (oracle options that false turns off, default file-size budgets, framework exceptions, and a line cap for JSX functions); starship#121 and #122 (runtime targets node, workerd, browser, and hermes on kinds shared and ui); starship#171 and GLOSSARY.md, UI library (a ui config declares a server boundary or a library, never both); starship#194 and GLOSSARY.md, Service-only platform (a platform config on kind platform only); starship#192 (allowMarkdown and domainGlossaryMaxLines on Starship.context); starship#212 (featuresFrom on any workspace entry and features on Starship.oracle); starship#225 (a vendor config on kind vendor only); starship#228 (drivers in a vendor config); starship#230 (module patterns in httpPackages on Starship.ioWalls); starship#231 (a domain config on kind domain only); starship#232 (a shared config on kind shared only); starship#233 (allowSingleUiConsumer on Starship.deadCode).",
   limits:
-    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
+    "Generated configs use a fixed vocabulary of package names, package patterns (exact names, scope globs, node:/bun: modules), module patterns with subpaths, paths, and pack options; a malformed name, path, or pattern is a valid one with one wrong character at its start or its end.",
 } satisfies OracleLaw;
 
 type PackMode = "absent" | "bare" | "full";
@@ -71,14 +78,23 @@ type UiPlan = { readonly allowServer: boolean } | { readonly library: true };
 
 type TargetsPlan = "absent" | "mobile" | "every";
 
+type FlagPlan = "absent" | "unset" | "off" | "on";
+
+type VendorPlan = "absent" | "unset" | "off" | "parsers" | "drivers" | "both";
+
 type MemberPlan = {
   readonly kind: StarshipKind;
   readonly db: boolean;
   readonly ui: UiPlan | null;
+  readonly platform: FlagPlan;
+  readonly vendor: VendorPlan;
+  readonly domain: FlagPlan;
+  readonly shared: FlagPlan;
   readonly wire: boolean | null;
   readonly targets: TargetsPlan;
   readonly zones: boolean;
   readonly allowedPaths: boolean;
+  readonly featuresFrom: boolean;
 };
 
 type PackPlan = {
@@ -114,11 +130,15 @@ const MALFORMED = [
   "subpath-prefix",
   "package-pattern",
   "module-pattern",
+  "http-module-pattern",
   "rule-id",
 ] as const;
 
 const CORRUPTIONS = [
-  ...MALFORMED.flatMap((part) => [`${part}-with-wrong-start`, `${part}-with-wrong-end`] as const),
+  ...Array.flatMap(
+    MALFORMED,
+    (part) => [`${part}-with-wrong-start`, `${part}-with-wrong-end`] as const,
+  ),
   "missing-foundation",
   "duplicate-pack",
   "db-on-shared",
@@ -129,6 +149,25 @@ const CORRUPTIONS = [
   "ui-library-with-allow-server",
   "ui-library-with-server-boundary",
   "ui-library-turned-off",
+  "service-only-on-service",
+  "service-only-on-domain",
+  "service-only-off-on-tooling",
+  "service-only-beside-unknown-key",
+  "parsers-on-domain",
+  "parsers-on-shared",
+  "parsers-off-on-service",
+  "parsers-beside-unknown-key",
+  "drivers-on-domain",
+  "drivers-on-shared",
+  "drivers-off-on-service",
+  "reads-on-shared",
+  "reads-on-vendor",
+  "reads-off-on-service",
+  "reads-beside-unknown-key",
+  "schemas-on-domain",
+  "schemas-on-vendor",
+  "schemas-off-on-service",
+  "schemas-beside-unknown-key",
   "wire-on-domain",
   "wire-on-service",
   "targets-on-domain",
@@ -140,6 +179,7 @@ const CORRUPTIONS = [
   "dangling-allow-zone",
   "dangling-deny-zone",
   "empty-allowed-paths",
+  "feature-source-malformed",
   "strict-without-selector",
   "strict-selects-always-strict-kind",
   "strict-names-always-strict-package",
@@ -208,7 +248,13 @@ type Decision =
 
 const targetsArbitrary: fc.Arbitrary<TargetsPlan> = fc.constantFrom("absent", "mobile", "every");
 
-const layoutFields = { zones: fc.boolean(), allowedPaths: fc.boolean() };
+const flagArbitrary: fc.Arbitrary<FlagPlan> = fc.constantFrom("absent", "unset", "off", "on");
+
+const layoutFields = {
+  zones: fc.boolean(),
+  allowedPaths: fc.boolean(),
+  featuresFrom: fc.boolean(),
+};
 
 const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
   fc.record({
@@ -221,14 +267,34 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
       ),
       { nil: null },
     ),
+    platform: fc.constant("absent"),
+    vendor: fc.constant("absent"),
+    domain: fc.constant("absent"),
+    shared: fc.constant("absent"),
     wire: fc.constant(null),
     targets: targetsArbitrary,
     ...layoutFields,
   }),
   fc.record({
-    kind: fc.constantFrom("domain", "vendor"),
+    kind: fc.constant("domain"),
     db: fc.boolean(),
     ui: fc.constant(null),
+    platform: fc.constant("absent"),
+    vendor: fc.constant("absent"),
+    domain: flagArbitrary,
+    shared: fc.constant("absent"),
+    wire: fc.constant(null),
+    targets: fc.constant("absent"),
+    ...layoutFields,
+  }),
+  fc.record({
+    kind: fc.constant("vendor"),
+    db: fc.boolean(),
+    ui: fc.constant(null),
+    platform: fc.constant("absent"),
+    vendor: fc.constantFrom("absent", "unset", "off", "parsers", "drivers", "both"),
+    domain: fc.constant("absent"),
+    shared: fc.constant("absent"),
     wire: fc.constant(null),
     targets: fc.constant("absent"),
     ...layoutFields,
@@ -237,14 +303,34 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
     kind: fc.constant("shared"),
     db: fc.constant(false),
     ui: fc.constant(null),
+    platform: fc.constant("absent"),
+    vendor: fc.constant("absent"),
+    domain: fc.constant("absent"),
+    shared: flagArbitrary,
     wire: fc.option(fc.boolean(), { nil: null }),
     targets: targetsArbitrary,
     ...layoutFields,
   }),
   fc.record({
-    kind: fc.constantFrom("service", "platform", "tooling"),
+    kind: fc.constant("platform"),
     db: fc.constant(false),
     ui: fc.constant(null),
+    platform: flagArbitrary,
+    vendor: fc.constant("absent"),
+    domain: fc.constant("absent"),
+    shared: fc.constant("absent"),
+    wire: fc.constant(null),
+    targets: fc.constant("absent"),
+    ...layoutFields,
+  }),
+  fc.record({
+    kind: fc.constantFrom("service", "tooling"),
+    db: fc.constant(false),
+    ui: fc.constant(null),
+    platform: fc.constant("absent"),
+    vendor: fc.constant("absent"),
+    domain: fc.constant("absent"),
+    shared: fc.constant("absent"),
     wire: fc.constant(null),
     targets: fc.constant("absent"),
     ...layoutFields,
@@ -254,7 +340,7 @@ const memberArbitrary: fc.Arbitrary<MemberPlan> = fc.oneof(
 const modeArbitrary: fc.Arbitrary<PackMode> = fc.constantFrom("absent", "bare", "full");
 
 const historyArbitrary: fc.Arbitrary<ConfigHistory> = fc.record({
-  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 9 }),
+  members: fc.array(memberArbitrary, { minLength: 1, maxLength: 17 }),
   globs: fc.boolean(),
   core: fc.boolean(),
   packs: fc.record({
@@ -298,7 +384,7 @@ const boundariesMode = (history: ConfigHistory): PackMode =>
   history.core ? history.packs.boundaries : "full";
 
 const databaseMode = (history: ConfigHistory): PackMode =>
-  history.packs.database === "absent" && history.members.some((member) => member.db)
+  history.packs.database === "absent" && Array.some(history.members, (member) => member.db)
     ? "bare"
     : history.packs.database;
 
@@ -334,6 +420,7 @@ const DEAD_CODE_FULL = {
   exports: false,
   types: false,
   packageExports: "internal",
+  allowSingleUiConsumer: ["packages/ui-kit", "./packages/charts/"],
 } satisfies Omit<DeadCodePack, "pack">;
 
 const TESTING_FULL = { testBlocks: ["it.prop", "effect"] } satisfies Omit<TestingPack, "pack">;
@@ -372,16 +459,18 @@ const ORACLE_FULL = {
     { kind: ["tooling"], packages: [VAULT, "@acme/undeclared"], exclude: ["src/legacy.ts"] },
   ],
   lock: { file: "ops/oracles.lock", exclude: ["@acme/*", "tools-kit"] },
-  maxStatementChars: 750,
+  maxStatementChars: 1600,
   banFakeAttribution: true,
   maxWords: 24,
   allowTerms: ["rUSD", "gRPC"],
+  features: true,
 } satisfies Omit<OraclePack, "pack">;
 
 const ORACLE_DISABLED = {
   lock: false,
   maxStatementChars: false,
   banFakeAttribution: false,
+  features: false,
 } satisfies Omit<OraclePack, "pack">;
 
 const SUNSETS_FULL = { file: "ops/sunsets.yaml" } satisfies Omit<SunsetsPack, "pack">;
@@ -391,7 +480,8 @@ const PAPERCUTS_FULL = { file: "ops/papercuts.yaml" } satisfies Omit<PapercutsPa
 const CONTEXT_FULL = {
   agentsMaxLines: 200,
   contextMapMaxLines: 150,
-  domainContextMaxLines: 300,
+  domainGlossaryMaxLines: 300,
+  allowMarkdown: ["packages/mail/SPEC.md", "./notes/**"],
 } satisfies Omit<ContextPack, "pack">;
 
 const FILE_SIZE_FULL = {
@@ -453,7 +543,7 @@ const ALLOW_FRAMEWORKS_FULL = {
 } satisfies Omit<ExternalImportsPack, "pack" | "bans">;
 
 const IO_WALLS_FULL = {
-  httpPackages: ["@acme/http", "@vendor/*"],
+  httpPackages: ["@acme/http", "@vendor/*", "@acme/browser/driver/read"],
   adapters: { maxBranches: 6, maxFileBranches: 12 },
 } satisfies Omit<IoWallsPack, "pack">;
 
@@ -509,6 +599,32 @@ const uiOf = (plan: UiPlan): UiWorkspaceConfig =>
         allowServer: plan.allowServer ? [memberName(0)] : [],
       };
 
+const PLATFORM_CONFIGS: Readonly<Record<Exclude<FlagPlan, "absent">, PlatformWorkspaceConfig>> = {
+  unset: {},
+  off: { serviceOnly: false },
+  on: { serviceOnly: true },
+};
+
+const DOMAIN_CONFIGS: Readonly<Record<Exclude<FlagPlan, "absent">, DomainWorkspaceConfig>> = {
+  unset: {},
+  off: { reads: false },
+  on: { reads: true },
+};
+
+const SHARED_CONFIGS: Readonly<Record<Exclude<FlagPlan, "absent">, SharedWorkspaceConfig>> = {
+  unset: {},
+  off: { schemas: false },
+  on: { schemas: true },
+};
+
+const VENDOR_CONFIGS: Readonly<Record<Exclude<VendorPlan, "absent">, VendorWorkspaceConfig>> = {
+  unset: {},
+  off: { parsers: false, drivers: false },
+  parsers: { parsers: true },
+  drivers: { drivers: true },
+  both: { parsers: true, drivers: true },
+};
+
 const ZONES: NonNullable<WorkspaceDecl["zones"]> = [
   { name: "ui", paths: ["src/ui"], denyZones: ["server"], allowExternal: false },
   { name: "server", paths: ["src/server"], allowZones: ["ui"], allowExternal: true },
@@ -531,15 +647,32 @@ const declarationOf = (member: MemberPlan, index: number): WorkspaceDecl => {
     ? { kind: member.kind, db: `slice${index}` }
     : { kind: member.kind };
   const withUi = member.ui === null ? withDb : { ...withDb, ui: uiOf(member.ui) };
-  const withWire = member.wire === null ? withUi : { ...withUi, wire: member.wire };
+  const withPlatform =
+    member.platform === "absent"
+      ? withUi
+      : { ...withUi, platform: PLATFORM_CONFIGS[member.platform] };
+  const withVendor =
+    member.vendor === "absent"
+      ? withPlatform
+      : { ...withPlatform, vendor: VENDOR_CONFIGS[member.vendor] };
+  const withDomain =
+    member.domain === "absent"
+      ? withVendor
+      : { ...withVendor, domain: DOMAIN_CONFIGS[member.domain] };
+  const withShared =
+    member.shared === "absent"
+      ? withDomain
+      : { ...withDomain, shared: SHARED_CONFIGS[member.shared] };
+  const withWire = member.wire === null ? withShared : { ...withShared, wire: member.wire };
   const withTargets =
     member.targets === "absent" ? withWire : { ...withWire, targets: TARGETS[member.targets] };
   const withZones = member.zones ? { ...withTargets, zones: ZONES } : withTargets;
-  return member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
+  const withPaths = member.allowedPaths ? { ...withZones, allowedPaths: ALLOWED_PATHS } : withZones;
+  return member.featuresFrom ? { ...withPaths, featuresFrom: VAULT } : withPaths;
 };
 
 const present = (packs: ReadonlyArray<Pack | null>): ReadonlyArray<Pack> =>
-  packs.flatMap((pack) => (pack === null ? [] : [pack]));
+  Array.flatMap(packs, (pack) => (pack === null ? [] : [pack]));
 
 const plainPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
   const { packs } = history;
@@ -736,8 +869,11 @@ const builtPacks = (history: ConfigHistory): ReadonlyArray<Pack> => {
 
 const plainConfig = (history: ConfigHistory): StarshipConfig => {
   const packages = {
-    ...Object.fromEntries(
-      history.members.map((member, index) => [memberName(index), declarationOf(member, index)]),
+    ...Record.fromEntries(
+      Array.map(history.members, (member, index) => [
+        memberName(index),
+        declarationOf(member, index),
+      ]),
     ),
     [VAULT]: { kind: "platform" } satisfies WorkspaceDecl,
     [E2E_WORKSPACE]: { kind: "tooling" } satisfies WorkspaceDecl,
@@ -779,11 +915,11 @@ const corruptedInput = (
   });
   const withPack = (pack: Pack, base = input): StarshipConfigInput => ({
     ...base,
-    packs: [...packs.filter((each) => each.pack !== pack.pack), pack],
+    packs: [...Array.filter(packs, (each) => each.pack !== pack.pack), pack],
   });
   const spoil = (text: string): string =>
-    corruption?.endsWith("-start") === true ? `/${text}` : `${text}\0`;
-  const withoutRules = packs.filter((pack) => pack.pack !== "rules");
+    corruption !== null && String.endsWith("-start")(corruption) ? `/${text}` : `${text}\0`;
+  const withoutRules = Array.filter(packs, (pack) => pack.pack !== "rules");
   const withBudget = (budget: NonNullable<FileSizePack["budgets"]>[number]): StarshipConfigInput =>
     withPack(Starship.fileSize({ budgets: [budget] }));
   const withThinShell = (options: Omit<ThinShellPack, "pack">): StarshipConfigInput =>
@@ -819,20 +955,23 @@ const corruptedInput = (
       return withPack(Starship.database({ package: "@acme/db", schemaPrefix: spoil("tables/") }));
     case "package-pattern-with-wrong-start":
     case "package-pattern-with-wrong-end":
-      return withPack(Starship.ioWalls({ httpPackages: [spoil("@vendor/*")] }));
+      return withThinShell({ browserPackages: [spoil("@vendor/*")] });
     case "module-pattern-with-wrong-start":
     case "module-pattern-with-wrong-end":
       return withPack(Starship.oracle({ contractBoundaries: [spoil("@acme/db/schema/*")] }));
+    case "http-module-pattern-with-wrong-start":
+    case "http-module-pattern-with-wrong-end":
+      return withPack(Starship.ioWalls({ httpPackages: [spoil("@acme/browser/driver/read")] }));
     case "rule-id-with-wrong-start":
     case "rule-id-with-wrong-end":
       return withPack(Starship.rules([ruleWithId(spoil("acme/bad"))]));
     case "missing-foundation":
-      return { ...input, packs: packs.filter((pack) => !isFoundation(pack)) };
+      return { ...input, packs: Array.filter(packs, (pack) => !isFoundation(pack)) };
     case "duplicate-pack":
-      return { ...input, packs: [...packs, ...packs.filter(isFoundation).slice(0, 1)] };
+      return { ...input, packs: [...packs, ...Array.filter(packs, isFoundation).slice(0, 1)] };
     case "db-on-shared": {
       const shared = withPackage({ kind: "shared", db: "bad" });
-      return packs.some((pack) => pack.pack === "database")
+      return Array.some(packs, (pack) => pack.pack === "database")
         ? shared
         : { ...shared, packs: [...packs, Starship.database({ package: "@acme/db" })] };
     }
@@ -859,6 +998,44 @@ const corruptedInput = (
       });
     case "ui-library-turned-off":
       return withPackage({ kind: "ui", ui: withFalse({ library: true }, "library") });
+    case "service-only-on-service":
+      return withPackage({ kind: "service", platform: { serviceOnly: true } });
+    case "service-only-on-domain":
+      return withPackage({ kind: "domain", platform: { serviceOnly: true } });
+    case "service-only-off-on-tooling":
+      return withPackage({ kind: "tooling", platform: { serviceOnly: false } });
+    case "service-only-beside-unknown-key":
+      return withPackage({ kind: "platform", platform: withExtraKey({ serviceOnly: true }) });
+    case "parsers-on-domain":
+      return withPackage({ kind: "domain", vendor: { parsers: true } });
+    case "parsers-on-shared":
+      return withPackage({ kind: "shared", vendor: { parsers: true } });
+    case "parsers-off-on-service":
+      return withPackage({ kind: "service", vendor: { parsers: false } });
+    case "parsers-beside-unknown-key":
+      return withPackage({ kind: "vendor", vendor: withExtraKey({ parsers: true }) });
+    case "drivers-on-domain":
+      return withPackage({ kind: "domain", vendor: { drivers: true } });
+    case "drivers-on-shared":
+      return withPackage({ kind: "shared", vendor: { drivers: true } });
+    case "drivers-off-on-service":
+      return withPackage({ kind: "service", vendor: { drivers: false } });
+    case "reads-on-shared":
+      return withPackage({ kind: "shared", domain: { reads: true } });
+    case "reads-on-vendor":
+      return withPackage({ kind: "vendor", domain: { reads: true } });
+    case "reads-off-on-service":
+      return withPackage({ kind: "service", domain: { reads: false } });
+    case "reads-beside-unknown-key":
+      return withPackage({ kind: "domain", domain: withExtraKey({ reads: true }) });
+    case "schemas-on-domain":
+      return withPackage({ kind: "domain", shared: { schemas: true } });
+    case "schemas-on-vendor":
+      return withPackage({ kind: "vendor", shared: { schemas: true } });
+    case "schemas-off-on-service":
+      return withPackage({ kind: "service", shared: { schemas: false } });
+    case "schemas-beside-unknown-key":
+      return withPackage({ kind: "shared", shared: withExtraKey({ schemas: true }) });
     case "wire-on-domain":
       return withPackage({ kind: "domain", wire: true });
     case "wire-on-service":
@@ -874,7 +1051,7 @@ const corruptedInput = (
     case "db-without-database":
       return {
         ...withPackage({ kind: "vendor", db: "bad" }),
-        packs: packs.filter((pack) => pack.pack !== "database"),
+        packs: Array.filter(packs, (pack) => pack.pack !== "database"),
       };
     case "duplicate-zone":
       return withPackage(
@@ -895,6 +1072,8 @@ const corruptedInput = (
       return withPackage(
         withEmpty({ kind: "shared", allowedPaths: ALLOWED_PATHS }, "allowedPaths"),
       );
+    case "feature-source-malformed":
+      return withPackage({ kind: "shared", featuresFrom: "Accounts" });
     case "strict-without-selector":
       return withOracle({ strict: [{ packages: [VAULT] }, { exclude: ["src/repo"] }] });
     case "strict-selects-always-strict-kind":
@@ -983,7 +1162,7 @@ const corruptedInput = (
       return {
         ...input,
         packs: [
-          ...packs.filter((pack) => pack.pack !== "ioWalls"),
+          ...Array.filter(packs, (pack) => pack.pack !== "ioWalls"),
           Starship.ioWalls({ adapters: { maxBranches: 6, maxFileBranches: 0 } }),
         ],
       };
@@ -1034,7 +1213,7 @@ const corruptedInput = (
       return {
         ...input,
         packs: [
-          ...packs.filter((pack) => pack.pack !== "externalImports"),
+          ...Array.filter(packs, (pack) => pack.pack !== "externalImports"),
           Starship.externalImports([
             withEmpty({ packages: ["react"], from: memberName(0), why: "Keep it." }, "packages"),
           ]),
@@ -1058,7 +1237,7 @@ const corruptedInput = (
     case "excess-key-in-pack":
       return {
         ...input,
-        packs: packs.map((pack) => (isFoundation(pack) ? withExtraKey(pack) : pack)),
+        packs: Array.map(packs, (pack) => (isFoundation(pack) ? withExtraKey(pack) : pack)),
       };
     case "excess-key-in-selector": {
       const selector: Exclude<RuleSelector, string> = withExtraKey({ kind: ["domain"] });
@@ -1170,82 +1349,239 @@ const EVERY_KIND: ReadonlyArray<MemberPlan> = [
     kind: "ui",
     db: false,
     ui: { allowServer: true },
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "mobile",
     zones: true,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "ui",
     db: false,
     ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "ui",
     db: false,
     ui: { library: true },
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "mobile",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "service",
     db: false,
     ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: false,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "domain",
     db: true,
     ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "on",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: true,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "vendor",
     db: true,
     ui: null,
+    platform: "absent",
+    vendor: "both",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: false,
     allowedPaths: true,
+    featuresFrom: true,
+  },
+  {
+    kind: "vendor",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "off",
+    domain: "absent",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "vendor",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "parsers",
+    domain: "absent",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "vendor",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "drivers",
+    domain: "absent",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "platform",
     db: false,
     ui: null,
+    platform: "on",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: true,
+    featuresFrom: true,
+  },
+  {
+    kind: "platform",
+    db: false,
+    ui: null,
+    platform: "off",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
   },
   {
     kind: "shared",
     db: false,
     ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "on",
     wire: true,
     targets: "every",
     zones: true,
     allowedPaths: true,
+    featuresFrom: true,
   },
   {
     kind: "tooling",
     db: false,
     ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "absent",
     wire: null,
     targets: "absent",
     zones: false,
     allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "domain",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "off",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "domain",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "unset",
+    shared: "absent",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "shared",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "off",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
+  },
+  {
+    kind: "shared",
+    db: false,
+    ui: null,
+    platform: "absent",
+    vendor: "absent",
+    domain: "absent",
+    shared: "unset",
+    wire: null,
+    targets: "absent",
+    zones: false,
+    allowedPaths: false,
+    featuresFrom: false,
   },
 ];
 
@@ -1273,7 +1609,7 @@ oracleProperty({
       STATE_E2E_BARE,
       STATE_E2E_UNCOVERED,
       STATE_E2E_DISABLED,
-      ...CORRUPTIONS.map(corruptionState),
+      ...Array.map(CORRUPTIONS, corruptionState),
     ],
     constructed: [
       {
@@ -1296,10 +1632,15 @@ oracleProperty({
               kind: "shared",
               db: false,
               ui: null,
+              platform: "absent",
+              vendor: "absent",
+              domain: "absent",
+              shared: "absent",
               wire: null,
               targets: "absent",
               zones: false,
               allowedPaths: false,
+              featuresFrom: false,
             },
           ],
           globs: false,
@@ -1317,10 +1658,15 @@ oracleProperty({
               kind: "shared",
               db: false,
               ui: null,
+              platform: "absent",
+              vendor: "absent",
+              domain: "absent",
+              shared: "absent",
               wire: null,
               targets: "absent",
               zones: false,
               allowedPaths: false,
+              featuresFrom: false,
             },
           ],
           globs: false,
@@ -1351,7 +1697,7 @@ oracleProperty({
           corruption: null,
         }),
       },
-      ...(["bare", "uncovered", "disabled"] as const).map((e2e) => ({
+      ...Array.map(["bare", "uncovered", "disabled"] as const, (e2e) => ({
         name: `an E2E pack ${e2e === "bare" ? "without coverage" : e2e === "uncovered" ? "with coverage off" : "disabled with a reason"} decodes unchanged`,
         enters: [
           e2e === "bare"
@@ -1368,7 +1714,7 @@ oracleProperty({
           corruption: null,
         }),
       })),
-      ...CORRUPTIONS.map((corruption) => ({
+      ...Array.map(CORRUPTIONS, (corruption) => ({
         name: `a config with ${corruption} is rejected`,
         enters: [corruptionState(corruption)],
         build: (generated: ConfigHistory): ConfigHistory => ({
@@ -1389,7 +1735,9 @@ oracleProperty({
     observe("define", decide(history));
   },
   check: (_history, observations, expected) => {
-    const seen = observations.find(({ checkpoint }) => checkpoint === "define")?.value;
+    const seen = Option.getOrUndefined(
+      Array.findFirst(observations, ({ checkpoint }) => checkpoint === "define"),
+    )?.value;
     return differs("define", "decode", seen, expected) ?? pass;
   },
   reached: (history) => {
@@ -1413,11 +1761,11 @@ oracleProperty({
     if (history.corruption !== null) {
       hit.push(corruptionState(history.corruption));
     } else if (
-      Object.values(history.packs).every((mode) => mode === "full") &&
+      Array.every(Record.values(history.packs), (mode) => mode === "full") &&
       history.core &&
       history.globs &&
-      history.members.some((member) => member.zones && member.kind !== "ui") &&
-      history.members.some((member) => member.allowedPaths)
+      Array.some(history.members, (member) => member.zones && member.kind !== "ui") &&
+      Array.some(history.members, (member) => member.allowedPaths)
     ) {
       hit.push(STATE_FULL);
     } else if (plainPacks(history).length === 1) {
@@ -1431,7 +1779,7 @@ oracleProperty({
       law: "decode",
       history: { constructed: "a config with db-on-shared is rejected" },
       corrupt: (observations) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "define"
             ? { ...observation, value: { accepted: true, config: {} } }
             : observation,
@@ -1442,7 +1790,7 @@ oracleProperty({
       law: "decode",
       history: { constructed: "every kind with every pack and option decodes unchanged" },
       corrupt: (observations, history) =>
-        observations.map((observation) =>
+        Array.map(observations, (observation) =>
           observation.checkpoint === "define"
             ? {
                 ...observation,

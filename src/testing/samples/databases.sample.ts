@@ -1,6 +1,6 @@
 import { afterAll, expect } from "bun:test";
 import { SQL } from "bun";
-import { Effect, Exit, Fiber } from "effect";
+import { Array, Effect, Exit, Fiber, String } from "effect";
 import { it } from "../index.ts";
 import type { Database } from "../postgres/index.ts";
 import { connectTo, database, template, templateName } from "../postgres/index.ts";
@@ -21,7 +21,7 @@ const tablesOf = (sql: SQL) =>
       sql<
         Array<{ name: string }>
       >`select tablename as name from pg_tables where schemaname = 'public' order by tablename`,
-  ).pipe(Effect.map((rows) => rows.map((row) => row.name)));
+  ).pipe(Effect.map((rows) => Array.map(rows, (row) => row.name)));
 
 let setups = 0;
 const pulses = template("pulses", (db) =>
@@ -76,27 +76,32 @@ const slow = template("slow", () => Effect.promise(() => Bun.spawn(["sleep", "1.
 
 it.effect("gives each test empty databases of its own", () =>
   Effect.gen(function* () {
-    const first = yield* connect(yield* database());
-    const second = yield* connect(yield* database());
+    const firstDb = yield* database();
+    const first = yield* connect(firstDb);
+    const secondDb = yield* database();
+    const second = yield* connect(secondDb);
     yield* Effect.promise(() => first`create table pulse (id int)`);
-    expect(yield* tablesOf(first)).toEqual(["pulse"]);
-    expect(yield* tablesOf(second)).toEqual([]);
+    const firstTables = yield* tablesOf(first);
+    const secondTables = yield* tablesOf(second);
+    expect(firstTables).toEqual(["pulse"]);
+    expect(secondTables).toEqual([]);
   }),
 );
 
 it.effect("copies a template into each database, and sets it up once", () =>
   Effect.gen(function* () {
     const dbs = yield* Effect.all(
-      Array.from({ length: 4 }, () => database(pulses)),
+      globalThis.Array.from({ length: 4 }, () => database(pulses)),
       {
         concurrency: "unbounded",
       },
     );
     for (const db of dbs) {
       const sql = yield* connect(db);
-      expect(yield* Effect.promise(() => sql`select id, beats from pulse order by id`)).toEqual([
-        { id: 1, beats: 60 },
-      ]);
+      const rows = yield* Effect.promise(
+        () => sql<Array<{ id: number; beats: number }>>`select id, beats from pulse order by id`,
+      );
+      expect([...rows]).toEqual([{ id: 1, beats: 60 }]);
     }
     expect(setups).toBe(1);
   }),
@@ -105,7 +110,10 @@ it.effect("copies a template into each database, and sets it up once", () =>
 it.effect("drops a test's database when its scope closes", () =>
   Effect.gen(function* () {
     const db = yield* Effect.scoped(database());
-    const admin = yield* connect({ name: "postgres", url: db.url.replace(db.name, "postgres") });
+    const admin = yield* connect({
+      name: "postgres",
+      url: String.replace(db.name, "postgres")(db.url),
+    });
     const found = yield* Effect.promise(
       () => admin<Array<unknown>>`select 1 from pg_database where datname = ${db.name}`,
     );
@@ -119,17 +127,26 @@ it.effect("sets up again a template whose setup failed", () =>
     const flaky = template("flaky", (db) =>
       ++attempts === 1 ? Effect.die(new Error("the first setup fails")) : creates("ok")(db),
     );
-    expect(Exit.isFailure(yield* Effect.exit(database(flaky)))).toBe(true);
-    const sql = yield* connect(yield* database(flaky));
-    expect(yield* tablesOf(sql)).toEqual(["ok"]);
+    const firstExit = yield* Effect.exit(database(flaky));
+    expect(firstExit.pipe(Exit.isFailure)).toBe(true);
+    const flakyDb = yield* database(flaky);
+    const sql = yield* connect(flakyDb);
+    const tables = yield* tablesOf(sql);
+    expect(tables).toEqual(["ok"]);
     expect(attempts).toBe(2);
   }),
 );
 
 it.effect("keeps keyed templates apart whatever their names and keys hold", () =>
   Effect.gen(function* () {
-    expect(yield* tablesOf(yield* connect(yield* database(aB)))).toEqual(["from_a_b"]);
-    expect(yield* tablesOf(yield* connect(yield* database(a)))).toEqual(["from_a"]);
+    const dbAB = yield* database(aB);
+    const sqlAB = yield* connect(dbAB);
+    const tablesAB = yield* tablesOf(sqlAB);
+    expect(tablesAB).toEqual(["from_a_b"]);
+    const dbA = yield* database(a);
+    const sqlA = yield* connect(dbA);
+    const tablesA = yield* tablesOf(sqlA);
+    expect(tablesA).toEqual(["from_a"]);
   }),
 );
 
@@ -144,7 +161,10 @@ it.effect(
   "sets a template up before the file's tests, on a time of its own",
   () =>
     Effect.gen(function* () {
-      expect(yield* tablesOf(yield* connect(yield* database(slow)))).toEqual([]);
+      const slowDb = yield* database(slow);
+      const slowSql = yield* connect(slowDb);
+      const slowTables = yield* tablesOf(slowSql);
+      expect(slowTables).toEqual([]);
     }),
   { timeout: 1000 },
 );
@@ -169,9 +189,11 @@ it.effect("a test that ends while it waits for a template's setup lets go of the
         count++;
       }
     });
-    expect(yield* Effect.promise(waiters)).toBe(1);
+    const before = yield* Effect.promise(waiters);
+    expect(before).toBe(1);
     yield* Fiber.interrupt(test);
-    expect(yield* Effect.promise(waiters)).toBe(0);
+    const after = yield* Effect.promise(waiters);
+    expect(after).toBe(0);
     yield* Effect.promise(() => other.close());
   }),
 );

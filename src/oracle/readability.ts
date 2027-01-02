@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { Option, Schema } from "effect";
+import { Array, Option, Schema, String } from "effect";
 import { isOracleFile } from "./files.ts";
 import { constLookupOf, oraclePropertyCalls, resolveLawStatement } from "./law-calls.ts";
 import { oracleMessage } from "./meta.ts";
@@ -28,11 +28,14 @@ const DEFAULT_ALLOWED_TERMS: ReadonlyArray<string> = [
   "packageJson",
 ];
 
-const PARTICIPLES =
-  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|removed|ordered|reached|settled|released|paid|confirmed|counted|touched|verified|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|blocked|stopped|updated|changed|read|written|held|bound|listed|named|shown|used|asked|told|found|made|run|given|taken|seen|known|set|put|cut|hit";
+const ACTIONS =
+  "reported|marked|stored|ignored|recorded|reused|logged|skipped|cleared|sent|kept|dropped|returned|created|saved|refused|accepted|declined|approved|revoked|removed|ordered|settled|released|confirmed|counted|touched|encoded|decoded|mapped|combined|capped|extracted|normalized|loaded|fetched|checked|freed|deducted|charged|billed|dispatched|emitted|published|notified|retried|queued|cancell?ed|stopped|updated|changed|read|written|bound|listed|named|shown|used|asked|told|made|run|given|taken|seen|put|cut|hit";
+
+const CAPABILITY = globalThis.String
+  .raw`\b(?:can|could)(?:not|n't|'t)?(?:\s+(?:not|never|only|still|also|always|no\s+longer))?\s+`;
 
 const PASSIVE = new RegExp(
-  `\\b(?:(?:is|are|was|were)(?:n't|\\s+(?:not|never|no\\s+longer|being))?|(?:be|been)(?:\\s+(?:not|never))?)\\s+(?:${PARTICIPLES})\\b`,
+  `\\b(?:(?:is|are|was|were)(?:n't|\\s+(?:not|never|no\\s+longer|being))?|(?:(?<!${CAPABILITY})be|been)(?:\\s+(?:not|never))?)\\s+(?:${ACTIONS})\\b`,
   "gi",
 );
 
@@ -59,7 +62,7 @@ type ReadabilityLimits = {
 
 const ReadabilityOptions = Schema.Struct({
   maxWords: Schema.optionalKey(Schema.Int),
-  allowTerms: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowTerms: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
 
 const decodeOptions = Schema.decodeUnknownOption(ReadabilityOptions);
@@ -73,14 +76,14 @@ function unitsOf(text: string): ReadonlyArray<string> {
       current = "";
     }
   };
-  for (const line of text.split("\n")) {
+  for (const line of String.split(text, "\n")) {
     if (line.length === 0) {
       flush();
       continue;
     }
     if (BULLET.test(line)) {
       flush();
-      current = line.replace(BULLET, "");
+      current = String.replace(BULLET, "")(line);
       continue;
     }
     if (current.length === 0 || LINE_END.test(current)) {
@@ -95,44 +98,52 @@ function unitsOf(text: string): ReadonlyArray<string> {
 }
 
 function sentencesOf(statement: string): ReadonlyArray<string> {
-  return unitsOf(normalizeLawText(statement))
-    .flatMap((unit) => unit.split(SENTENCE_END))
-    .filter((sentence) => sentence.length > 0);
+  return Array.filter(
+    Array.flatMap(unitsOf(normalizeLawText(statement)), (unit) => String.split(unit, SENTENCE_END)),
+    (sentence) => sentence.length > 0,
+  );
 }
 
 function quotedMatches(sentence: string, pattern: RegExp): ReadonlyArray<string> {
-  return [...new Set([...sentence.matchAll(pattern)].map(([match]) => `\`${match.trim()}\``))];
+  return [
+    ...new Set(
+      Array.map([...String.matchAll(pattern)(sentence)], ([match]) => `\`${String.trim(match)}\``),
+    ),
+  ];
 }
 
 function excerpt(sentence: string): string {
-  const words = sentence.split(" ");
+  const words = String.split(sentence, " ");
   return words.length <= EXCERPT_WORDS
     ? sentence
-    : `${words.slice(0, EXCERPT_WORDS).join(" ")} ...`;
+    : `${Array.join(words.slice(0, EXCERPT_WORDS), " ")} ...`;
 }
 
 function sentenceProblems(sentence: string, limits: ReadabilityLimits): ReadonlyArray<string> {
-  const words = sentence.split(" ").length;
-  const withoutUrls = sentence.replace(URL, "");
+  const words = String.split(sentence, " ").length;
+  const withoutUrls = String.replace(URL, "")(sentence);
   const passive = quotedMatches(sentence, PASSIVE);
   const formulas = quotedMatches(withoutUrls, FORMULA);
-  const identifiers = quotedMatches(withoutUrls, IDENTIFIER).filter(
-    (quoted) => !limits.allowTerms.has(quoted.slice(1, -1)),
+  const identifiers = Array.filter(
+    quotedMatches(withoutUrls, IDENTIFIER),
+    (quoted) => !limits.allowTerms.has(String.slice(1, -1)(quoted)),
   );
   return [
     ...(words > limits.maxWords
       ? [`has ${words} words, over the ${limits.maxWords}-word limit; split it`]
       : []),
-    ...(sentence.includes(";") ? ["joins clauses with a semicolon; write two sentences"] : []),
+    ...(String.includes(";")(sentence)
+      ? ["joins clauses with a semicolon; write two sentences"]
+      : []),
     ...(PREAMBLE.test(sentence) ? ["opens like a formal proof; start with who or what acts"] : []),
     ...(passive.length > 0
-      ? [`uses the passive voice (${passive.join(", ")}); name who acts`]
+      ? [`uses the passive voice (${Array.join(passive, ", ")}); name who acts`]
       : []),
     ...(formulas.length > 0
-      ? [`holds a code formula (${formulas.join(", ")}); say it in words`]
+      ? [`holds a code formula (${Array.join(formulas, ", ")}); say it in words`]
       : []),
     ...(identifiers.length > 0
-      ? [`names internal identifiers (${identifiers.join(", ")}); use the domain term`]
+      ? [`names internal identifiers (${Array.join(identifiers, ", ")}); use the domain term`]
       : []),
   ];
 }
@@ -142,7 +153,7 @@ export const lawReadability: RuleDefinition = {
     type: "suggestion",
     docs: {
       description:
-        "Keep each oracleProperty law statically declared in the oracle file and its law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice, and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
+        "Keep each oracleProperty law statically declared in the oracle file and its law.statement in plain rules: sentences and bullets of at most maxWords words (20 by default), active voice for actions (a state such as `is expired` and an ability such as `cannot be read` pass), and no semicolon, `For every` preamble, code formula, or internal camelCase identifier outside allowTerms.",
     },
     schema: [
       {

@@ -1,3 +1,4 @@
+import { Array, Result, Schema } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -120,12 +121,23 @@ describe("starship oracle --ownership-only", () => {
     expect(whole.exitCode).toBe(0);
   });
 
+  test("leaves out an excluded path with literal brackets, by file and by directory", async () => {
+    const pkg = packageOf({
+      "src/users/[userId]/get.ts": ORPHAN,
+      "src/users/other/get.ts": ORPHAN,
+    });
+    for (const path of ["src/users/[userId]/get.ts", "src/users/[userId]"]) {
+      const { report } = await ownershipOf(pkg, strictly({ exclude: [path] }));
+      expect(report?.unownedFunctions).toEqual(["src/users/other/get.ts#double"]);
+    }
+  });
+
   test("runs no oracle file, so a law that fails or throws on load does not change its answer", async () => {
     const marker = "ran.txt";
     const pkg = packageOf({
       "src/adult.oracle.test.ts": lines(
         'import { writeFileSync } from "node:fs";',
-        `writeFileSync(${JSON.stringify(marker)}, "");`,
+        `writeFileSync(${Result.getOrThrow(Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(marker))}, "");`,
         adultOracle({ minorAge: 40 }),
         'throw new Error("loaded");',
       ),
@@ -150,7 +162,7 @@ describe("starship oracle --ownership-only", () => {
     const { exitCode, report } = await ownershipOf(pkg);
     expect(exitCode).toBe(2);
     expect(report?.status).toBe("refused");
-    expect(report?.problems.join("\n")).toContain(
+    expect(Array.join(report?.problems ?? [], "\n")).toContain(
       "owns entry src/adult.ts#gone names no function in src/adult.ts",
     );
   });
@@ -158,7 +170,13 @@ describe("starship oracle --ownership-only", () => {
   test("answers for every strict package of a workspace, each with its own oracles", async () => {
     const root = scratch.make();
     writeFiles(root, {
-      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+      "package.json": Result.getOrThrow(
+        Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+        }),
+      ),
     });
     fixturePackage(join(root, "packages/a"), "@fixture/a", FILES);
     fixturePackage(join(root, "packages/b"), "@fixture/b", { ...FILES, "src/orphan.ts": ORPHAN });
@@ -167,10 +185,12 @@ describe("starship oracle --ownership-only", () => {
     const strict = { exclude: [], isStrictKind: true };
     const { exitCode, packages } = await ownershipOf(
       root,
-      new Map(["@fixture/a", "@fixture/b", "@fixture/c"].map((name) => [name, strict])),
+      new Map(Array.map(["@fixture/a", "@fixture/b", "@fixture/c"], (name) => [name, strict])),
     );
     expect(exitCode).toBe(1);
-    expect(packages.map(({ name, status, sources }) => [name, status, sources.length])).toEqual([
+    expect(
+      Array.map(packages, ({ name, status, sources }) => [name, status, sources.length]),
+    ).toEqual([
       ["@fixture/a", "passed", 3],
       ["@fixture/b", "failed", 4],
       ["@fixture/c", "failed", 1],

@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,7 +21,8 @@ function loadsAgents(root: string, file: string): boolean {
 
 export function claudeLoadsAgents(root: string): boolean {
   return (
-    existsSync(join(root, AGENTS_FILE)) && CLAUDE_FILES.some((file) => loadsAgents(root, file))
+    existsSync(join(root, AGENTS_FILE)) &&
+    Array.some(CLAUDE_FILES, (file) => loadsAgents(root, file))
   );
 }
 

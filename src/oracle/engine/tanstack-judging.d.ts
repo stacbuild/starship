@@ -92,6 +92,10 @@ declare module "@tanstack/oracles/oracle-gaps/classify.mjs" {
     readonly outcome: string;
     readonly class?: string;
     readonly detectedOutcome?: string;
+    readonly by?: ReadonlyArray<string>;
+    readonly laws?: ReadonlyArray<string>;
+    readonly randomAlso?: boolean;
+    readonly changedTests?: ReadonlyArray<string>;
   };
   export const reproducibleRoutes: ReadonlySet<string>;
   export function outcomeOf(
@@ -217,6 +221,7 @@ declare module "@tanstack/oracles/oracle-gaps/report.mjs" {
     readonly original?: string;
     readonly replacement?: string;
     readonly function?: string;
+    readonly probeGuard?: boolean;
     readonly cut?: MutantCut | undefined;
   };
   export type BaselineFile = {
@@ -264,6 +269,10 @@ declare module "@tanstack/oracles/oracle-gaps/stream.mjs" {
     readonly gaps: number;
   }): string;
   export function baselineLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
+  export function replayLines(
+    words: ReadonlyArray<string>,
+    platform: string,
+  ): ReadonlyArray<string>;
   export function verdictLine(files: ReadonlyArray<BaselineFile>): string;
   export function blockedLines(files: ReadonlyArray<BaselineFile>): ReadonlyArray<string>;
 }

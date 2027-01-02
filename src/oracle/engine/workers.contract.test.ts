@@ -1,8 +1,9 @@
+import { Array } from "effect";
 import { describe, expect, test } from "bun:test";
 import { compilesInBackground, workersFor } from "./workers.ts";
 
 const asked = (...contexts: ReadonlyArray<number>) =>
-  contexts.map((count) => ({ args: ["--package", ".", "--contexts", String(count)] }));
+  Array.map(contexts, (count) => ({ args: ["--package", ".", "--contexts", String(count)] }));
 
 const NOT_ASKED = [{ args: ["--package", "."] }];
 

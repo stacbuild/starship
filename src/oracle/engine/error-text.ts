@@ -1,3 +1,4 @@
+import { Array } from "effect";
 type ErrorLike = {
   readonly name?: unknown;
   readonly message?: unknown;

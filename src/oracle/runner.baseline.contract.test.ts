@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
@@ -19,7 +20,7 @@ afterEach(() => {
   scratch.dispose();
 });
 
-const FAILING_ADULT = ADULT.replace("age >= 18", "age > 18");
+const FAILING_ADULT = String.replace("age >= 18", "age > 18")(ADULT);
 
 function adultPackage(root: string, files: Readonly<Record<string, string>> = {}): string {
   return fixturePackage(join(root, "adult"), "@fixture/adult", {
@@ -62,7 +63,9 @@ describe("starship oracle fails on each oracle file the baseline could not judge
       });
       const result = await run(root, { cwd: pkg, io: capture().io });
       expect(result.exitCode).toBe(1);
-      expect(result.packages[0]?.failures.some((failure) => failure.kind === "law")).toBe(true);
+      expect(
+        Array.some(result.packages[0]?.failures ?? [], (failure) => failure.kind === "law"),
+      ).toBe(true);
     },
     E2E_TIMEOUT_MS,
   );
@@ -71,16 +74,22 @@ describe("starship oracle fails on each oracle file the baseline could not judge
     "fails on an oracle file oracle-gaps reads as ordinary, whose failing law it would ignore",
     async () => {
       const root = scratch.make();
-      const ordinary = adultOracle({
-        namespace: true,
-        id: "ordinary-law",
-        corrupt: "o.value",
-      }).replace('  owns: ["src/adult.ts#isAdult"],\n', "");
+      const ordinary = String.replace(
+        '  owns: ["src/adult.ts#isAdult"],\n',
+        "",
+      )(
+        adultOracle({
+          namespace: true,
+          id: "ordinary-law",
+          corrupt: "o.value",
+        }),
+      );
       const pkg = adultPackage(root, { "src/ordinary.oracle.test.ts": ordinary });
       const result = await run(root, { cwd: pkg, io: capture().io });
       expect(result.exitCode).toBe(1);
       expect(
-        result.packages[0]?.failures.filter(
+        Array.filter(
+          result.packages[0]?.failures ?? [],
           (failure) => failure.file === "src/ordinary.oracle.test.ts",
         ),
       ).toMatchObject([{ kind: "load" }]);
@@ -92,21 +101,24 @@ describe("starship oracle fails on each oracle file the baseline could not judge
 describe("baselineFailures", () => {
   test("ignores ordinary test files a custom config adds, and counts every failure of an oracle file", () => {
     expect(
-      baselineFailures(
-        baselineOf([
-          { file: "src/a.test.ts", ordinary: true, failure: "boom", passed: 0 },
-          { file: "src/b.oracle.test.ts", ordinary: true, passed: 0 },
-          { file: "src/c.oracle.test.ts", passed: 0, skipped: 0 },
-          { file: "src/d.oracle.test.ts", passed: 2 },
-        ]),
-        [
-          "src/b.oracle.test.ts",
-          "src/c.oracle.test.ts",
-          "src/d.oracle.test.ts",
-          "src/e.oracle.test.ts",
-        ],
-        true,
-      ).map((failure) => [failure.file, failure.kind]),
+      Array.map(
+        baselineFailures(
+          baselineOf([
+            { file: "src/a.test.ts", ordinary: true, failure: "boom", passed: 0 },
+            { file: "src/b.oracle.test.ts", ordinary: true, passed: 0 },
+            { file: "src/c.oracle.test.ts", passed: 0, skipped: 0 },
+            { file: "src/d.oracle.test.ts", passed: 2 },
+          ]),
+          [
+            "src/b.oracle.test.ts",
+            "src/c.oracle.test.ts",
+            "src/d.oracle.test.ts",
+            "src/e.oracle.test.ts",
+          ],
+          true,
+        ),
+        (failure) => [failure.file, failure.kind],
+      ),
     ).toEqual([
       ["src/b.oracle.test.ts", "load"],
       ["src/c.oracle.test.ts", "empty"],

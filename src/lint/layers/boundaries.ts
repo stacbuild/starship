@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import type { CompiledPolicy } from "../../core/index.ts";
 import type { WorkspaceGuard } from "../guards.ts";
 import { definedFields } from "../rule-entries.ts";
@@ -26,7 +27,7 @@ function manifestPath(dir: string): string {
 export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
   const { root, policy, discovered } = options;
   const packages = resolvablePackageOptions(discovered);
-  const manifests = new Map(discovered.map(({ name, dir }) => [manifestPath(dir), name]));
+  const manifests = new Map(Array.map(discovered, ({ name, dir }) => [manifestPath(dir), name]));
   return {
     rules: {
       "starship/no-quarantined-imports": [
@@ -42,8 +43,10 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
         {
           root,
           policy,
-          waivers: options.waivers.flatMap((waiver) => {
-            const from = manifests.get(waiver.manifest.replaceAll("\\", "/").replace(/^\.\//, ""));
+          waivers: Array.flatMap(options.waivers, (waiver) => {
+            const from = manifests.get(
+              String.replace(/^\.\//, "")(String.replaceAll("\\", "/")(waiver.manifest)),
+            );
             return from === undefined ? [] : [{ from, target: waiver.specifier }];
           }),
           packages,
@@ -54,7 +57,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
         "error",
         {
           root,
-          workspaces: policy.workspaces.map(({ name, dir, zones }) =>
+          workspaces: Array.map(policy.workspaces, ({ name, dir, zones }) =>
             definedFields({ name, dir, zones }),
           ),
           packages,
@@ -64,7 +67,7 @@ export function boundariesLayer(options: BoundariesLayerOptions): LintLayer {
         "error",
         {
           root,
-          workspaces: policy.workspaces.map(({ name, dir, allowedPaths }) =>
+          workspaces: Array.map(policy.workspaces, ({ name, dir, allowedPaths }) =>
             definedFields({ name, dir, allowedPaths }),
           ),
         },

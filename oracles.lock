@@ -16,7 +16,7 @@ allowed-paths:
   limits: >-
     One workspace with up to three allowed paths from a fixed pool of a file, a
     directory, and globs; files come from a fixed pool of package-relative paths.
-  bodyHash: "v1-d4bec7bcf9da4ada"
+  bodyHash: "v1-4a3d32cd666ad48a"
 
 dead-code-graph:
   package: "@stacbuild/starship"
@@ -38,28 +38,29 @@ dead-code-graph:
     and, within a module, export order, the order checkDeadCode passes them in. The law
     does not establish how checkDeadCode scans source text, resolves specifiers, or
     chooses entries.
-  bodyHash: "v1-c7903fba098f8064"
+  bodyHash: "v1-e6e4fabb7b9c06fc"
 
 dependency-edges:
   package: "@stacbuild/starship"
   statement: |-
-    A dependency gets the first that applies:
-    - tooling-no-prod-import: non-tooling needs tooling in production.
+    A dependency gets the first match:
+    - tooling-no-prod-import: production needs tooling.
     - domain-vendor-isolation: domain or vendor needs another.
-    - kind-matrix: target is not lower in service/ui, domain/vendor, platform, shared.
-    - kind-matrix: ui library needs a kind above shared.
-    - ui-browser-boundary: ui needs domain, vendor, or platform off its allowlist.
-    - db-owner-required: domain or vendor without a slice needs the database.
-    - wire-isolation: non-wire outside service, ui, and tooling needs a wire package.
-    - Custom rule denies it unless it allows dev edges.
+    - kind-matrix: target not lower in service/ui, domain/vendor, platform, shared.
+    - kind-matrix: ui library needs more than shared.
+    - kind-matrix: domain, vendor, or plain platform needs service-only platform.
+    - ui-browser-boundary: ui needs an unlisted package above shared.
+    - db-owner-required: sliceless domain or vendor needs the database.
+    - wire-isolation: non-wire below service and ui needs wire.
+    - Custom rule denies it, unless it allows dev.
     Platform and shared allow their kind. Ui allows libraries.
     Tooling and undeclared sources pass.
-    Only an exact active waiver hides a finding. JSON copies match.
+    Only exact active waivers hide findings. JSON copies match.
   limits: >-
     Up to six declared packages, one database package, two custom rules whose deny is
     one selector or a list of exact names, scope globs, node:/bun: modules, and kinds,
     and four waivers; dependency specs are names, not resolved paths.
-  bodyHash: "v1-917ee3889c86ce8d"
+  bodyHash: "v1-dd274ed0d7508af2"
 
 dependency-resolution:
   package: "@stacbuild/starship"
@@ -78,7 +79,7 @@ dependency-resolution:
     Malformed aliases are a slash inside an unscoped name, a third path part, or a bare
     scope; whitespace inside an alias is not generated. The law does not establish how
     the shell canonicalizes a path on disk.
-  bodyHash: "v1-b29e6e92a48dd33a"
+  bodyHash: "v1-c6d5bf3a50c84d1d"
 
 elementary-cycles:
   package: "@stacbuild/starship"
@@ -97,7 +98,7 @@ elementary-cycles:
     enumerates cycles by naive backtracking, which is exact only on graphs this small.
     The work bound compares site evaluations against the unmodified search on these
     small graphs only, so it does not establish an asymptotic bound.
-  bodyHash: "v1-e6940fa2802b2cc5"
+  bodyHash: "v1-9cf9fee2004b0442"
 
 glob-matching:
   package: "@stacbuild/starship"
@@ -113,7 +114,7 @@ glob-matching:
   limits: >-
     Patterns and paths are built from a small vocabulary of segments with ., +, *, and ?
     characters; no brace or class syntax.
-  bodyHash: "v1-b6032ae81d685660"
+  bodyHash: "v1-c6cd3acfe328b505"
 
 import-boundaries:
   package: "@stacbuild/starship"
@@ -134,7 +135,7 @@ import-boundaries:
     names, scope globs, node:/bun: modules, and kinds, and a fixed vocabulary of files,
     subpaths, and external specifiers; relative specifiers stand for cross-package
     paths.
-  bodyHash: "v1-84e40630c4f0480c"
+  bodyHash: "v1-db5b9da1aca766b1"
 
 module-specifiers:
   package: "@stacbuild/starship"
@@ -155,7 +156,7 @@ module-specifiers:
     node: and bun: modules, relative and absolute paths, and names with . + ?
     characters; exports maps hold up to five keys from a fixed pool with exact,
     single-*, and two-* keys.
-  bodyHash: "v1-6048516d12cefa50"
+  bodyHash: "v1-6c00ac57c3216336"
 
 next-objective-order:
   package: "@stacbuild/starship"
@@ -179,7 +180,7 @@ next-objective-order:
     plus custom, oracle, and upstream samples; setup, lock, and rung inputs come from
     small fixed shapes; a malformed output has one wrong version, config file, rung,
     step, or law id.
-  bodyHash: "v1-50d69839fe2397c4"
+  bodyHash: "v1-b54f8c60d65bbba6"
 
 next-rung-ladder:
   package: "@stacbuild/starship"
@@ -200,7 +201,7 @@ next-rung-ladder:
     seven-entry dependency pool; why texts and skip reasons are judged as present, not
     by wording; every config declares one fixed tooling workspace that the e2e pack and
     strict rules name.
-  bodyHash: "v1-94a56af966b308da"
+  bodyHash: "v1-4511e0770d97e01d"
 
 pack-layers:
   package: "@stacbuild/starship"
@@ -215,7 +216,7 @@ pack-layers:
   limits: >-
     One shared workspace; each pyramid pack is absent, built bare, or built with a fixed
     set of options; up to five packs outside the pyramid; pack order varies by rotation.
-  bodyHash: "v1-0c1607016f01eb4f"
+  bodyHash: "v1-d08f3ee838158b84"
 
 rule-diagnostics:
   package: "@stacbuild/starship"
@@ -231,86 +232,92 @@ rule-diagnostics:
   limits: >-
     Texts come from a small pool of single-line phrases; the built-in registry is judged
     by shape and order, not by its wording.
-  bodyHash: "v1-56df60beea57cd33"
+  bodyHash: "v1-96f4256994b85353"
 
 starship-config-decode:
   package: "@stacbuild/starship"
   statement: |-
     A valid config becomes plain data with every option.
-    These throw a schema error:
+    Schema errors:
     - Neither core nor boundaries.
-    - A repeated pack, rule, or zone, or an unknown key.
+    - A repeated pack, rule, or zone, or unknown key.
     - A slice outside domain and vendor, or lacking its pack.
-    - A ui config outside ui, wire outside shared, or targets outside both.
+    - A ui, platform, vendor, domain, or shared config on another kind, wire outside shared, or targets outside ui and shared.
     - A ui library with server paths or packages.
     - A zone naming an undeclared zone.
-    - A malformed name, path, pattern, target, or allowed term, or an empty needed list.
+    - A malformed name, path, pattern, target, or term, or an empty needed list.
     - A strict rule selecting nothing or anything but platform and tooling.
     - A limit, budget, or cap below 1.
     - A custom rule taking a starship id or denying nothing.
     - An external ban or exception with no package.
-    - An e2e pack disabled without a reason, or with bad workspaces or coverage.
+    - An e2e pack disabled without reason, or with bad workspaces or coverage.
   limits: >-
     Generated configs use a fixed vocabulary of package names, package patterns (exact
-    names, scope globs, node:/bun: modules), paths, and pack options; a malformed name,
-    path, or pattern is a valid one with one wrong character at its start or its end.
-  bodyHash: "v1-169c74e2705ebed6"
+    names, scope globs, node:/bun: modules), module patterns with subpaths, paths, and
+    pack options; a malformed name, path, or pattern is a valid one with one wrong
+    character at its start or its end.
+  bodyHash: "v1-39948a9c0c366f0c"
 
 strict-ownership:
   package: "@stacbuild/starship"
   statement: |-
     Without the oracle pack, no workspace has strict ownership.
     With the oracle pack:
-    - Shared, domain, and vendor workspaces are always strict and exclude nothing, whatever the strict rules say.
+    - Shared, domain, and vendor workspaces are always strict, whatever the strict rules say.
+    - A domain with reads turned on excludes src/reads/**.
+    - A shared package with schemas turned on excludes src/schemas/**.
+    - A vendor with parsers turned on excludes src/parsers/**.
+    - A vendor with drivers turned on excludes src/drivers/**.
+    - Always-strict workspaces exclude nothing else.
     - Any other workspace is strict only when a strict rule selects it.
     - A rule selects a workspace by its name or by its kind.
     - A selected workspace takes the exclude globs of every selecting rule, in rule order, each once.
     - It excludes nothing when no selecting rule declares a glob.
   limits: >-
     Up to four rules over three package names and every kind, exclude globs from a pool
-    of four, and queries whose name comes from those three or one no rule names.
-  bodyHash: "v1-c1fc5ca323618e45"
+    of four, and queries whose name comes from those three or one no rule names. A query
+    of any kind may turn reads, schemas, parsers, and drivers on or off, or leave them
+    out.
+  bodyHash: "v1-ff9b741bb830befa"
 
-sunset-revocation:
-  package: "@stacbuild/starship"
-  statement: |-
-    An entry stays active exactly when no failing finding carries its id.
-    - A schema error, an orphan, or a broken command revokes every waiver of that id.
-    - A due trigger or expiry revokes them too, unless due entries only warn.
-    Active waivers keep entry order:
-    - Manifests come in normal form.
-    - Each path inside the repository gets sorted lint rules, for itself and everything below it.
-    - Each owned path inside the repository appears once, in normal form.
-    The waiver list applies these rules across all entries.
-    It never widens a waiver beyond the clean entries.
-  limits: >-
-    Same pools and injected facts as the verdicts law. The law covers what
-    evaluateSunsets and sunsetWaivers return; it does not establish how the CLI or the
-    Oxlint config apply the waivers.
-  bodyHash: "v1-a0464967916f2e30"
-
-sunset-verdicts:
+sunset-evaluation:
   package: "@stacbuild/starship"
   statement: |-
     The check first confirms that today is a real date.
-    It then judges each entry in order and reports:
-    - Duplicate ids, invalid expiry dates, and passed ones.
-    - Waivers outside the entry's paths or outside the repository.
-    - Orphaned paths. An empty, escaping, or absolute path never matches.
-    - Version triggers with bad syntax, a bad version, or a satisfied range.
-    - Command triggers, after one run per id. Exit 0 means due and exit 1 means pending.
-    - Any other exit, with its code or signal and its error output.
-    A finding names the owner and handoff. A due finding adds the reason and what to remove.
+    A path or manifest is stale when it matches no tracked file.
+    - An empty, escaping, or absolute path never matches.
+    - The report lists each stale path and manifest once.
+    It judges each entry in order and reports:
+    - Duplicate ids, and expiry dates that are invalid, today, or past.
+    - Waivers outside the entry's paths or the repository.
+    - Stale paths of the entry and of its lint and ownership waivers.
+    - Version triggers with bad syntax, no known version, or a satisfied range.
+    - Command triggers, after one run per id. Exit 0 is due and exit 1 is pending.
+    - Any other exit, with its code or signal and error output.
+    Findings name the owner and handoff, except for a duplicate id or a bad today, expiry date, or version range.
+    A due finding adds the reason and what to remove.
     When due entries only warn, due findings become warnings. All other failures still fail.
+    An entry stays active while no failure other than a stale path carries its id.
+    - A schema error or a broken command revokes every waiver of that id.
+    - A due trigger or expiry revokes them too, unless due entries only warn.
+    - An active entry drops its stale paths and their waivers, and keeps the rest.
+    - An entry with only stale paths waives nothing.
+    Active waivers keep entry order and come only from active entries:
+    - Manifests come in normal form.
+    - Each path inside the repository gets sorted lint rules, for itself and all below it.
+    - Each owned path inside the repository appears once, in normal form.
+    The declared waivers of all entries take the same form and order.
   limits: >-
     Entries come from fixed pools of four ids, ten entry paths, four manifests, eight
     lint paths, three rules, six expiry dates, four todays, thirteen ranges, three
     versions, and five command outcomes; tracked files are a subset of four files. The
     glob, version lookup, semver satisfaction, and command runner are injected: the
     oracle's glob resolves `.`, `..`, and leading `/` and matches literally with a
-    trailing `**`, satisfaction ignores the range, and the law does not establish how
-    the Bun shell lists files, reads versions, or spawns commands.
-  bodyHash: "v1-094c291495fb04ec"
+    trailing `**`, and satisfaction ignores the range. The law covers what
+    evaluateSunsets and sunsetWaivers return; it does not establish how the Bun shell
+    lists files, reads versions, or spawns commands, or how the CLI or the Oxlint config
+    apply the waivers.
+  bodyHash: "v1-bd52ac9c47c2cb81"
 
 test-kind-placement:
   package: "@stacbuild/starship"
@@ -324,42 +331,51 @@ test-kind-placement:
     E2E workspaces take only e2e tests. Others refuse those and generic tests:
     - Platform and tooling allow the rest.
     - Domain and vendor limit contract tests to src/repo and src/http.
+    - A domain with reads turned on also allows them in src/reads.
+    - A vendor with parsers turned on also allows them in src/parsers.
+    - A vendor with drivers turned on also allows them in src/drivers.
     - Shared allows only oracle tests, and service only contract tests.
-    - Ui allows only contract tests under its server paths.
+    - Shared with schemas turned on also allows contract tests in src/schemas.
+    - Ui allows only contract tests. When browser pure modules are banned, they go only under its server paths.
     A refusal gives a reason, the file, and allowed paths.
     A generic refusal suggests only allowed kinds.
   limits: >-
-    Paths use forward slashes and come from fixed pools of thirteen directories,
+    Paths use forward slashes and come from fixed pools of twenty-five directories,
     thirteen name stems, ten suffixes, and ten extensions in lower, upper, or title
     case; no basename starts with a dot, since glob engines differ on dotfiles. Globs
     are judged by a reference matcher for **/, *, {a,b}, and [xX], not by Bun, Oxlint,
-    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob.
-  bodyHash: "v1-87013beb8eff4977"
+    or Turbo. ui.serverPaths come from a pool of four lists, one with a * glob. The ban
+    on pure modules in browser files is on, off, or left out.
+  bodyHash: "v1-549c23a35a5d019e"
 
 tsconfig-floor:
   package: "@stacbuild/starship"
   statement: |-
     A workspace with a TypeScript file and no tsconfig gets a missing finding.
-    A tsconfig with an unreadable extends chain gets an unresolved finding.
-    Every other tsconfig gets one floor finding for each of these:
-    - A floor flag that does not resolve to true, unless the config relaxes it.
-    - A strict sub-flag that resolves to false.
-    The floor covers strict mode, unchecked indexed access, exact optional properties, and verbatim module syntax.
-    It also covers isolated modules, implicit overrides, and switch fallthrough.
-    With the Effect pack, a tsconfig needs the Effect plugin with suggestions that fail the build.
-    Each finding names the file and the chain file that set the value.
+    An unreadable extends chain gets an unresolved finding.
+    Each floor flag must resolve to true unless relaxed, and no strict sub-flag may resolve to false.
+    With the Effect pack, every tsconfig needs the Effect plugin with diagnostics active and suggestions failing tsc.
+    Every required rule for the workspace kind must be error, with no override disabling flags or weakening rules.
+    Two exceptions cover an override whose every glob names one file kind:
+    - Test and testkit files may lower the layer-provision rule and the async-function rule.
+    - Page scripts may lower the fifteen rules that native browser code breaks.
+    Each finding names the file and origin.
   limits: >-
     Up to three workspaces with up to two resolved tsconfigs each; option values are
-    true, false, the string true, or unset; plugins come from a fixed pool of lists and
-    non-lists; origins are known for every set option or for none. The law judges
-    resolved options as given, not how the resolver merges an extends chain.
-  bodyHash: "v1-fac044fa6e1bb3b9"
+    true, false, the string true, or unset; plugins come from a fixed pool of valid
+    strict/hybrid configs, bypass flags, weakened severities, malformed/weakening
+    overrides, and non-lists, or are a strict config with one override that sets up to
+    three of twenty rules, or all fifteen page-script rules, for up to three globs from
+    a fixed pool of test, testkit, page-script, and wider globs, or for a missing or
+    malformed include; origins are known for every set option or for none. The law
+    judges resolved options as given, not how the resolver merges an extends chain.
+  bodyHash: "v1-74ac7eaadc74e2d0"
 
 workspace-coverage:
   package: "@stacbuild/starship"
   statement: |-
     Each workspace takes its exact package entry, else the single glob that matches it.
-    - A lookup returns that declaration, with its zones and allowed paths, or nothing.
+    - A lookup returns that declaration, with its zones, allowed paths, and feature source, or nothing.
     The coverage check reports each problem with its rule metadata and subjects:
     - undeclared-workspace: no entry or glob covers it.
     - ambiguous-glob: several globs match it.
@@ -367,11 +383,12 @@ workspace-coverage:
     - unused-glob: a glob covers no workspace.
     - db-unique-owner: several workspaces own one database slice.
     - db-missing-export: the database package does not export a slice.
+    - features-from: a feature source is the workspace itself, is undeclared, or has a source.
     A policy gives the same answers after a JSON round trip.
   limits: >-
     Up to six workspaces in a fixed set of directories, two stale entries, globs from a
     fixed pool, and one database package.
-  bodyHash: "v1-e8da8ad42bfe54d1"
+  bodyHash: "v1-e545132d2cad01ff"
 
 zone-imports:
   package: "@stacbuild/starship"
@@ -386,7 +403,7 @@ zone-imports:
   limits: >-
     Zones are directories src/z0 to src/z2 and files sit directly in or below them; zone
     paths are literal directories.
-  bodyHash: "v1-32ad9fa541867d9c"
+  bodyHash: "v1-0838cc6add310c24"
 
 zone-shadowing:
   package: "@stacbuild/starship"
@@ -403,4 +420,4 @@ zone-shadowing:
     soundness is judged on every file of up to three segments over a five-segment
     alphabet. Zone tables hold up to four zones of up to two paths; only the first
     zone's paths use wildcards, so every later path is literal.
-  bodyHash: "v1-33815d42013f1360"
+  bodyHash: "v1-4b432f5f65e6c48b"

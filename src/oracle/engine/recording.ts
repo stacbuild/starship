@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import type { ShownOperand, TestRow } from "@tanstack/oracles/oracle-gaps/classify.mjs";
 import mutationSwitch from "@tanstack/oracles/oracle-gaps/mutation-switch.cjs";
 import type { HistoryFollower } from "./histories.ts";
@@ -47,7 +48,7 @@ const rowsOf = (record: SiteRecord): SiteRows => ({
 });
 
 const digestOf = (text: string): string =>
-  new Bun.CryptoHasher("sha1").update(text).digest("hex").slice(0, DIGEST_LENGTH);
+  String.slice(0, DIGEST_LENGTH)(new Bun.CryptoHasher("sha1").update(text).digest("hex"));
 
 const show = (value: unknown): ShownOperand => {
   if (value === null) {
@@ -57,16 +58,16 @@ const show = (value: unknown): ShownOperand => {
     return [typeof value];
   }
   if (typeof value === "string") {
-    const characters = Array.from(value);
+    const characters = globalThis.Array.from(value);
     if (characters.length > LONGEST_TEXT) {
-      return ["string", characters.slice(0, KEPT_TEXT).join(""), digestOf(value)];
+      return ["string", Array.join(characters.slice(0, KEPT_TEXT), ""), digestOf(value)];
     }
   }
-  return [typeof value, Object.is(value, -0) ? "-0" : String(value)];
+  return [typeof value, Object.is(value, -0) ? "-0" : globalThis.String(value)];
 };
 
 const flattened = (histories: ReadonlyArray<HistoryRecord>): Int32Array =>
-  Int32Array.from(histories.flatMap(({ changed }) => [changed.size, ...changed]));
+  Int32Array.from(Array.flatMap(histories, ({ changed }) => [changed.size, ...changed]));
 
 export const createRecording = (probes: ReadonlySet<number>): Recording => {
   const background = emptyRecord();
@@ -128,11 +129,11 @@ export const createRecording = (probes: ReadonlySet<number>): Recording => {
     ofTest: () => rowsOf(test),
     ofHistories: () => ({
       outside: Int32Array.from(outside),
-      histories: histories.every(({ isJudged }) => isJudged)
+      histories: Array.every(histories, ({ isJudged }) => isJudged)
         ? {
             changed: flattened(histories),
             calls: Int32Array.from(histories, (history) => history.calls),
-            observed: histories.map(({ observed }) => observed),
+            observed: Array.map(histories, ({ observed }) => observed),
           }
         : undefined,
     }),

@@ -1,4 +1,4 @@
-import { Array as Arr, Schema } from "effect";
+import { Array, Array as Arr, Function, Option, Order, Record, Schema, String } from "effect";
 import { RungId } from "./ladder.ts";
 import type { RungObjectiveInput } from "./ladder.ts";
 import { FixWay, StarshipKind } from "./schema.ts";
@@ -97,7 +97,7 @@ export const Objective = Schema.TaggedUnion({
     never: Schema.Array(Schema.String),
     laws: Schema.optionalKey(LawIds),
     rule: Schema.optionalKey(Schema.String),
-    files: Schema.optionalKey(Schema.Array(Schema.String)),
+    files: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     resume: Command,
   },
   Cluster: {
@@ -194,6 +194,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/stale-workspace",
       "starship/unused-glob",
       "starship/ambiguous-glob",
+      "starship/features-from",
       "starship/ui-server-paths",
       "starship/cycle",
       "starship/kind-matrix",
@@ -217,8 +218,14 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/no-quarantined-imports",
       "starship/shadowed-zone",
       "starship/io-imports",
+      "starship/schema-module-only",
       "starship/adapter-io",
+      "starship/driver-io",
+      "starship/page-script-isolation",
       "starship/no-test-imports",
+      "starship/require-parser-tests",
+      "starship/require-read-tests",
+      "starship/require-schema-tests",
       "starship/e2e-no-internal-imports",
       "starship/e2e-no-playwright",
       "starship/retired-lint-rule",
@@ -230,6 +237,11 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship-effect/no-raw-fetch",
       "starship-effect/prefer-effect-stdlib",
       "starship-effect/no-http-api-below-shell",
+      "starship-effect/domain-core-imports",
+      "starship-effect/no-domain-mutable-state",
+      "starship-effect/immutable-domain-signatures",
+      "starship-effect/compose-domain-layers",
+      "starship/shared-single-consumer",
     ],
   },
   {
@@ -258,6 +270,7 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/unused-export",
       "starship-effect/one-http-api-group",
       "starship-effect/prefer-inferred-service",
+      "starship-effect/no-error-in-success-channel",
     ],
   },
   {
@@ -275,12 +288,19 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
       "starship/e2e-stale-exempt",
     ],
   },
+  {
+    layer: "specs",
+    fixClass: "local",
+    rules: ["oracle/no-declaration-only-law", "oracle/no-readme-authority", "oracle/law-feature"],
+  },
   { layer: "context", fixClass: "structural", rules: [NEXT_RULES.sunset] },
   {
     layer: "context",
     fixClass: "cosmetic",
     rules: [
       NEXT_RULES.context,
+      "starship/allowed-markdown",
+      "starship/glossary-redefinition",
       "starship/no-em-dash",
       "starship/ai-hype-vocab",
       "starship/chat-residue",
@@ -294,16 +314,21 @@ const RULE_CLASSES: ReadonlyArray<RuleClass & { readonly rules: ReadonlyArray<st
   },
 ];
 
-export function classifyRule(rule: string, custom: ReadonlyArray<string>): RuleClass {
-  const listed = RULE_CLASSES.find((entry) => entry.rules.includes(rule));
+export const classifyRule: {
+  (custom: ReadonlyArray<string>): (rule: string) => RuleClass;
+  (rule: string, custom: ReadonlyArray<string>): RuleClass;
+} = Function.dual(2, (rule: string, custom: ReadonlyArray<string>): RuleClass => {
+  const listed = Option.getOrUndefined(
+    Array.findFirst(RULE_CLASSES, (entry) => entry.rules.includes(rule)),
+  );
   return listed !== undefined
     ? { layer: listed.layer, fixClass: listed.fixClass }
     : custom.includes(rule)
       ? { layer: "architecture", fixClass: "structural" }
-      : rule.startsWith("oracle/")
+      : String.startsWith("oracle/")(rule)
         ? { layer: "specs", fixClass: "local" }
         : { layer: "static", fixClass: "local" };
-}
+});
 
 export type NextFinding = {
   readonly step: NextStep;
@@ -331,8 +356,10 @@ const MAX_FILES = 5;
 
 const MAX_SAMPLES = 10;
 
-const compareText = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
+const clusterFileOrder: Order.Order<ClusterFile> = Order.combine(
+  Order.mapInput(Order.flip(Order.Number), (item: ClusterFile) => item.findings),
+  Order.mapInput(Order.String, (item: ClusterFile) => item.file),
+);
 
 function clusterOf(
   key: string,
@@ -340,14 +367,18 @@ function clusterOf(
   custom: ReadonlyArray<string>,
 ): FindingCluster {
   const [first] = members;
-  const files = Object.entries(
-    Arr.groupBy(
-      members.flatMap(({ sample }) => (sample.file === undefined ? [] : [sample.file])),
-      (file) => file,
+  const files = Array.sort(
+    Array.map(
+      Record.toEntries(
+        Arr.groupBy(
+          Array.flatMap(members, ({ sample }) => (sample.file === undefined ? [] : [sample.file])),
+          (file) => file,
+        ),
+      ),
+      ([file, hits]) => ({ file, findings: hits.length }),
     ),
-  )
-    .map(([file, hits]) => ({ file, findings: hits.length }))
-    .toSorted((a, b) => b.findings - a.findings || compareText(a.file, b.file));
+    clusterFileOrder,
+  );
   const [only, ...others] = files;
   return {
     key,
@@ -358,7 +389,7 @@ function clusterOf(
       only !== undefined && others.length === 0 ? { ...first.scope, file: only.file } : first.scope,
     findings: members.length,
     files: files.slice(0, MAX_FILES),
-    samples: members.slice(0, MAX_SAMPLES).map(({ sample }) => sample),
+    samples: Array.map(members.slice(0, MAX_SAMPLES), ({ sample }) => sample),
     omitted: {
       files: Math.max(0, files.length - MAX_FILES),
       samples: Math.max(0, members.length - MAX_SAMPLES),
@@ -366,14 +397,25 @@ function clusterOf(
   };
 }
 
-export function clusterFindings(
-  findings: ReadonlyArray<NextFinding>,
-  custom: ReadonlyArray<string>,
-): ReadonlyArray<FindingCluster> {
-  return Object.entries(Arr.groupBy(findings, (finding) => `${finding.rule}|${finding.group}`)).map(
-    ([key, members]) => clusterOf(key, members, custom),
-  );
-}
+export const clusterFindings: {
+  (
+    custom: ReadonlyArray<string>,
+  ): (findings: ReadonlyArray<NextFinding>) => ReadonlyArray<FindingCluster>;
+  (
+    findings: ReadonlyArray<NextFinding>,
+    custom: ReadonlyArray<string>,
+  ): ReadonlyArray<FindingCluster>;
+} = Function.dual(
+  2,
+  (
+    findings: ReadonlyArray<NextFinding>,
+    custom: ReadonlyArray<string>,
+  ): ReadonlyArray<FindingCluster> =>
+    Array.map(
+      Record.toEntries(Arr.groupBy(findings, (finding) => `${finding.rule}|${finding.group}`)),
+      ([key, members]) => clusterOf(key, members, custom),
+    ),
+);
 
 const KIND_RANK: Readonly<Record<StarshipKind | "none", number>> = {
   shared: 0,
@@ -386,18 +428,26 @@ const KIND_RANK: Readonly<Record<StarshipKind | "none", number>> = {
   none: 5,
 };
 
+const clusterOrder: Order.Order<FindingCluster> = Order.combineAll([
+  Order.mapInput(Order.Number, (cluster: FindingCluster) =>
+    PyramidLayer.literals.indexOf(cluster.layer),
+  ),
+  Order.mapInput(Order.Number, (cluster: FindingCluster) =>
+    FixClass.literals.indexOf(cluster.fixClass),
+  ),
+  Order.mapInput(
+    Order.Number,
+    (cluster: FindingCluster) => KIND_RANK[cluster.scope.kind ?? "none"],
+  ),
+  Order.mapInput(Order.flip(Order.Number), (cluster: FindingCluster) => cluster.findings),
+  Order.mapInput(Order.String, (cluster: FindingCluster) => cluster.rule),
+  Order.mapInput(Order.String, (cluster: FindingCluster) => cluster.key),
+]);
+
 export function rankClusters(
   clusters: ReadonlyArray<FindingCluster>,
 ): ReadonlyArray<FindingCluster> {
-  return clusters.toSorted(
-    (a, b) =>
-      PyramidLayer.literals.indexOf(a.layer) - PyramidLayer.literals.indexOf(b.layer) ||
-      FixClass.literals.indexOf(a.fixClass) - FixClass.literals.indexOf(b.fixClass) ||
-      KIND_RANK[a.scope.kind ?? "none"] - KIND_RANK[b.scope.kind ?? "none"] ||
-      b.findings - a.findings ||
-      compareText(a.rule, b.rule) ||
-      compareText(a.key, b.key),
-  );
+  return Array.sort(clusters, clusterOrder);
 }
 
 export type SetupCandidate = {
@@ -434,9 +484,12 @@ function lockGate({ file, laws }: LockGateInput): Objective {
 
 function verifyOf({ step, files, scope }: FindingCluster): string {
   return step === "lint"
-    ? ["starship lint", ...files.map(({ file }) => file)].join(" ")
+    ? Array.join(["starship lint", ...Array.map(files, ({ file }) => file)], " ")
     : step === "oracle"
-      ? ["starship oracle", ...(scope.workspace === undefined ? [] : [scope.workspace])].join(" ")
+      ? Array.join(
+          ["starship oracle", ...(scope.workspace === undefined ? [] : [scope.workspace])],
+          " ",
+        )
       : `starship check --only ${step}`;
 }
 
@@ -444,16 +497,19 @@ function personGate(cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Objec
   return Objective.cases.HumanGate.make({
     gate: "person-only",
     detail: `${cluster.rule} has ${cluster.findings} finding(s) that only a person can fix`,
-    ask: ways.map(({ text }) => text).join(" "),
+    ask: Array.join(
+      Array.map(ways, ({ text }) => text),
+      " ",
+    ),
     never: [`disable ${cluster.rule}`, `waive ${cluster.rule} without its owner`],
     rule: cluster.rule,
-    files: cluster.files.map(({ file }) => file),
+    files: Array.map(cluster.files, ({ file }) => file),
     resume: NEXT_COMMAND,
   });
 }
 
 function clusterObjective(cluster: FindingCluster, ways: ReadonlyArray<FixWay>): Objective {
-  const fix = ways.find((way) => way.safety !== "person");
+  const fix = Option.getOrUndefined(Array.findFirst(ways, (way) => way.safety !== "person"));
   const verify = verifyOf(cluster);
   return fix !== undefined
     ? Objective.cases.Cluster.make({
@@ -468,8 +524,8 @@ function clusterObjective(cluster: FindingCluster, ways: ReadonlyArray<FixWay>):
 }
 
 export function chooseObjective(input: ChooseObjectiveInput): Objective {
-  const [setup] = SetupBlocks.literals.flatMap((blocks) =>
-    input.setup.filter((candidate) => candidate.blocks === blocks),
+  const [setup] = Array.flatMap(SetupBlocks.literals, (blocks) =>
+    Array.filter(input.setup, (candidate) => candidate.blocks === blocks),
   );
   const [top] = rankClusters(input.clusters);
   return setup !== undefined

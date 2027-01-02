@@ -1,7 +1,10 @@
+import { Array, Function, Option, Order, Result, Schema, String } from "effect";
 import type { AstNode } from "./ast.ts";
 import {
   isAstNode,
+  isRecord,
   isValueWrapper,
+  nodeEntries,
   programStatements,
   propertyName,
   single,
@@ -119,28 +122,29 @@ type FileCode = {
 function isErased(node: AstNode): boolean {
   return (
     node.type === "EmptyStatement" ||
-    (node.type.startsWith("TS") && !RUNTIME_TS_NODES.has(node.type))
+    (String.startsWith("TS")(node.type) && !RUNTIME_TS_NODES.has(node.type))
   );
 }
 
 function literalCode(node: AstNode): Code {
-  const fields = new Map<string, unknown>(Object.entries(node));
+  const fields = new Map<string, unknown>(nodeEntries(node));
   const regex = fields.get("regex");
   if (regex !== undefined && regex !== null) {
     return ["RegExp", node.raw ?? ""];
   }
   return typeof fields.get("bigint") === "string"
-    ? ["BigInt", String(fields.get("bigint"))]
-    : ["Literal", typeof node.value, String(node.value)];
+    ? ["BigInt", globalThis.String(fields.get("bigint"))]
+    : ["Literal", typeof node.value, globalThis.String(node.value)];
 }
 
 function textCode(node: AstNode): Code | undefined {
   const { value } = node;
   if (node.type === "JSXText") {
-    return ["JSXText", String(value).replaceAll(/\s+/g, " ").trim()];
+    return ["JSXText", String.trim(String.replaceAll(/\s+/g, " ")(globalThis.String(value)))];
   }
   if (node.type === "TemplateElement") {
-    const cooked = new Map<string, unknown>(Object.entries(value ?? {})).get("cooked");
+    const rawValue: unknown = value;
+    const cooked = isRecord(rawValue) ? rawValue["cooked"] : undefined;
     return ["TemplateElement", typeof cooked === "string" ? cooked : null];
   }
   return node.type === "Literal" ? literalCode(node) : undefined;
@@ -151,7 +155,9 @@ function writtenCode(root: AstNode, { skipped, laws }: Marks, own?: AstNode): Wr
   const codeOf = (value: unknown): Code => {
     if (Array.isArray(value)) {
       const items: ReadonlyArray<unknown> = value;
-      return items.flatMap((item) => (isAstNode(item) && isErased(item) ? [] : [codeOf(item)]));
+      return Array.flatMap(items, (item) =>
+        isAstNode(item) && isErased(item) ? [] : [codeOf(item)],
+      );
     }
     if (isAstNode(value)) {
       return nodeCode(value);
@@ -205,10 +211,15 @@ function writtenCode(root: AstNode, { skipped, laws }: Marks, own?: AstNode): Wr
     ) {
       names.add(`${object.name ?? ""}.${node.property?.name ?? ""}`);
     }
-    const fields = new Map<string, unknown>(Object.entries(node));
-    return [node.type, ...CODE_KEYS.flatMap((key) => fieldCode(node, key, fields.get(key)))];
+    const fields = new Map<string, unknown>(nodeEntries(node));
+    return [node.type, ...Array.flatMap(CODE_KEYS, (key) => fieldCode(node, key, fields.get(key)))];
   };
-  return { text: JSON.stringify(nodeCode(root)), names };
+  return {
+    text: Result.getOrThrow(
+      Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown))(nodeCode(root)),
+    ),
+    names,
+  };
 }
 
 function unwrapped(node: AstNode): AstNode {
@@ -246,7 +257,7 @@ function lockedNodes(calls: ReadonlyArray<AstNode>, program: AstNode): ReadonlyS
 
 function holdsOne(node: AstNode, wanted: ReadonlySet<AstNode>): boolean {
   const { start = 0, end = 0 } = node;
-  return [...wanted].some((item) => (item.start ?? 0) >= start && (item.end ?? 0) <= end);
+  return Array.some([...wanted], (item) => (item.start ?? 0) >= start && (item.end ?? 0) <= end);
 }
 
 function fileCode(program: AstNode): FileCode {
@@ -255,7 +266,9 @@ function fileCode(program: AstNode): FileCode {
   const declared = new Map<string, AstNode>();
   const loose: Array<AstNode> = [];
   for (const statement of programStatements(program)) {
-    const node = statement.type.startsWith("Export") ? single(statement.declaration) : statement;
+    const node = String.startsWith("Export")(statement.type)
+      ? single(statement.declaration)
+      : statement;
     if (node === undefined || node.type === "ImportDeclaration" || isErased(node)) {
       continue;
     }
@@ -314,7 +327,7 @@ export function lawBodies(load: LoadProgram): LawBodies {
       return { path, name };
     }
     const site =
-      file?.imported.has(name.split(".")[0] ?? "") === true
+      file?.imported.has(String.split(name, ".")[0] ?? "") === true
         ? importedSite(path, name, load)
         : undefined;
     return site !== undefined && isTestkitFile(site.path) ? site : undefined;
@@ -323,9 +336,11 @@ export function lawBodies(load: LoadProgram): LawBodies {
   return {
     hashOf: (path, program, call) => {
       const file = codeOf(path, program);
-      const statement = programStatements(program).find((node) => holdsOne(node, new Set([call])));
+      const statement = Option.getOrUndefined(
+        Array.findFirst(programStatements(program), (node) => holdsOne(node, new Set([call]))),
+      );
       if (file === undefined || statement === undefined) {
-        return `${BODY_VERSION}-${sha256("").slice(0, HASH_LENGTH)}`;
+        return `${BODY_VERSION}-${String.slice(0, HASH_LENGTH)(sha256(""))}`;
       }
       const own = writtenCode(statement, file.marks, call);
       const texts = new Set([own.text]);
@@ -355,15 +370,18 @@ export function lawBodies(load: LoadProgram): LawBodies {
           add(unit.path, writtenOf(source, node));
         }
       }
-      return `${BODY_VERSION}-${sha256(...[...texts].toSorted()).slice(0, HASH_LENGTH)}`;
+      return `${BODY_VERSION}-${String.slice(0, HASH_LENGTH)(sha256(...Array.sort([...texts], Order.String)))}`;
     },
   };
 }
 
-export function isBodyChanged(locked: string | undefined, current: string): boolean {
-  return (
+export const isBodyChanged: {
+  (current: string): (locked: string | undefined) => boolean;
+  (locked: string | undefined, current: string): boolean;
+} = Function.dual(
+  2,
+  (locked: string | undefined, current: string): boolean =>
     locked !== undefined &&
     locked !== current &&
-    locked.split("-", 1)[0] === current.split("-", 1)[0]
-  );
-}
+    String.split(locked, "-")[0] === String.split(current, "-")[0],
+);
